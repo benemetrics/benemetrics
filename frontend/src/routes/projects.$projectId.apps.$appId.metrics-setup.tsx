@@ -36,11 +36,23 @@ export default function MetricsSetupPage() {
     setDirty(true);
   };
   const save = async () => {
+    // The server's rules (shared/apps scrapeConfigSchema), checked here so
+    // the user gets the reason instead of a bare "Invalid request".
+    const url = form.url.trim();
+    const frequency = Number(form.frequency);
+    if (!/^https?:\/\/[^/?#\s]+/.test(url)) {
+      toast.error("Enter an http:// or https:// URL");
+      return;
+    }
+    if (!Number.isInteger(frequency) || frequency < 60 || frequency > 3600) {
+      toast.error("Frequency must be a whole number of seconds from 60 to 3600");
+      return;
+    }
     setSaving(true);
     try {
       const saved = await api.put<AppService>(`/api/apps/${params.appId}/scrape-config`, {
-        url: form.url.trim(),
-        frequency: Number(form.frequency),
+        url,
+        frequency,
         prefixes: form.prefixes
           .split("\n")
           .map((p) => p.trim())
@@ -125,6 +137,7 @@ export default function MetricsSetupPage() {
               aria-label="Scrape frequency in seconds"
               type="number"
               min={60}
+              max={3600}
               step={1}
               className={cn(input, "mt-1")}
               value={form.frequency}

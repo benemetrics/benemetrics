@@ -103,6 +103,11 @@ data:
           codec: text
         framing:
           method: newline_delimited
+        # Within the endpoint's limits (100 lines, 1 MiB): Vector drops a
+        # batch the server rejects with a 4xx instead of retrying it.
+        batch:
+          max_events: 100
+          max_bytes: 1000000
         request:
           headers:
             Content-Type: application/x-ndjson

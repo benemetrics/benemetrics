@@ -62,6 +62,8 @@ Defaults for the size limits are listed below. Each can be overridden with an
 
 - Envelope body: 1 MiB; 4 MiB decompressed; 20 MiB for replay envelopes.
 - Items per envelope or log batch: 100, or 500 with replays.
+  The Vector config the Log setup page generates batches within these
+  (100 lines, 1,000,000 bytes): a rejected batch is dropped, not retried.
 - OTLP body: 4 MiB, 1000 spans.
 
 Every SDK `event` item becomes an issue occurrence whatever its level, as in

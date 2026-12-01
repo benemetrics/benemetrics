@@ -44,6 +44,9 @@ describe("single-app log setup", () => {
   it("ships raw log lines to the app endpoint using its public-key auth header", () => {
     const yaml = kubernetesYaml("https://public-key-123@ingest.example.com/4821");
     expect(yaml).toContain('uri: "https://ingest.example.com/api/4821/logs"');
+    // Batches fit the endpoint's 100-line, 1 MiB limits.
+    expect(yaml).toContain("max_events: 100");
+    expect(yaml).toContain("max_bytes: 1000000");
     expect(yaml).toContain('public-key: "public-key-123"');
     expect(yaml).toContain('X-Glitchlog-Key: "${BENEMETRICS_KEY}"');
     expect(yaml).toContain("codec: text");

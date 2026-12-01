@@ -258,9 +258,15 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
               async ({ params: { appId } }) =>
                 (await sourceMapTokenDAO.findByApp(appId)) ?? status(404, ""),
             )
-            .post("/rotate", ({ params: { appId }, user }) =>
-              sourceMapTokenDAO.rotateForApp(appId, user.id),
-            ),
+            .post("/rotate", async ({ params: { appId }, user }) => {
+              const app = await assertFound(appDAO.findById(appId));
+              // Service apps send logs and metrics, never minified code.
+              if (app.platform === "service")
+                return status(400, {
+                  error: "Service apps have no source maps",
+                });
+              return sourceMapTokenDAO.rotateForApp(appId, user.id);
+            }),
         )
         .delete(
           "/",

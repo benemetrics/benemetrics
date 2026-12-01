@@ -33,7 +33,9 @@ one, `app_services`:
 The row is created by the first save. Its foreign key carries the platform,
 and a check pins it to `service`, so the database itself refuses log or scrape
 setup for any other app. The API answers such a save with a 400, and
-`POST /api/:id/logs` rejects the keys of non-service apps with a 400.
+`POST /api/:id/logs` rejects the keys of non-service apps with a 400. The
+reverse holds for source maps: creating a source map token for a service app
+is a 400.
 
 ## Access
 

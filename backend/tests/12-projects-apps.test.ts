@@ -519,6 +519,23 @@ describe("Projects & Apps Management", () => {
     ).rejects.toThrow();
   });
 
+  it("gives no source map token to a service app", async () => {
+    const project = await apiRequest("POST", "/api/projects", {
+      name: "Token Guard",
+    });
+    const { id: projectId } = (await project.json()) as { id: string };
+    const app = (await (
+      await apiRequest("POST", `/api/projects/${projectId}/apps`, {
+        name: "Service",
+        platform: "service",
+      })
+    ).json()) as { id: string };
+    expect(
+      (await apiRequest("POST", `/api/apps/${app.id}/source-map-token/rotate`))
+        .status,
+    ).toBe(400);
+  });
+
   it("rejects an unsupported log regex (400) and accepts a safe one", async () => {
     const project = await apiRequest("POST", "/api/projects", {
       name: "Log Regex Guard",

@@ -1,3 +1,5 @@
+import { RRegex } from "./regex";
+
 export type ParserKind = "json" | "logfmt" | "regex";
 export type FieldType =
   "text" | "number" | "boolean" | "timestamp" | "enum" | "map" | "list";
@@ -66,36 +68,37 @@ export function flatten(
   return out;
 }
 
-/** Save-time gate for user-supplied regexes: length cap plus a timing probe
- * against short adversarial inputs. Catastrophic backtracking blows up
- * exponentially, so short probes separate safe patterns (microseconds) from
- * dangerous ones (milliseconds+) without ever hanging the saver: the probe
- * grows 12 → 24 chars over four alphabets, bounding any single overrun to
- * well under a second. Per-line matching stays untouched. Returns an error
- * message, or null when the pattern is acceptable. */
+// Compiled once per pattern: ingest runs the same pattern on every line, and
+// compiling costs far more than matching. Bounded, oldest out; a dropped
+// pattern's WASM memory is released by its finalizer. A pattern that does not
+// compile is kept as its error message.
+const compiled = new Map<string, RRegex | string>();
+
+function compile(pattern: string): RRegex | string {
+  let entry = compiled.get(pattern);
+  if (entry === undefined) {
+    try {
+      entry = new RRegex(pattern);
+    } catch (e) {
+      // The engine reports a caret diagram; its last line is the reason.
+      entry = String(e instanceof Error ? e.message : e)
+        .split("\n")
+        .at(-1)!
+        .replace(/^error: /, "");
+    }
+    if (compiled.size >= 256) compiled.delete(compiled.keys().next().value!);
+    compiled.set(pattern, entry);
+  }
+  return entry;
+}
+
+/** Save-time gate for user-supplied regexes. Matching is linear-time (see
+ * ./regex), so only the length is capped, to bound compile cost. Returns an
+ * error message, or null when the pattern is acceptable. */
 export function checkLogRegex(pattern: string): string | null {
   if (pattern.length > 256) return "regular expression exceeds 256 characters";
-  let re: RegExp;
-  try {
-    re = new RegExp(pattern);
-  } catch {
-    return "invalid regular expression";
-  }
-  const start = performance.now();
-  for (const length of [12, 16, 20, 24]) {
-    for (const input of [
-      "a".repeat(length) + "!",
-      " ".repeat(length) + "!",
-      "0".repeat(length) + "!",
-      "x".repeat(length) + "!",
-    ]) {
-      re.exec(input);
-      if (performance.now() - start > 5) {
-        return "regular expression is too slow to run per log line";
-      }
-    }
-  }
-  return null;
+  const re = compile(pattern);
+  return typeof re === "string" ? `invalid regular expression: ${re}` : null;
 }
 
 export function parseInput(
@@ -125,17 +128,17 @@ export function parseInput(
       ? { fields: f }
       : { error: "Not valid input: no key=value pairs found" };
   }
-  let re: RegExp;
-  try {
-    re = new RegExp(regex);
-  } catch (e) {
-    return { error: `Invalid pattern: ${(e as Error).message}` };
-  }
-  const m = re.exec(line);
-  if (!m) return { error: "No match: the pattern did not match this line" };
-  if (!m.groups)
+  const re = compile(regex);
+  if (typeof re === "string") return { error: `Invalid pattern: ${re}` };
+  if (!re.captureNames().some(Boolean))
     return { error: "Invalid pattern: add named groups like (?<msg>.*)" };
-  return { fields: { ...m.groups } };
+  const m = re.captures(line);
+  if (!m) return { error: "No match: the pattern did not match this line" };
+  return {
+    fields: Object.fromEntries(
+      Object.entries(m.name).map(([name, match]) => [name, match.value]),
+    ),
+  };
 }
 
 export function coerceValue(

@@ -4,7 +4,7 @@
  * parsing, channel redaction, the egress guard, the log regex gate and the
  * scrape schedule.
  */
-import { describe, it, expect, spyOn } from "bun:test";
+import { describe, it, expect } from "bun:test";
 import {
   assertTargetingRules,
   assertValue,
@@ -21,7 +21,7 @@ import {
   fetchEgress,
   isDisallowedLiteral,
 } from "../domain/egress";
-import { checkLogRegex } from "shared/log-pipeline";
+import { checkLogRegex, parseInput } from "shared/log-pipeline";
 import { isScrapeDue, parsePrometheusText } from "../domain/prometheus";
 
 describe("flag validation", () => {
@@ -546,23 +546,33 @@ describe("log regex gate", () => {
     expect(checkLogRegex(`(?<m>${"a".repeat(300)})`)).toContain("exceeds");
   });
 
-  it("rejects catastrophic backtracking", async () => {
-    expect(checkLogRegex("(a+)+$")).toContain("too slow");
-    expect(checkLogRegex("(x+x+)+y")).toContain("too slow");
+  it("rejects lookarounds, which the linear-time engine lacks", async () => {
+    expect(checkLogRegex("(?<msg>a(?=b))")).toContain("not supported");
   });
 
-  // BUG: the gate is a 5ms wall-clock budget, so a busy event loop or a GC
-  // pause rejects a linear pattern. Simulated here with a slow clock.
-  it.failing("accepts a linear pattern on a loaded machine", () => {
-    let now = 0;
-    const clock = spyOn(performance, "now").mockImplementation(
-      () => (now += 3),
-    );
-    try {
-      expect(checkLogRegex("(?<msg>.*)")).toBeNull();
-    } finally {
-      clock.mockRestore();
+  // JS RegExp backtracks exponentially on these; the engine matches linearly.
+  it("runs catastrophic-backtracking patterns in linear time", async () => {
+    for (const pattern of ["(?<m>(b+)+)$", "(?<m>(x+x+)+)y"]) {
+      expect(checkLogRegex(pattern)).toBeNull();
+      const started = performance.now();
+      expect(
+        parseInput(`${"b".repeat(50_000)}!`, "regex", pattern),
+      ).toHaveProperty("error");
+      expect(performance.now() - started).toBeLessThan(500);
     }
+  });
+
+  it("parses named groups and skips unmatched optional ones", async () => {
+    expect(
+      parseInput(
+        "GET 200",
+        "regex",
+        "(?<method>\\w+) (?<code>\\d+)(?<x> extra)?",
+      ),
+    ).toEqual({ fields: { method: "GET", code: "200" } });
+    expect(parseInput("x", "regex", "x")).toEqual({
+      error: "Invalid pattern: add named groups like (?<msg>.*)",
+    });
   });
 });
 

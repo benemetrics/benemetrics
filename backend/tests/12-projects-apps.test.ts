@@ -462,7 +462,7 @@ describe("Projects & Apps Management", () => {
     ).toBeNull();
   });
 
-  it("rejects a hostile log regex (400) and accepts a safe one", async () => {
+  it("rejects an unsupported log regex (400) and accepts a safe one", async () => {
     const project = await apiRequest("POST", "/api/projects", {
       name: "Log Regex Guard",
     });
@@ -474,18 +474,18 @@ describe("Projects & Apps Management", () => {
     );
     const appData = (await app.json()) as { id: string };
 
-    const hostile = await apiRequest(
+    const unsupported = await apiRequest(
       "PUT",
       `/api/apps/${appData.id}/log-config`,
       {
         format: "regex",
-        regex: "(a+)+$",
+        regex: "(?<m>a(?=b))",
         mappings: [],
         unmapped: "drop",
         version: 1,
       },
     );
-    expect(hostile.status).toBe(400);
+    expect(unsupported.status).toBe(400);
 
     const safe = await apiRequest("PUT", `/api/apps/${appData.id}/log-config`, {
       format: "regex",
@@ -526,7 +526,10 @@ describe("Projects & Apps Management", () => {
       (await log({ mappings: [{ target: "message", kind: "magic" }] })).status,
     ).toBe(400);
     expect((await log({ version: 0 })).status).toBe(400);
-    const scrape = (frequency: number, url = "https://metrics.example.com/metrics") =>
+    const scrape = (
+      frequency: number,
+      url = "https://metrics.example.com/metrics",
+    ) =>
       apiRequest("PUT", `/api/apps/${appData.id}/scrape-config`, {
         url,
         frequency,

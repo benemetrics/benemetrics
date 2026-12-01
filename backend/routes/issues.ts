@@ -6,7 +6,7 @@ import {
   isMutation,
   withPermissions,
 } from "../auth";
-import { Elysia } from "elysia";
+import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
 import { cursorQuery, stringArray } from "../domain/route-schemas";
 
@@ -43,18 +43,29 @@ const issueFiltersSchema = arktype({
 const appParams = arktype({ appId: "string.uuid" });
 const issueParams = arktype({ appId: "string.uuid", id: "string.uuid" });
 
+const issueCursor = arktype({ value: "string", fingerprint: "string" });
+
+// A cursor is an opaque client value: anything that does not decode to the
+// shape `encodeCursor` writes, with a value the sort can compare, is a 400
+// rather than a failed ClickHouse query.
 function decodeCursor(
-  cursor?: string,
+  cursor: string | undefined,
+  sort: string,
 ): { value: string; fingerprint: string } | undefined {
   if (!cursor) return undefined;
+  let decoded: unknown;
   try {
-    return JSON.parse(Buffer.from(cursor, "base64").toString("utf8")) as {
-      value: string;
-      fingerprint: string;
-    };
-  } catch {
-    return undefined;
-  }
+    decoded = JSON.parse(Buffer.from(cursor, "base64").toString("utf8"));
+  } catch {}
+  const parsed = issueCursor(decoded);
+  if (
+    parsed instanceof arktype.errors ||
+    (sort === "frequent" || sort === "users"
+      ? !/^\d+$/.test(parsed.value)
+      : Number.isNaN(Date.parse(parsed.value)))
+  )
+    throw status(400, { error: "Invalid cursor" });
+  return parsed;
 }
 
 function encodeCursor(row: IssueListRow, sort: string): string {
@@ -152,7 +163,7 @@ export const issueRoutes = new Elysia({ prefix: "/apps" })
             return { data: [], meta: { sort: sortValue } };
           }
           let nextCursor: string | undefined;
-          let after = decodeCursor(cursor);
+          let after = decodeCursor(cursor, sortValue);
 
           for (let batchIndex = 0; batchIndex < MAX_BATCHES; batchIndex += 1) {
             const batch = await issueEventsDAO.list({
@@ -195,7 +206,7 @@ export const issueRoutes = new Elysia({ prefix: "/apps" })
             }
             const batchCursor = encodeCursor(batch.at(-1)!, sortValue);
             nextCursor = batchCursor;
-            after = decodeCursor(batchCursor);
+            after = decodeCursor(batchCursor, sortValue);
           }
 
           return {

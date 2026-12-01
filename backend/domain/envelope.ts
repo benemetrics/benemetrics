@@ -52,6 +52,8 @@ export function parseEnvelope(raw: string): ParsedEnvelope | null {
     const headerLine = nextLine();
     if (headerLine === null) return null;
     const header = JSON.parse(headerLine || "{}") as EnvelopeHeader;
+    if (!header || typeof header !== "object" || Array.isArray(header))
+      return null;
     const items: ParsedItem[] = [];
     while (offset < bytes.length) {
       const itemHeaderLine = nextLine();
@@ -139,7 +141,8 @@ export function extractEventId(parsed: {
   header: EnvelopeHeader;
   items: ParsedItem[];
 }): string {
-  if (parsed.header.event_id) return parsed.header.event_id;
+  const headerId = parsed.header.event_id;
+  if (typeof headerId === "string" && headerId.length > 0) return headerId;
   for (const type of ["event", "transaction", "span", "check_in"]) {
     for (const item of parsed.items) {
       if (item.header.type !== type) continue;

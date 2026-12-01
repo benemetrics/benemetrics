@@ -91,6 +91,11 @@ export const app = new Elysia({
       set.status = 400;
       return { error: "Invalid request", details: error };
     }
+    // A body that does not parse as its content type (e.g. malformed JSON).
+    if (code === "PARSE") {
+      set.status = 400;
+      return { error: "Invalid request body" };
+    }
     if (code === "NOT_FOUND") {
       set.status = 404;
       return { error: "Not found" };

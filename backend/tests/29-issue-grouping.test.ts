@@ -108,6 +108,15 @@ describe("Issue grouping", () => {
     it("is unknown without an exception or a message", () => {
       expect(issueFingerprint({})).toBe("unknown");
     });
+
+    it("caps an exception fingerprint at 500 characters", () => {
+      // Longer keys overflow the issues unique index and fail the insert.
+      expect(
+        issueFingerprint({
+          exception: frames({ filename: "x".repeat(5000) }),
+        }),
+      ).toHaveLength(500);
+    });
   });
 
   describe("title", () => {

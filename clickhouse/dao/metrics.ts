@@ -156,7 +156,10 @@ export const metricsDAO = {
     }));
   },
 
+  // `projectId` is the sort-key prefix: the alert sweep runs these every
+  // minute per app, so they must not scan every project's parts.
   async count(options: {
+    projectId: string;
     appId: string;
     metric: string;
     since: string;
@@ -176,6 +179,7 @@ export const metricsDAO = {
   },
 
   async quantile(options: {
+    projectId: string;
     appId: string;
     metric: string;
     quantile: number;

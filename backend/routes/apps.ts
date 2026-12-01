@@ -32,7 +32,12 @@ import {
   withPermissions,
   requireAdmin,
 } from "../auth";
-import { appName, assertFound, cursorQuery } from "../domain/route-schemas";
+import {
+  appName,
+  assertFound,
+  cursorQuery,
+  idCursorQuery,
+} from "../domain/route-schemas";
 import { logConfigSchema, scrapeConfigSchema } from "shared/apps";
 import { queueAppPurge } from "../domain/app-purge";
 
@@ -94,9 +99,7 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
               cursor: query.cursor,
               limit: query.limit,
             }),
-          {
-            query: cursorQuery,
-          },
+          { query: idCursorQuery },
         )
         .post(
           "/rules",
@@ -298,8 +301,8 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
             query: arktype({
               cursor: "string?",
               limit: "string.integer.parse?",
-              since: "string?",
-              until: "string?",
+              since: "string.date.iso?",
+              until: "string.date.iso?",
               level: "'fatal' | 'error' | 'warning' | 'info'?",
             }),
           },

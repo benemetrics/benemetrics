@@ -39,17 +39,22 @@ export const ingestionRoutes = new Elysia()
     async ({ request }) => {
       const app = await resolveAuthorizedApp(request);
       const rawBody = await readIngestBody(request);
-      let event: { event_id?: string } = {};
+      let event: { event_id?: unknown };
       try {
         event = JSON.parse(rawBody);
       } catch {
         return status(400, { error: "Invalid JSON" });
       }
+      if (!event || typeof event !== "object" || Array.isArray(event))
+        return status(400, { error: "The event must be a JSON object" });
       return ingest(
         app,
         {
           header: {
-            event_id: event.event_id || crypto.randomUUID(),
+            event_id:
+              typeof event.event_id === "string" && event.event_id
+                ? event.event_id
+                : crypto.randomUUID(),
             sent_at: new Date().toISOString(),
           } as ParsedEnvelope["header"],
           items: [

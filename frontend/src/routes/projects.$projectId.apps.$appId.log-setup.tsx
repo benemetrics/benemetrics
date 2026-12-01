@@ -32,7 +32,6 @@ export default function LogSetupPage() {
   const [p, setP] = useState<Pipeline>(() => pipelineFor(app.logConfig));
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const [hasSaved, setHasSaved] = useState(!!app.logConfig);
   const [receiptTime] = useState(() => new Date().toISOString());
   const update = (next: Pipeline) => {
     setP(next);
@@ -61,7 +60,6 @@ export default function LogSetupPage() {
         version,
       });
       setP({ ...p, version });
-      setHasSaved(true);
       setDirty(false);
       reload();
       toast.success("Log mapping saved");
@@ -74,7 +72,7 @@ export default function LogSetupPage() {
   const yaml = kubernetesYaml(appDsn(app));
   return (
     <div className="min-w-0">
-      {!hasSaved && app.platform === "service" && (
+      {!app.logConfig && (
         <p className="mb-4 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
           No log mapping saved yet — logs need a mapping. Metrics need a target:{" "}
           <Link

@@ -4,7 +4,7 @@ import { projectDAO } from "db/dao/projects";
 import { appDAO } from "db/dao/apps";
 import { featureFlagDAO } from "db/dao/feature-flags";
 import { issueDAO } from "db/dao/issues";
-import { eventsDAO } from "clickhouse/dao/events";
+import { eventsDAO, retentionCutoff } from "clickhouse";
 import { invalidateLogPipeline } from "../cache";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import { toChannelResponse } from "../alert-channels/helpers";
@@ -172,7 +172,9 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
         .get("/stats", async ({ params: { id } }) => {
           const [flags, openIssues, events] = await Promise.all([
             featureFlagDAO.countByProject(id),
-            issueDAO.countUnresolvedByProject(id),
+            retentionCutoff().then((cutoff) =>
+              issueDAO.countUnresolvedByProject(id, cutoff),
+            ),
             eventsDAO.projectStats(id).catch(() => []),
           ]);
           return { flags, openIssues, events };

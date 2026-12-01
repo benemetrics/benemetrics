@@ -38,10 +38,13 @@ export function convertSpanToTransaction(
   itemHeader: ItemHeader,
   payload: unknown,
 ): ParsedItem {
-  const p = payload as Record<string, any>;
-  if (p.version !== 2 || !Array.isArray(p.items))
+  const p = payload as Record<string, any> | null;
+  if (p?.version !== 2 || !Array.isArray(p.items))
     return { header: itemHeader, payload };
-  const segment = p.items.find((span: any) => span.is_segment) ?? p.items[0];
+  const spans: Record<string, any>[] = p.items.filter(
+    (span: unknown) => span !== null && typeof span === "object",
+  );
+  const segment = spans.find((span: any) => span.is_segment) ?? spans[0];
   if (!segment) return { header: itemHeader, payload };
   const op = segment.attributes?.["sentry.op"]?.value || segment.op;
   const transaction: Record<string, any> = {
@@ -60,7 +63,7 @@ export function convertSpanToTransaction(
   const measurements = measurementsOfSpan(segment);
   if (Object.keys(measurements).length > 0)
     transaction.measurements = measurements;
-  const children = p.items.filter((span: any) => !span.is_segment);
+  const children = spans.filter((span: any) => !span.is_segment);
   if (children.length > 0) {
     transaction.spans = children.map((span: any) => ({
       span_id: span.span_id,

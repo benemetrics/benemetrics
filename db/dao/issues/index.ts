@@ -114,13 +114,19 @@ export const issueDAO = {
     return counts;
   },
 
-  countUnresolvedByProject: (projectId: string) =>
+  // Same window as `countByStatus`: issues past retention are not counted,
+  // so the project page agrees with each app's issue tabs.
+  countUnresolvedByProject: (projectId: string, cutoff: string) =>
     db
       .select({ appId: issues.appId, count: sql<number>`count(*)::int` })
       .from(issues)
       .innerJoin(apps, eq(apps.id, issues.appId))
       .where(
-        and(eq(apps.projectId, projectId), eq(issues.status, "unresolved")),
+        and(
+          eq(apps.projectId, projectId),
+          eq(issues.status, "unresolved"),
+          gte(issues.lastSeen, cutoff),
+        ),
       )
       .groupBy(issues.appId),
 

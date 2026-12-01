@@ -66,20 +66,23 @@ function defaultFingerprint(payload: Record<string, unknown>): string {
     : "unknown";
 }
 
+// Capped: the fingerprint is part of a unique Postgres index, whose entries
+// cannot exceed ~2.7 KB. A longer one fails the issue insert, and the events
+// consumer would retry that message forever.
 export function issueFingerprint(payload: Record<string, unknown>): string {
-  if (Array.isArray(payload.fingerprint) && payload.fingerprint.length > 0) {
-    // An explicit fingerprint is a list of components; `{{ default }}`
-    // stands for the default component and the rest join with `::`.
-    const fallback = defaultFingerprint(payload);
-    return payload.fingerprint
-      .map((component) => {
-        const value = String(component);
-        return value.trim() === "{{ default }}" ? fallback : value;
-      })
-      .join("::")
-      .slice(0, 500);
-  }
-  return defaultFingerprint(payload);
+  const fallback = defaultFingerprint(payload);
+  // An explicit fingerprint is a list of components; `{{ default }}`
+  // stands for the default component and the rest join with `::`.
+  const fingerprint =
+    Array.isArray(payload.fingerprint) && payload.fingerprint.length > 0
+      ? payload.fingerprint
+          .map((component) => {
+            const value = String(component);
+            return value.trim() === "{{ default }}" ? fallback : value;
+          })
+          .join("::")
+      : fallback;
+  return fingerprint.slice(0, 500);
 }
 
 export function issueDigest(payload: Record<string, unknown>): IssueDigest {

@@ -84,7 +84,6 @@ export interface TestApp {
   appId: string;
   /** Alias for `appId`, kept for suites that call it `id`. */
   id: string;
-  ingestKey: string;
   publicKey: string;
 }
 
@@ -117,7 +116,6 @@ export async function startTestApp(): Promise<TestApp> {
   }
   const created = (await appResponse.json()) as {
     id: string;
-    ingestKey: string;
     publicKey: string;
   };
 
@@ -127,7 +125,6 @@ export async function startTestApp(): Promise<TestApp> {
     projectId: project.id,
     appId: created.id,
     id: created.id,
-    ingestKey: created.ingestKey,
     publicKey: created.publicKey,
   };
 }

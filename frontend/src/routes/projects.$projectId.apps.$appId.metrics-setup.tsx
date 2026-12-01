@@ -31,7 +31,6 @@ export default function MetricsSetupPage() {
   const [form, setForm] = useState<ScrapeForm>(() => toForm(app.scrapeConfig));
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const [hasSaved, setHasSaved] = useState(!!app.scrapeConfig);
   const update = (next: ScrapeForm) => {
     setForm(next);
     setDirty(true);
@@ -39,19 +38,15 @@ export default function MetricsSetupPage() {
   const save = async () => {
     setSaving(true);
     try {
-      const saved = await api.put<AppRecord>(
-        `/api/apps/${params.appId}/scrape-config`,
-        {
-          url: form.url.trim(),
-          frequency: Number(form.frequency),
-          prefixes: form.prefixes
-            .split("\n")
-            .map((p) => p.trim())
-            .filter(Boolean),
-        },
-      );
+      const saved = await api.put<AppRecord>(`/api/apps/${params.appId}/scrape-config`, {
+        url: form.url.trim(),
+        frequency: Number(form.frequency),
+        prefixes: form.prefixes
+          .split("\n")
+          .map((p) => p.trim())
+          .filter(Boolean),
+      });
       setForm(toForm(saved.scrapeConfig));
-      setHasSaved(true);
       setDirty(false);
       reload();
       toast.success("Scrape target saved");
@@ -66,7 +61,6 @@ export default function MetricsSetupPage() {
     try {
       await api.delete(`/api/apps/${params.appId}/scrape-config`);
       setForm(toForm(null));
-      setHasSaved(false);
       setDirty(false);
       reload();
       toast.success("Scrape target removed");
@@ -78,7 +72,7 @@ export default function MetricsSetupPage() {
   };
   return (
     <div className="min-w-0">
-      {!hasSaved && (
+      {!app.scrapeConfig && (
         <p className="mb-4 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
           No metrics target saved yet — metrics need a target. Logs need a mapping:{" "}
           <Link
@@ -98,7 +92,7 @@ export default function MetricsSetupPage() {
           </h2>
           <div className="flex items-center gap-3">
             <span className="text-xs text-muted-foreground">{dirty ? "Unsaved changes" : ""}</span>
-            {hasSaved && (
+            {app.scrapeConfig && (
               <Btn variant="danger" disabled={saving} onClick={remove}>
                 Remove
               </Btn>
@@ -153,9 +147,9 @@ export default function MetricsSetupPage() {
           <span className="font-mono text-xs text-muted-foreground">02</span> What happens next
         </h2>
         <p className="mt-3 max-w-2xl text-xs leading-relaxed text-muted-foreground">
-          The backend scrapes the target on your frequency and ingests the series as this
-          app&apos;s metrics. Labels become tags. Scraped series appear on the existing
-          metrics views under their own names.
+          The backend scrapes the target on your frequency and ingests the series as this app&apos;s
+          metrics. Labels become tags. Scraped series appear on the existing metrics views under
+          their own names.
         </p>
       </section>
     </div>

@@ -639,6 +639,23 @@ describe("Projects & Apps Management", () => {
     const logUrl = `${baseUrl}/api/${projectData.id.toUpperCase()}/logs?sentry_key=${appData.publicKey}`;
     const record =
       '{"ts":"2026-10-28T23:01:02Z","severity":"ERROR","body":"cache probe","service":{"name":"checkout"}}';
+    // No saved setup yet: rejected, and not cached.
+    const unset = await fetch(logUrl, { method: "POST", body: record });
+    expect(unset.status).toBe(400);
+    expect(((await unset.json()) as { error: string }).error).toContain(
+      "Save a log setup",
+    );
+    expect(
+      (
+        await apiRequest("PUT", `/api/apps/${appData.id}/log-config`, {
+          format: "json",
+          regex: "",
+          unmapped: "drop",
+          version: 1,
+          mappings: [{ target: "message", kind: "field", source: "body" }],
+        })
+      ).status,
+    ).toBe(200);
     const warm = await fetch(logUrl, { method: "POST", body: record });
     expect(warm.status).toBe(200);
 

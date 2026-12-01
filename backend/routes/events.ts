@@ -13,7 +13,6 @@ import {
   baselineTargets,
   defaultRegex,
   mapRecord,
-  newPipeline,
   type Pipeline,
 } from "shared/log-pipeline";
 
@@ -100,16 +99,20 @@ export const ingestionRoutes = new Elysia()
           return status(400, { error: "Only service apps accept logs" });
         app = resolved;
         const stored = (await appServiceDAO.find(resolved.id))?.logConfig;
-        pipeline = stored
-          ? {
-              ...stored,
-              id: "stored",
-              name: "log-mapping",
-              regex: stored.regex || defaultRegex,
-              targets: baselineTargets(),
-              samples: "",
-            }
-          : newPipeline("default", "log-mapping");
+        // Without a saved setup there is no mapping to apply: the field names
+        // of a log are the app's own. Not cached, so the first save applies.
+        if (!stored)
+          return status(400, {
+            error: "Save a log setup for this app before sending logs",
+          });
+        pipeline = {
+          ...stored,
+          id: "stored",
+          name: "log-mapping",
+          regex: stored.regex || defaultRegex,
+          targets: baselineTargets(),
+          samples: "",
+        };
         try {
           await entry?.write({
             app: { projectId: resolved.projectId, id: resolved.id },

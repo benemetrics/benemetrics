@@ -25,10 +25,10 @@ The platform decides what the UI shows: `service` apps get **Log setup** and
 in its own table, so platforms grow independently. Today only `service` has
 one, `app_services`:
 
-| Field          | Notes                                                                                 |
-| -------------- | ------------------------------------------------------------------------------------- |
-| `logConfig`    | How log lines are parsed and mapped (log setup). `null` means the default pipeline.   |
-| `scrapeConfig` | A Prometheus endpoint to pull metrics from (metrics setup). `null` means no scraping. |
+| Field          | Notes                                                                                          |
+| -------------- | ---------------------------------------------------------------------------------------------- |
+| `logConfig`    | How log lines are parsed and mapped (log setup). `null`: logs are rejected until one is saved. |
+| `scrapeConfig` | A Prometheus endpoint to pull metrics from (metrics setup). `null` means no scraping.          |
 
 The row is created by the first save. Its foreign key carries the platform,
 and a check pins it to `service`, so the database itself refuses log or scrape
@@ -93,6 +93,9 @@ event fields: `message` (required), `level` (defaults to `error`),
   level mapped defaults to `error`. Without an exception, a line groups by
   its message text, so lines whose text varies (ids, durations) open separate
   issues unless a fingerprint is mapped.
+- **No saved setup:** `POST /logs` answers 400 ("Save a log setup…") until
+  one is saved; the field names of a log are the app's own, so there is no
+  mapping to fall back on. Saving takes effect on the next push.
 - **Bad lines:** a line that fails to parse or map is skipped. The batch is
   rejected (400) only when no line survives.
 

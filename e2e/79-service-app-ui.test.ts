@@ -105,8 +105,15 @@ describe("Service app UI", () => {
     appUrl = navigated;
     appId = new URL(appUrl).pathname.split("/").pop()!;
 
-    // Ingest through the URL shown in the UI; default mappings fit these fields.
-    // One batch: each line is stored as its own event.
+    // Logs need a saved setup: save the suggested mappings from the Log
+    // setup page, which fit these fields.
+    await view.navigate(`${appUrl}/log-setup`);
+    await waitForTextInUI(view, "Example log");
+    expect(await clickText(view, "Save")).toBe(true);
+    await waitForTextInUI(view, "Log mapping saved");
+
+    // Ingest through the URL shown in the UI. One batch: each line is
+    // stored as its own event.
     const infoLine = JSON.stringify({
       ts: "2026-10-28T23:01:02Z",
       severity: "info",

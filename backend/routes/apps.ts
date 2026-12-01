@@ -291,7 +291,7 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
                   until: query.until,
                   level: query.level,
                   projectId,
-                  appIds: [appId],
+                  appId,
                 })
               ).map((stored) => {
                 const items = (parseStoredEnvelope(stored)?.items ?? []).map(
@@ -334,9 +334,8 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
           async ({ params: { appId, eventId } }) => {
             const { projectId } = await assertFound(appDAO.findById(appId));
             const stored = await assertFound(
-              eventsDAO.findById(eventId, projectId),
+              eventsDAO.findById(eventId, projectId, appId),
             );
-            if (stored.appId !== appId) return status(404, "");
             const parsed = await assertFound(parseStoredEnvelope(stored));
             const eventItem = parsed.items.find(
               (item) =>

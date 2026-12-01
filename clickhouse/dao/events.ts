@@ -8,7 +8,7 @@ interface ListEventsOptions {
   cursor?: string;
   limit?: number;
   projectId?: string;
-  appIds?: string[];
+  appId?: string;
   since?: string;
   until?: string;
   level?: string;
@@ -18,8 +18,6 @@ export const eventsDAO = {
   async list(options: ListEventsOptions = {}): Promise<EventRow[]> {
     const limit = chLimit(options.limit);
 
-    if (options.appIds && options.appIds.length === 0) return [];
-
     // Keyset pagination: `cursor` is the id of the last event the caller saw.
     // Its `receivedAt` anchors the slice, so a deep page never scans (or
     // counts) the events before it.
@@ -28,6 +26,7 @@ export const eventsDAO = {
       const anchor = await eventsDAO.findById(
         options.cursor,
         options.projectId,
+        options.appId,
       );
       if (!anchor) return [];
       after = descKeyset("receivedAt", "id", {
@@ -42,8 +41,8 @@ export const eventsDAO = {
             projectId: options.projectId,
           })
         : undefined,
-      options.appIds
-        ? raw(`appId IN {appIds:Array(String)}`, { appIds: options.appIds })
+      options.appId
+        ? raw(`appId = {appId:String}`, { appId: options.appId })
         : undefined,
       options.since
         ? raw(
@@ -76,15 +75,18 @@ export const eventsDAO = {
   },
 
   // `projectId` is the sort-key prefix: without it the lookup scans every
-  // project's parts.
+  // project's parts. Event ids come from the client, so two apps can share
+  // one: `appId` picks the app's own.
   async findById(
     id: string,
     projectId?: string,
+    appId?: string,
   ): Promise<EventRow | undefined> {
     const filters = where([
       projectId
         ? raw(`projectId = {projectId:String}`, { projectId })
         : undefined,
+      appId ? raw(`appId = {appId:String}`, { appId }) : undefined,
       raw(`id = {id:String}`, { id }),
     ]);
     return (

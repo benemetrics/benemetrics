@@ -118,6 +118,7 @@ Set `prefixes` to keep only series whose names start with one of them.
   `purge=true` queues this for each of its apps.
 - **Duplicate project:** copies app names and platforms only. New keys are
   generated, and log setup, metrics setup, rules and data are not copied.
+  This is by design: a duplicate starts unconfigured.
 
 ## Known gaps
 

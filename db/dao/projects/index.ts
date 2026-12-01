@@ -30,6 +30,8 @@ export const projectDAO = {
         },
         tx,
       );
+      // Only names and platforms: by design a duplicate's apps start
+      // unconfigured (no log or scrape setup) with new keys.
       await tx.insert(apps).select(
         tx
           .select({

@@ -125,14 +125,12 @@ export default function ProjectPage() {
       <section>
         <div className="mb-3 flex items-center justify-between">
           <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Apps</h2>
-          <Btn
-            variant="primary"
-            disabled={!p.canWrite}
-            onClick={() => setForm(form === "app" ? null : "app")}
-          >
-            <Plus className="h-4 w-4" />
-            New app
-          </Btn>
+          {p.canWrite && (
+            <Btn variant="primary" onClick={() => setForm(form === "app" ? null : "app")}>
+              <Plus className="h-4 w-4" />
+              New app
+            </Btn>
+          )}
         </div>
         {form === "app" && (
           <div className="mb-3">
@@ -151,7 +149,7 @@ export default function ProjectPage() {
         )}
         {p.apps.length === 0 && form !== "app" && (
           <div className="panel p-6 text-center text-sm text-muted-foreground">
-            No apps yet — create one to get a DSN.
+            No apps yet{p.canWrite && " — create one to get a DSN"}.
           </div>
         )}
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">

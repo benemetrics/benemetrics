@@ -2,6 +2,7 @@
 
 ## Working style
 
+- Always check the feature docs in `docs/features/` before working on a feature. The code is the source of truth: it is what runs. The docs can lag behind it; they describe what a feature does and does not do, and explain why. When they disagree, trust the code and fix the doc.
 - Always use Graphify to support decisions, especially when searching or exploring the codebase. Prefer querying the existing graph before broad grepping.
 - Keep code minimal and simple.
 - Do not add constants used only once; inline them.

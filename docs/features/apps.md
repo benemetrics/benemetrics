@@ -1,0 +1,128 @@
+# Apps
+
+An app is one thing that sends telemetry: a web frontend, a backend service,
+a mobile app, or a log/metrics source. It belongs to exactly one project, and
+everything it sends (events, issues, metrics, replays, alert rules) is scoped
+to it.
+
+## What an app is
+
+| Field          | Notes                                                                                  |
+| -------------- | -------------------------------------------------------------------------------------- |
+| `name`         | Free text, trimmed, non-empty. The only field `PATCH /api/apps/:id` changes.           |
+| `platform`     | `frontend`, `backend`, `mobile` or `service`. Fixed at creation; a change is rejected. |
+| `publicKey`    | The DSN key (32 hex characters). Rotatable.                                            |
+| `logConfig`    | How log lines are parsed and mapped (log setup). `null` means the default pipeline.    |
+| `scrapeConfig` | A Prometheus endpoint to pull metrics from (metrics setup). `null` means no scraping.  |
+
+The platform decides what the UI shows: `service` apps get **Log setup** and
+**Metrics setup** tabs and a "Log ingest URL"; the others get **Releases**, a
+"DSN" and a source map token.
+
+## Access
+
+There are no per-app grants. A user can read an app when they can read its
+project, and write to it when they can write to the project. Creating an app
+is a project write.
+
+## Sending data
+
+The DSN public key alone identifies the app; the numeric project id in the DSN
+path exists only because Sentry SDKs require one and is ignored. Keys are
+matched case-insensitively. An unknown or malformed key gets a 401.
+
+| Endpoint                       | What it takes                                                                  |
+| ------------------------------ | ------------------------------------------------------------------------------ |
+| `POST /api/:id/envelope/`      | Sentry SDK envelopes: events, transactions, spans, sessions, replays, feedback |
+| `POST /api/:id/store/`         | A single legacy Sentry event (must be a JSON object)                           |
+| `POST /api/:id/otlp/v1/traces` | OTLP/JSON traces, stored as transactions                                       |
+| `POST /api/:id/logs`           | Newline-separated log lines, run through the app's log setup                   |
+
+Defaults for the size limits are listed below. Each can be overridden with an
+`INGEST_MAX_*` environment variable:
+
+- Envelope body: 1 MiB; 4 MiB decompressed; 20 MiB for replay envelopes.
+- Items per envelope or log batch: 100, or 500 with replays.
+- OTLP body: 4 MiB, 1000 spans.
+
+Every `event` item, including each log line, becomes an issue occurrence:
+it is grouped by fingerprint into an issue whatever its level. Fingerprints
+are capped at 500 characters.
+
+### Log setup
+
+A log line is parsed with the app's format, then mapped onto a fixed set of
+event fields: `message` (required), `level` (defaults to `error`),
+`timestamp` (defaults to receipt time), `event_id`, `environment`,
+`release`, `user`, `tags.service`, `tags.host`, `culprit`, `logger`,
+`trace_id` and `span_id`.
+
+- **Formats:** `json` (nested keys are flattened to `a.b`), `logfmt`, or
+  `regex` with named groups like `(?<msg>.*)`.
+- **Mappings:** each target takes a source field, a constant, or an
+  expression like `${svc}: ${body}`, optionally coerced (`level`,
+  `timestamp`, `number`, `boolean`, `lowercase`).
+- **Unmapped fields:** dropped, or kept under `extra` with `preserve`.
+- **Bad lines:** a line that fails to parse or map is skipped. The batch is
+  rejected (400) only when no line survives.
+
+Regex patterns run on a linear-time engine (Rust's `regex` via WASM), in
+ingest and in the browser preview alike. They are capped at 256 characters.
+**Not supported:** lookarounds (`(?=…)`, `(?<=…)`) and backreferences
+(`\1`); saving such a pattern is a 400. An empty pattern means the
+default:
+
+```
+^(?<ts>\S+ \S+) \[(?<level>\w+)\] (?<svc>[\w-]+): (?<body>.*)$
+```
+
+The parsed pipeline is cached per key for up to an hour; saving the log
+setup, rotating the key or deleting the app invalidates it at once.
+
+### Metrics setup (Prometheus scraping)
+
+The app's `url` is fetched every `frequency` seconds (60 to 3600). The text
+exposition format is parsed into metric samples tagged with their labels.
+
+The scraper does **not**:
+
+- **Run more often than once a minute:** it ticks once a minute, so a 90s
+  frequency means every 2 minutes.
+- **Keep large or slow responses:** it stops at 1000 samples, times out
+  after 5 s, and refuses lines over 64 KiB.
+- **Keep histogram `_bucket` series.**
+- **Keep series named like a derived metric:** `event_count`,
+  `error_count`, `fatal_count`, `session_total`, `session_crashed`,
+  `duration` and `failure_rate`. SDK measurements named like the first five
+  are dropped too.
+- **Reach blocked addresses:** IP literals are rejected when saving, and
+  every fetch and redirect is egress-checked. Loopback is allowed.
+- **Report failures:** a failed scrape is silently retried at the next
+  interval.
+
+Set `prefixes` to keep only series whose names start with one of them.
+
+## Lifecycle
+
+- **Rotate key:** the old key stops working immediately; SDKs must be
+  updated.
+- **Delete:** removes the app with its issues, alert rules and source map
+  tokens, and stops ingest at once. Stored events, metrics and replays are
+  kept (unreachable) until retention expires them, unless:
+- **Delete with `purge=true`:** a background job deletes the app's events,
+  metrics, issue events and replays after `APP_PURGE_DELAY_MS`
+  (default 1 hour). The delay lets events already in flight land first.
+  The job is queued before the row is deleted and purges nothing if the
+  app still exists, so a failed delete loses no data. The delay must
+  therefore outlast the delete itself. Deleting a project with
+  `purge=true` queues this for each of its apps.
+- **Duplicate project:** copies app names and platforms only. New keys are
+  generated, and log setup, metrics setup, rules and data are not copied.
+
+## Known gaps
+
+- The backend does not enforce `platform`: the API accepts log and scrape
+  setup for any app; only the UI hides them.
+- App names and log `event_id`s have no length limit.
+- The UI shows write actions (edit, delete, rotate) to read-only users;
+  they fail with a 403.

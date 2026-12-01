@@ -119,43 +119,47 @@ export const ingestionRoutes = new Elysia()
       assertItemCount(lines.length, "Logs");
       if (lines.length === 0) return status(400, { error: "Empty log batch" });
       const now = new Date().toISOString();
-      const items = [];
+      // One stored event per line, so the Events tab lists every line with
+      // its own level.
+      const stored = [];
       for (const line of lines) {
         const mapped = mapRecord(line, pipeline, now);
         if (mapped.status === "fail") continue;
         const { event_id, message, level, timestamp, ...rest } =
           mapped.record as Record<string, unknown>;
-        items.push({
-          header: {
-            type: "event" as const,
-            content_type: "application/json",
-            length: line.length,
-          },
-          payload: {
-            event_id:
-              typeof event_id === "string" && event_id
-                ? event_id
-                : crypto.randomUUID(),
-            message,
-            level,
-            timestamp,
-            ...rest,
-          },
-        });
+        const eventId =
+          typeof event_id === "string" && event_id
+            ? event_id
+            : crypto.randomUUID();
+        stored.push(
+          ingest(
+            app,
+            {
+              header: { event_id: eventId, sent_at: now },
+              items: [
+                {
+                  header: {
+                    type: "event",
+                    content_type: "application/json",
+                    length: line.length,
+                  },
+                  payload: {
+                    event_id: eventId,
+                    message,
+                    level,
+                    timestamp,
+                    ...rest,
+                  },
+                },
+              ],
+            },
+            "log",
+          ),
+        );
       }
-      if (items.length === 0)
+      if (stored.length === 0)
         return status(400, { error: "No log message found" });
-      return ingest(
-        app,
-        {
-          header: {
-            event_id: (items[0]?.payload as { event_id: string }).event_id,
-            sent_at: now,
-          } as ParsedEnvelope["header"],
-          items,
-        },
-        "envelope",
-      );
+      return { ids: (await Promise.all(stored)).map(({ id }) => id) };
     },
     { parse: "none" },
   );

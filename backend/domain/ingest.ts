@@ -290,7 +290,16 @@ export async function ingest(
         messageId: eventId,
       }),
     ),
-    issueEvents: JSON.stringify(extractIssueDigests(items)),
+    // A log line is an issue only from warning up: info and debug lines are
+    // routine output, and grouped by their text each would open an issue.
+    // SDK events keep Sentry's behavior, where any level is an issue.
+    issueEvents: JSON.stringify(
+      extractIssueDigests(items).filter(
+        (digest) =>
+          type !== "log" ||
+          ["warning", "error", "fatal"].includes(digest.level),
+      ),
+    ),
     release: extractRelease({ items }) ?? "",
     receivedAt: new Date().toISOString(),
     type,

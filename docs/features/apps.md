@@ -45,9 +45,9 @@ Defaults for the size limits are listed below. Each can be overridden with an
 - Items per envelope or log batch: 100, or 500 with replays.
 - OTLP body: 4 MiB, 1000 spans.
 
-Every `event` item, including each log line, becomes an issue occurrence:
-it is grouped by fingerprint into an issue whatever its level. Fingerprints
-are capped at 500 characters.
+Every SDK `event` item becomes an issue occurrence whatever its level, as in
+Sentry, grouped by fingerprint into an issue. Fingerprints are capped at 500
+characters. Log lines differ, see below.
 
 ### Log setup
 
@@ -63,6 +63,14 @@ event fields: `message` (required), `level` (defaults to `error`),
   expression like `${svc}: ${body}`, optionally coerced (`level`,
   `timestamp`, `number`, `boolean`, `lowercase`).
 - **Unmapped fields:** dropped, or kept under `extra` with `preserve`.
+- **One event per line:** each line is stored as its own event, so the
+  Events tab lists every line with its own level. The response is
+  `{ ids: [...] }`, one id per stored line.
+- **Issues from `warning` up:** only `warning`, `error` and `fatal` lines
+  become issues; `info` and `debug` lines are events only. A line with no
+  level mapped defaults to `error`. Without an exception, a line groups by
+  its message text, so lines whose text varies (ids, durations) open separate
+  issues unless a fingerprint is mapped.
 - **Bad lines:** a line that fails to parse or map is skipped. The batch is
   rejected (400) only when no line survives.
 

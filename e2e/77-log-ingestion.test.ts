@@ -162,6 +162,43 @@ describe("Log ingestion", () => {
     expect(issue!.level).toBe("error");
   }, 40000);
 
+  it("stores each line as its own event and opens issues from warning up", async () => {
+    const stamp = Date.now();
+    const line = (severity: string) =>
+      JSON.stringify({ severity, body: `per-line ${severity} ${stamp}` });
+    const response = await postLogs(
+      `${["info", "debug", "warning", "error"].map(line).join("\n")}\n`,
+      withKey(),
+    );
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { ids: string[] }).ids).toHaveLength(4);
+
+    for (const severity of ["info", "debug", "warning", "error"]) {
+      const item = await waitForEventListItem<LogEventItem>(
+        testServer.baseUrl,
+        (entry) => entry.event?.message === `per-line ${severity} ${stamp}`,
+        20000,
+        testServer.appId,
+      );
+      expect(item.itemTypes).toEqual(["event"]);
+    }
+    expect((await waitForIssue(`per-line warning ${stamp}`))!.level).toBe(
+      "warning",
+    );
+    expect((await waitForIssue(`per-line error ${stamp}`))!.level).toBe(
+      "error",
+    );
+    const issues = (await (
+      await fetch(
+        `${testServer.baseUrl}/api/apps/${testServer.appId}/issues?limit=100`,
+        { headers: ADMIN_HEADERS },
+      )
+    ).json()) as { data: IssueRow[] };
+    expect(
+      issues.data.filter((issue) => /per-line (info|debug) /.test(issue.title)),
+    ).toEqual([]);
+  }, 60000);
+
   it("applies re-saved rules to the next push", async () => {
     const save = (environment: string, version: number) =>
       fetch(`${testServer.baseUrl}/api/apps/${testServer.appId}/log-config`, {

@@ -3,9 +3,9 @@
  *
  * Creates the app through the frontend (service platform), reads the log
  * ingest URL off the app page, ingests log lines with it, and asserts the
- * data is visible in the frontend: events on the Events page, each log as
- * an issue with its level on the Issues page, and the saved scrape target on the Metrics
- * setup page.
+ * data is visible in the frontend: every line as an event on the Events
+ * page, error logs (not info ones) as issues with their level on the Issues
+ * page, and the saved scrape target on the Metrics setup page.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
@@ -106,8 +106,7 @@ describe("Service app UI", () => {
     appId = new URL(appUrl).pathname.split("/").pop()!;
 
     // Ingest through the URL shown in the UI; default mappings fit these fields.
-    // One request per line: each batch becomes one stored message, and the
-    // events list shows one row per message.
+    // One batch: each line is stored as its own event.
     const infoLine = JSON.stringify({
       ts: "2026-10-28T23:01:02Z",
       severity: "info",
@@ -118,8 +117,7 @@ describe("Service app UI", () => {
       severity: "ERROR",
       body: ERROR_MESSAGE,
     });
-    expect((await postLogs(`${infoLine}\n`)).status).toBe(200);
-    expect((await postLogs(`${errorLine}\n`)).status).toBe(200);
+    expect((await postLogs(`${infoLine}\n${errorLine}\n`)).status).toBe(200);
 
     // Make sure both rows are stored before opening the screens.
     for (const message of [INFO_MESSAGE, ERROR_MESSAGE]) {
@@ -132,7 +130,6 @@ describe("Service app UI", () => {
         appId,
       );
     }
-    await waitForIssue(INFO_MESSAGE);
     await waitForIssue(ERROR_MESSAGE);
   }, 120000);
 
@@ -157,11 +154,11 @@ describe("Service app UI", () => {
     expect(body).toContain(ERROR_MESSAGE);
   }, 30000);
 
-  it("shows each log as an issue with its level", async () => {
+  it("shows error logs as issues with their level, not info logs", async () => {
     await view.navigate(appUrl);
-    const body = await waitForTextInUI(view, INFO_MESSAGE);
+    const body = await waitForTextInUI(view, ERROR_MESSAGE);
     expect(body).toContain(`ERROR\nError\n${ERROR_MESSAGE}`);
-    expect(body).toContain(`INFO\nError\n${INFO_MESSAGE}`);
+    expect(body).not.toContain(INFO_MESSAGE);
   }, 30000);
 
   it("saves the metrics target from the UI and keeps it", async () => {

@@ -58,8 +58,7 @@ export function parseLiveMessages(payload: string): LiveMessage[] {
       )
         continue;
       parsed.push(record as LiveMessage);
-    } catch {
-    }
+    } catch {}
   }
   return parsed;
 }
@@ -237,31 +236,21 @@ export function subscribeSubject(
     handlers.onStatus?.("closed");
     try {
       ws?.close();
-    } catch {
-    }
+    } catch {}
   };
 }
 
 export function subscribeLiveFeed(
   handlers: {
-    onItem?: (item: LiveEventItem) => void;
+    projectId: string;
+    appId: string;
     onEvent?: (item: LiveEventItem) => void;
     onIssues?: (update: LiveIssueUpdate) => void;
     onStatus?: (status: LiveFeedStatus) => void;
-    projectId?: string;
-    appId?: string;
   },
-  options: SubjectOptions & { projectId?: string; appId?: string } = {},
+  subjectOptions: SubjectOptions = {},
 ): () => void {
-  const projectId = options.projectId ?? handlers.projectId;
-  const appId = options.appId ?? handlers.appId;
-  if (!projectId || !appId) return () => {};
-  const scope = `${projectId}.${appId}`;
-  const subjectOptions: SubjectOptions = {
-    ...(options.url !== undefined ? { url: options.url } : {}),
-    ...(options.authToken !== undefined ? { authToken: options.authToken } : {}),
-    ...(options.getAuthToken !== undefined ? { getAuthToken: options.getAuthToken } : {}),
-  };
+  const scope = `${handlers.projectId}.${handlers.appId}`;
   const closeEvents = subscribeSubject(
     `benemetrics.events.${scope}`,
     {
@@ -270,7 +259,6 @@ export function subscribeLiveFeed(
           const item = toItem(message);
           if (!item) continue;
           handlers.onEvent?.(item);
-          handlers.onItem?.(item);
         }
       },
       ...(handlers.onStatus ? { onStatus: handlers.onStatus } : {}),

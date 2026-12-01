@@ -36,11 +36,7 @@ export function useAppLiveFeed({
         onEvent: (item) => eventHandler.current?.(item),
         onIssues: (update) => issueHandler.current?.(update),
       },
-      {
-        projectId,
-        appId,
-        getAuthToken: () => getToken(),
-      },
+      { getAuthToken: () => getToken() },
     );
     return () => {
       close();

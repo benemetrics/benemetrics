@@ -42,7 +42,7 @@ function publish(subject: string, message: Record<string, unknown>) {
 
 /** Starts the browser client and resolves once its subscription is live. */
 function startFeed(handlers: {
-  onItem: (item: LiveEventItem) => void;
+  onEvent: (item: LiveEventItem) => void;
   projectId: string;
   appId: string;
 }): Promise<() => void> {
@@ -54,12 +54,7 @@ function startFeed(handlers: {
           if (status === "connected") resolve(close);
         },
       },
-      {
-        url: NATS_WS_URL,
-        projectId: handlers.projectId,
-        appId: handlers.appId,
-        authToken: ADMIN_JWT,
-      },
+      { url: NATS_WS_URL, authToken: ADMIN_JWT },
     );
   });
 }
@@ -70,7 +65,7 @@ describe("Hop 5: live feed over the NATS WebSocket", () => {
     const eventId = crypto.randomUUID();
     const items: LiveEventItem[] = [];
     const close = await startFeed({
-      onItem: (item) => items.push(item),
+      onEvent: (item) => items.push(item),
       projectId: app.projectId,
       appId: app.appId,
     });

@@ -4,6 +4,17 @@ import type { MetricSample } from "clickhouse";
 
 type ParsedItem = ParsedEnvelope["items"][number];
 
+// Counters derived here from events and sessions. Alerts and stats count
+// their rows, so a same-named SDK measurement or scraped series would inflate
+// them; those are dropped.
+export const derivedCounters = [
+  "event_count",
+  "error_count",
+  "fatal_count",
+  "session_total",
+  "session_crashed",
+];
+
 function toRecord(payload: unknown): Record<string, unknown> {
   return payload && typeof payload === "object"
     ? (payload as Record<string, unknown>)
@@ -140,8 +151,9 @@ export function extractMetricSamples(input: {
       measurements as Record<string, unknown>,
     )) {
       if (
-        (name === "duration" || name === "failure_rate") &&
-        hasDurationSentinel
+        derivedCounters.includes(name) ||
+        ((name === "duration" || name === "failure_rate") &&
+          hasDurationSentinel)
       )
         continue;
       const numeric = toFiniteNumber(

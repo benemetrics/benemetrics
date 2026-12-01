@@ -198,8 +198,8 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
         .put(
           "/log-config",
           async ({ params: { appId }, body: logConfig }) => {
-            // A hostile regex runs on every ingested line of every tenant on
-            // this replica: reject slow patterns once, at save time.
+            // Reject a pattern the ingest engine cannot compile at save time,
+            // not on every line. An empty one means the default pattern.
             if (logConfig.format === "regex" && logConfig.regex !== "") {
               const problem = checkLogRegex(logConfig.regex);
               if (problem) return status(400, { error: problem });

@@ -226,6 +226,25 @@ describe("extractMetricSamples", () => {
     expect(failures).toEqual([0, 0, 0, 1]);
   });
 
+  it("drops SDK measurements named like a derived counter", () => {
+    const samples = extractMetricSamples({
+      projectId: "p",
+      appId: "a",
+      eventId: "e",
+      receivedAt: "2026-01-01T00:00:00.000Z",
+      items: [
+        item(
+          { type: "transaction" },
+          { measurements: { error_count: 9, session_total: 9, lcp: 1 } },
+        ),
+      ],
+    });
+    expect(samples.map((sample) => sample.metric)).toEqual([
+      "event_count",
+      "lcp",
+    ]);
+  });
+
   it("counts sessions per release: one sample per metric and release", () => {
     const samples = extractMetricSamples({
       projectId: "p",
@@ -350,6 +369,17 @@ describe("OTLP value and kind switches", () => {
 });
 
 describe("parsePrometheusText", () => {
+  it("skips series named like a metric derived from events", async () => {
+    const samples = await parsePrometheusText([
+      "error_count 7",
+      "event_count 7",
+      "duration 7",
+      "failure_rate 1",
+      "queue_depth 3",
+    ]);
+    expect(samples.map((sample) => sample.metric)).toEqual(["queue_depth"]);
+  });
+
   it("parses counters, gauges, labels and timestamps", async () => {
     const samples = await parsePrometheusText([
       "# HELP checkout_orders_total Total orders.",
@@ -583,8 +613,12 @@ describe("scrape due decision", () => {
   });
 
   it("compares elapsed time against the frequency", async () => {
-    expect(isScrapeDue(1_000_000, 1_059_999, 60)).toBe(false);
+    expect(isScrapeDue(1_000_000, 1_054_999, 60)).toBe(false);
     expect(isScrapeDue(1_000_000, 1_060_000, 60)).toBe(true);
+  });
+
+  it("is due on a cron tick that lands a few ms early", async () => {
+    expect(isScrapeDue(1_000_000, 1_059_990, 60)).toBe(true);
     expect(isScrapeDue(1_000_000, 2_000_000, 60)).toBe(true);
   });
 });

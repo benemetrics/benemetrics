@@ -27,9 +27,7 @@ export const appDAO = {
 
   update: (
     id: string,
-    data: Partial<
-      Pick<AppInsert, "name" | "platform" | "logConfig" | "scrapeConfig">
-    >,
+    data: Partial<Pick<AppInsert, "name" | "logConfig" | "scrapeConfig">>,
   ) =>
     db
       .update(apps)

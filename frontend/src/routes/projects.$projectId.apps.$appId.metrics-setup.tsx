@@ -4,7 +4,7 @@ import { useOutletContext } from "react-router-dom";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import type { ScrapeConfig } from "shared/apps";
-import type { AppOutlet, AppRecord } from "@/hooks/use-apps";
+import type { AppOutlet, AppService } from "@/hooks/use-apps";
 import { Btn } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
 import { Link, useParams } from "@/components/app-link";
@@ -28,7 +28,7 @@ function toForm(config: ScrapeConfig | null): ScrapeForm {
 export default function MetricsSetupPage() {
   const params = useParams();
   const { app, reload } = useOutletContext<AppOutlet>();
-  const [form, setForm] = useState<ScrapeForm>(() => toForm(app.scrapeConfig));
+  const [form, setForm] = useState<ScrapeForm>(() => toForm(app.service?.scrapeConfig ?? null));
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const update = (next: ScrapeForm) => {
@@ -38,7 +38,7 @@ export default function MetricsSetupPage() {
   const save = async () => {
     setSaving(true);
     try {
-      const saved = await api.put<AppRecord>(`/api/apps/${params.appId}/scrape-config`, {
+      const saved = await api.put<AppService>(`/api/apps/${params.appId}/scrape-config`, {
         url: form.url.trim(),
         frequency: Number(form.frequency),
         prefixes: form.prefixes
@@ -72,7 +72,7 @@ export default function MetricsSetupPage() {
   };
   return (
     <div className="min-w-0">
-      {!app.scrapeConfig && (
+      {!app.service?.scrapeConfig && (
         <p className="mb-4 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
           No metrics target saved yet — metrics need a target. Logs need a mapping:{" "}
           <Link
@@ -92,7 +92,7 @@ export default function MetricsSetupPage() {
           </h2>
           <div className="flex items-center gap-3">
             <span className="text-xs text-muted-foreground">{dirty ? "Unsaved changes" : ""}</span>
-            {app.scrapeConfig && (
+            {app.service?.scrapeConfig && (
               <Btn variant="danger" disabled={saving} onClick={remove}>
                 Remove
               </Btn>

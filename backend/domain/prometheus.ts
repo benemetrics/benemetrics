@@ -1,5 +1,5 @@
 import { redis } from "bun";
-import { appDAO } from "db/dao/apps";
+import { appServiceDAO } from "db/dao/apps";
 import { metrics, TOPICS } from "../nats";
 import type { MetricSample } from "clickhouse";
 import type { ScrapeConfig } from "shared/apps";
@@ -150,7 +150,7 @@ export async function scrapeDueTargets(): Promise<void> {
       return;
     const now = Date.now();
     const due: { projectId: string; id: string; config: ScrapeConfig }[] = [];
-    for (const row of await appDAO.listScrapeTargets()) {
+    for (const row of await appServiceDAO.listScrapeTargets()) {
       const config = row.scrapeConfig;
       if (!config) continue;
       const dueKey = `metrics:scraper:due:${row.id}`;

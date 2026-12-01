@@ -52,7 +52,7 @@ function series(appId: string, metric: string): Promise<SeriesPage> {
 
 describe("Prometheus scrape ingestion", () => {
   beforeAll(async () => {
-    testServer = await startTestServer();
+    testServer = await startTestServer("service");
     fixture = Bun.serve({
       port: 0,
       fetch: (request) => {

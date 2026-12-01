@@ -10,6 +10,7 @@
 
 import { describe, it, expect, spyOn } from "bun:test";
 import { projectDAO } from "db/dao/projects";
+import { appServiceDAO } from "db/dao/apps";
 import { eventsDAO } from "clickhouse/dao/events";
 import { cache, invalidateLogPipeline } from "../cache";
 import { newPipeline } from "shared/log-pipeline";
@@ -436,7 +437,7 @@ describe("Projects & Apps Management", () => {
     const app = await apiRequest(
       "POST",
       `/api/projects/${projectData.id}/apps`,
-      { name: "Scraped App", platform: "frontend" },
+      { name: "Scraped App", platform: "service" },
     );
     const appData = (await app.json()) as { id: string };
 
@@ -457,9 +458,65 @@ describe("Projects & Apps Management", () => {
     );
     expect(cleared.status).toBe(200);
     const reread = await apiRequest("GET", `/api/apps/${appData.id}`);
+    expect(((await reread.json()) as { service: unknown }).service).toEqual({
+      logConfig: null,
+      scrapeConfig: null,
+    });
+  });
+
+  it("keeps log and scrape setup to service apps", async () => {
+    const project = await apiRequest("POST", "/api/projects", {
+      name: "Platform Guard",
+    });
+    const { id: projectId } = (await project.json()) as { id: string };
+    const sdkApp = (await (
+      await apiRequest("POST", `/api/projects/${projectId}/apps`, {
+        name: "SDK App",
+        platform: "backend",
+      })
+    ).json()) as { id: string; publicKey: string };
+
     expect(
-      ((await reread.json()) as { scrapeConfig: unknown }).scrapeConfig,
+      (
+        (await (await apiRequest("GET", `/api/apps/${sdkApp.id}`)).json()) as {
+          service: unknown;
+        }
+      ).service,
     ).toBeNull();
+    for (const [method, path, body] of [
+      [
+        "PUT",
+        "log-config",
+        {
+          format: "json",
+          regex: "",
+          mappings: [],
+          unmapped: "drop",
+          version: 1,
+        },
+      ],
+      [
+        "PUT",
+        "scrape-config",
+        { url: "http://metrics.local/metrics", frequency: 60, prefixes: [] },
+      ],
+      ["DELETE", "scrape-config", undefined],
+    ] as const) {
+      expect(
+        (await apiRequest(method, `/api/apps/${sdkApp.id}/${path}`, body))
+          .status,
+      ).toBe(400);
+    }
+    const logs = await fetch(
+      `${TEST_ORIGIN}/api/1/logs?sentry_key=${sdkApp.publicKey}`,
+      { method: "POST", body: '{"message":"x"}\n' },
+    );
+    expect(logs.status).toBe(400);
+
+    // The database holds the same rule, whatever the route does.
+    await expect(
+      appServiceDAO.set(sdkApp.id, { logConfig: null }),
+    ).rejects.toThrow();
   });
 
   it("rejects an unsupported log regex (400) and accepts a safe one", async () => {
@@ -470,7 +527,7 @@ describe("Projects & Apps Management", () => {
     const app = await apiRequest(
       "POST",
       `/api/projects/${projectData.id}/apps`,
-      { name: "Regex App", platform: "frontend" },
+      { name: "Regex App", platform: "service" },
     );
     const appData = (await app.json()) as { id: string };
 
@@ -574,7 +631,7 @@ describe("Projects & Apps Management", () => {
     const app = await apiRequest(
       "POST",
       `/api/projects/${projectData.id}/apps`,
-      { name: "Logged App", platform: "frontend" },
+      { name: "Logged App", platform: "service" },
     );
     const appData = (await app.json()) as { id: string; publicKey: string };
 

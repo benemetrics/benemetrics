@@ -7,6 +7,7 @@ import {
 import { ingest, resolveAuthorizedApp } from "../domain/ingest";
 import { parseEnvelope, type ParsedEnvelope } from "../domain/envelope";
 import { cache } from "../cache";
+import { appServiceDAO } from "db/dao/apps";
 import { extractSentryKey } from "../auth";
 import {
   baselineTargets,
@@ -93,8 +94,12 @@ export const ingestionRoutes = new Elysia()
         pipeline = hit.pipeline;
       } else {
         const resolved = await resolveAuthorizedApp(request);
+        // Only a service app ingests logs; a miss is the only path here, and
+        // only service apps are cached, so a hit needs no check.
+        if (resolved.platform !== "service")
+          return status(400, { error: "Only service apps accept logs" });
         app = resolved;
-        const stored = resolved.logConfig;
+        const stored = (await appServiceDAO.find(resolved.id))?.logConfig;
         pipeline = stored
           ? {
               ...stored,

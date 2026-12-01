@@ -143,7 +143,9 @@ export interface TestServer {
   stop: () => void;
 }
 
-export async function startTestServer(): Promise<TestServer> {
+export async function startTestServer(
+  platform = "frontend",
+): Promise<TestServer> {
   app.listen(0);
   const server = (app as any).server;
   const baseUrl = `http://localhost:${server.port}`;
@@ -165,7 +167,7 @@ export async function startTestServer(): Promise<TestServer> {
     {
       method: "POST",
       headers: ADMIN_HEADERS,
-      body: JSON.stringify({ name: "E2E App", platform: "frontend" }),
+      body: JSON.stringify({ name: "E2E App", platform }),
     },
   );
   if (!appResponse.ok) {

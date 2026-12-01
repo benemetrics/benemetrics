@@ -88,7 +88,7 @@ export interface TestApp {
 }
 
 /** Provisions a project + app through the admin API (no server started). */
-export async function startTestApp(): Promise<TestApp> {
+export async function startTestApp(platform = "frontend"): Promise<TestApp> {
   const projectResponse = await handleFetch(`${TEST_ORIGIN}/api/projects`, {
     method: "POST",
     headers: ADMIN_HEADERS,
@@ -108,7 +108,7 @@ export async function startTestApp(): Promise<TestApp> {
     {
       method: "POST",
       headers: ADMIN_HEADERS,
-      body: JSON.stringify({ name: "E2E App", platform: "frontend" }),
+      body: JSON.stringify({ name: "E2E App", platform }),
     },
   );
   if (!appResponse.ok) {

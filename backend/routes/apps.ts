@@ -1,6 +1,6 @@
 import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
-import { appDAO } from "db/dao/apps";
+import { appDAO, appServiceDAO } from "db/dao/apps";
 import { sourceMapTokenDAO } from "db/dao/source-maps/tokens";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import { alertChannelDAO } from "db/dao/alerts/channels";
@@ -65,6 +65,14 @@ async function assertChannelsInProject(
   }
 }
 
+// Log and scrape setup exist only for service apps (see `appServices`).
+async function serviceApp(appId: string) {
+  const app = await assertFound(appDAO.findById(appId));
+  if (app.platform !== "service")
+    throw status(400, { error: "Only service apps have log and scrape setup" });
+  return app;
+}
+
 export const appsRoutes = new Elysia({ prefix: "/apps" })
   .use(withPermissions)
   .group(
@@ -80,9 +88,21 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
           assertInScope(appId, perms.appIds);
           if (isMutation(request)) assertWritable(appId, perms.writableAppIds);
         })
-        .get("/", ({ params: { appId } }) =>
-          assertFound(appDAO.findById(appId)),
-        )
+        // Each platform's own state sits under its key: `service` holds the
+        // log and scrape setup of a service app, and is null for the others.
+        .get("/", async ({ params: { appId } }) => {
+          const app = await assertFound(appDAO.findById(appId));
+          return {
+            ...app,
+            service:
+              app.platform === "service"
+                ? ((await appServiceDAO.find(appId)) ?? {
+                    logConfig: null,
+                    scrapeConfig: null,
+                  })
+                : null,
+          };
+        })
         .patch(
           "/",
           ({ params: { appId }, body }) =>
@@ -198,36 +218,38 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
         .put(
           "/log-config",
           async ({ params: { appId }, body: logConfig }) => {
+            const app = await serviceApp(appId);
             // Reject a pattern the ingest engine cannot compile at save time,
             // not on every line. An empty one means the default pattern.
             if (logConfig.format === "regex" && logConfig.regex !== "") {
               const problem = checkLogRegex(logConfig.regex);
               if (problem) return status(400, { error: problem });
             }
-            const found = await assertFound(
-              appDAO.update(appId, { logConfig }),
-            );
-            await invalidateLogPipeline(found.publicKey);
-            return found;
+            const saved = await appServiceDAO.set(appId, { logConfig });
+            await invalidateLogPipeline(app.publicKey);
+            return saved;
           },
           { body: logConfigSchema },
         )
         .put(
           "/scrape-config",
-          ({ params: { appId }, body: scrapeConfig }) =>
+          async ({ params: { appId }, body: scrapeConfig }) => {
+            await serviceApp(appId);
             // Sync literal check only (no DNS at save time): deny-listed IP
             // literals fail fast here; hostnames get the full resolving check
             // on every scrape.
-            isDisallowedLiteral(scrapeConfig.url)
-              ? status(400, {
-                  error: "Scrape URLs must not target disallowed addresses",
-                })
-              : assertFound(appDAO.update(appId, { scrapeConfig })),
+            if (isDisallowedLiteral(scrapeConfig.url))
+              return status(400, {
+                error: "Scrape URLs must not target disallowed addresses",
+              });
+            return appServiceDAO.set(appId, { scrapeConfig });
+          },
           { body: scrapeConfigSchema },
         )
-        .delete("/scrape-config", async ({ params: { appId } }) =>
-          assertFound(await appDAO.update(appId, { scrapeConfig: null })),
-        )
+        .delete("/scrape-config", async ({ params: { appId } }) => {
+          await serviceApp(appId);
+          return appServiceDAO.set(appId, { scrapeConfig: null });
+        })
         .group("/source-map-token", (token) =>
           token
             .onBeforeHandle(({ user }) => requireAdmin(user))

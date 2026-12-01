@@ -7,17 +7,32 @@ to it.
 
 ## What an app is
 
-| Field          | Notes                                                                                  |
-| -------------- | -------------------------------------------------------------------------------------- |
-| `name`         | Free text, trimmed, non-empty. The only field `PATCH /api/apps/:id` changes.           |
-| `platform`     | `frontend`, `backend`, `mobile` or `service`. Fixed at creation; a change is rejected. |
-| `publicKey`    | The DSN key (32 hex characters). Rotatable.                                            |
-| `logConfig`    | How log lines are parsed and mapped (log setup). `null` means the default pipeline.    |
-| `scrapeConfig` | A Prometheus endpoint to pull metrics from (metrics setup). `null` means no scraping.  |
+| Field       | Notes                                                                                  |
+| ----------- | -------------------------------------------------------------------------------------- |
+| `name`      | Free text, trimmed, non-empty. The only field `PATCH /api/apps/:id` changes.           |
+| `platform`  | `frontend`, `backend`, `mobile` or `service`. Fixed at creation; a change is rejected. |
+| `publicKey` | The DSN key (32 hex characters). Rotatable.                                            |
+| `service`   | A service app's own state (below); `null` for the other platforms.                     |
 
 The platform decides what the UI shows: `service` apps get **Log setup** and
 **Metrics setup** tabs and a "Log ingest URL"; the others get **Releases**, a
 "DSN" and a source map token.
+
+### Platform state
+
+`apps` holds only what every platform shares. Each platform's own state lives
+in its own table, so platforms grow independently. Today only `service` has
+one, `app_services`:
+
+| Field          | Notes                                                                                 |
+| -------------- | ------------------------------------------------------------------------------------- |
+| `logConfig`    | How log lines are parsed and mapped (log setup). `null` means the default pipeline.   |
+| `scrapeConfig` | A Prometheus endpoint to pull metrics from (metrics setup). `null` means no scraping. |
+
+The row is created by the first save. Its foreign key carries the platform,
+and a check pins it to `service`, so the database itself refuses log or scrape
+setup for any other app. The API answers such a save with a 400, and
+`POST /api/:id/logs` rejects the keys of non-service apps with a 400.
 
 ## Access
 
@@ -130,8 +145,6 @@ Set `prefixes` to keep only series whose names start with one of them.
 
 ## Known gaps
 
-- The backend does not enforce `platform`: the API accepts log and scrape
-  setup for any app; only the UI hides them.
 - App names and log `event_id`s have no length limit.
 - The UI shows write actions (edit, delete, rotate) to read-only users;
   they fail with a 403.

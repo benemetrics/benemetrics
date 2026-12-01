@@ -1,5 +1,5 @@
 export { projects } from "./project";
-export { apps } from "./apps";
+export { apps, appServices } from "./apps";
 export { issues, issuePublicFields } from "./issues";
 export {
   featureFlags,

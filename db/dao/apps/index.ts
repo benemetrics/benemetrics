@@ -1,5 +1,11 @@
 import { db } from "db";
-import { apps, appPublicFields, type AppInsert } from "db/schema/apps";
+import {
+  apps,
+  appPublicFields,
+  appServices,
+  appServiceFields,
+  type AppInsert,
+} from "db/schema/apps";
 
 import { eq, and, asc, gt, isNotNull, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
@@ -25,10 +31,7 @@ export const appDAO = {
       .limit(1)
       .then(([row]) => row),
 
-  update: (
-    id: string,
-    data: Partial<Pick<AppInsert, "name" | "logConfig" | "scrapeConfig">>,
-  ) =>
+  update: (id: string, data: Partial<Pick<AppInsert, "name">>) =>
     db
       .update(apps)
       .set(data)
@@ -52,16 +55,6 @@ export const appDAO = {
       .orderBy(asc(apps.id))
       .limit(cursorLimit(options?.limit)),
 
-  listScrapeTargets: () =>
-    db
-      .select({
-        id: apps.id,
-        projectId: apps.projectId,
-        scrapeConfig: apps.scrapeConfig,
-      })
-      .from(apps)
-      .where(isNotNull(apps.scrapeConfig)),
-
   rotatePublicKey: (id: string) =>
     db
       .update(apps)
@@ -81,4 +74,39 @@ export const appDAO = {
       .where(eq(apps.id, id))
       .returning(appPublicFields)
       .then(([row]) => row),
+};
+
+export const appServiceDAO = {
+  find: (appId: string) =>
+    db
+      .select(appServiceFields)
+      .from(appServices)
+      .where(eq(appServices.appId, appId))
+      .limit(1)
+      .then(([row]) => row),
+
+  // Upsert: the row is created by the first save.
+  set: (
+    appId: string,
+    data:
+      | Pick<typeof appServices.$inferInsert, "logConfig">
+      | Pick<typeof appServices.$inferInsert, "scrapeConfig">,
+  ) =>
+    db
+      .insert(appServices)
+      .values({ appId, ...data })
+      .onConflictDoUpdate({ target: appServices.appId, set: data })
+      .returning(appServiceFields)
+      .then(one),
+
+  listScrapeTargets: () =>
+    db
+      .select({
+        id: apps.id,
+        projectId: apps.projectId,
+        scrapeConfig: appServices.scrapeConfig,
+      })
+      .from(appServices)
+      .innerJoin(apps, eq(apps.id, appServices.appId))
+      .where(isNotNull(appServices.scrapeConfig)),
 };

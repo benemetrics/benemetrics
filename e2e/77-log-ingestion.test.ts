@@ -74,7 +74,7 @@ async function waitForIssue(title: string): Promise<IssueRow | null> {
 
 describe("Log ingestion", () => {
   beforeAll(async () => {
-    testServer = await startTestServer();
+    testServer = await startTestServer("service");
   }, 30000);
 
   afterAll(() => {

@@ -9,9 +9,14 @@ export interface AppRecord {
   name: string;
   platform: string;
   publicKey: string;
+  updatedAt: string;
+  /** A service app's own state; null for the other platforms. */
+  service: AppService | null;
+}
+
+export interface AppService {
   logConfig: LogConfig | null;
   scrapeConfig: ScrapeConfig | null;
-  updatedAt: string;
 }
 
 export interface AppOutlet {

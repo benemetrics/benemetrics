@@ -88,28 +88,24 @@ export default function AppLayout() {
         />
         <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
           <h1 className="min-w-0 break-words text-2xl font-bold">{app.name}</h1>
-          <div className="flex gap-2">
-            <Btn
-              title="Edit app"
-              aria-label="Edit app"
-              disabled={!canWrite}
-              onClick={() => setEditing(true)}
-            >
-              <Pencil className="h-4 w-4" />
-            </Btn>
-            <Btn
-              variant="danger"
-              title="Delete app"
-              aria-label="Delete app"
-              disabled={!canWrite}
-              onClick={() => {
-                setPurge(false);
-                setAction("delete");
-              }}
-            >
-              <Trash2 className="h-4 w-4" />
-            </Btn>
-          </div>
+          {canWrite && (
+            <div className="flex gap-2">
+              <Btn title="Edit app" aria-label="Edit app" onClick={() => setEditing(true)}>
+                <Pencil className="h-4 w-4" />
+              </Btn>
+              <Btn
+                variant="danger"
+                title="Delete app"
+                aria-label="Delete app"
+                onClick={() => {
+                  setPurge(false);
+                  setAction("delete");
+                }}
+              >
+                <Trash2 className="h-4 w-4" />
+              </Btn>
+            </div>
+          )}
         </div>
         <div className="mt-2 flex flex-wrap gap-2">
           <Pill>{app.platform}</Pill>
@@ -125,14 +121,15 @@ export default function AppLayout() {
             <span className="min-w-0 flex-1 truncate">{dsn}</span>
             <Copy className="h-3 w-3 shrink-0" />
           </Btn>
-          <Btn
-            title={`Rotate ${ingestLabel} public key`}
-            aria-label={`Rotate ${ingestLabel} public key`}
-            disabled={!canWrite}
-            onClick={() => setAction("rotate")}
-          >
-            <RotateCw className="h-4 w-4" />
-          </Btn>
+          {canWrite && (
+            <Btn
+              title={`Rotate ${ingestLabel} public key`}
+              aria-label={`Rotate ${ingestLabel} public key`}
+              onClick={() => setAction("rotate")}
+            >
+              <RotateCw className="h-4 w-4" />
+            </Btn>
+          )}
         </div>
       </div>
 

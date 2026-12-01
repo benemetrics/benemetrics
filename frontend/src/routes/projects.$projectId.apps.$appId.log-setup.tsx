@@ -138,13 +138,17 @@ export default function LogSetupPage() {
           <h2 id="mapping-heading" className="flex items-center gap-3 font-semibold">
             <span className="font-mono text-xs text-muted-foreground">02</span> Field mapping
           </h2>
-          <div className="flex items-center gap-3">
-            <span className="text-xs text-muted-foreground">{dirty ? "Unsaved changes" : ""}</span>
-            <Btn variant="primary" disabled={saving || !canWrite} onClick={save}>
-              <Save className="h-3.5 w-3.5" />
-              {saving ? "Saving…" : "Save"}
-            </Btn>
-          </div>
+          {canWrite && (
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-muted-foreground">
+                {dirty ? "Unsaved changes" : ""}
+              </span>
+              <Btn variant="primary" disabled={saving} onClick={save}>
+                <Save className="h-3.5 w-3.5" />
+                {saving ? "Saving…" : "Save"}
+              </Btn>
+            </div>
+          )}
         </div>
         <div className="grid grid-cols-[minmax(0,1fr)_4.5rem_minmax(0,1fr)] gap-2 border-b pb-2 text-[10px] font-medium uppercase text-muted-foreground sm:grid-cols-[minmax(0,1fr)_8rem_minmax(0,1fr)] sm:gap-5 sm:text-xs">
           <span>Source field</span>

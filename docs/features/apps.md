@@ -39,9 +39,10 @@ setup for any other app. The API answers such a save with a 400, and
 
 There are no per-app grants. A user can read an app when they can read its
 project, and write to it when they can write to the project. Creating an app
-is a project write. Without write access the app's write actions (edit,
-delete, key rotation, issue status, alert rules, log and metrics setup) are
-shown disabled; the backend enforces the same rule.
+is a project write. Without write access the app's write actions (edit, delete, key rotation,
+issue status, alert rules, log and metrics setup) are hidden; an alert rule's
+switch stays visible, disabled, since it shows whether the rule is on. The
+backend enforces the same rule.
 
 ## Sending data
 

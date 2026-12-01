@@ -173,17 +173,18 @@ export function AlertRules({
     <section className="min-w-0 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">Alert Rules</h2>
-        <Btn
-          variant="primary"
-          disabled={!canWrite}
-          onClick={() => {
-            setError("");
-            setDraft(emptyDraft());
-          }}
-        >
-          <Plus className="h-4 w-4" />
-          New rule
-        </Btn>
+        {canWrite && (
+          <Btn
+            variant="primary"
+            onClick={() => {
+              setError("");
+              setDraft(emptyDraft());
+            }}
+          >
+            <Plus className="h-4 w-4" />
+            New rule
+          </Btn>
+        )}
       </div>
 
       {noChannels && (
@@ -467,26 +468,28 @@ export function AlertRules({
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <Btn
-                title="Edit rule"
-                aria-label={`Edit rule ${rule.name}`}
-                disabled={!canWrite}
-                onClick={() => {
-                  setDraft(draftFor(rule));
-                  setError("");
-                }}
-              >
-                <Pencil className="h-4 w-4" />
-              </Btn>
-              <Btn
-                title="Delete rule"
-                aria-label={`Delete rule ${rule.name}`}
-                disabled={!canWrite}
-                variant="danger"
-                onClick={() => setRemoving(rule)}
-              >
-                <Trash2 className="h-4 w-4" />
-              </Btn>
+              {canWrite && (
+                <>
+                  <Btn
+                    title="Edit rule"
+                    aria-label={`Edit rule ${rule.name}`}
+                    onClick={() => {
+                      setDraft(draftFor(rule));
+                      setError("");
+                    }}
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </Btn>
+                  <Btn
+                    title="Delete rule"
+                    aria-label={`Delete rule ${rule.name}`}
+                    variant="danger"
+                    onClick={() => setRemoving(rule)}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Btn>
+                </>
+              )}
               <Toggle
                 label={`Toggle ${rule.name}`}
                 disabled={!canWrite}

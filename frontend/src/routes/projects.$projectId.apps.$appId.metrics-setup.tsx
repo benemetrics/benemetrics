@@ -90,18 +90,22 @@ export default function MetricsSetupPage() {
           <h2 id="target-heading" className="flex items-center gap-3 font-semibold">
             <span className="font-mono text-xs text-muted-foreground">01</span> Scrape target
           </h2>
-          <div className="flex items-center gap-3">
-            <span className="text-xs text-muted-foreground">{dirty ? "Unsaved changes" : ""}</span>
-            {app.service?.scrapeConfig && (
-              <Btn variant="danger" disabled={saving || !canWrite} onClick={remove}>
-                Remove
+          {canWrite && (
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-muted-foreground">
+                {dirty ? "Unsaved changes" : ""}
+              </span>
+              {app.service?.scrapeConfig && (
+                <Btn variant="danger" disabled={saving} onClick={remove}>
+                  Remove
+                </Btn>
+              )}
+              <Btn variant="primary" disabled={saving} onClick={save}>
+                <Save className="h-3.5 w-3.5" />
+                {saving ? "Saving…" : "Save"}
               </Btn>
-            )}
-            <Btn variant="primary" disabled={saving || !canWrite} onClick={save}>
-              <Save className="h-3.5 w-3.5" />
-              {saving ? "Saving…" : "Save"}
-            </Btn>
-          </div>
+            </div>
+          )}
         </div>
         <label className="block text-xs text-muted-foreground">
           Prometheus exposition URL

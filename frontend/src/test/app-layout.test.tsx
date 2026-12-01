@@ -87,23 +87,23 @@ it("redirects a tab the app's platform lacks to the app's issues", async () => {
   expect(await screen.findByText("log setup page")).toBeTruthy();
 });
 
-it("disables the app's write actions without write access to its project", async () => {
+it("shows the app's write actions only with write access to its project", async () => {
   routes["GET /api/projects/w"] = { id: "w", name: "writable", canWrite: true };
   routes["GET /api/apps/w1"] = { ...app("w1"), projectId: "w" };
   routes["GET /api/apps/w1/source-map-token"] = null;
   const writeButtons = () =>
     ["Edit app", "Delete app", "Rotate DSN public key"].map(
-      (label) => (screen.getByLabelText(label) as HTMLButtonElement).disabled,
+      (label) => screen.queryByLabelText(label) !== null,
     );
   const router = createMemoryRouter(
     [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
     { initialEntries: ["/projects/p/apps/a1"] },
   );
   render(<RouterProvider router={router} />);
-  await screen.findByLabelText("Edit app");
-  expect(writeButtons()).toEqual([true, true, true]);
+  await screen.findByRole("heading", { name: "app a1" });
+  expect(writeButtons()).toEqual([false, false, false]);
 
   await act(() => router.navigate("/projects/w/apps/w1"));
   await screen.findByRole("heading", { name: "app w1" });
-  expect(writeButtons()).toEqual([false, false, false]);
+  expect(writeButtons()).toEqual([true, true, true]);
 });

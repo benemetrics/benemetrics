@@ -63,25 +63,27 @@ export function IssueDetail({
         )}
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        {status === "unresolved" ? (
-          <>
-            <Btn variant="primary" disabled={!canWrite} onClick={() => onStatus("resolved")}>
-              <Check className="h-4 w-4" />
-              Resolve
+      {canWrite && (
+        <div className="flex flex-wrap gap-2">
+          {status === "unresolved" ? (
+            <>
+              <Btn variant="primary" onClick={() => onStatus("resolved")}>
+                <Check className="h-4 w-4" />
+                Resolve
+              </Btn>
+              <Btn onClick={() => onStatus("ignored")}>
+                <EyeOff className="h-4 w-4" />
+                Ignore
+              </Btn>
+            </>
+          ) : (
+            <Btn onClick={() => onStatus("unresolved")}>
+              <RotateCcw className="h-4 w-4" />
+              Reopen
             </Btn>
-            <Btn disabled={!canWrite} onClick={() => onStatus("ignored")}>
-              <EyeOff className="h-4 w-4" />
-              Ignore
-            </Btn>
-          </>
-        ) : (
-          <Btn disabled={!canWrite} onClick={() => onStatus("unresolved")}>
-            <RotateCcw className="h-4 w-4" />
-            Reopen
-          </Btn>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-2 font-mono text-xs sm:grid-cols-4">
         {[

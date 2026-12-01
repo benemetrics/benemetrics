@@ -25,7 +25,8 @@ export const stringArray = arktype("string | string[]").pipe((value) =>
 
 export const idParams = arktype({ id: "string.uuid" });
 
-export const appName = arktype("string.trim").to("string > 0");
+// A user-given name (project, app, channel, rule): trimmed, 1–200 characters.
+export const displayName = arktype("string.trim").to("0 < string <= 200");
 
 /**
  * A DSN public key as the backend emits it: 32 dashless hex characters.

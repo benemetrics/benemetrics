@@ -123,6 +123,7 @@ export function ProjectForm({
           autoFocus
           aria-label="Project name"
           value={f.name}
+          maxLength={200}
           onChange={(e) => setF({ ...f, name: e.target.value })}
           placeholder="Payments"
           className={inputCls}
@@ -204,6 +205,7 @@ export function AppForm({
           autoFocus
           aria-label="App name"
           value={f.name}
+          maxLength={200}
           onChange={(e) => setF({ ...f, name: e.target.value })}
           placeholder="Android Shop"
           className={inputCls}
@@ -357,6 +359,7 @@ export function ChannelForm({
         <input
           autoFocus
           value={f.name}
+          maxLength={200}
           onChange={(e) => setF({ ...f, name: e.target.value })}
           placeholder="On-call team"
           className={inputCls}

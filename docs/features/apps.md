@@ -9,7 +9,7 @@ to it.
 
 | Field       | Notes                                                                                  |
 | ----------- | -------------------------------------------------------------------------------------- |
-| `name`      | Free text, trimmed, non-empty. The only field `PATCH /api/apps/:id` changes.           |
+| `name`      | Free text, trimmed, 1–200 characters. The only field `PATCH /api/apps/:id` changes.    |
 | `platform`  | `frontend`, `backend`, `mobile` or `service`. Fixed at creation; a change is rejected. |
 | `publicKey` | The DSN key (32 hex characters). Rotatable.                                            |
 | `service`   | A service app's own state (below); `null` for the other platforms.                     |
@@ -66,7 +66,8 @@ Defaults for the size limits are listed below. Each can be overridden with an
 
 Every SDK `event` item becomes an issue occurrence whatever its level, as in
 Sentry, grouped by fingerprint into an issue. Fingerprints are capped at 500
-characters. Log lines differ, see below.
+characters. Log lines differ, see below. An event id longer than 64
+characters is replaced with a random uuid.
 
 ### Log setup
 
@@ -146,7 +147,3 @@ Set `prefixes` to keep only series whose names start with one of them.
 - **Duplicate project:** copies app names and platforms only. New keys are
   generated, and log setup, metrics setup, rules and data are not copied.
   This is by design: a duplicate starts unconfigured.
-
-## Known gaps
-
-- App names and log `event_id`s have no length limit.

@@ -57,6 +57,17 @@ describe("ingest", () => {
     }
   });
 
+  it("replaces an event_id longer than 64 characters", async () => {
+    const response = await ingest(
+      "envelope/",
+      `{"event_id":"${"a".repeat(65)}"}\n{"type":"replay_recording"}\n[{"timestamp":1}]\n`,
+    );
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { id: string }).id).toMatch(
+      /^[0-9a-f-]{36}$/,
+    );
+  });
+
   it("replaces a non-string envelope event_id", async () => {
     const response = await ingest(
       "envelope/",
@@ -103,6 +114,38 @@ describe("reads", () => {
 });
 
 describe("writes", () => {
+  const send = (method: string, path: string, body: unknown) =>
+    handleFetch(`${TEST_ORIGIN}${path}`, {
+      method,
+      headers: ADMIN_HEADERS,
+      body: JSON.stringify(body),
+    });
+
+  it("trims names and bounds them to 1–200 characters", async () => {
+    for (const name of ["   ", "x".repeat(201)]) {
+      expect(
+        (await send("PATCH", `/api/apps/${app.appId}`, { name })).status,
+      ).toBe(400);
+      expect(
+        (
+          await send("POST", `/api/apps/${app.appId}/rules`, {
+            name,
+            trigger: "new_issue",
+          })
+        ).status,
+      ).toBe(400);
+    }
+    const renamed = await send("PATCH", `/api/apps/${app.appId}`, {
+      name: "  Checkout  ",
+    });
+    expect(((await renamed.json()) as { name: string }).name).toBe("Checkout");
+    const rule = await send("POST", `/api/apps/${app.appId}/rules`, {
+      name: "  On new issue ",
+      trigger: "new_issue",
+    });
+    expect(((await rule.json()) as { name: string }).name).toBe("On new issue");
+  });
+
   it("rejects a body that is not valid JSON", async () => {
     const response = await handleFetch(`${TEST_ORIGIN}/api/apps/${app.appId}`, {
       method: "PATCH",

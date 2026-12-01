@@ -33,7 +33,7 @@ import {
   requireAdmin,
 } from "../auth";
 import {
-  appName,
+  displayName,
   assertFound,
   cursorQuery,
   idCursorQuery,
@@ -109,7 +109,7 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
             assertFound(appDAO.update(appId, body)),
           // The platform is fixed at creation: it decides which tabs, configs
           // and ingest paths the app has, so a change is rejected, not stripped.
-          { body: arktype({ name: appName }).onUndeclaredKey("reject") },
+          { body: arktype({ name: displayName }).onUndeclaredKey("reject") },
         )
         .get(
           "/rules",
@@ -139,7 +139,7 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
             );
           },
           {
-            body: arktype({ ...ruleFields, name: "string" }).onUndeclaredKey(
+            body: arktype({ ...ruleFields, name: displayName }).onUndeclaredKey(
               "reject",
             ),
           },
@@ -165,7 +165,7 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
             params: ruleParams,
             body: arktype({
               ...ruleFields,
-              name: "string?",
+              "name?": displayName,
               isEnabled: "boolean?",
             }).onUndeclaredKey("reject"),
           },

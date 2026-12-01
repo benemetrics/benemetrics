@@ -18,7 +18,11 @@ import {
   withPermissions,
   requireAdmin,
 } from "../auth";
-import { appName, assertFound, idCursorQuery } from "../domain/route-schemas";
+import {
+  displayName,
+  assertFound,
+  idCursorQuery,
+} from "../domain/route-schemas";
 import { appPlatform } from "shared/apps";
 import { queueAppPurge } from "../domain/app-purge";
 
@@ -41,7 +45,7 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
     },
     {
       body: arktype({
-        name: appName,
+        name: displayName,
         description: "string?",
       }),
     },
@@ -89,7 +93,7 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
             ),
           {
             body: arktype({
-              name: appName,
+              name: displayName,
               type: channelType,
               config: "Record<string, unknown>?",
             }).onUndeclaredKey("reject"),
@@ -112,7 +116,7 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
           {
             params: channelParams,
             body: arktype({
-              "name?": appName,
+              "name?": displayName,
               type: `${channelType}?`,
               config: "Record<string, unknown>?",
             }).onUndeclaredKey("reject"),
@@ -185,7 +189,7 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
             assertFound(projectDAO.update(id, body)),
           {
             body: arktype({
-              "name?": appName,
+              "name?": displayName,
               description: "string?",
             }),
           },
@@ -221,7 +225,7 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
           },
           {
             body: arktype({
-              "name?": appName,
+              "name?": displayName,
               description: "string?",
             }),
           },
@@ -235,7 +239,7 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
           },
           {
             body: arktype({
-              name: appName,
+              name: displayName,
               platform: appPlatform,
             }),
           },

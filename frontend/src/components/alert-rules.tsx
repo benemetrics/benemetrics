@@ -212,6 +212,7 @@ export function AlertRules({
               aria-label="Rule name"
               className={input}
               value={draft.name}
+              maxLength={200}
               onChange={(e) => setDraft({ ...draft, name: e.target.value })}
             />
           </label>

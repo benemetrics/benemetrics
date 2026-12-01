@@ -10,6 +10,10 @@ export interface AppRecord {
   platform: string;
   publicKey: string;
   updatedAt: string;
+}
+
+/** `GET /api/apps/:id` also carries each platform's own state. */
+export interface AppDetail extends AppRecord {
   /** A service app's own state; null for the other platforms. */
   service: AppService | null;
 }
@@ -20,7 +24,7 @@ export interface AppService {
 }
 
 export interface AppOutlet {
-  app: AppRecord;
+  app: AppDetail;
   reload: () => void;
   /** Whether the user may write to the app's project (and so the app). */
   canWrite: boolean;
@@ -39,7 +43,7 @@ export function useAppDetail(projectId: string | undefined, appId: string | unde
       let tokenError: string | null = null;
       const [project, app, sourceMapToken] = await Promise.all([
         api.get<ProjectRecord>(`/api/projects/${projectId}`, signal),
-        api.get<AppRecord>(`/api/apps/${appId}`, signal),
+        api.get<AppDetail>(`/api/apps/${appId}`, signal),
         api
           .get<SourceMapTokenRecord>(`/api/apps/${appId}/source-map-token`, signal)
           .catch((cause: unknown) => {

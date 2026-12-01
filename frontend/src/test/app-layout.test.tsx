@@ -79,6 +79,10 @@ it("redirects a tab the app's platform lacks to the app's issues", async () => {
   await screen.findByText("issues page");
   expect(router.state.location.pathname).toBe("/projects/p/apps/a1");
 
+  await act(() => router.navigate("/projects/p/apps/a1/log-setup/"));
+  await screen.findByText("issues page");
+  expect(router.state.location.pathname).toBe("/projects/p/apps/a1");
+
   await act(() => router.navigate("/projects/p/apps/s1/releases"));
   await screen.findByText("issues page");
   expect(router.state.location.pathname).toBe("/projects/p/apps/s1");

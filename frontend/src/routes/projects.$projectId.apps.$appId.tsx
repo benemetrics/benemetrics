@@ -51,7 +51,10 @@ export default function AppLayout() {
   // reached by URL, sends the user to the app's issues instead.
   const tabs = visibleAppTabs(app);
   if (
-    appTabs.some((tab) => !tabs.includes(tab) && buildHref(tab.to, params) === location.pathname)
+    appTabs.some(
+      (tab) =>
+        !tabs.includes(tab) && buildHref(tab.to, params) === location.pathname.replace(/\/$/, ""),
+    )
   ) {
     return <Navigate replace to={buildHref("/projects/$projectId/apps/$appId", params)} />;
   }

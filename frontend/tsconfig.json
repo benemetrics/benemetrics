@@ -1,18 +1,11 @@
 {
-  "include": [
-    "src/**/*.ts",
-    "src/**/*.tsx",
-    "global.d.ts",
-    "vite.config.ts",
-    "vitest.config.ts",
-    "eslint.config.js"
-  ],
+  "include": ["src/**/*.ts", "src/**/*.tsx", "main.tsx", "global.d.ts", "../shared/**/*.ts"],
   "compilerOptions": {
     "target": "ES2022",
     "jsx": "react-jsx",
     "module": "ESNext",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "types": ["vite/client", "vitest/globals"],
+    "types": ["bun"],
 
     "moduleResolution": "Bundler",
     "allowImportingTsExtensions": true,
@@ -31,7 +24,8 @@
     "exactOptionalPropertyTypes": true,
     "noUncheckedSideEffectImports": true,
     "paths": {
-      "@": ["./src"]
+      "@/*": ["./src/*"],
+      "shared/*": ["../shared/*"]
     }
   }
 }

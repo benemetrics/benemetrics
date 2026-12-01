@@ -1,0 +1,123 @@
+import {
+  RECEIVED_AT_PARSE,
+  chDateTime64,
+  chMap,
+  chMaterializedView,
+  chNatsTable,
+  chString,
+  chTable,
+  type TableRow,
+} from "./table";
+
+export const natsEvents = chNatsTable(
+  "nats_events",
+  {
+    id: chString("id"),
+    projectId: chString("projectId"),
+    appId: chString("appId"),
+    envelopeHeader: chString("envelopeHeader"),
+    envelopeItems: chString("envelopeItems"),
+    issueEvents: chString("issueEvents"),
+    release: chString("release"),
+    receivedAt: chString("receivedAt"),
+    type: chString("type"),
+  },
+  { consumer: "clickhouse-events", subject: "benemetrics.events.*.*" },
+);
+
+export const events = chTable(
+  "benemetrics_events",
+  {
+    id: chString("id"),
+    projectId: chString("projectId"),
+    appId: chString("appId"),
+    envelopeHeader: chString("envelopeHeader"),
+    envelopeItems: chString("envelopeItems"),
+    release: chString("release", { insert: false }),
+    receivedAt: chDateTime64("receivedAt"),
+  },
+  {
+    engine: "ReplacingMergeTree()",
+    orderBy: ["projectId", "receivedAt", "id"],
+    ttl: true,
+    settings:
+      "index_granularity = 8192, fsync_after_insert = 1, fsync_part_directory = 1",
+  },
+);
+
+export const eventsMv = chMaterializedView(
+  "benemetrics_events_mv",
+  events,
+  `
+  SELECT ${events.payloadSelectList},
+         assumeNotNull(parsed_receivedAt) AS receivedAt
+  FROM (
+    SELECT ${events.payloadSelectList},
+           ${RECEIVED_AT_PARSE} AS parsed_receivedAt
+    FROM ${natsEvents.qualifiedName}
+  )
+  WHERE parsed_receivedAt IS NOT NULL
+`,
+);
+
+export type EventRow = TableRow<typeof events>;
+
+export const issueEvents = chTable(
+  "benemetrics_issue_events",
+  {
+    appId: chString("appId"),
+    projectId: chString("projectId"),
+    eventId: chString("eventId"),
+    messageId: chString("messageId"),
+    fingerprint: chString("fingerprint"),
+    title: chString("title"),
+    culprit: chString("culprit"),
+    type: chString("type"),
+    level: chString("level"),
+    release: chString("release"),
+    environment: chString("environment"),
+    user: chString("user"),
+    replayId: chString("replayId"),
+    tags: chMap("tags"),
+    receivedAt: chDateTime64("receivedAt"),
+  },
+  {
+    engine: "ReplacingMergeTree()",
+    orderBy: ["appId", "fingerprint", "receivedAt", "eventId"],
+    ttl: true,
+  },
+);
+
+export const issueEventsMv = chMaterializedView(
+  "benemetrics_issue_events_mv",
+  issueEvents,
+  `
+  SELECT
+    appId,
+    projectId,
+    JSONExtractString(item, 'eventId') AS eventId,
+    id AS messageId,
+    JSONExtractString(item, 'fingerprint') AS fingerprint,
+    JSONExtractString(item, 'title') AS title,
+    JSONExtractString(item, 'culprit') AS culprit,
+    JSONExtractString(item, 'type') AS type,
+    JSONExtractString(item, 'level') AS level,
+    JSONExtractString(item, 'release') AS release,
+    JSONExtractString(item, 'environment') AS environment,
+    JSONExtractString(item, 'user') AS user,
+    JSONExtractString(item, 'replayId') AS replayId,
+    JSONExtract(item, 'tags', 'Map(String, String)') AS tags,
+    assumeNotNull(parsed_receivedAt) AS receivedAt
+  FROM (
+    SELECT appId, projectId, id, issueEvents,
+           ${RECEIVED_AT_PARSE} AS parsed_receivedAt
+    FROM ${natsEvents.qualifiedName}
+  )
+  ARRAY JOIN JSONExtractArrayRaw(issueEvents) AS item
+  WHERE parsed_receivedAt IS NOT NULL
+    AND JSONExtractString(item, 'eventId') != ''
+    AND JSONExtractString(item, 'fingerprint') != ''
+`,
+);
+
+export type IssueEventRow = TableRow<typeof issueEvents>;

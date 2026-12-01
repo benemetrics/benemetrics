@@ -25,7 +25,7 @@ data:
     }
 
     # Everything shares the global account; the isolation is the callout's
-    # per-user claim (sub-only, app shards) — docs/nats.md. The config users
+    # per-user claim (sub-only, app shards). The config users
     # bypass the callout: the backend is the auth service itself and the
     # ClickHouse engine is a deployment-internal consumer.
     authorization {

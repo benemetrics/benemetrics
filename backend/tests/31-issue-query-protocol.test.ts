@@ -6,12 +6,20 @@
  */
 
 import { describe, it, expect, beforeAll } from "bun:test";
-import { handleFetch as fetch, TEST_ORIGIN, ADMIN_HEADERS } from "./test-helpers";
+import {
+  TEST_ORIGIN,
+  issueCountsUrl,
+  issueUrl,
+  makeApiRequest,
+  uniq,
+} from "./test-helpers";
+import type { IssueFilter } from "../domain/issue-types";
 import { issueDAO } from "db/dao/issues";
-import { appDAO, projectDAO } from "db/dao/project";
+import { appDAO } from "db/dao/apps";
+import { projectDAO } from "db/dao/projects";
+import { issueEventsDAO } from "clickhouse";
 
-const uniq = () =>
-  Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+const apiRequest = makeApiRequest(() => TEST_ORIGIN);
 
 interface IssueRow {
   id: string;
@@ -29,277 +37,516 @@ interface IssueRow {
 
 interface ListResponse {
   data: IssueRow[];
-  meta: { terms: Array<{ kind: string; value: string }>; sort: string };
-}
-
-async function apiRequest(
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<Response> {
-  const options: RequestInit = {
-    method,
-    headers: ADMIN_HEADERS,
-  };
-  if (body !== undefined) options.body = JSON.stringify(body);
-  return fetch(`${TEST_ORIGIN}${path}`, options);
+  meta: { sort: string; nextCursor?: string };
 }
 
 // The test database is shared by the whole suite, so every query is
 // scoped to the project this file created.
-async function listRaw(query: string, sort?: string): Promise<ListResponse> {
-  const params = new URLSearchParams({ query, limit: "50" });
-  if (sort) params.set("sort", sort);
-  const response = await apiRequest(
-    "GET",
-    `/api/admin/issues?${params.toString()}`,
-  );
+async function listRaw(
+  appId: string,
+  filter: IssueFilter,
+  sort?: string,
+): Promise<ListResponse> {
+  const params: Record<string, string> = { limit: "50" };
+  if (sort) params.sort = sort;
+  const response = await apiRequest("GET", issueUrl(appId, filter, params));
   expect(response.status).toBe(200);
   return (await response.json()) as ListResponse;
 }
 
-async function list(terms = "", sort?: string): Promise<ListResponse> {
-  const params = new URLSearchParams({
-    query: `project:${projectId}${terms ? ` ${terms}` : ""}`,
-    limit: "50",
+async function list(
+  filter: IssueFilter = {},
+  sort?: string,
+): Promise<ListResponse> {
+  return listRaw(appId, filter, sort);
+}
+
+async function seedIssue(
+  targetAppId: string,
+  targetProjectId: string,
+  fingerprint: string,
+  title: string,
+  options: {
+    level?: string;
+    type?: string;
+    at?: string;
+    count?: number;
+    release?: string;
+    environment?: string;
+    users?: string[];
+    tags?: Record<string, string>;
+  } = {},
+): Promise<string> {
+  const at = options.at ?? new Date().toISOString();
+  const release = options.release ?? "1.0.0";
+  const row = await issueDAO.insert({
+    appId: targetAppId,
+    fingerprint,
+    firstRelease: release,
+    receivedAt: at,
   });
-  if (sort) params.set("sort", sort);
-  const response = await apiRequest(
-    "GET",
-    `/api/admin/issues?${params.toString()}`,
+  await issueEventsDAO.insert(
+    Array.from({ length: options.count ?? 1 }, (_, index) => ({
+      appId: targetAppId,
+      projectId: targetProjectId,
+      eventId: `${fingerprint}:${index}:${uniq()}`,
+      messageId: `${fingerprint}:${index}`,
+      fingerprint,
+      title,
+      culprit: "app.js:12",
+      type: options.type ?? "error",
+      level: options.level ?? "error",
+      release,
+      environment: options.environment ?? "production",
+      user: options.users?.[index % options.users.length] ?? "",
+      replayId: "",
+      tags: options.tags ?? {},
+      // One second apart: the first event is first seen, the last last seen.
+      receivedAt: new Date(Date.parse(at) + index * 1000).toISOString(),
+    })),
   );
-  expect(response.status).toBe(200);
-  return (await response.json()) as ListResponse;
+  return row!.id;
 }
 
 let appId = "";
 let otherAppId = "";
-let projectId = "";
+let betaId = "";
+// alpha: 5 events t0..t0+4s, one user; beta: 3 events t0+1..t0+3s, three
+// users; gamma: 1 event at t0+2s. Every sort orders them differently.
+const t0 = Date.now() - 60_000;
+const atSecond = (seconds: number) =>
+  new Date(t0 + seconds * 1000).toISOString();
+
+function fingerprints(result: ListResponse): string[] {
+  return result.data.map((row) => row.fingerprint);
+}
 
 beforeAll(async () => {
   const project = await projectDAO.create({
     name: `QueryProj-${uniq()}`,
-    slug: `query-proj-${uniq()}`,
     description: "",
   });
-  projectId = project.id;
-
   const app = await appDAO.create({
     id: crypto.randomUUID(),
-    projectId,
+    projectId: project.id,
     name: "Query App",
     platform: "javascript",
-    publicKey: `public-${uniq()}`,
   });
   appId = app.id;
 
   const other = await appDAO.create({
     id: crypto.randomUUID(),
-    projectId,
+    projectId: project.id,
     name: "Other Query App",
     platform: "javascript",
-    publicKey: `public-${uniq()}`,
   });
   otherAppId = other.id;
 
-  const now = new Date().toISOString();
-  const seed = async (
-    targetAppId: string,
-    fingerprint: string,
-    title: string,
-    extra: Record<string, unknown> = {},
-  ) => {
-    await issueDAO.createIfNew({
-      appId: targetAppId,
-      fingerprint,
-      title,
-      culprit: "app.js:12",
-      level: "error",
-      type: "error",
-      firstRelease: "1.0.0",
-      lastRelease: "1.0.0",
-      eventCount: 5,
-      firstSeen: now,
-      lastSeen: now,
-      latestEventId: crypto.randomUUID(),
-      ...extra,
-    });
-  };
-
-  await seed(appId, "msg:alpha", "Alpha failure");
-  await seed(appId, "msg:beta", "Beta failure", { level: "warning" });
-  await seed(appId, "msg:gamma", "Gamma failure", { type: "message" });
-  await seed(otherAppId, "msg:delta", "Delta failure");
+  await seedIssue(appId, project.id, "msg:alpha", "Alpha failure", {
+    at: atSecond(0),
+    count: 5,
+    users: ["u-alpha"],
+    tags: { region: "eu" },
+  });
+  betaId = await seedIssue(appId, project.id, "msg:beta", "Beta failure", {
+    at: atSecond(1),
+    count: 3,
+    level: "warning",
+    release: "2.0.0",
+    environment: "staging",
+    users: ["u-beta-1", "u-beta-2", "u-beta-3"],
+    tags: { region: "us" },
+  });
+  await seedIssue(appId, project.id, "msg:gamma", "Gamma failure", {
+    at: atSecond(2),
+    type: "message",
+    users: ["u-gamma"],
+  });
+  await seedIssue(otherAppId, project.id, "msg:delta", "Delta failure", {
+    count: 5,
+  });
 });
 
 describe("Issue query protocol", () => {
-  it("lists every issue with the default sort", async () => {
+  it("lists every issue newest-first by default, scoped to the app", async () => {
     const result = await list();
-    expect(result.data.length).toBe(4);
     expect(result.meta.sort).toBe("new");
+    expect(fingerprints(result)).toEqual([
+      "msg:alpha",
+      "msg:beta",
+      "msg:gamma",
+    ]);
+
+    const other = await listRaw(otherAppId, {});
+    expect(fingerprints(other)).toEqual(["msg:delta"]);
   });
 
-  it("filters by status", async () => {
-    const unresolved = await list("is:unresolved");
-    expect(unresolved.data.length).toBe(4);
-
-    await apiRequest(
-      "PATCH",
-      `/api/admin/issues/${(await list("is:unresolved")).data[0]!.id}`,
-      {
-        status: "resolved",
-      },
-    );
-
-    const resolved = await list("is:resolved");
-    expect(resolved.data.length).toBe(1);
-
-    const negated = await list("!is:resolved");
-    expect(negated.data.length).toBe(3);
+  it("filters by status and restores it", async () => {
+    await apiRequest("PATCH", `/api/apps/${appId}/issues/${betaId}`, {
+      status: "resolved",
+    });
+    try {
+      expect(fingerprints(await list({ statuses: ["resolved"] }))).toEqual([
+        "msg:beta",
+      ]);
+      expect(
+        fingerprints(await list({ excludedStatuses: ["resolved"] })),
+      ).toEqual(["msg:alpha", "msg:gamma"]);
+    } finally {
+      await apiRequest("PATCH", `/api/apps/${appId}/issues/${betaId}`, {
+        status: "unresolved",
+      });
+    }
   });
 
-  it("filters by app and project", async () => {
-    const byApp = await list(`app:${appId}`);
-    expect(byApp.data.length).toBe(3);
-
-    const byProject = await list();
-    expect(byProject.data.length).toBe(4);
-  });
-
-  it("filters by the event type", async () => {
-    const messages = await list("event.type:message");
-    expect(messages.data.length).toBe(1);
-    expect(messages.data[0]!.fingerprint).toBe("msg:gamma");
+  it("filters by each event attribute, included and excluded", async () => {
+    const cases: Array<[IssueFilter, string[]]> = [
+      [{ types: ["message"] }, ["msg:gamma"]],
+      [{ excludedTypes: ["message"] }, ["msg:alpha", "msg:beta"]],
+      [{ levels: ["warning"] }, ["msg:beta"]],
+      [{ excludedLevels: ["warning"] }, ["msg:alpha", "msg:gamma"]],
+      [{ releases: ["2.0.0"] }, ["msg:beta"]],
+      [{ excludedReleases: ["2.0.0"] }, ["msg:alpha", "msg:gamma"]],
+      [{ environments: ["staging"] }, ["msg:beta"]],
+      [{ excludedEnvironments: ["staging"] }, ["msg:alpha", "msg:gamma"]],
+      [{ users: ["u-alpha"] }, ["msg:alpha"]],
+      [{ excludedUsers: ["u-alpha"] }, ["msg:beta", "msg:gamma"]],
+      [{ tags: ["region:us"] }, ["msg:beta"]],
+      [{ excludedTags: ["region:us"] }, ["msg:alpha", "msg:gamma"]],
+    ];
+    for (const [filter, expected] of cases) {
+      expect({ filter, got: fingerprints(await list(filter)) }).toEqual({
+        filter,
+        got: expected,
+      });
+    }
   });
 
   it("filters by the occurrence count", async () => {
-    const more = await list("timesSeen:>4");
-    expect(more.data.length).toBe(4);
-
-    const exact = await list("timesSeen:5");
-    expect(exact.data.length).toBe(4);
-
-    const fewer = await list("timesSeen:<5");
-    expect(fewer.data.length).toBe(0);
-  });
-
-  it("filters by the seen timestamps", async () => {
-    const future = await list("firstSeen:>2100-01-01");
-    expect(future.data.length).toBe(0);
-
-    const past = await list("lastSeen:<2100-01-01");
-    expect(past.data.length).toBe(4);
-
-    const relative = await list("lastSeen:-1h");
-    expect(relative.data.length).toBe(4);
-  });
-
-  it("searches the free text", async () => {
-    const byTitle = await list("Alpha");
-    expect(byTitle.data.length).toBe(1);
-    expect(byTitle.data[0]!.title).toBe("Alpha failure");
-
-    // A literal `key:value` is searched as text when it is quoted.
-    const byCulprit = await list('"app.js:12"');
-    expect(byCulprit.data.length).toBe(4);
-
-    const negated = await list("!Alpha");
-    expect(negated.data.length).toBe(3);
-  });
-
-  it("ORs the alternatives", async () => {
-    // The second alternative needs a resolved issue in the other app.
-    const other = await list(`app:${otherAppId}`);
-    await apiRequest("PATCH", `/api/admin/issues/${other.data[0]!.id}`, {
-      status: "resolved",
-    });
-
-    // The first alternative holds the first app, the second the other one.
-    const or = await listRaw(
-      `app:${appId} is:unresolved | app:${otherAppId} is:resolved`,
-    );
-    const and = await listRaw(
-      `app:${appId} is:unresolved app:${otherAppId} is:resolved`,
-    );
-    expect(new Set(or.data.map((issue) => issue.appId)).size).toBe(2);
-    expect(or.data.length).toBeGreaterThan(and.data.length);
-  });
-
-  it("echoes the parsed terms in the meta", async () => {
-    const params = new URLSearchParams({
-      query: "is:unresolved level:error timesSeen:>4",
-    });
-    const response = await apiRequest(
-      "GET",
-      `/api/admin/issues?${params.toString()}`,
-    );
-    expect(response.status).toBe(200);
-    const result = (await response.json()) as ListResponse;
-    expect(result.meta.terms).toEqual([
-      { kind: "status", value: "unresolved" },
-      { kind: "level", value: "error" },
-      { kind: "timesSeen", value: "4" },
+    expect(fingerprints(await list({ timesSeenMin: 3 }))).toEqual([
+      "msg:alpha",
+      "msg:beta",
+    ]);
+    expect(
+      fingerprints(await list({ timesSeenMin: 3, timesSeenMax: 3 })),
+    ).toEqual(["msg:beta"]);
+    expect(fingerprints(await list({ timesSeenMax: 4 }))).toEqual([
+      "msg:beta",
+      "msg:gamma",
     ]);
   });
 
-  it("sorts by frequency and by first seen", async () => {
-    const frequent = await list("", "frequent");
-    expect(frequent.data.length).toBe(4);
-
-    const firstSeen = await list("", "first-seen");
-    expect(firstSeen.data.length).toBe(4);
+  it("filters by the last-seen bounds", async () => {
+    // Last seen: alpha t0+4s, beta t0+3s, gamma t0+2s.
+    expect(fingerprints(await list({ after: atSecond(3.5) }))).toEqual([
+      "msg:alpha",
+    ]);
+    expect(fingerprints(await list({ until: atSecond(2.5) }))).toEqual([
+      "msg:gamma",
+    ]);
+    expect(
+      fingerprints(await list({ after: atSecond(2.5), until: atSecond(3.5) })),
+    ).toEqual(["msg:beta"]);
   });
 
-  it("paginates with a cursor", async () => {
-    const scope = encodeURIComponent(`project:${projectId}`);
+  it("searches the free text", async () => {
+    expect(fingerprints(await list({ text: ["Alpha"] }))).toEqual([
+      "msg:alpha",
+    ]);
+    // The culprit is searched too.
+    expect(await list({ text: ["app.js:12"] })).toMatchObject({
+      data: { length: 3 },
+    });
+    expect(fingerprints(await list({ excludedText: ["Alpha"] }))).toEqual([
+      "msg:beta",
+      "msg:gamma",
+    ]);
+  });
+
+  it("orders and paginates every sort without duplicates", async () => {
+    const expected = {
+      new: ["msg:alpha", "msg:beta", "msg:gamma"],
+      frequent: ["msg:alpha", "msg:beta", "msg:gamma"],
+      "first-seen": ["msg:gamma", "msg:beta", "msg:alpha"],
+      // Ties on the user count fall back to the fingerprint, descending.
+      users: ["msg:beta", "msg:gamma", "msg:alpha"],
+    };
+    for (const [sort, order] of Object.entries(expected)) {
+      const first = await apiRequest(
+        "GET",
+        issueUrl(appId, {}, { limit: "2", sort }),
+      );
+      expect(first.status).toBe(200);
+      const page = (await first.json()) as ListResponse;
+
+      const second = await apiRequest(
+        "GET",
+        issueUrl(
+          appId,
+          {},
+          { limit: "2", sort, cursor: page.meta.nextCursor! },
+        ),
+      );
+      expect(second.status).toBe(200);
+      const next = (await second.json()) as ListResponse;
+      expect({
+        sort,
+        order: [...fingerprints(page), ...fingerprints(next)],
+      }).toEqual({ sort, order });
+      expect(next.meta.nextCursor).toBeUndefined();
+    }
+  });
+
+  it("paginates when the cursor issue leaves the filter", async () => {
+    const project = await projectDAO.create({ name: `CursorProj-${uniq()}` });
+    const app = await appDAO.create({
+      id: crypto.randomUUID(),
+      projectId: project.id,
+      name: "Cursor App",
+      platform: "javascript",
+    });
+    const base = Date.now();
+    for (let index = 0; index < 3; index += 1) {
+      const at = new Date(base + index * 1000).toISOString();
+      await seedIssue(
+        app.id,
+        project.id,
+        `cursor:${index}`,
+        `Cursor ${index}`,
+        { at },
+      );
+    }
+
+    const scope: IssueFilter = { statuses: ["unresolved"] };
     const first = await apiRequest(
       "GET",
-      `/api/admin/issues?query=${scope}&limit=2`,
+      issueUrl(app.id, scope, { limit: "2" }),
     );
-    expect(first.status).toBe(200);
     const page = (await first.json()) as ListResponse;
-    expect(page.data.length).toBe(2);
+    expect(page.data).toHaveLength(2);
+
+    const cursor = page.meta.nextCursor!;
+    await apiRequest(
+      "PATCH",
+      `/api/apps/${app.id}/issues/${page.data[1]!.id}`,
+      { status: "resolved" },
+    );
 
     const second = await apiRequest(
       "GET",
-      `/api/admin/issues?query=${scope}&limit=2&cursor=${page.data[1]!.id}`,
+      issueUrl(app.id, scope, { limit: "2", cursor }),
     );
     const next = (await second.json()) as ListResponse;
-    expect(next.data.length).toBe(2);
-    expect(next.data[0]!.id).not.toBe(page.data[0]!.id);
+    expect(next.data).toHaveLength(1);
+    expect(page.data.some((issue) => issue.id === next.data[0]!.id)).toBe(
+      false,
+    );
   });
 
-  it("rejects an unknown key, a reserved key and an unknown sort", async () => {
+  it("counts issues by status in one scoped query", async () => {
+    const project = await projectDAO.create({ name: `CountProj-${uniq()}` });
+    const app = await appDAO.create({
+      id: crypto.randomUUID(),
+      projectId: project.id,
+      name: "Count App",
+      platform: "javascript",
+    });
+    const now = new Date().toISOString();
+    const ids: string[] = [];
+    for (let index = 0; index < 3; index += 1) {
+      ids.push(
+        await seedIssue(
+          app.id,
+          project.id,
+          `count:${index}-${uniq()}`,
+          `Count ${index}`,
+          { at: now },
+        ),
+      );
+    }
+    await apiRequest("PATCH", `/api/apps/${app.id}/issues/${ids[1]}`, {
+      status: "resolved",
+    });
+    await apiRequest("PATCH", `/api/apps/${app.id}/issues/${ids[2]}`, {
+      status: "ignored",
+    });
+
+    const response = await apiRequest("GET", issueCountsUrl(app.id));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      unresolved: 1,
+      resolved: 1,
+      ignored: 1,
+    });
+  });
+
+  it("stores and queries the ignored status", async () => {
+    const unresolvedBefore = await list({ statuses: ["unresolved"] });
+    const issue = unresolvedBefore.data[0]!;
+
+    const patched = await apiRequest(
+      "PATCH",
+      `/api/apps/${appId}/issues/${issue.id}`,
+      {
+        status: "ignored",
+      },
+    );
+    expect(patched.status).toBe(200);
+    const updated = (await patched.json()) as {
+      status: string;
+      resolvedAt: string | null;
+    };
+    expect(updated.status).toBe("ignored");
+    expect(updated.resolvedAt).toBeNull();
+
+    const ignored = await list({ statuses: ["ignored"] });
+    expect(ignored.data.some((row) => row.id === issue.id)).toBe(true);
+
+    const unresolved = await list({ statuses: ["unresolved"] });
+    expect(unresolved.data.some((row) => row.id === issue.id)).toBe(false);
+
+    await apiRequest("PATCH", `/api/apps/${appId}/issues/${issue.id}`, {
+      status: "unresolved",
+    });
+  });
+
+  it("rejects unknown query fields, bad dates and an unknown sort", async () => {
     expect(
-      (await apiRequest("GET", "/api/admin/issues?query=nope%3A1")).status,
+      (await apiRequest("GET", `/api/apps/${appId}/issues?bogus=true`)).status,
     ).toBe(400);
     expect(
-      (await apiRequest("GET", "/api/admin/issues?query=assigned%3Ax")).status,
+      (await apiRequest("GET", `/api/apps/${appId}/issues?after=not-a-date`))
+        .status,
     ).toBe(400);
-    // `users` is a real sort now (synced from the issue index); `priority` stays reserved.
     expect(
-      (await apiRequest("GET", "/api/admin/issues?query=&sort=priority"))
+      (await apiRequest("GET", `/api/apps/${appId}/issues?sort=priority`))
         .status,
     ).toBe(400);
   });
 
-  it("404s an app, project or environment that does not exist", async () => {
+  it("returns 404 for an unknown app id", async () => {
     const unknownApp = await apiRequest(
       "GET",
-      `/api/admin/issues?query=${encodeURIComponent(`app:${crypto.randomUUID()}`)}`,
+      issueUrl(crypto.randomUUID(), {}),
     );
     expect(unknownApp.status).toBe(404);
+  });
 
-    const unknownProject = await apiRequest(
-      "GET",
-      `/api/admin/issues?query=${encodeURIComponent(`project:${crypto.randomUUID()}`)}`,
+  it("fills status-filtered pages past the batch scan window", async () => {
+    // The old merge filtered statuses after pagination and scanned at most
+    // 5x100 event rows per page: matches sorting after that window came back
+    // as short/empty pages. The status pre-filter must find them directly.
+    const proj = await projectDAO.create({
+      name: `Scan-${uniq()}`,
+      description: "",
+    });
+    const fresh = await appDAO.create({
+      id: crypto.randomUUID(),
+      projectId: proj.id,
+      name: "Scan App",
+      platform: "javascript",
+    });
+    const at = new Date().toISOString();
+    const noise: Array<{ id: string; fingerprint: string }> = [];
+    for (let index = 0; index < 510; index += 1) {
+      const fingerprint = `z:${String(index).padStart(4, "0")}:${uniq()}`;
+      const row = await issueDAO.insert({
+        appId: fresh.id,
+        fingerprint,
+        firstRelease: "1.0.0",
+        receivedAt: at,
+      });
+      noise.push({ id: row!.id, fingerprint });
+    }
+    await issueEventsDAO.insert(
+      noise.map(({ fingerprint }) => ({
+        appId: fresh.id,
+        projectId: proj.id,
+        eventId: `${fingerprint}:${uniq()}`,
+        messageId: fingerprint,
+        fingerprint,
+        title: "Noise",
+        culprit: "app.js:12",
+        type: "error",
+        level: "error",
+        release: "1.0.0",
+        environment: "production",
+        user: "",
+        replayId: "",
+        tags: {},
+        receivedAt: at,
+      })),
     );
-    expect(unknownProject.status).toBe(404);
+    for (const { id } of noise) {
+      await issueDAO.update(id, fresh.id, {
+        status: "resolved",
+        resolvedAt: at,
+      });
+    }
+    for (let index = 0; index < 10; index += 1) {
+      await seedIssue(
+        fresh.id,
+        proj.id,
+        `a:${String(index).padStart(4, "0")}`,
+        `Target ${index}`,
+        { count: 1 },
+      );
+    }
 
-    const unknownEnvironment = await apiRequest(
-      "GET",
-      `/api/admin/issues?query=${encodeURIComponent(`environment:${crypto.randomUUID()}`)}`,
+    const result = await listRaw(fresh.id, { statuses: ["unresolved"] }, "new");
+    expect(result.data.length).toBe(10);
+    expect(result.data.every((row) => row.status === "unresolved")).toBe(true);
+    expect(result.meta.nextCursor).toBeUndefined();
+  });
+
+  it("keeps paging a status filter past the pre-filter cap", async () => {
+    // Past 500 matching issues the pre-filter is skipped; the post-filter
+    // path still answers a full first page instead of failing.
+    const proj = await projectDAO.create({
+      name: `Cap-${uniq()}`,
+      description: "",
+    });
+    const fresh = await appDAO.create({
+      id: crypto.randomUUID(),
+      projectId: proj.id,
+      name: "Cap App",
+      platform: "javascript",
+    });
+    const at = new Date().toISOString();
+    const fingerprints = Array.from(
+      { length: 501 },
+      (_, index) => `cap:${String(index).padStart(4, "0")}:${uniq()}`,
     );
-    expect(unknownEnvironment.status).toBe(404);
+    for (const fingerprint of fingerprints) {
+      await issueDAO.insert({
+        appId: fresh.id,
+        fingerprint,
+        firstRelease: "1.0.0",
+        receivedAt: at,
+      });
+    }
+    await issueEventsDAO.insert(
+      fingerprints.map((fingerprint) => ({
+        appId: fresh.id,
+        projectId: proj.id,
+        eventId: `${fingerprint}:${uniq()}`,
+        messageId: fingerprint,
+        fingerprint,
+        title: "Capped",
+        culprit: "app.js:12",
+        type: "error",
+        level: "error",
+        release: "1.0.0",
+        environment: "production",
+        user: "",
+        replayId: "",
+        tags: {},
+        receivedAt: at,
+      })),
+    );
+
+    const result = await listRaw(fresh.id, { statuses: ["unresolved"] }, "new");
+    // listRaw requests limit=50: a full first page, not an error or an empty one.
+    expect(result.data.length).toBe(50);
   });
 });

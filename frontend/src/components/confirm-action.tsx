@@ -1,6 +1,12 @@
-import { useEffect } from "react";
-import { Btn } from "./ui-kit";
-import { cn } from "../lib/utils";
+import { Btn } from "@/components/ui-kit";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 export function ConfirmAction({
   open,
@@ -19,23 +25,20 @@ export function ConfirmAction({
   label: string;
   danger?: boolean;
 }) {
-  useEscapeClose(onClose, open);
-  if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div className="fixed inset-0 bg-black/40" onClick={onClose} aria-hidden />
-      <div
-        className={cn(
-          "relative w-full max-w-md rounded-lg border bg-card p-6 shadow-xl",
-          danger ? "border-destructive" : "border-border",
-        )}
-      >
-        <h3 className="font-semibold">{title}</h3>
-        <p className="mt-2 text-sm text-muted-foreground">{description}</p>
-        <div className="mt-4 flex justify-end gap-2">
-          <Btn variant="ghost" onClick={onClose}>
-            Cancel
-          </Btn>
+    <Dialog
+      open={open}
+      onOpenChange={(v) => {
+        if (!v) onClose();
+      }}
+    >
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Btn onClick={onClose}>Cancel</Btn>
           <Btn
             variant={danger ? "danger" : "primary"}
             onClick={() => {
@@ -45,19 +48,8 @@ export function ConfirmAction({
           >
             {label}
           </Btn>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
-}
-
-function useEscapeClose(onClose: () => void, open: boolean) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
 }

@@ -1,132 +1,125 @@
-import { db } from "db";
-import { permissionRulePublicFields, permissionRules } from "db/schema/permissions";
-import { desc, eq, lt } from "drizzle-orm";
-import { conflict, internalError, notFound } from "backend/errors";
+import { db, type DbConn } from "db";
+import {
+  permissionRulePublicFields,
+  permissionRules,
+  permissionsRulesProjects,
+} from "db/schema/permissions";
+import { desc, eq, inArray, lt } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
-import { whereNotNull } from "db/utils";
+import { one, whereNotNull } from "db/utils";
 
-export interface PermissionRuleRecord {
-  id: string;
+interface PermissionRuleInput {
   name: string;
-  projectIds: string[];
-  appPrefixes: string[];
-  isEnabled: boolean;
-  updatedAt: string;
-}
-
-export interface PermissionRuleInput {
-  name: string;
-  projectIds: string[];
-  appPrefixes: string[];
+  group: string;
+  projectIds?: string[];
   isEnabled?: boolean;
+  canWrite?: boolean;
 }
 
-function parseList(value: string): string[] {
-  try {
-    const parsed = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed.map(String) : [];
-  } catch {
-    return [];
+async function projectsByRule(
+  ruleIds: string[],
+  conn: DbConn = db,
+): Promise<Map<string, string[]>> {
+  const byRule = new Map<string, string[]>();
+  if (ruleIds.length === 0) return byRule;
+  for (const row of await conn
+    .select({
+      ruleId: permissionsRulesProjects.permissionRuleId,
+      projectId: permissionsRulesProjects.projectId,
+    })
+    .from(permissionsRulesProjects)
+    .where(inArray(permissionsRulesProjects.permissionRuleId, ruleIds))) {
+    const list = byRule.get(row.ruleId);
+    if (list) list.push(row.projectId);
+    else byRule.set(row.ruleId, [row.projectId]);
   }
+  return byRule;
 }
 
-function toRecord(row: {
-  id: string;
-  name: string;
-  projectFixes: string;
-  appFixes: string;
-  isEnabled: boolean;
-  updatedAt: string;
-}) {
-  return {
-    id: row.id,
-    name: row.name,
-    projectIds: parseList(row.projectFixes),
-    appPrefixes: parseList(row.appFixes),
-    isEnabled: row.isEnabled,
-    updatedAt: row.updatedAt,
-  };
+async function setProjects(
+  ruleId: string,
+  projectIds: string[],
+  conn: DbConn = db,
+): Promise<void> {
+  await conn
+    .delete(permissionsRulesProjects)
+    .where(eq(permissionsRulesProjects.permissionRuleId, ruleId));
+  if (projectIds.length === 0) return;
+  await conn
+    .insert(permissionsRulesProjects)
+    .values(
+      projectIds.map((projectId) => ({ permissionRuleId: ruleId, projectId })),
+    );
 }
 
 export const permissionRuleDAO = {
-  create: async (input: PermissionRuleInput) => {
-    const [row] = await db
-      .insert(permissionRules)
-      .values({
-        name: input.name.toLowerCase(),
-        projectFixes: JSON.stringify(input.projectIds),
-        appFixes: JSON.stringify(input.appPrefixes),
-      })
-      .returning(permissionRulePublicFields);
-    return toRecord(row);
-  },
-
-  findById: async (id: string) => {
-    const [row] = await db
-      .select(permissionRulePublicFields)
-      .from(permissionRules)
-      .where(eq(permissionRules.id, id))
-      .limit(1);
-    return row ? toRecord(row) : undefined;
-  },
-
-  findByIdOrThrow: async (id: string) => {
-    const rule = await permissionRuleDAO.findById(id);
-    if (!rule) throw notFound("Permission rule", id);
-    return rule;
-  },
-
-  findByName: async (
-    name: string,
-  ) => {
-    const [row] = await db
-      .select(permissionRulePublicFields)
-      .from(permissionRules)
-      .where(eq(permissionRules.name, name.toLowerCase()))
-      .limit(1);
-    return row ? toRecord(row) : undefined;
-  },
+  create: async (input: PermissionRuleInput) =>
+    db.transaction(async (tx) => {
+      const row = one(
+        await tx
+          .insert(permissionRules)
+          .values({
+            name: input.name,
+            group: input.group.toLowerCase(),
+            isEnabled: input.isEnabled ?? false,
+            canWrite: input.canWrite ?? false,
+          })
+          .returning(permissionRulePublicFields),
+      );
+      const projectIds = input.projectIds ?? [];
+      await setProjects(row.id, projectIds, tx);
+      return { ...row, projectIds };
+    }),
 
   list: async (options?: { cursor?: string; limit?: number }) => {
-    const limit = cursorLimit(options?.limit);
-    const where = whereNotNull(lt, permissionRules.id, options?.cursor);
-
     const data = await db
       .select(permissionRulePublicFields)
       .from(permissionRules)
-      .where(where)
+      .where(whereNotNull(lt, permissionRules.id, options?.cursor))
       .orderBy(desc(permissionRules.id))
-      .limit(limit);
+      .limit(cursorLimit(options?.limit));
 
-    return data.map(toRecord);
+    const projects = await projectsByRule(data.map((row) => row.id));
+    return data.map((row) => ({
+      ...row,
+      projectIds: projects.get(row.id) ?? [],
+    }));
   },
 
-  updateOrThrow: async (
-    id: string,
-    data: Partial<PermissionRuleInput>,
-  ) => {
-    const [row] = await db
-      .update(permissionRules)
-      .set({
-        ...(data.name !== undefined ? { name: data.name.toLowerCase() } : {}),
-        ...(data.projectIds !== undefined
-          ? { projectFixes: JSON.stringify(data.projectIds) }
-          : {}),
-        ...(data.appPrefixes !== undefined
-          ? { appFixes: JSON.stringify(data.appPrefixes) }
-          : {}),
-        ...(data.isEnabled !== undefined
-          ? { isEnabled: data.isEnabled ? 1 : 0 }
-          : {}),
-        updatedAt: new Date().toISOString(),
-      })
-      .where(eq(permissionRules.id, id))
-      .returning(permissionRulePublicFields);
-    if (!row) {
-      throw notFound("Permission rule", id);
-    }
-    return toRecord(row);
-  },
+  update: async (id: string, data: Partial<PermissionRuleInput>) =>
+    db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(permissionRules)
+        .set({
+          ...(data.name !== undefined ? { name: data.name } : {}),
+          ...(data.group !== undefined
+            ? { group: data.group.toLowerCase() }
+            : {}),
+          ...(data.isEnabled !== undefined
+            ? { isEnabled: data.isEnabled }
+            : {}),
+          ...(data.canWrite !== undefined ? { canWrite: data.canWrite } : {}),
+          updatedAt: new Date().toISOString(),
+        })
+        .where(eq(permissionRules.id, id))
+        .returning(permissionRulePublicFields);
+      if (row && data.projectIds !== undefined) {
+        await setProjects(id, data.projectIds, tx);
+      }
+      return (
+        row && {
+          ...row,
+          projectIds:
+            data.projectIds ?? (await projectsByRule([id], tx)).get(id) ?? [],
+        }
+      );
+    }),
 
-  delete: (id: string) => db.delete(permissionRules).where(eq(permissionRules.id, id)),
+  delete: async (id: string) =>
+    db.transaction(async (tx) => {
+      await tx
+        .delete(permissionsRulesProjects)
+        .where(eq(permissionsRulesProjects.permissionRuleId, id));
+      await tx.delete(permissionRules).where(eq(permissionRules.id, id));
+    }),
 };

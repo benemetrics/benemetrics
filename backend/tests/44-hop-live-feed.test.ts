@@ -12,35 +12,21 @@
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import type { NatsConnection } from "@nats-io/transport-node";
 import {
-  parseLiveMessages,
   subscribeLiveFeed,
   type LiveEventItem,
 } from "../../frontend/src/lib/live-events";
-import { startAuthCallout } from "../nats-auth-callout";
 import {
-  ADMIN_HEADERS,
-  app,
+  ADMIN_JWT,
   connectTestNats,
   startTestApp,
   waitFor,
 } from "./test-helpers";
-
 const NATS_WS_URL = process.env.NATS_WS_URL || "ws://localhost:9222";
-// The dev issuer keypair is committed (docker-compose nats config); tests
-// sign verdicts with the same key the broker trusts.
-process.env.NATS_AUTH_KEY_SEED ||=
-  "SAAICRLV2CKHUW4DJ4UWKWWZOXS7K4AZ7F3DWLXHXA5FUVBM2OUZ3O3ITM";
 
 let nats: NatsConnection;
 
 beforeAll(async () => {
   nats = await connectTestNats();
-  // The browser-style connection needs a verdict: run the callout service
-  // on this (config-user) connection, like the backend process does.
-  startAuthCallout(
-    nats,
-    () => (app.store as { adminTokenHash?: string }).adminTokenHash as string,
-  );
 });
 
 afterAll(async () => {
@@ -57,7 +43,8 @@ function publish(subject: string, message: Record<string, unknown>) {
 /** Starts the browser client and resolves once its subscription is live. */
 function startFeed(handlers: {
   onItem: (item: LiveEventItem) => void;
-  appNumber: number;
+  projectId: string;
+  appId: string;
 }): Promise<() => void> {
   return new Promise((resolve) => {
     const close = subscribeLiveFeed(
@@ -69,8 +56,9 @@ function startFeed(handlers: {
       },
       {
         url: NATS_WS_URL,
-        appNumber: handlers.appNumber,
-        authToken: ADMIN_HEADERS.Authorization,
+        projectId: handlers.projectId,
+        appId: handlers.appId,
+        authToken: ADMIN_JWT,
       },
     );
   });
@@ -83,32 +71,35 @@ describe("Hop 5: live feed over the NATS WebSocket", () => {
     const items: LiveEventItem[] = [];
     const close = await startFeed({
       onItem: (item) => items.push(item),
-      appNumber: app.appNumber,
+      projectId: app.projectId,
+      appId: app.appId,
     });
     // "connected" is the socket's open event; the SUB registers only after
-    // the auth callout admits the connection, so give it a beat.
-    await Bun.sleep(300);
+    // the auth callout admits the connection, so the message is republished
+    // until the subscription sees it.
+    const message = {
+      id: eventId,
+      projectId: app.projectId,
+      appId: app.appId,
+      envelopeHeader: JSON.stringify({ event_id: eventId }),
+      envelopeItems: JSON.stringify([
+        {
+          header: { type: "event", length: 0 },
+          payload: { event_id: eventId, message: "hop five", level: "error" },
+        },
+      ]),
+      receivedAt: new Date().toISOString(),
+      type: "store",
+    };
     try {
-      await publish(`benemetrics.events.${app.appNumber}`, {
-        id: eventId,
-        projectId: app.projectId,
-        appId: app.appId,
-        envelopeHeader: JSON.stringify({ event_id: eventId }),
-        envelopeItems: JSON.stringify([
-          {
-            header: { type: "event", length: 0 },
-            payload: { event_id: eventId, message: "hop five", level: "error" },
-          },
-        ]),
-        receivedAt: new Date().toISOString(),
-        type: "store",
-      });
-
       const received = await waitFor(
-        async () => items.find((item) => item.id === eventId) ?? null,
+        async () => {
+          publish(`benemetrics.events.${app.projectId}.${app.appId}`, message);
+          await nats.flush();
+          return items.find((item) => item.id === eventId) ?? null;
+        },
         (value) => value !== null,
       );
-      expect(received).not.toBeNull();
       expect(received?.projectId).toBe(app.projectId);
       expect(received?.appId).toBe(app.appId);
       expect(received?.itemTypes).toEqual(["event"]);
@@ -118,17 +109,5 @@ describe("Hop 5: live feed over the NATS WebSocket", () => {
     } finally {
       close();
     }
-  });
-
-  it("ignores messages that are not envelopes", () => {
-    expect(parseLiveMessages("not json")).toEqual([]);
-    expect(parseLiveMessages("[]")).toEqual([]);
-  });
-
-  it("parses a newline-batched payload into one item per envelope", () => {
-    const envelope = (id: string) =>
-      JSON.stringify({ id, envelopeHeader: "{}", envelopeItems: "[]" });
-    const parsed = parseLiveMessages(`${envelope("a")}\n${envelope("b")}\n`);
-    expect(parsed.map((m) => m.id)).toEqual(["a", "b"]);
   });
 });

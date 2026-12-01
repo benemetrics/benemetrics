@@ -7,7 +7,7 @@ export const projects = pgTable("projects", {
     .default(sql`uuidv7()`)
     .primaryKey(),
   name: text("name").notNull(),
-  description: text("description").default(""),
+  description: text("description").notNull().default(""),
   updatedAt: isoTimestamp("updated_at")
     .notNull()
     .default(sql`now()`)
@@ -21,5 +21,4 @@ export const projectPublicFields = {
   updatedAt: projects.updatedAt,
 };
 
-export type Project = typeof projects.$inferSelect;
 export type ProjectInsert = typeof projects.$inferInsert;

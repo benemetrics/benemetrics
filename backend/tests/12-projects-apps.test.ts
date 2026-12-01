@@ -8,30 +8,36 @@
  * Runs in-process through app.handle (no listener, no port).
  */
 
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect, spyOn } from "bun:test";
+import { projectDAO } from "db/dao/projects";
+import { eventsDAO } from "clickhouse/dao/events";
+import { cache, invalidateLogPipeline } from "../cache";
+import { newPipeline } from "shared/log-pipeline";
+import { FLAG_PING, nats } from "../nats";
+import { STREAM_CONSUMERS } from "../stream-consumers";
+import { jetstream } from "@nats-io/jetstream";
 import {
   handleFetch as fetch,
   TEST_ORIGIN,
-  ADMIN_HEADERS,
-  waitForApiGet,
   waitForStoredEvent,
+  makeApiRequest,
+  connectTestNats,
+  makeEventPublisher,
+  waitForConsumerAck,
 } from "./test-helpers";
-import { evaluateRulesForApp } from "../alerting/evaluation";
+const apiRequest = makeApiRequest(() => TEST_ORIGIN);
 
 const baseUrl = TEST_ORIGIN;
 
 interface ProjectResponse {
   id: string;
   name: string;
-  slug: string;
   description: string;
-  appCount: number;
   createdAt: string;
 }
 
 interface AppResponse {
   id: string;
-  number: number;
   projectId: string;
   name: string;
   platform: string;
@@ -39,22 +45,9 @@ interface AppResponse {
   createdAt: string;
 }
 
-async function apiRequest(
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<Response> {
-  const options: RequestInit = {
-    method,
-    headers: ADMIN_HEADERS,
-  };
-  if (body !== undefined) options.body = JSON.stringify(body);
-  return fetch(`${baseUrl}${path}`, options);
-}
-
 describe("Projects & Apps Management", () => {
   it("creates, lists, gets and deletes projects", async () => {
-    const created = await apiRequest("POST", "/api/admin/projects", {
+    const created = await apiRequest("POST", "/api/projects", {
       name: "Checkout Platform",
       description: "Payments and billing services",
     });
@@ -62,66 +55,67 @@ describe("Projects & Apps Management", () => {
     const data = (await created.json()) as ProjectResponse;
     expect(data.id).toBeDefined();
     expect(data.name).toBe("Checkout Platform");
-    expect(data.slug).toBe("checkout-platform");
     expect(data.description).toBe("Payments and billing services");
-    expect(data.appCount).toBe(0);
 
-    const list = await apiRequest("GET", "/api/admin/projects");
+    const list = await apiRequest("GET", "/api/projects");
     expect(list.status).toBe(200);
-    const body = (await list.json()) as { data: ProjectResponse[] };
-    expect(body.data.some((p) => p.id === data.id)).toBe(true);
+    const body = (await list.json()) as ProjectResponse[];
+    expect(body.some((p) => p.id === data.id)).toBe(true);
 
-    const detail = await apiRequest("GET", `/api/admin/projects/${data.id}`);
+    const detail = await apiRequest("GET", `/api/projects/${data.id}`);
     expect(detail.status).toBe(200);
 
-    const deleted = await apiRequest(
-      "DELETE",
-      `/api/admin/projects/${data.id}`,
-    );
+    const deleted = await apiRequest("DELETE", `/api/projects/${data.id}`);
     expect(deleted.status).toBe(200);
 
-    const gone = await apiRequest("GET", `/api/admin/projects/${data.id}`);
+    const gone = await apiRequest("GET", `/api/projects/${data.id}`);
     expect(gone.status).toBe(404);
   });
 
-  it("creates a project with an explicit slug", async () => {
-    const response = await apiRequest("POST", "/api/admin/projects", {
-      name: "Mobile",
-      slug: "mobile-app",
-    });
-    expect(response.status).toBe(200);
-    const data = (await response.json()) as ProjectResponse;
-    expect(data.slug).toBe("mobile-app");
+  it("paginates the project list newest-first without repeating", async () => {
+    for (let index = 0; index < 3; index += 1) {
+      const response = await apiRequest("POST", "/api/projects", {
+        name: `Paged Project ${Date.now()}-${index}`,
+      });
+      expect(response.status).toBe(200);
+    }
+
+    const first = (await (
+      await apiRequest("GET", "/api/projects?limit=2")
+    ).json()) as ProjectResponse[];
+    expect(first).toHaveLength(2);
+
+    const cursor = first[1]!.id;
+    const second = (await (
+      await apiRequest("GET", `/api/projects?limit=2&cursor=${cursor}`)
+    ).json()) as ProjectResponse[];
+
+    // The page after a cursor must not repeat rows from the previous page.
+    const firstIds = new Set(first.map((project) => project.id));
+    expect(second.some((project) => firstIds.has(project.id))).toBe(false);
+    // Descending order: the next page sits strictly below the cursor.
+    expect(second.every((project) => project.id < cursor)).toBe(true);
   });
 
   it("returns 400 when name is missing", async () => {
-    const response = await apiRequest("POST", "/api/admin/projects", {});
+    const response = await apiRequest("POST", "/api/projects", {});
     expect(response.status).toBe(400);
   });
 
-  it("rejects project creation without admin auth", async () => {
-    const response = await fetch(`${baseUrl}/api/admin/projects`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: "x" }),
-    });
-    expect(response.status).toBe(401);
-  });
-
-  it("does not create a project when admin auth is missing", async () => {
-    const response = await fetch(`${baseUrl}/api/admin/projects`, {
+  it("rejects project creation without admin auth and creates nothing", async () => {
+    const response = await fetch(`${baseUrl}/api/projects`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: "NoSideEffect" }),
     });
     expect(response.status).toBe(401);
-    const list = await apiRequest("GET", "/api/admin/projects");
-    const body = (await list.json()) as { data: ProjectResponse[] };
-    expect(body.data.some((p) => p.name === "NoSideEffect")).toBe(false);
+    const list = await apiRequest("GET", "/api/projects");
+    const body = (await list.json()) as ProjectResponse[];
+    expect(body.some((p) => p.name === "NoSideEffect")).toBe(false);
   });
 
   it("creates an app inside a project with the default app creation path", async () => {
-    const project = await apiRequest("POST", "/api/admin/projects", {
+    const project = await apiRequest("POST", "/api/projects", {
       name: "App Project",
     });
     expect(project.status).toBe(200);
@@ -129,21 +123,19 @@ describe("Projects & Apps Management", () => {
 
     const app = await apiRequest(
       "POST",
-      `/api/admin/projects/${projectData.id}/apps`,
-      { name: "Checkout App" },
+      `/api/projects/${projectData.id}/apps`,
+      { name: "Checkout App", platform: "frontend" },
     );
     expect(app.status).toBe(200);
     const appData = (await app.json()) as AppResponse;
     expect(appData.id).toBeDefined();
     expect(appData.projectId).toBe(projectData.id);
     expect(appData.name).toBe("Checkout App");
-    expect(appData.number).toBeDefined();
     expect(appData.publicKey).toBeDefined();
-    expect(appData.number).toBeDefined();
   });
 
   it("creates an app with a custom platform", async () => {
-    const project = await apiRequest("POST", "/api/admin/projects", {
+    const project = await apiRequest("POST", "/api/projects", {
       name: "Platform Project",
     });
     expect(project.status).toBe(200);
@@ -151,40 +143,93 @@ describe("Projects & Apps Management", () => {
 
     const app = await apiRequest(
       "POST",
-      `/api/admin/projects/${projectData.id}/apps`,
-      { name: "iOS App", platform: "objc" },
+      `/api/projects/${projectData.id}/apps`,
+      { name: "iOS App", platform: "mobile" },
     );
     expect(app.status).toBe(200);
     const appData = (await app.json()) as AppResponse;
-    expect(appData.platform).toBe("objc");
+    expect(appData.platform).toBe("mobile");
   });
 
-  it("lists apps for a project", async () => {
-    const project = await apiRequest("POST", "/api/admin/projects", {
-      name: "List Apps Project",
+  it("rejects app creation without a platform", async () => {
+    const project = await apiRequest("POST", "/api/projects", {
+      name: "Platform Required Project",
     });
     expect(project.status).toBe(200);
     const projectData = (await project.json()) as { id: string };
 
-    await apiRequest("POST", `/api/admin/projects/${projectData.id}/apps`, {
-      name: "App One",
-    });
-    await apiRequest("POST", `/api/admin/projects/${projectData.id}/apps`, {
-      name: "App Two",
-    });
-
-    const detail = await apiRequest(
-      "GET",
-      `/api/admin/projects/${projectData.id}`,
+    const app = await apiRequest(
+      "POST",
+      `/api/projects/${projectData.id}/apps`,
+      { name: "No Platform App" },
     );
-    const projectDetail = (await detail.json()) as ProjectResponse & {
-      apps: AppResponse[];
-    };
-    expect(projectDetail.apps).toHaveLength(2);
+    expect(app.status).toBe(400);
+    const unknown = await apiRequest(
+      "POST",
+      `/api/projects/${projectData.id}/apps`,
+      { name: "Unknown Platform App", platform: "javascript" },
+    );
+    expect(unknown.status).toBe(400);
+  });
+
+  it("edits a project and an app", async () => {
+    const project = await apiRequest("POST", "/api/projects", {
+      name: "Editable Project",
+      description: "old",
+    });
+    expect(project.status).toBe(200);
+    const projectData = (await project.json()) as ProjectResponse;
+
+    const patchedProject = await apiRequest(
+      "PATCH",
+      `/api/projects/${projectData.id}`,
+      { name: "Renamed Project", description: "new" },
+    );
+    expect(patchedProject.status).toBe(200);
+    const projectBody = (await patchedProject.json()) as ProjectResponse;
+    expect(projectBody.name).toBe("Renamed Project");
+    expect(projectBody.description).toBe("new");
+
+    const app = await apiRequest(
+      "POST",
+      `/api/projects/${projectData.id}/apps`,
+      { name: "Old App", platform: "frontend" },
+    );
+    expect(app.status).toBe(200);
+    const appData = (await app.json()) as AppResponse;
+
+    const patchedApp = await apiRequest("PATCH", `/api/apps/${appData.id}`, {
+      name: "New App",
+    });
+    expect(patchedApp.status).toBe(200);
+    const appBody = (await patchedApp.json()) as AppResponse;
+    expect(appBody.name).toBe("New App");
+    expect(appBody.platform).toBe("frontend");
+
+    // The platform is fixed at creation.
+    const replatformed = await apiRequest("PATCH", `/api/apps/${appData.id}`, {
+      name: "New App",
+      platform: "service",
+    });
+    expect(replatformed.status).toBe(400);
+
+    const missingProject = await apiRequest(
+      "PATCH",
+      `/api/projects/${crypto.randomUUID()}`,
+      { name: "x" },
+    );
+    expect(missingProject.status).toBe(404);
+
+    const missingApp = await apiRequest(
+      "PATCH",
+      `/api/apps/${crypto.randomUUID()}`,
+      { name: "x" },
+    );
+    expect(missingApp.status).toBe(404);
   });
 
   it("deletes an app", async () => {
-    const project = await apiRequest("POST", "/api/admin/projects", {
+    const project = await apiRequest("POST", "/api/projects", {
       name: "Delete App Project",
     });
     expect(project.status).toBe(200);
@@ -192,60 +237,80 @@ describe("Projects & Apps Management", () => {
 
     const app = await apiRequest(
       "POST",
-      `/api/admin/projects/${projectData.id}/apps`,
-      { name: "To Delete" },
+      `/api/projects/${projectData.id}/apps`,
+      { name: "To Delete", platform: "frontend" },
     );
     expect(app.status).toBe(200);
     const appData = (await app.json()) as { id: string };
 
-    const deleted = await apiRequest("DELETE", `/api/admin/apps/${appData.id}`);
+    const deleted = await apiRequest("DELETE", `/api/apps/${appData.id}`);
     expect(deleted.status).toBe(200);
 
-    const detail = await apiRequest(
-      "GET",
-      `/api/admin/projects/${projectData.id}`,
-    );
-    const projectDetail = (await detail.json()) as ProjectResponse & {
-      apps: AppResponse[];
-    };
-    expect(projectDetail.apps.some((a) => a.id === appData.id)).toBe(false);
+    const gone = await apiRequest("GET", `/api/apps/${appData.id}`);
+    expect(gone.status).toBe(404);
+  });
+
+  it("clears an app's log cache that a push re-filled during the project delete", async () => {
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "Del" })
+    ).json()) as { id: string };
+    const app = (await (
+      await apiRequest("POST", `/api/projects/${project.id}/apps`, {
+        name: "a",
+        platform: "backend",
+      })
+    ).json()) as AppResponse;
+    const remove = projectDAO.delete;
+    const spy = spyOn(projectDAO, "delete").mockImplementationOnce((async (
+      id: string,
+    ) => {
+      await (
+        await cache.LOG_PIPELINE(app.publicKey)
+      ).write({ app, pipeline: {} } as never);
+      return remove(id);
+    }) as never);
+    expect(
+      (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
+    ).toBe(200);
+    spy.mockRestore();
+    expect((await cache.LOG_PIPELINE(app.publicKey)).value).toBeNull();
+  });
+
+  it("rejects a malformed list cursor with 400", async () => {
+    const listed = await apiRequest("GET", "/api/projects?cursor=not-a-uuid");
+    expect(listed.status).toBe(400);
   });
 
   it("duplicates a project with its apps", async () => {
-    const source = await apiRequest("POST", "/api/admin/projects", {
+    const source = await apiRequest("POST", "/api/projects", {
       name: "Source Project",
     });
     expect(source.status).toBe(200);
     const sourceData = (await source.json()) as { id: string };
 
-    await apiRequest("POST", `/api/admin/projects/${sourceData.id}/apps`, {
+    await apiRequest("POST", `/api/projects/${sourceData.id}/apps`, {
       name: "Source App",
+      platform: "frontend",
     });
 
     const copied = await apiRequest(
       "POST",
-      `/api/admin/projects/${sourceData.id}/duplicate`,
+      `/api/projects/${sourceData.id}/duplicate`,
       {
         name: "Copy Project",
       },
     );
     expect(copied.status).toBe(200);
-    const copyData = (await copied.json()) as { id: string; appCount: number };
-    expect(copyData.appCount).toBe(1);
-
-    const copyDetail = await apiRequest(
-      "GET",
-      `/api/admin/projects/${copyData.id}`,
-    );
-    const copyProject = (await copyDetail.json()) as ProjectResponse & {
-      apps: AppResponse[];
-    };
-    expect(copyProject.apps).toHaveLength(1);
-    expect(copyProject.apps[0]!.name).toBe("Source App");
+    const copyData = (await copied.json()) as { id: string };
+    const copiedApps = (await (
+      await apiRequest("GET", `/api/projects/${copyData.id}/apps`)
+    ).json()) as AppResponse[];
+    expect(copiedApps).toHaveLength(1);
+    expect(copiedApps[0]!.name).toBe("Source App");
   });
 
   it("ingests an event through a generated app DSN", async () => {
-    const project = await apiRequest("POST", "/api/admin/projects", {
+    const project = await apiRequest("POST", "/api/projects", {
       name: "Ingest Project",
     });
     expect(project.status).toBe(200);
@@ -253,16 +318,15 @@ describe("Projects & Apps Management", () => {
 
     const app = await apiRequest(
       "POST",
-      `/api/admin/projects/${projectData.id}/apps`,
-      { name: "Ingest App" },
+      `/api/projects/${projectData.id}/apps`,
+      { name: "Ingest App", platform: "frontend" },
     );
     expect(app.status).toBe(200);
     const appData = (await app.json()) as AppResponse;
 
-    const dsn = `http://${appData.publicKey}@test.local/${appData.number}`;
     const eventId = crypto.randomUUID();
     const ingested = await fetch(
-      `${baseUrl}/api/${appData.number}/store/?sentry_key=${appData.publicKey}`,
+      `${baseUrl}/api/1/store/?sentry_key=${appData.publicKey}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -271,17 +335,27 @@ describe("Projects & Apps Management", () => {
           level: "error",
           message: "dsn ingestion test",
           environment: "test",
+          release: "1.2.0",
         }),
       },
     );
     expect(ingested.ok).toBe(true);
 
-    const stored = await waitForStoredEvent(eventId);
-    expect(stored).toBeDefined();
+    await waitForStoredEvent(eventId);
+
+    const stats = await apiRequest(
+      "GET",
+      `/api/projects/${projectData.id}/stats`,
+    );
+    expect(stats.status).toBe(200);
+    expect(await stats.json()).toMatchObject({
+      flags: 0,
+      events: [{ appId: appData.id, events24h: 1, release: "1.2.0" }],
+    });
   });
 
   it("rotates the DSN public key and invalidates the old key", async () => {
-    const project = await apiRequest("POST", "/api/admin/projects", {
+    const project = await apiRequest("POST", "/api/projects", {
       name: "Rotate Project",
     });
     expect(project.status).toBe(200);
@@ -289,15 +363,15 @@ describe("Projects & Apps Management", () => {
 
     const app = await apiRequest(
       "POST",
-      `/api/admin/projects/${projectData.id}/apps`,
-      { name: "Rotate App" },
+      `/api/projects/${projectData.id}/apps`,
+      { name: "Rotate App", platform: "frontend" },
     );
     expect(app.status).toBe(200);
     const appData = (await app.json()) as AppResponse;
     const oldKey = appData.publicKey;
 
     // Old key ingests fine.
-    const before = await fetch(`${baseUrl}/api/${appData.number}/store/`, {
+    const before = await fetch(`${baseUrl}/api/1/store/`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -313,22 +387,19 @@ describe("Projects & Apps Management", () => {
 
     const rotated = await apiRequest(
       "POST",
-      `/api/admin/apps/${appData.id}/rotate-key`,
+      `/api/apps/${appData.id}/rotate-key`,
     );
     expect(rotated.status).toBe(200);
     const rotatedData = (await rotated.json()) as AppResponse;
     expect(rotatedData.publicKey).not.toBe(oldKey);
 
     // The app detail reflects the new key.
-    const detail = await apiRequest(
-      "GET",
-      `/api/admin/apps/${appData.id}`,
-    );
+    const detail = await apiRequest("GET", `/api/apps/${appData.id}`);
     expect(detail.status).toBe(200);
     expect((await detail.json()).publicKey).toBe(rotatedData.publicKey);
 
     // Old key is rejected; new key works.
-    const withOld = await fetch(`${baseUrl}/api/${appData.number}/store/`, {
+    const withOld = await fetch(`${baseUrl}/api/1/store/`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -342,7 +413,7 @@ describe("Projects & Apps Management", () => {
     });
     expect(withOld.status).toBe(401);
 
-    const withNew = await fetch(`${baseUrl}/api/${appData.number}/store/`, {
+    const withNew = await fetch(`${baseUrl}/api/1/store/`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -355,5 +426,258 @@ describe("Projects & Apps Management", () => {
       }),
     });
     expect(withNew.ok).toBe(true);
+  });
+
+  it("clears a scrape target", async () => {
+    const project = await apiRequest("POST", "/api/projects", {
+      name: "Scrape Project",
+    });
+    const projectData = (await project.json()) as { id: string };
+    const app = await apiRequest(
+      "POST",
+      `/api/projects/${projectData.id}/apps`,
+      { name: "Scraped App", platform: "frontend" },
+    );
+    const appData = (await app.json()) as { id: string };
+
+    const set = await apiRequest(
+      "PUT",
+      `/api/apps/${appData.id}/scrape-config`,
+      {
+        url: "http://metrics.local/metrics",
+        frequency: 60,
+        prefixes: [],
+      },
+    );
+    expect(set.status).toBe(200);
+
+    const cleared = await apiRequest(
+      "DELETE",
+      `/api/apps/${appData.id}/scrape-config`,
+    );
+    expect(cleared.status).toBe(200);
+    const reread = await apiRequest("GET", `/api/apps/${appData.id}`);
+    expect(
+      ((await reread.json()) as { scrapeConfig: unknown }).scrapeConfig,
+    ).toBeNull();
+  });
+
+  it("rejects a hostile log regex (400) and accepts a safe one", async () => {
+    const project = await apiRequest("POST", "/api/projects", {
+      name: "Log Regex Guard",
+    });
+    const projectData = (await project.json()) as { id: string };
+    const app = await apiRequest(
+      "POST",
+      `/api/projects/${projectData.id}/apps`,
+      { name: "Regex App", platform: "frontend" },
+    );
+    const appData = (await app.json()) as { id: string };
+
+    const hostile = await apiRequest(
+      "PUT",
+      `/api/apps/${appData.id}/log-config`,
+      {
+        format: "regex",
+        regex: "(a+)+$",
+        mappings: [],
+        unmapped: "drop",
+        version: 1,
+      },
+    );
+    expect(hostile.status).toBe(400);
+
+    const safe = await apiRequest("PUT", `/api/apps/${appData.id}/log-config`, {
+      format: "regex",
+      regex: "^(?<ts>\\S+) (?<level>\\w+) (?<msg>.*)$",
+      mappings: [],
+      unmapped: "drop",
+      version: 1,
+    });
+    expect(safe.status).toBe(200);
+    expect(
+      ((await safe.json()) as { logConfig: { regex: string } }).logConfig.regex,
+    ).toContain("(?<msg>");
+  });
+
+  it("rejects malformed log and scrape configs instead of coercing them", async () => {
+    const project = await apiRequest("POST", "/api/projects", {
+      name: "Config Schema",
+    });
+    const projectData = (await project.json()) as { id: string };
+    const app = await apiRequest(
+      "POST",
+      `/api/projects/${projectData.id}/apps`,
+      { name: "Schema App", platform: "service" },
+    );
+    const appData = (await app.json()) as { id: string };
+    const log = (body: Record<string, unknown>) =>
+      apiRequest("PUT", `/api/apps/${appData.id}/log-config`, {
+        format: "json",
+        regex: "",
+        mappings: [],
+        unmapped: "drop",
+        version: 1,
+        ...body,
+      });
+    expect((await log({})).status).toBe(200);
+    expect((await log({ format: "xml" })).status).toBe(400);
+    expect(
+      (await log({ mappings: [{ target: "message", kind: "magic" }] })).status,
+    ).toBe(400);
+    expect((await log({ version: 0 })).status).toBe(400);
+    const scrape = (frequency: number) =>
+      apiRequest("PUT", `/api/apps/${appData.id}/scrape-config`, {
+        url: "https://metrics.example.com/metrics",
+        frequency,
+        prefixes: [],
+      });
+    expect((await scrape(30)).status).toBe(400);
+    expect((await scrape(7200)).status).toBe(400);
+    expect((await scrape(60.5)).status).toBe(400);
+  });
+
+  it("rejects a scrape target on a disallowed address", async () => {
+    const project = await apiRequest("POST", "/api/projects", {
+      name: "Scrape Guard",
+    });
+    const projectData = (await project.json()) as { id: string };
+    const app = await apiRequest(
+      "POST",
+      `/api/projects/${projectData.id}/apps`,
+      { name: "Guarded App", platform: "frontend" },
+    );
+    const appData = (await app.json()) as { id: string };
+
+    const denied = await apiRequest(
+      "PUT",
+      `/api/apps/${appData.id}/scrape-config`,
+      {
+        url: "http://169.254.169.254/latest/meta-data",
+        frequency: 60,
+        prefixes: [],
+      },
+    );
+    expect(denied.status).toBe(400);
+  });
+
+  it("stops accepting a rotated key for cached log pipelines", async () => {
+    const project = await apiRequest("POST", "/api/projects", {
+      name: "Log Cache Project",
+    });
+    const projectData = (await project.json()) as { id: string };
+    const app = await apiRequest(
+      "POST",
+      `/api/projects/${projectData.id}/apps`,
+      { name: "Logged App", platform: "frontend" },
+    );
+    const appData = (await app.json()) as { id: string; publicKey: string };
+
+    // An uppercase project id is a non-canonical segment, cached under its own key.
+    const logUrl = `${baseUrl}/api/${projectData.id.toUpperCase()}/logs?sentry_key=${appData.publicKey}`;
+    const record =
+      '{"ts":"2026-10-28T23:01:02Z","severity":"ERROR","body":"cache probe","service":{"name":"checkout"}}';
+    const warm = await fetch(logUrl, { method: "POST", body: record });
+    expect(warm.status).toBe(200);
+
+    const rotated = await apiRequest(
+      "POST",
+      `/api/apps/${appData.id}/rotate-key`,
+    );
+    expect(rotated.status).toBe(200);
+
+    const stale = await fetch(logUrl, { method: "POST", body: record });
+    expect(stale.status).toBe(401);
+  });
+
+  it("ends a deleted project's open flag stream", async () => {
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "Streamed" })
+    ).json()) as { id: string };
+    const app = (await (
+      await apiRequest("POST", `/api/projects/${project.id}/apps`, {
+        name: "a",
+        platform: "frontend",
+      })
+    ).json()) as AppResponse;
+    // The stream answers on its first ping.
+    const timer = setInterval(() => nats.publish(FLAG_PING), 100);
+    const stream = await fetch(
+      `${baseUrl}/ofrep/v1/events?sentry_key=${app.publicKey}`,
+    );
+    await apiRequest("DELETE", `/api/projects/${project.id}`);
+    const reader = stream.body!.getReader();
+    try {
+      while (!(await reader.read()).done);
+    } finally {
+      clearInterval(timer);
+    }
+  }, 10000);
+
+  it("drops a queued event whose project was deleted", async () => {
+    const connection = await connectTestNats();
+    const id = crypto.randomUUID();
+    const [projectId, appId] = [crypto.randomUUID(), crypto.randomUUID()];
+    const digest = {
+      eventId: id,
+      fingerprint: "gone",
+      title: "gone",
+      culprit: null,
+      level: "error",
+      type: "error",
+      release: null,
+      environment: null,
+      user: null,
+      tags: {},
+    };
+    try {
+      const { seq } = await makeEventPublisher(() => jetstream(connection))(
+        {
+          id,
+          projectId,
+          appId,
+          envelopeHeader: "{}",
+          envelopeItems: "[]",
+          receivedAt: new Date().toISOString(),
+          issueEvents: JSON.stringify([digest]),
+        },
+        projectId,
+        appId,
+      );
+      await waitForConsumerAck(STREAM_CONSUMERS.events, seq);
+    } finally {
+      await connection.close();
+    }
+    expect(await eventsDAO.findById(id)).toBeUndefined();
+  });
+
+  it("serves project stats while ClickHouse is down", async () => {
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "No CH" })
+    ).json()) as { id: string };
+    spyOn(eventsDAO, "projectStats").mockRejectedValueOnce(new Error("down"));
+    const stats = await apiRequest("GET", `/api/projects/${project.id}/stats`);
+    expect(stats.status).toBe(200);
+    expect(await stats.json()).toEqual({
+      flags: 0,
+      openIssues: [],
+      events: [],
+    });
+  });
+});
+
+describe("Log pipeline cache", () => {
+  it("never serves an entry built from a read that raced an invalidation", async () => {
+    const publicKey = crypto.randomUUID().replaceAll("-", "");
+    // A log push resolves its cache handle, then reads the app from Postgres…
+    const racing = await cache.LOG_PIPELINE(publicKey);
+    // …a key rotation or log-config save lands in between…
+    await invalidateLogPipeline(publicKey);
+    // …and the push caches what it read before the change.
+    await racing.write({
+      app: { projectId: "p", id: "a" },
+      pipeline: newPipeline("stale", "log-mapping"),
+    });
+    expect((await cache.LOG_PIPELINE(publicKey)).value).toBeNull();
   });
 });

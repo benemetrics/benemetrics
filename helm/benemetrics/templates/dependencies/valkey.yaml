@@ -47,20 +47,22 @@ spec:
             - name: data
               mountPath: /data
           readinessProbe:
-            tcpSocket:
-              port: valkey
+            exec:
+              command: ["valkey-cli", "ping"]
             initialDelaySeconds: 5
             periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["valkey-cli", "ping"]
+            initialDelaySeconds: 15
+            periodSeconds: 20
           resources:
             {{- toYaml .Values.dependencies.valkey.resources | nindent 12 }}
+      {{- if not .Values.dependencies.valkey.persistence.enabled }}
       volumes:
         - name: data
-          {{- if .Values.dependencies.valkey.persistence.enabled }}
-          persistentVolumeClaim:
-            claimName: {{ include "benemetrics.fullname" . }}-valkey
-          {{- else }}
           emptyDir: {}
-          {{- end }}
+      {{- end }}
   {{- if .Values.dependencies.valkey.persistence.enabled }}
   volumeClaimTemplates:
     - metadata:

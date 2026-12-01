@@ -3,18 +3,17 @@
 #
 # Usage:
 #   docker compose -f docker-compose.dev.yml up -d
-#   # API: http://localhost:31337   UI: http://localhost:31337/ui
+#   # API: http://localhost:31337   UI: http://localhost:31337
 #   # NATS WebSocket (live feed): ws://localhost:9222
 #   # Keycloak (OIDC provider): http://localhost:8080 (admin/admin)
 #
-# The admin token is generated at boot and printed to the backend's logs —
-# use it for the API-Key credential (see AGENTS.md auth section).
-#
-# OIDC is wired to Keycloak: OIDC_ISSUER/OIDC_CLIENT_ID/OIDC_ALLOW_INSECURE_HTTP
-# are set so the backend accepts provider JWTs issued by the local realm.
+# Authentication is OIDC only. It is wired to Keycloak:
+# OIDC_ISSUER/OIDC_CLIENT_ID/OIDC_ALLOW_INSECURE_HTTP are set so the backend
+# accepts provider JWTs issued by the local realm.
 x-app-environment: &app-environment
   NODE_ENV: development
   DATABASE_URL: postgres://postgres:mysecretpassword@postgres:5432/benemetrics
+  REDIS_URL: redis://valkey:6379
   NATS_SERVERS: nats://nats:4222
   NATS_STREAM_MAX_BYTES: "1073741824"
   # The backend's NATS config user (AUTH account; also the auth-callout
@@ -37,11 +36,13 @@ x-app-environment: &app-environment
   # OIDC provider (Keycloak, plain HTTP — local dev only)
   OIDC_ISSUER: http://192.168.1.176:8080/realms/benemetrics
   OIDC_CLIENT_ID: benemetrics
+  OIDC_ADMIN_GROUP: admin
+  OIDC_GROUPS_CLAIM: groups
   OIDC_ALLOW_INSECURE_HTTP: "true"
 
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:18-alpine
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: mysecretpassword
@@ -49,7 +50,20 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - valkey_data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
   clickhouse:
     image: clickhouse/clickhouse-server:latest
@@ -75,7 +89,7 @@ services:
       NATS_WEBSOCKET_PORT: "9222"
       NATS_STORE_DIR: /data
       NATS_MAX_FILE_STORE: 4GB
-      # Auth callout (docs/nats.md) — dev mirrors production.
+      # Auth callout — dev mirrors production.
       NATS_AUTH_USER: ${NATS_AUTH_USER:-sentries-auth}
       NATS_AUTH_PASSWORD: ${NATS_AUTH_PASSWORD:-sentries-dev-auth-pass}
       NATS_INTERNAL_USER: ${CLICKHOUSE_NATS_USER:-sentries-internal}
@@ -154,7 +168,7 @@ services:
       start_period: 30s
 
   # The API in dev mode: `bun --hot` watches the mounted source tree and
-  # reloads on every change. The admin token is regenerated at each boot.
+  # reloads on every change. Authentication is OIDC-only via Keycloak.
   backend:
     image: oven/bun:1
     working_dir: /usr/src/app
@@ -166,6 +180,8 @@ services:
         condition: service_started
       clickhouse:
         condition: service_started
+      valkey:
+        condition: service_healthy
       nats:
         condition: service_started
       keycloak:
@@ -179,6 +195,7 @@ services:
 
 volumes:
   postgres_data:
+  valkey_data:
   clickhouse_data:
   nats_data:
   rustfs_data:
@@ -200,7 +217,7 @@ configs:
       }
 
       # Everything shares the global account; the isolation is the callout's
-      # per-user claim (sub-only, app shards) — docs/nats.md. The config
+      # per-user claim (sub-only, app shards). The config
       # users bypass the callout: the backend is the auth service itself and
       # the ClickHouse engine is a deployment-internal consumer.
       authorization {

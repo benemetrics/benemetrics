@@ -1,0 +1,32 @@
+import { migration as legacyEventsShape } from "./0001_legacy_events_shape";
+import { migration as createStores } from "./0000_create_stores";
+import { migration as engineTables } from "./0002_engine_tables";
+import { migration as eventsMv } from "./0003_events_mv";
+import { migration as metricsTags } from "./0005_metrics_tags";
+import { migration as eventsTtl } from "./0006_events_ttl";
+import { migration as dropIssueEvents } from "./0007_drop_issue_events";
+import { migration as issueEvents } from "./0008_issue_events";
+import { migration as eventsRelease } from "./0009_events_release";
+import { migration as flagMetrics } from "./0010_flag_metrics";
+import { migration as flagExposures } from "./0011_flag_exposures";
+import { migration as metricsAppKey } from "./0012_metrics_app_key";
+
+// The ClickHouse schema, in the order the migrations apply.
+export const CLICKHOUSE_MIGRATIONS = [
+  createStores,
+  legacyEventsShape,
+  engineTables,
+  eventsMv,
+  metricsTags,
+  eventsTtl,
+  dropIssueEvents,
+  issueEvents,
+  eventsRelease,
+  flagMetrics,
+  flagExposures,
+  metricsAppKey,
+];
+
+export { readEventsInterval } from "./ttl";
+export type { ClickHouseMigration } from "./types";
+export type { MigrationDb } from "./db";

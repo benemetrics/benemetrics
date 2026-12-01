@@ -1,8 +1,8 @@
+import { Link } from "@/components/app-link";
 import { MonitorPlay } from "lucide-react";
 import type { ReactNode } from "react";
-import type { Level } from "../lib/data";
-import { Link } from "react-router-dom";
-import { cn } from "../lib/utils";
+import type { Level } from "@/lib/data";
+import { cn } from "@/lib/utils";
 
 const levelClass: Record<Level, string> = {
   fatal: "bg-destructive/20 text-destructive border-destructive/40",
@@ -50,7 +50,10 @@ export function ReplayBadge({
     return (
       <span
         title="Session replay available (rrweb)"
-        className={cn("inline-flex shrink-0 items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-primary", className)}
+        className={cn(
+          "inline-flex shrink-0 items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-primary",
+          className,
+        )}
       >
         {content}
       </span>
@@ -62,7 +65,10 @@ export function ReplayBadge({
       title="Watch session replay (rrweb)"
       aria-label={`Watch session replay${duration ? `, ${formatReplayDuration(duration)}` : ""}`}
       onClick={onClick}
-      className={cn("inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-primary hover:bg-primary/20", className)}
+      className={cn(
+        "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-primary hover:bg-primary/20",
+        className,
+      )}
     >
       {content}
     </button>
@@ -85,46 +91,12 @@ export function Pill({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[11px]",
+        "inline-flex max-w-full flex-wrap items-center gap-1 break-all rounded-sm border px-1.5 py-0.5 font-mono text-[11px]",
         tones[tone],
       )}
     >
       {children}
     </span>
-  );
-}
-
-export function Sparkline({
-  data,
-  className,
-}: {
-  data: number[];
-  className?: string;
-}) {
-  const max = Math.max(...data, 1);
-  const w = 96;
-  const h = 24;
-  const bw = w / data.length;
-  return (
-    <svg
-      viewBox={`0 0 ${w} ${h}`}
-      className={cn("h-6 w-24", className)}
-      preserveAspectRatio="none"
-    >
-      {data.map((v, i) => {
-        const bh = Math.max(1, (v / max) * h);
-        return (
-          <rect
-            key={i}
-            x={i * bw + 0.5}
-            y={h - bh}
-            width={bw - 1}
-            height={bh}
-            className="fill-primary/70"
-          />
-        );
-      })}
-    </svg>
   );
 }
 
@@ -187,10 +159,11 @@ export function Crumbs({
     <nav className="flex flex-wrap items-center gap-1 font-mono text-xs text-muted-foreground">
       <span className="text-primary">~</span>
       {items.map((it, i) => (
-        <span key={i} className="flex items-center gap-1">
+        <span key={i} className="flex min-w-0 max-w-full items-center gap-1 break-all">
           <span>/</span>
           {it.to ? (
-            <Link to={it.to} className="hover:text-foreground">
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            <Link to={it.to as any} params={it.params as any} className="hover:text-foreground">
               {it.label}
             </Link>
           ) : (
@@ -207,16 +180,11 @@ export function Btn({
   variant = "ghost",
   className,
   ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "primary" | "ghost" | "danger";
-}) {
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "ghost" | "danger" }) {
   const v = {
-    primary:
-      "bg-primary text-primary-foreground hover:bg-primary/90 border-primary",
-    ghost:
-      "bg-secondary text-secondary-foreground hover:bg-muted border-border",
-    danger:
-      "bg-destructive/10 text-destructive hover:bg-destructive/20 border-destructive/30",
+    primary: "bg-primary text-primary-foreground hover:bg-primary/90 border-primary",
+    ghost: "bg-secondary text-secondary-foreground hover:bg-muted border-border",
+    danger: "bg-destructive/10 text-destructive hover:bg-destructive/20 border-destructive/30",
   };
   return (
     <button

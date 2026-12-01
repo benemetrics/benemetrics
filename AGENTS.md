@@ -1,0 +1,16 @@
+# AGENTS.md
+
+## Working style
+
+- Always use Graphify to support decisions, especially when searching or exploring the codebase. Prefer querying the existing graph before broad grepping.
+- Keep code minimal and simple.
+- Do not add constants used only once; inline them.
+- Do not add wrapper functions that only call one other function; call the target directly from the start.
+- Avoid unnecessary complexity and speculative abstractions.
+- Always look for alternative architectural solutions that would simplify the design. Do not implement an architectural change without my approval.
+- Always check for dead code, and for code that does not belong in that file or feature.
+- Never prompt for approval to remove dead code. Remove it and always state exactly what was removed.
+- Always reason about every piece of code and justify to yourself why it exists and where it belongs.
+- Do not run the e2e suite on every change. Run the backend unit/integration tests for fast feedback; reserve e2e for large refactors.
+- Create database migrations with `bunx drizzle-kit generate`; do not hand-write migration files.
+- Do CPU work on the frontend whenever possible: parsing, formatting, validation, query construction and other client-side concerns. The backend should own data access, authorization, business invariants and SQL. Do not spend server CPU on work the client can do.

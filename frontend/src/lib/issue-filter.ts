@@ -1,42 +1,67 @@
-import type { IssueStatus } from "./data";
-import type { IssueSummary } from "../hooks/use-app-issues";
+import type { Issue } from "@/lib/data";
 
-export const issueFilterKeys = ["level", "environment", "release", "browser", "handled", "is"] as const;
+export const issueFilterKeys = [
+  "level",
+  "is",
+  "release",
+  "environment",
+  "browser",
+  "os",
+  "device",
+  "flag",
+  "handled",
+  "assignee",
+] as const;
 export type IssueFilterKey = (typeof issueFilterKeys)[number];
 
-// Values are suggested from the issues actually loaded (tag values + fixed
-// keys) — nothing is invented for tags the backend never carries (no
-// assignee surface exists).
-export function issueFilterValues(key: IssueFilterKey, issues: IssueSummary[]): string[] {
+export const issueFilterHints: Record<IssueFilterKey, string> = {
+  level: "Severity",
+  is: "Triage status",
+  release: "Release version",
+  environment: "Deploy environment",
+  browser: "Browser / runtime",
+  os: "OS & version (e.g. Android 15)",
+  device: "Device type or model",
+  flag: "Feature flag state (key=variant)",
+  handled: "Caught by your code",
+  assignee: "Who owns it",
+};
+
+export function issueFilterValues(key: IssueFilterKey, issues: Issue[]): string[] {
   if (key === "is") return ["unresolved", "resolved", "ignored"];
   if (key === "level") return ["fatal", "error", "warning", "info"];
   if (key === "handled") return ["yes", "no"];
   return [
-    ...new Set(
-      issues
-        .map((i) => i.tags?.[key as "environment" | "release" | "browser" | "handled"])
-        .filter((v): v is string => !!v),
-    ),
-  ].sort();
+    ...new Set(issues.map((i) => (key === "assignee" ? (i.assignee ?? "unassigned") : i.tags[key]) ?? "")),
+  ]
+    .filter(Boolean)
+    .sort();
 }
 
-export function matchesIssueFilter(issue: IssueSummary, query: string, status: IssueStatus): boolean {
-  const tokens = query.match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
-  return tokens.every((token) => {
-    const split = token.indexOf(":");
-    const key = token.slice(0, split);
-    const value = token.slice(split + 1).replaceAll('"', "").toLowerCase();
-    if (split > 0 && (issueFilterKeys as readonly string[]).includes(key)) {
-      const actual =
-        key === "is"
-          ? status
-          : key === "level"
-            ? issue.level
-            : issue.tags?.[key as "environment" | "release" | "browser" | "handled"];
-      return actual?.toLowerCase() === value;
-    }
-    return `${issue.type} ${issue.title} ${issue.culprit ?? ""} ${issue.fingerprint}`
-      .toLowerCase()
-      .includes(token.replaceAll('"', "").toLowerCase());
-  });
+export function formatToken(key: string, value: string) {
+  return `${key}:${value.includes(" ") ? `"${value}"` : value}`;
+}
+
+export type Suggestion = { label: string; hint?: string; insert: string };
+
+export function issueFilterSuggestions(query: string, issues: Issue[]): Suggestion[] {
+  const m = query.match(/^(.*?)((?:[^\s"]|"[^"]*"?)*)$/);
+  const head = m?.[1] ?? "";
+  const cur = m?.[2] ?? "";
+  const split = cur.indexOf(":");
+  if (split < 0) {
+    const pre = cur.toLowerCase();
+    return issueFilterKeys
+      .filter((k) => k.startsWith(pre))
+      .map((k) => ({ label: `${k}:`, hint: issueFilterHints[k], insert: `${head}${k}:` }));
+  }
+  const key = cur.slice(0, split) as IssueFilterKey;
+  if (!issueFilterKeys.includes(key)) return [];
+  const pre = cur
+    .slice(split + 1)
+    .replaceAll('"', "")
+    .toLowerCase();
+  return issueFilterValues(key, issues)
+    .filter((v) => v.toLowerCase().includes(pre))
+    .map((v) => ({ label: formatToken(key, v), insert: `${head}${formatToken(key, v)} ` }));
 }

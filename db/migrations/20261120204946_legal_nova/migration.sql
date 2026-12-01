@@ -1,0 +1,1 @@
+ALTER TABLE "apps" ADD COLUMN "scrape_config" jsonb;

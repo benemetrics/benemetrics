@@ -1,237 +1,137 @@
 /**
  * E2E Test: Error Tracking
  *
- * Tests Sentry error tracking features from 01-error-tracking.md
- * Uses the Elysia way of running the API without attaching to a port.
+ * The official SDK captures errors against a real listener; the stored
+ * events keep what the SDK sent, and a custom fingerprint groups events
+ * into one issue.
  */
 
 import * as Sentry from "@sentry/bun";
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
-import { startTestServer, ADMIN_HEADERS, type TestServer } from "./test-helpers";
+import {
+  startTestServer,
+  type TestServer,
+  initSentryForTest,
+  makeEventWaiters,
+  makeApiRequest,
+  waitFor,
+} from "./test-helpers";
+const { waitForEvent } = makeEventWaiters<any>(
+  () => testServer.baseUrl,
+  () => testServer.appId,
+);
+const api = makeApiRequest(() => testServer.baseUrl);
+let testServer: TestServer;
 
-let SERVER_URL = "";
-let testServer: TestServer | null = null;
-
-interface TestResult {
-  id?: string;
-  [key: string]: unknown;
-}
-
-async function apiRequest(
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<Response> {
-  const url = new URL(`${SERVER_URL}${path}`);
-  const options: RequestInit = {
-    method,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: ADMIN_HEADERS.Authorization,
-    },
-  };
-  if (body !== undefined) {
-    options.body = JSON.stringify(body);
-  }
-  return await fetch(url, options);
-}
-
-async function fetchEvent(eventId: string): Promise<TestResult | null> {
-  const response = await apiRequest("GET", `/events/${eventId}`);
-  if (response.status === 404) return null;
-  return await response.json();
-}
-
-async function fetchAllEvents(): Promise<TestResult[]> {
-  const response = await apiRequest("GET", "/events");
-  const body = (await response.json()) as
-    { data?: TestResult[] } | TestResult[];
-  return Array.isArray(body) ? body : (body.data ?? []);
-}
-
-async function waitForEvent(
-  eventId: string,
-  timeout: number = 5000,
-): Promise<TestResult | null> {
-  const start = Date.now();
-  while (Date.now() - start < timeout) {
-    const event = await fetchEvent(eventId);
-    if (event) return event;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  return null;
-}
-
-function initSentryForTest(config: { dsn: string; release?: string }): void {
-  const { init } = require("@sentry/bun");
-  init({
-    dsn: config.dsn,
-    release: config.release || "test-release",
-    environment: "test",
-    defaultIntegrations: false,
-  });
-}
-
-let DSN = process.env.SENTRY_DSN || "";
-
-// Self-contained backend: apps are only created through the admin API,
-// so the SDK gets a real DSN provisioned on an ephemeral port.
 beforeAll(async () => {
   testServer = await startTestServer();
-  SERVER_URL = testServer.baseUrl;
-  if (!DSN) DSN = testServer.dsn;
+  initSentryForTest({ dsn: testServer.dsn });
 });
 
 afterAll(() => {
   testServer?.stop();
 });
 
-describe("Error Tracking (01-error-tracking.md)", () => {
-  beforeAll(async () => {
-    initSentryForTest({ dsn: DSN });
-  });
+async function captured(capture: () => string): Promise<any> {
+  const eventId = capture();
+  await Sentry.flush(5000);
+  const event = await waitForEvent(eventId);
+  expect(event.event_id).toBe(eventId);
+  return event;
+}
 
-  it("captures a generic Error exception and fetches it by ID", async () => {
-    const eventId = Sentry.captureException(
-      new Error("Test error from 01-error-tracking"),
+describe("Error Tracking", () => {
+  it("captures a generic Error", async () => {
+    const event = await captured(() =>
+      Sentry.captureException(new Error("Test error from 01-error-tracking")),
     );
-    expect(eventId).toBeDefined();
-
-    await Sentry.flush(5000);
-    const event = await waitForEvent(eventId);
-
-    expect(event).toBeDefined();
-    expect((event as any).event_id).toBe(eventId);
-    expect((event as any).exception?.values?.[0]?.value).toContain(
+    expect(event.exception.values[0].value).toBe(
       "Test error from 01-error-tracking",
     );
   });
 
-  it("captures a TypeError with stack trace and fetches it", async () => {
-    let eventId = "";
-    try {
-      const obj: any = null;
-      obj.nonExistentProperty();
-    } catch (e) {
-      eventId = Sentry.captureException(e as Error);
-    }
-    expect(eventId).toBeDefined();
-
-    await Sentry.flush(5000);
-    const event = await waitForEvent(eventId);
-
-    expect(event).toBeDefined();
-    expect((event as any).event_id).toBe(eventId);
-    expect((event as any).exception).toBeDefined();
-    expect((event as any).exception.values[0].type).toBe("TypeError");
-  });
-
-  it("captures a custom error with context and fetches it", async () => {
-    const error = new Error("Custom error with context");
-    const eventId = Sentry.captureException(error, {
-      extra: { userId: "user-123", action: "checkout" },
-      tags: { feature: "payments" },
+  it("captures a TypeError with its stack trace", async () => {
+    const event = await captured(() => {
+      try {
+        const obj: any = null;
+        obj.nonExistentProperty();
+      } catch (e) {
+        return Sentry.captureException(e);
+      }
+      throw new Error("unreachable");
     });
-    expect(eventId).toBeDefined();
-
-    await Sentry.flush(5000);
-    const event = await waitForEvent(eventId);
-
-    expect(event).toBeDefined();
-    expect((event as any).extra?.userId).toBe("user-123");
-    expect((event as any).extra?.action).toBe("checkout");
-    expect((event as any).tags?.feature).toBe("payments");
-  });
-
-  it("captures a message event and fetches it", async () => {
-    const eventId = Sentry.captureMessage(
-      "Something noteworthy happened",
-      "warning",
+    expect(event.exception.values[0].type).toBe("TypeError");
+    expect(event.exception.values[0].stacktrace.frames.length).toBeGreaterThan(
+      0,
     );
-    expect(eventId).toBeDefined();
-
-    await Sentry.flush(5000);
-    const event = await waitForEvent(eventId);
-
-    expect(event).toBeDefined();
-    expect((event as any).event_id).toBe(eventId);
-    expect((event as any).message).toBe("Something noteworthy happened");
-    expect((event as any).level).toBe("warning");
   });
 
-  it("captures event with user context and fetches it", async () => {
-    Sentry.setUser({
+  it("captures a message with its level", async () => {
+    const event = await captured(() =>
+      Sentry.captureMessage("Something noteworthy happened", "warning"),
+    );
+    expect(event.message).toBe("Something noteworthy happened");
+    expect(event.level).toBe("warning");
+  });
+
+  it("keeps scope user, tags and extra", async () => {
+    // A local scope keeps the user/tags out of later tests.
+    const event = await captured(() =>
+      Sentry.withScope((scope) => {
+        scope.setUser({ id: "user-456", email: "test@example.com" });
+        scope.setTag("service", "api");
+        scope.setExtra("payload", { foo: "bar" });
+        return Sentry.captureException(new Error("Scoped error"));
+      }),
+    );
+    expect(event.user).toMatchObject({
       id: "user-456",
       email: "test@example.com",
-      username: "testuser",
     });
-    const eventId = Sentry.captureMessage("User action tracked");
-    expect(eventId).toBeDefined();
-
-    await Sentry.flush(5000);
-    const event = await waitForEvent(eventId);
-
-    expect(event).toBeDefined();
-    expect((event as any).user?.id).toBe("user-456");
-    expect((event as any).user?.email).toBe("test@example.com");
-    expect((event as any).user?.username).toBe("testuser");
+    expect(event.tags.service).toBe("api");
+    expect(event.extra.payload).toEqual({ foo: "bar" });
   });
 
-  it("captures event with tags and extra data and fetches it", async () => {
-    Sentry.setTag("service", "api");
-    Sentry.setTag("version", "2.1.0");
-    const eventId = Sentry.captureException(new Error("Tagged error"), {
-      extra: { requestId: "req-789", payload: { foo: "bar" } },
+  it("keeps the request context", async () => {
+    const event = await captured(() =>
+      Sentry.captureEvent({
+        message: "Request error",
+        level: "error",
+        request: {
+          url: "https://api.example.com/orders",
+          method: "POST",
+          data: { items: [{ id: 1, qty: 2 }] },
+        },
+      }),
+    );
+    expect(event.request).toMatchObject({
+      url: "https://api.example.com/orders",
+      method: "POST",
+      data: { items: [{ id: 1, qty: 2 }] },
     });
-    expect(eventId).toBeDefined();
-
-    await Sentry.flush(5000);
-    const event = await waitForEvent(eventId);
-
-    expect(event).toBeDefined();
-    expect((event as any).tags?.service).toBe("api");
-    expect((event as any).tags?.version).toBe("2.1.0");
-    expect((event as any).extra?.requestId).toBe("req-789");
-    expect((event as any).extra?.payload).toEqual({ foo: "bar" });
   });
 
-  it("captures event with custom fingerprint and fetches it", async () => {
-    const eventId = Sentry.captureEvent({
-      message: "Grouped error",
-      fingerprint: ["custom-group", "error-type"],
-      level: "error",
-    });
-    expect(eventId).toBeDefined();
+  it("groups events with the same custom fingerprint into one issue", async () => {
+    const fingerprint = ["custom-group", crypto.randomUUID()];
+    for (const message of ["First grouped error", "Second grouped error"]) {
+      await captured(() =>
+        Sentry.captureEvent({ message, fingerprint, level: "error" }),
+      );
+    }
 
-    await Sentry.flush(5000);
-    const event = await waitForEvent(eventId);
-
-    expect(event).toBeDefined();
-    expect((event as any).fingerprint).toEqual(["custom-group", "error-type"]);
-  });
-
-  it("captures event with request context and fetches it", async () => {
-    const eventId = Sentry.captureEvent({
-      message: "Request error",
-      level: "error",
-      request: {
-        url: "https://api.example.com/orders",
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        query_string: "filter=active",
-        data: { items: [{ id: 1, qty: 2 }] },
+    const issue = await waitFor(
+      async () => {
+        const body = (await (
+          await api("GET", `/api/apps/${testServer.appId}/issues?limit=100`)
+        ).json()) as {
+          data: Array<{ fingerprint: string; eventCount: number }>;
+        };
+        return body.data.find(
+          (entry) => entry.fingerprint === fingerprint.join("::"),
+        );
       },
-    });
-    expect(eventId).toBeDefined();
-
-    await Sentry.flush(5000);
-    const event = await waitForEvent(eventId);
-
-    expect(event).toBeDefined();
-    expect((event as any).request?.url).toBe("https://api.example.com/orders");
-    expect((event as any).request?.method).toBe("POST");
-    expect((event as any).request?.data).toEqual({
-      items: [{ id: 1, qty: 2 }],
-    });
+      (entry) => entry?.eventCount === 2,
+    );
+    expect(issue!.eventCount).toBe(2);
   });
 });

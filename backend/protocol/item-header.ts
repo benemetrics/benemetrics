@@ -4,8 +4,11 @@ interface ItemHeader {
     | "transaction"
     | "span"
     | "session"
+    | "sessions"
     | "profile"
     | "replay_event"
+    | "replay_recording"
+    | "attachment"
     | "check_in"
     | "feedback"
     | "user_feedback";

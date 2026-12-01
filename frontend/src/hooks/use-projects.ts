@@ -1,162 +1,87 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, PAGE_SIZE } from "../lib/api";
-
-// Real records coming back from /api/admin/projects (projectDAO.list +
-// findByIdOrThrow + appDAO.listByProject shapes).
-export interface AppRecord {
-  id: string;
-  number: number;
-  projectId: string;
-  name: string;
-  platform: string;
-  publicKey: string;
-  crashFree?: number;
-  release?: string;
-}
+import { api, ApiError } from "@/lib/api";
+import { fetchAllPages } from "@/lib/pagination";
+import type { AppRecord } from "./use-apps";
+import { useResource } from "./use-resource";
 
 export interface ProjectRecord {
   id: string;
   name: string;
-  slug: string;
   description: string;
-  team?: string;
+  updatedAt: string;
+  canWrite?: boolean;
 }
 
-export interface ChannelRecord {
-  id: string;
-  name: string;
-  type: string;
-  config: string;
-  verified?: boolean;
-}
-
-export function useProjects() {
-  const [projects, setProjects] = useState<ProjectRecord[] | null>(null);
-  const [error, setError] = useState<number | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    api.api.admin.projects
-      .get({ query: { limit: PAGE_SIZE } })
-      .then((res: { error?: unknown; data?: unknown; status?: number }) => {
-        if (!alive) return;
-        if (res.error) {
-          setError((res as { status?: number }).status ?? 500);
-          setProjects(null);
-          return;
-        }
-        setProjects((res.data as { data: ProjectRecord[] }).data);
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  return { projects, error };
-}
-
-interface ProjectAppIssues {
-  unresolvedCount: number | null;
-  eventCount: number;
-}
-
-// Sum of open-issue event counts per app, read from the issue query protocol
-// (`app:<id> is:unresolved`). `unresolvedCount === null` may mean more issues
-// than one page — the UI renders "≥" instead of an invented total.
-async function openIssuesForApp(appId: string): Promise<ProjectAppIssues> {
-  const res = await api["api/admin/issues"].get({
-    query: {
-      query: `app:${appId} is:unresolved`,
-      sort: "new",
-      limit: PAGE_SIZE,
-    },
-  });
-  if (res.error) return { unresolvedCount: null, eventCount: 0 };
-  const issues: Array<{ eventCount: number }> = (
-    res.data as { data: Array<{ eventCount: number }> }
-  ).data;
-  const unresolvedCount = issues.length >= PAGE_SIZE ? null : issues.length;
-  return {
-    unresolvedCount,
-    eventCount: issues.reduce(
-      (s: number, i: { eventCount: number }) => s + i.eventCount,
-      0,
-    ),
-  };
+export interface AppOverview extends AppRecord {
+  openIssues: number;
+  events24h: number;
+  release: string;
 }
 
 export interface ProjectDetail extends ProjectRecord {
-  apps: Array<AppRecord & { unresolvedCount: number | null; events: number }>;
+  apps: AppOverview[];
+  openIssues: number;
+  events24h: number;
+  flags: number;
 }
 
-export function useProject(projectId: string | undefined) {
-  const [detail, setDetail] = useState<ProjectDetail | null>(null);
-  const [notFound, setNotFound] = useState(false);
-  const [reload, setReload] = useState(0);
-  const bump = useCallback(() => setReload((r) => r + 1), []);
-
-  useEffect(() => {
-    if (!projectId) return;
-    let alive = true;
-    setDetail(null);
-    setNotFound(false);
-    api["api/admin/projects"][projectId]
-      .get()
-      .then(async (res: { error?: unknown; data?: unknown }) => {
-        if (!alive) return;
-        if (res.error) {
-          setNotFound(true);
-          return;
-        }
-        const { data } = res;
-        // Route-handler returns don't flow typed through this composed route
-        // tree, so the read data is declared here instead of trusted implicitly.
-        const project = data as ProjectRecord;
-        const appList = (data as { apps: AppRecord[] }).apps;
-        const apps = await Promise.all(
-          appList.map(async (a) => ({
-            ...a,
-            ...(await openIssuesForApp(a.id)),
-          })),
-        );
-        if (!alive) return;
-        setDetail({
-          ...project,
-          apps: apps.map(({ unresolvedCount, eventCount, ...app }) => ({
-            ...app,
-            unresolvedCount,
-            events: eventCount,
-          })),
-        });
-      });
-    return () => {
-      alive = false;
-    };
-  }, [projectId, reload]);
-
-  return { detail, notFound, reload: bump };
+interface ProjectStats {
+  flags: number;
+  openIssues: { appId: string; count: number }[];
+  events: { appId: string; events24h: number; release: string }[];
 }
 
-export function useChannels(projectId: string | undefined) {
-  const [channels, setChannels] = useState<ChannelRecord[] | null>(null);
-  const [tick, setTick] = useState(0);
-  const reload = useCallback(() => setTick((t) => t + 1), []);
-
-  useEffect(() => {
-    if (!projectId) return;
-    let alive = true;
-    api["api/admin/alerting"]["channels"]
-      .get({ query: { projectId, limit: PAGE_SIZE } })
-      .then((res: { error?: unknown; data?: unknown }) => {
-        if (!alive) return;
-        setChannels(
-          res.error ? [] : (res.data as { data: ChannelRecord[] }).data,
-        );
-      });
-    return () => {
-      alive = false;
+async function withStats(
+  id: string,
+  project: ProjectRecord | Promise<ProjectRecord>,
+  signal: AbortSignal,
+): Promise<ProjectDetail> {
+  const [record, apps, stats] = await Promise.all([
+    project,
+    fetchAllPages<AppRecord>(`/api/projects/${id}/apps`, signal, (app) => app.id),
+    api.get<ProjectStats>(`/api/projects/${id}/stats`, signal),
+  ]);
+  const overviews = apps.map((app) => {
+    const events = stats.events.find((row) => row.appId === app.id);
+    return {
+      ...app,
+      openIssues: stats.openIssues.find((row) => row.appId === app.id)?.count ?? 0,
+      events24h: events?.events24h ?? 0,
+      release: events?.release ?? "",
     };
-  }, [projectId, tick]);
+  });
+  return {
+    ...record,
+    apps: overviews,
+    openIssues: overviews.reduce((sum, app) => sum + app.openIssues, 0),
+    events24h: overviews.reduce((sum, app) => sum + app.events24h, 0),
+    flags: stats.flags,
+  };
+}
 
-  return { channels, reload };
+export function useProjectDetail(projectId: string | undefined) {
+  return useResource<ProjectDetail>(
+    (signal) =>
+      withStats(projectId!, api.get<ProjectRecord>(`/api/projects/${projectId}`, signal), signal),
+    [projectId],
+    { enabled: !!projectId, fallbackError: "Failed to load project." },
+  );
+}
+
+export function useProjectsOverview() {
+  return useResource<ProjectDetail[]>(
+    async (signal) => {
+      const list = await fetchAllPages<ProjectRecord>("/api/projects", signal, (p) => p.id);
+      const details = await Promise.all(
+        list.map((project) =>
+          withStats(project.id, project, signal).catch((cause) => {
+            if (cause instanceof ApiError && cause.status === 404) return null;
+            throw cause;
+          }),
+        ),
+      );
+      return details.filter((detail) => detail !== null);
+    },
+    [],
+    { fallbackError: "Failed to load projects." },
+  );
 }

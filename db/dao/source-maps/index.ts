@@ -1,82 +1,46 @@
 import { db } from "db";
-import {
-  artifactPublicFields,
-  sourceMaps,
-  type SourceMapInsert,
-} from "db/schema/source-maps";
-import { and, desc, eq, sql } from "drizzle-orm";
-import { internalError } from "backend/errors";
-import { cursorLimit } from "../cursor";
-import { apps } from "db/schema/apps";
-import { whereNotNull } from "db/utils";
+import { sourceMaps, type SourceMapInsert } from "db/schema/source-maps";
+import { and, desc, eq, getTableColumns, inArray, or, sql } from "drizzle-orm";
 
-// The artifact metadata never carries the (potentially large) map body;
-// `size` is derived in the database from the stored text.
+const { mapJson, ...meta } = getTableColumns(sourceMaps);
+
 export const sourceMapDAO = {
-  create: async (data: SourceMapInsert) => {
-    const [created] = await db
+  create: (data: SourceMapInsert) =>
+    db
       .insert(sourceMaps)
       .values(data)
-      // Re-uploading the same artifact updates it in place.
+      // Re-uploading the same app + release + dist + filename updates it in
+      // place. `updatedAt` is the cache version, so it must move even though
+      // `$onUpdate` does not run for an upsert.
       .onConflictDoUpdate({
-        target: [sourceMaps.projectId, sourceMaps.release, sourceMaps.filename],
-        set: data,
-      })
-      .returning(artifactPublicFields);
-    if (!created) throw internalError("Failed to create source map");
-    return created;
-  },
+        target: [
+          sourceMaps.appId,
+          sourceMaps.release,
+          sourceMaps.dist,
+          sourceMaps.filename,
+        ],
+        set: { ...data, updatedAt: sql`now()` },
+      }),
 
-  findById: (id: string) =>
+  find: (appId: string, release: string, debugIds: Iterable<string>) =>
     db
-      .select(artifactPublicFields)
-      .from(sourceMaps)
-      .where(eq(sourceMaps.id, id))
-      .limit(1)
-      .then(([row]) => row),
-
-  // Symbolication only needs the artifact identity and its body.
-  findByRelease: (projectId: string, release: string) =>
-    db
-      .select({
-        id: sourceMaps.id,
-        filename: sourceMaps.filename,
-        mapJson: sourceMaps.mapJson,
-      })
+      .select(meta)
       .from(sourceMaps)
       .where(
         and(
-          eq(sourceMaps.projectId, projectId),
-          eq(sourceMaps.release, release),
+          eq(sourceMaps.appId, appId),
+          or(
+            eq(sourceMaps.release, release),
+            inArray(sourceMaps.debugId, [...debugIds]),
+          ),
         ),
       )
       .orderBy(desc(sourceMaps.id)),
 
-  list: (
-    options: { appId?: string | null },
-    page: { cursor?: string; limit?: number },
-  ) =>
+  findBody: (id: string) =>
     db
-      .select(artifactPublicFields)
+      .select({ mapJson: sourceMaps.mapJson })
       .from(sourceMaps)
-      .where(and(whereNotNull(eq, sourceMaps.appId, options.appId)))
-      .orderBy(desc(sourceMaps.id))
-      .limit(cursorLimit(page?.limit)),
-
-  // Deletes the artifact only when it is inside the caller's scope; an
-  // artifact that is missing or belongs to someone else is left alone.
-  deleteScoped: (
-    id: string,
-    scope: { projectId: string; release: string; appId: string },
-  ) =>
-    db
-      .delete(sourceMaps)
-      .where(
-        and(
-          eq(sourceMaps.id, id),
-          eq(sourceMaps.projectId, scope.projectId),
-          eq(sourceMaps.release, scope.release),
-          eq(sourceMaps.appId, scope.appId),
-        ),
-      ),
+      .where(eq(sourceMaps.id, id))
+      .then(([row]) => row?.mapJson),
 };

@@ -1,26 +1,13 @@
 import { db } from "db";
-import { apps, type AppRecord, type AppInsert } from "db/schema/apps";
-import { releases } from "db/schema/releases";
-import { sourceMaps } from "db/schema/source-maps";
-import { sourceMapTokens } from "db/schema/source-map-tokens";
-import { alertChannels } from "db/schema/alert-channels";
-import { alertRules } from "db/schema/alert-rules";
-import { alertIncidents } from "db/schema/alert-incidents";
-import { eq, and, asc, sql, gt } from "drizzle-orm";
-import { internalError, notFound, conflict } from "backend/errors";
+import { apps, appPublicFields, type AppInsert } from "db/schema/apps";
+
+import { eq, and, asc, gt, isNotNull, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
-import { appPublicFields } from "db/schema/apps";
-import { uniqueViolationConstraint } from "db/pg-errors";
-import { whereNotNull } from "db/utils";
+import { one, whereNotNull } from "db/utils";
 
 export const appDAO = {
-  create: async (data: AppInsert) => {
-    const [created] = await db
-      .insert(apps)
-      .values(data)
-      .returning(appPublicFields);
-    return created;
-  },
+  create: (data: AppInsert) =>
+    db.insert(apps).values(data).returning(appPublicFields).then(one),
 
   findById: (id: string) =>
     db
@@ -30,53 +17,30 @@ export const appDAO = {
       .limit(1)
       .then(([row]) => row),
 
-  findByNumber: async (number: number) => {
-    const app = (
-      await db
-        .select(appPublicFields)
-        .from(apps)
-        .where(eq(apps.number, number))
-        .limit(1)
-    )[0];
-    return app;
-  },
+  findByPublicKey: (publicKey: string) =>
+    db
+      .select(appPublicFields)
+      .from(apps)
+      .where(eq(apps.publicKey, publicKey))
+      .limit(1)
+      .then(([row]) => row),
 
-  findByPublicKey: async (
-    publicKey: string,
-  ) => {
-    const app = (
-      await db
-        .select(appPublicFields)
-        .from(apps)
-        .where(eq(apps.publicKey, publicKey))
-        .limit(1)
-    )[0];
-    return app;
-  },
-
-  // The legacy DSN path carries the project id; the key picks the app.
-  findByProjectAndPublicKey: async (
-    projectId: string,
-    publicKey: string,
-  ) => {
-    const apps = await appDAO.listByProject(projectId, { limit: 1000 });
-    const app = apps.find((candidate) => candidate.publicKey === publicKey);
-    return app;
-  },
-
-  findByIdOrThrow: async (id: string) => {
-    const app = await appDAO.findById(id);
-    if (!app) throw notFound("App", id);
-    return app;
-  },
+  update: (
+    id: string,
+    data: Partial<
+      Pick<AppInsert, "name" | "platform" | "logConfig" | "scrapeConfig">
+    >,
+  ) =>
+    db
+      .update(apps)
+      .set(data)
+      .where(eq(apps.id, id))
+      .returning(appPublicFields)
+      .then(([row]) => row),
 
   listByProject: (
     projectId: string,
-    options?: {
-      cursor?: string;
-      limit?: number;
-      appIds?: string[];
-    },
+    options?: { cursor?: string; limit?: number },
   ) =>
     db
       .select(appPublicFields)
@@ -90,40 +54,28 @@ export const appDAO = {
       .orderBy(asc(apps.id))
       .limit(cursorLimit(options?.limit)),
 
-  // The issue query resolves an app by its exact name (case-insensitive).
-  findByName: (name: string) =>
+  listScrapeTargets: () =>
     db
-      .select({ id: apps.id })
+      .select({
+        id: apps.id,
+        projectId: apps.projectId,
+        scrapeConfig: apps.scrapeConfig,
+      })
       .from(apps)
-      .where(sql`lower(${apps.name}) = lower(${name})`)
-      .limit(1)
+      .where(isNotNull(apps.scrapeConfig)),
+
+  rotatePublicKey: (id: string) =>
+    db
+      .update(apps)
+      .set({ publicKey: sql`gen_random_uuid()` })
+      .where(eq(apps.id, id))
+      .returning(appPublicFields)
       .then(([row]) => row),
 
-  // Uniqueness races are ignored on insert; on update the retry loop
-  // regenerates the key instead of surfacing a 23505.
-  generatePublicKey: () =>
-    crypto.randomUUID().replace(/-/g, "").slice(0, 32),
-
-  rotatePublicKey: async (id: string) => {
-    let conflictError = false;
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      // A uniqueness race loses to a regenerated key on the next attempt.
-      conflictError = false;
-      try {
-        const rotated = await db
-          .update(apps)
-          .set({ publicKey: appDAO.generatePublicKey() })
-          .where(eq(apps.id, id))
-          .returning(appPublicFields);
-        if (rotated[0]) return rotated[0];
-        throw notFound("App", id);
-      } catch (error) {
-        conflictError = uniqueViolationConstraint(error) !== undefined;
-        if (!conflictError) throw error;
-      }
-    }
-    throw conflict("Key rotation could not find an unused key");
-  },
-
-  delete: (id: string) => db.delete(apps).where(eq(apps.id, id)),
+  delete: (id: string) =>
+    db
+      .delete(apps)
+      .where(eq(apps.id, id))
+      .returning(appPublicFields)
+      .then(([row]) => row),
 };

@@ -1,77 +1,103 @@
-import { useEffect, useState } from "react";
-import { api, PAGE_SIZE, feedCredential } from "../lib/api";
-import {
-  subscribeLiveFeed,
-  type LiveEventItem,
-  type LiveFeedStatus,
-} from "../lib/live-events";
-import { useAppRecord } from "./app-record-context";
+import { useCallback, useEffect, useState } from "react";
+import { api, ApiError } from "@/lib/api";
+import type { StoredEventRecord } from "@/lib/event-view";
 
-export interface EventRecord {
-  id: string;
-  receivedAt: string;
-  itemTypes: string[];
-  event: Record<string, unknown> | null;
-  transaction: Record<string, unknown> | null;
-  feedback: Record<string, unknown> | null;
-  hasReplay?: boolean;
-  replayDuration?: number;
-}
+const EVENT_PAGE_SIZE = 20;
 
-export function useEvents(
-  projectId: string | undefined,
-  appId: string | undefined,
-) {
-  const [events, setEvents] = useState<EventRecord[] | null>(null);
-  const [error, setError] = useState<number | null>(null);
+export function useAppEvents(appId: string | undefined, since: string | undefined, enabled = true) {
+  const [events, setEvents] = useState<StoredEventRecord[]>([]);
+  const [notFound, setNotFound] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [live, setLive] = useState<LiveFeedStatus>("closed");
-  const [reloadTick, setReloadTick] = useState(0);
-  const reload = () => setReloadTick((t) => t + 1);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const reload = useCallback(() => setReloadKey((key) => key + 1), []);
 
   useEffect(() => {
-    if (!projectId || !appId) return;
+    if (!appId) {
+      setNotFound(true);
+      setLoading(false);
+      return;
+    }
+    if (!enabled) {
+      setEvents([]);
+      setHasMore(false);
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
     let alive = true;
     setLoading(true);
-    api["events"]
-      .get({ query: { appId, limit: PAGE_SIZE } })
-      .then((res: { error?: unknown; data?: unknown; status?: number }) => {
+    setError(null);
+    setNotFound(false);
+    const params = new URLSearchParams({ limit: String(EVENT_PAGE_SIZE) });
+    if (since) params.set("since", since);
+    void api
+      .get<{ data: StoredEventRecord[] }>(
+        `/api/apps/${appId}/events?${params.toString()}`,
+        controller.signal,
+      )
+      .then((page) => {
         if (!alive) return;
-        if (res.error) {
-          setError(res.status ?? 500);
-          setEvents(null);
-        } else {
-          setError(null);
-          setEvents((res.data as { data: EventRecord[] }).data);
-        }
-        setLoading(false);
+        setEvents(page.data);
+        setHasMore(page.data.length === EVENT_PAGE_SIZE);
+      })
+      .catch((cause: unknown) => {
+        if (!alive || controller.signal.aborted) return;
+        setEvents([]);
+        setHasMore(false);
+        if (cause instanceof ApiError && cause.status === 404) setNotFound(true);
+        else setError(cause instanceof Error ? cause.message : "Failed to load events.");
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
       });
     return () => {
       alive = false;
+      controller.abort();
     };
-  }, [projectId, appId, reloadTick]);
+  }, [appId, since, enabled, reloadKey]);
 
-  // The browser subscribes to the app's shard itself — no backend fanout.
-  // The callout grants exactly this shard to the credential it verifies.
-  const appNumber = useAppRecord()?.number;
-  useEffect(() => {
-    if (!appId || appNumber === undefined) return;
-    const close = subscribeLiveFeed(
-      {
-        onStatus: setLive,
-        onItem: (item: LiveEventItem) => {
-          if (item.appId !== appId) return;
-          setEvents((prev) =>
-            prev?.some((e) => e.id === item.id)
-              ? prev
-              : [item as EventRecord, ...(prev ?? [])],
-          );
-        },
-      },
-      { appNumber, authToken: feedCredential() ?? undefined },
+  const loadMore = useCallback(async () => {
+    if (!appId || !hasMore || loadingMore) return;
+    const last = events.at(-1);
+    if (!last) return;
+    setLoadingMore(true);
+    try {
+      const params = new URLSearchParams({
+        limit: String(EVENT_PAGE_SIZE),
+        cursor: last.id,
+      });
+      if (since) params.set("since", since);
+      const page = await api.get<{ data: StoredEventRecord[] }>(
+        `/api/apps/${appId}/events?${params.toString()}`,
+      );
+      setEvents((current) => [...current, ...page.data]);
+      setHasMore(page.data.length === EVENT_PAGE_SIZE);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Failed to load more events.");
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [appId, since, events, hasMore, loadingMore]);
+
+  const prepend = useCallback((record: StoredEventRecord) => {
+    setEvents((current) =>
+      current.some((event) => event.id === record.id) ? current : [record, ...current],
     );
-    return close;
-  }, [appId, appNumber]);
+  }, []);
 
-  return { events, error, loading, live, reload };
+  return {
+    events,
+    notFound,
+    loading,
+    loadingMore,
+    error,
+    hasMore,
+    reload,
+    loadMore,
+    prepend,
+  };
 }

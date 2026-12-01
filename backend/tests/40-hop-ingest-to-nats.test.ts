@@ -14,12 +14,12 @@ import {
   connectTestNats,
   handleFetch as fetch,
   startTestApp,
+  TEST_EVENTS_SUBJECT,
   TEST_METRICS_SUBJECT,
   TEST_ORIGIN,
   TEST_STREAM,
   waitFor,
 } from "./test-helpers";
-
 let nats: NatsConnection;
 
 beforeAll(async () => {
@@ -31,10 +31,10 @@ afterAll(async () => {
 });
 
 describe("Hop 1: ingest -> NATS", () => {
-  it("publishes an ingested envelope to benemetrics.events and answers the event id", async () => {
+  it("publishes an ingested envelope to benemetrics.events.{projectId}.{appId} and answers the event id", async () => {
     const app = await startTestApp();
     const eventId = crypto.randomUUID();
-    const url = new URL(`${TEST_ORIGIN}/api/${app.appNumber}/envelope/`);
+    const url = new URL(`${TEST_ORIGIN}/api/1/envelope/`);
     url.searchParams.set("sentry_key", app.publicKey);
 
     const envelope = [
@@ -59,11 +59,12 @@ describe("Hop 1: ingest -> NATS", () => {
     // The publish is batched (a 100ms flush), so the shard's newest message
     // may still be a previous run's: poll until this event id shows up.
     const manager = await jetstreamManager(nats);
+    const shard = `${TEST_EVENTS_SUBJECT}.${app.projectId}.${app.appId}`;
     const message = await waitFor(
       async () => {
         const found = await manager.streams
           .getMessage(TEST_STREAM, {
-            last_by_subj: `benemetrics.events.${app.appNumber}`,
+            last_by_subj: shard,
           })
           .catch(() => null);
         if (!found) return null;
@@ -105,9 +106,7 @@ describe("Hop 1: ingest -> NATS", () => {
     expect(digests[0]!.type).toBe("message");
   });
 
-  it("answers 503 when a message cannot be published", async () => {
-    // A DSN for an app that does not exist is rejected before publishing;
-    // the publish path itself is exercised by every other ingestion test.
+  it("rejects an event without a DSN key (401)", async () => {
     const response = await fetch(`${TEST_ORIGIN}/api/000000/store/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -137,7 +136,7 @@ describe("Hop 1: ingest -> NATS", () => {
     })();
     await nats.flush();
 
-    const url = new URL(`${TEST_ORIGIN}/api/${app.appNumber}/envelope/`);
+    const url = new URL(`${TEST_ORIGIN}/api/1/envelope/`);
     url.searchParams.set("sentry_key", app.publicKey);
     const envelope = [
       JSON.stringify({ event_id: eventId, sent_at: new Date().toISOString() }),
@@ -175,7 +174,10 @@ describe("Hop 1: ingest -> NATS", () => {
       async () =>
         received
           .flatMap((payload) => payload.trim().split("\n"))
-          .map((line) => JSON.parse(line) as SampleRow)
+          .flatMap((line) => {
+            const parsed: unknown = JSON.parse(line);
+            return (Array.isArray(parsed) ? parsed : [parsed]) as SampleRow[];
+          })
           .filter((row) => row.eventId === eventId),
       (mine) => mine.length > 0,
     );
@@ -218,7 +220,7 @@ describe("Hop 1: ingest -> NATS", () => {
     await nats.flush();
 
     const ingest = async (eventId: string, level: string) => {
-      const url = new URL(`${TEST_ORIGIN}/api/${app.appNumber}/envelope/`);
+      const url = new URL(`${TEST_ORIGIN}/api/1/envelope/`);
       url.searchParams.set("sentry_key", app.publicKey);
       const envelope = [
         JSON.stringify({
@@ -255,9 +257,14 @@ describe("Hop 1: ingest -> NATS", () => {
       async () =>
         received
           .flatMap((payload) => payload.trim().split("\n"))
-          .map((line) => JSON.parse(line) as SampleRow)
+          .flatMap((line) => {
+            const parsed: unknown = JSON.parse(line);
+            return (Array.isArray(parsed) ? parsed : [parsed]) as SampleRow[];
+          })
           .filter((row) => ingestedIds.includes(row.eventId)),
+      // Every event's samples must be in before absences mean anything.
       (mine) =>
+        mine.some((row) => row.eventId === infoId) &&
         mine.some(
           (row) => row.eventId === errorId && row.metric === "error_count",
         ) &&

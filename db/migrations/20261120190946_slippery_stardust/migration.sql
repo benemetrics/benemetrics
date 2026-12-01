@@ -1,0 +1,1 @@
+ALTER TABLE "apps" ADD COLUMN "log_config" jsonb;

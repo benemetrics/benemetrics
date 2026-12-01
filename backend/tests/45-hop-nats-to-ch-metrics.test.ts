@@ -13,16 +13,15 @@ import {
   jetstream as createJetstream,
   type JetStreamClient,
 } from "@nats-io/jetstream";
-import { listClickHouseMetricSamplesForEvent } from "../clickhouse";
-import type { MetricSample } from "../protocol/metrics";
+import type { MetricSample } from "clickhouse";
 import {
   connectTestNats,
   startTestApp,
   TEST_METRICS_SUBJECT,
   waitFor,
   waitForConsumerAck,
+  metricSamplesForEvent,
 } from "./test-helpers";
-
 let nats: NatsConnection;
 let jetstream: JetStreamClient;
 
@@ -91,7 +90,7 @@ describe("Hop 2 (metrics): benemetrics.metrics -> ClickHouse", () => {
 
     const first = await publishSamples(samples);
     const stored = await waitFor(
-      () => listClickHouseMetricSamplesForEvent(eventId),
+      () => metricSamplesForEvent(eventId),
       (rows) => rows.length === samples.length,
     );
     expect(stored.map((sample) => sample.metric)).toEqual([
@@ -116,8 +115,6 @@ describe("Hop 2 (metrics): benemetrics.metrics -> ClickHouse", () => {
     // A redelivery of the identical batch collapses under FINAL.
     const second = await publishSamples(samples);
     await waitForConsumerAck("clickhouse-metrics", second.seq);
-    expect(await listClickHouseMetricSamplesForEvent(eventId)).toHaveLength(
-      samples.length,
-    );
+    expect(await metricSamplesForEvent(eventId)).toHaveLength(samples.length);
   }, 20000);
 });

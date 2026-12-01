@@ -1,0 +1,202 @@
+import { Link, useNavigate, useParams } from "@/components/app-link";
+import { useState } from "react";
+import { Code2, Copy, Pencil, Plus, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { AppForm, ProjectForm, type AppFormResult } from "@/components/create-forms";
+import { ConfirmAction } from "@/components/confirm-action";
+import { ProjectChannels } from "@/components/project-channels";
+import { NotFoundPage } from "@/components/not-found";
+import { Btn, Crumbs, Pill, Stat } from "@/components/ui-kit";
+import { compact } from "@/lib/data";
+import { api } from "@/lib/api";
+import { currentUser } from "@/lib/oidc";
+import { useProjectDetail, type ProjectRecord } from "@/hooks/use-projects";
+
+export default function ProjectPage() {
+  const { projectId } = useParams();
+  const navigate = useNavigate();
+  const { data: p, notFound, error, reload } = useProjectDetail(projectId);
+  const [form, setForm] = useState<"app" | "project" | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [duplicating, setDuplicating] = useState(false);
+
+  if (notFound) return <NotFoundPage />;
+  if (error) {
+    return (
+      <div role="alert" className="panel space-y-3 p-4 text-sm text-destructive">
+        <p>{error}</p>
+        <Btn onClick={reload}>Retry</Btn>
+      </div>
+    );
+  }
+  if (!p || p.id !== projectId) {
+    return <div className="panel p-6 text-sm text-muted-foreground">Loading project…</div>;
+  }
+
+  return (
+    <div key={p.id} className="space-y-6">
+      <div>
+        <Crumbs items={[{ label: "projects", to: "/" }, { label: p.name }]} />
+        <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+          <h1 className="min-w-0 break-words text-3xl font-bold">{p.name}</h1>
+          <div className="flex shrink-0 gap-2">
+            <Btn
+              title="Edit project"
+              aria-label="Edit project"
+              disabled={!p.canWrite}
+              onClick={() => setForm(form === "project" ? null : "project")}
+            >
+              <Pencil className="h-4 w-4" />
+            </Btn>
+            {currentUser().isAdmin && (
+              <>
+                <Btn
+                  title="Duplicate project"
+                  aria-label="Duplicate project"
+                  disabled={duplicating}
+                  onClick={async () => {
+                    setDuplicating(true);
+                    try {
+                      const copy = await api.post<ProjectRecord>(
+                        `/api/projects/${p.id}/duplicate`,
+                        {},
+                      );
+                      toast.success("Project duplicated");
+                      navigate({
+                        to: "/projects/$projectId",
+                        params: { projectId: copy.id },
+                      });
+                    } catch (cause) {
+                      toast.error(
+                        cause instanceof Error ? cause.message : "Could not duplicate project",
+                      );
+                    } finally {
+                      setDuplicating(false);
+                    }
+                  }}
+                >
+                  <Copy className="h-4 w-4" />
+                </Btn>
+                <Btn
+                  variant="danger"
+                  title="Delete project"
+                  aria-label="Delete project"
+                  onClick={() => setDeleting(true)}
+                >
+                  <Trash2 className="h-4 w-4" />
+                </Btn>
+              </>
+            )}
+          </div>
+        </div>
+        <p className="text-sm text-muted-foreground">{p.description}</p>
+      </div>
+
+      {form === "project" && (
+        <ProjectForm
+          project={p}
+          onCancel={() => setForm(null)}
+          submit={(input) => api.patch<ProjectRecord>(`/api/projects/${p.id}`, input)}
+          onDone={() => {
+            setForm(null);
+            reload();
+            toast.success("Project saved");
+          }}
+        />
+      )}
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Stat label="Apps" value={p.apps.length} />
+        <Stat label="Open issues" value={p.openIssues} />
+        <Stat label="Events 24h" value={compact(p.events24h)} />
+        <Link
+          to="/projects/$projectId/flags"
+          params={{ projectId: p.id }}
+          className="panel-hover block rounded-[inherit]"
+        >
+          <Stat label="Feature flags →" value={p.flags} />
+        </Link>
+      </div>
+
+      <section>
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Apps</h2>
+          <Btn
+            variant="primary"
+            disabled={!p.canWrite}
+            onClick={() => setForm(form === "app" ? null : "app")}
+          >
+            <Plus className="h-4 w-4" />
+            New app
+          </Btn>
+        </div>
+        {form === "app" && (
+          <div className="mb-3">
+            <AppForm
+              projectName={p.name}
+              onCancel={() => setForm(null)}
+              submit={(input) => api.post<AppFormResult>(`/api/projects/${p.id}/apps`, input)}
+              onDone={(a) =>
+                navigate({
+                  to: "/projects/$projectId/apps/$appId",
+                  params: { projectId: p.id, appId: a.id },
+                })
+              }
+            />
+          </div>
+        )}
+        {p.apps.length === 0 && form !== "app" && (
+          <div className="panel p-6 text-center text-sm text-muted-foreground">
+            No apps yet — create one to get a DSN.
+          </div>
+        )}
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+          {p.apps.map((a) => (
+            <Link
+              key={a.id}
+              to="/projects/$projectId/apps/$appId"
+              params={{ projectId: p.id, appId: a.id }}
+              className="panel panel-hover block p-4"
+            >
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2 font-semibold">
+                  <Code2 className="h-4 w-4 shrink-0 text-primary" />
+                  <span className="truncate">{a.name}</span>
+                </div>
+                <Pill>{a.platform}</Pill>
+              </div>
+              <div className="mt-3 flex items-end justify-between">
+                <div className="space-y-1 text-xs text-muted-foreground">
+                  <div>
+                    <span className="text-destructive">{a.openIssues}</span> unresolved
+                  </div>
+                  <div className="font-mono">{a.release || "no releases"}</div>
+                </div>
+              </div>
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      <ProjectChannels projectId={p.id} canWrite={!!p.canWrite} />
+
+      <ConfirmAction
+        open={deleting}
+        onClose={() => setDeleting(false)}
+        title={`Delete ${p.name}?`}
+        description="This removes the project and all of its apps, feature flags and alert channels."
+        label="Delete project"
+        danger
+        onConfirm={async () => {
+          try {
+            await api.delete(`/api/projects/${p.id}`);
+            toast.success("Project deleted");
+            navigate({ to: "/" });
+          } catch (cause) {
+            toast.error(cause instanceof Error ? cause.message : "Could not delete project");
+          }
+        }}
+      />
+    </div>
+  );
+}

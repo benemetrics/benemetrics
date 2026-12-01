@@ -1,7 +1,8 @@
-import { pgTable, text, serial, uuid, index } from "drizzle-orm/pg-core";
+import { pgTable, text, uuid, index, jsonb } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
 import { projects } from "./project";
+import type { LogConfig, ScrapeConfig } from "shared/apps";
 
 export const apps = pgTable(
   "apps",
@@ -9,13 +10,17 @@ export const apps = pgTable(
     id: uuid("id")
       .default(sql`uuidv7()`)
       .primaryKey(),
-    number: serial("number").notNull().unique(),
     projectId: uuid("project_id")
       .notNull()
-      .references(() => projects.id, { onDelete: 'cascade' }),
+      .references(() => projects.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     platform: text("platform").notNull(),
-    publicKey: text("public_key").notNull().unique(),
+    publicKey: uuid("public_key")
+      .default(sql`gen_random_uuid()`)
+      .notNull()
+      .unique(),
+    logConfig: jsonb("log_config").$type<LogConfig>(),
+    scrapeConfig: jsonb("scrape_config").$type<ScrapeConfig>(),
     updatedAt: isoTimestamp("updated_at")
       .notNull()
       .default(sql`now()`)
@@ -27,12 +32,14 @@ export const apps = pgTable(
 export const appPublicFields = {
   id: apps.id,
   name: apps.name,
-  number: apps.number,
   projectId: apps.projectId,
   platform: apps.platform,
-  publicKey: apps.publicKey,
+  // Stored as native uuid; the DSN, lookups and API all use the dashless
+  // hex form, so format on the way out (`to_char` has no uuid support).
+  publicKey: sql<string>`replace(${apps.publicKey}::text, '-', '')`,
+  logConfig: apps.logConfig,
+  scrapeConfig: apps.scrapeConfig,
   updatedAt: apps.updatedAt,
 };
 
-export type AppRecord = typeof apps.$inferSelect;
 export type AppInsert = typeof apps.$inferInsert;

@@ -11,40 +11,31 @@
  *   - the toolbar search feeds the server-side `q` filter
  *
  * Provisioning goes through the admin API; the SPA is served from the same
- * server under /ui.
+ * server root.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
   app,
-  ADMIN_HEADERS,
   ADMIN_JWT,
+  primeSession,
+  makeApiRequest,
+  uniq,
 } from "./test-helpers";
-const PROJECT_NAME = `Issues UI ${Date.now()}`;
-const uniq = () =>
-  Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+const adminRequest = makeApiRequest(() => baseUrl);
+import { waitForTextInUI } from "./ui-helpers";
 
 let baseUrl = "";
 let view: Bun.WebView;
 let appRecord: { id: string; publicKey: string };
+let issuesUrl = "";
 const message = `ui problem ${uniq()}`;
-
-async function adminRequest(
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<Response> {
-  return fetch(`${baseUrl}${path}`, {
-    method,
-    headers: ADMIN_HEADERS,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-}
+const PROJECT_NAME = `Issues UI Project ${uniq()}`;
 
 async function issueStatus(): Promise<string | null> {
   const response = await adminRequest(
     "GET",
-    `/api/admin/issues?query=${encodeURIComponent(`app:${appRecord.id}`)}`,
+    `/api/apps/${appRecord.id}/issues`,
   );
   const body = (await response.json()) as { data?: Array<{ status: string }> };
   return body.data?.[0]?.status ?? null;
@@ -64,25 +55,7 @@ async function waitForIssueStatus(
   throw new Error(`issue status stayed "${last}", expected "${expected}"`);
 }
 
-async function waitForTextInUI(
-  text: string,
-  timeoutMs = 15000,
-): Promise<string> {
-  const start = Date.now();
-  let body = "";
-  while (Date.now() - start < timeoutMs) {
-    body = (await view.evaluate("document.body.innerText")) ?? "";
-    if (body.includes(text)) return body;
-    await Bun.sleep(400);
-  }
-  const shot = await view.screenshot();
-  await Bun.write("/tmp/e2e-issues-ui-failure.png", shot);
-  throw new Error(
-    `"${text}" not found in admin UI within ${timeoutMs}ms. Page text: ${body.slice(0, 300)}`,
-  );
-}
-
-/** Waits for a `.data-row` containing `rowText` to appear/disappear. */
+/** Waits for a list row containing `rowText` to appear/disappear. */
 async function waitForRow(
   rowText: string,
   present: boolean,
@@ -92,7 +65,8 @@ async function waitForRow(
   while (Date.now() - start < timeoutMs) {
     const found =
       (await view.evaluate(`(() => {
-        const rows = Array.from(document.querySelectorAll(".data-row"));
+        const rows = Array.from(document.querySelectorAll("button"))
+          .filter((el) => (el.className || "").includes("w-full"));
         return rows.some((el) => (el.textContent || "").includes(${JSON.stringify(rowText)}));
       })()`)) ?? false;
     if (found === present) return;
@@ -103,32 +77,39 @@ async function waitForRow(
   );
 }
 
-/** Clicks a `.row-action` with the given label inside the row containing `rowText`. */
+/** Opens the row containing `rowText` and clicks its action by label. */
 async function clickRowAction(
   rowText: string,
   actionLabel: string,
 ): Promise<boolean> {
+  const opened =
+    (await view.evaluate(`(() => {
+      const row = Array.from(document.querySelectorAll("button"))
+        .filter((el) => (el.className || "").includes("w-full"))
+        .find((el) => (el.textContent || "").includes(${JSON.stringify(rowText)}));
+      if (!row) return false;
+      row.click();
+      return true;
+    })()`)) ?? false;
+  if (!opened) return false;
+  await Bun.sleep(400);
   return (
     (await view.evaluate(`(() => {
-      const rows = Array.from(document.querySelectorAll(".data-row"));
-      const row = rows.find((el) => (el.textContent || "").includes(${JSON.stringify(rowText)}));
-      if (!row) return false;
-      const action = Array.from(row.querySelectorAll(".row-action")).find(
-        (el) => (el.textContent || "").trim() === ${JSON.stringify(actionLabel)},
-      );
-      if (!action) return false;
-      action.click();
+      const button = Array.from(document.querySelectorAll("button"))
+        .find((el) => (el.textContent || "").trim() === ${JSON.stringify(actionLabel)});
+      if (!button) return false;
+      button.click();
       return true;
     })()`)) ?? false
   );
 }
 
-/** Clicks the interactive status filter chip with the exact label. */
+/** Clicks the status filter button (its label starts with the status). */
 async function clickChip(label: string): Promise<boolean> {
   return (
     (await view.evaluate(`(() => {
-      const chips = Array.from(document.querySelectorAll(".filter-chip.clickable"));
-      const chip = chips.find((el) => (el.textContent || "").trim() === ${JSON.stringify(label)});
+      const chip = Array.from(document.querySelectorAll("button"))
+        .find((el) => (el.textContent || "").trim().toLowerCase().startsWith(${JSON.stringify(label.toLowerCase())}));
       if (!chip) return false;
       chip.click();
       return true;
@@ -136,22 +117,22 @@ async function clickChip(label: string): Promise<boolean> {
   );
 }
 
-/** Navigates inside the SPA by clicking the sidebar item. */
-async function clickNav(label: string, timeoutMs = 15000): Promise<void> {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    const clicked =
-      (await view.evaluate(`(() => {
-        const items = Array.from(document.querySelectorAll(".nav-item"));
-        const item = items.find((el) => (el.textContent || "").trim().startsWith(${JSON.stringify(label)}));
-        if (!item) return false;
-        item.click();
-        return true;
-      })()`)) ?? false;
-    if (clicked) return;
-    await Bun.sleep(400);
-  }
-  throw new Error(`Could not click nav item "${label}" within ${timeoutMs}ms`);
+/** The Issues page is route-scoped: (re)open the app's URL. */
+async function openIssues(): Promise<void> {
+  await view.navigate(issuesUrl);
+  await waitForTextInUI(view, "Issues", 20000);
+}
+
+/** The selected status filter chip's text (the selected chip is raised). */
+async function activeChip(): Promise<string> {
+  return String(
+    (await view.evaluate(`Array.from(document.querySelectorAll("button"))
+      .find((el) => el.className.includes("shadow-sm")
+        && /^(unresolved|resolved|ignored)/i.test((el.textContent || "").trim()))
+      ?.textContent ?? ""`)) ?? "",
+  )
+    .trim()
+    .toLowerCase();
 }
 
 describe("Issues page — resolve/reopen in the real UI", () => {
@@ -161,17 +142,17 @@ describe("Issues page — resolve/reopen in the real UI", () => {
     baseUrl = `http://localhost:${server.port}`;
 
     const project = (await (
-      await adminRequest("POST", "/api/admin/projects", { name: PROJECT_NAME })
+      await adminRequest("POST", "/api/projects", { name: PROJECT_NAME })
     ).json()) as { id: string };
     appRecord = (await (
-      await adminRequest("POST", `/api/admin/projects/${project.id}/apps`, {
+      await adminRequest("POST", `/api/projects/${project.id}/apps`, {
         name: "Issues UI App",
-        platform: "web",
+        platform: "frontend",
       })
     ).json()) as { id: string; publicKey: string };
 
     const ingested = await fetch(
-      `${baseUrl}/api/${appRecord.appNumber}/store/?sentry_key=${encodeURIComponent(appRecord.publicKey)}`,
+      `${baseUrl}/api/1/store/?sentry_key=${encodeURIComponent(appRecord.publicKey)}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -186,15 +167,11 @@ describe("Issues page — resolve/reopen in the real UI", () => {
     expect(ingested.ok).toBe(true);
     await waitForIssueStatus("unresolved");
 
+    issuesUrl = `${baseUrl}/projects/${project.id}/apps/${appRecord.id}`;
     view = new Bun.WebView({ backend: "chrome", width: 1280, height: 900 });
-    await view.navigate(`${baseUrl}/ui/overview`);
-    await view.evaluate(
-      `sessionStorage.setItem("benemetrics.credential", "${ADMIN_JWT}")`,
-    );
-    await view.navigate(`${baseUrl}/ui/overview`);
-    // Wait until the workspace resolved the project before visiting
-    // project-scoped pages.
-    await waitForTextInUI(PROJECT_NAME, 20000);
+    await primeSession(view, baseUrl, ADMIN_JWT);
+    await view.navigate(issuesUrl);
+    await waitForTextInUI(view, "Issues", 20000);
   });
 
   afterAll(async () => {
@@ -202,19 +179,14 @@ describe("Issues page — resolve/reopen in the real UI", () => {
     (app as any).server?.stop(true);
   });
 
-  it("lists the ingested error as an unresolved issue", async () => {
-    await clickNav("Issues");
-    // The Overview page renders the same issue title, so a bare text
-    // match does not prove the Issues table has rendered: wait for the
-    // row itself before reading the status column.
+  it("lists the ingested error under the unresolved filter", async () => {
+    await openIssues();
     await waitForRow(message, true);
-    const body = (await view.evaluate("document.body.innerText")) ?? "";
-    expect(body).toContain("unresolved");
-    expect(body).toContain("Status: Unresolved");
+    expect(await activeChip()).toStartWith("unresolved");
   }, 30000);
 
   it("resolves the issue and reopens it from the resolved filter", async () => {
-    await clickNav("Issues");
+    await openIssues();
     await waitForRow(message, true);
 
     expect(await clickRowAction(message, "Resolve")).toBe(true);
@@ -222,26 +194,25 @@ describe("Issues page — resolve/reopen in the real UI", () => {
     await waitForIssueStatus("resolved");
 
     // The resolved filter lists it with a Reopen action.
-    expect(await clickChip("Status: Resolved")).toBe(true);
+    expect(await clickChip("resolved")).toBe(true);
     await waitForRow(message, true);
-    const resolvedBody = (await view.evaluate("document.body.innerText")) ?? "";
-    expect(resolvedBody).toContain("resolved");
+    expect(await activeChip()).toStartWith("resolved");
 
     expect(await clickRowAction(message, "Reopen")).toBe(true);
     await waitForRow(message, false);
     await waitForIssueStatus("unresolved");
 
     // …and it is back in the default unresolved filter.
-    expect(await clickChip("Status: Unresolved")).toBe(true);
+    expect(await clickChip("unresolved")).toBe(true);
     await waitForRow(message, true);
   }, 30000);
 
   it("searches the list through the server-side q filter", async () => {
-    await clickNav("Issues");
+    await openIssues();
     await waitForRow(message, true);
 
     const typed = await view.evaluate(`(() => {
-      const el = document.querySelector(".toolbar-input");
+      const el = document.querySelector('input[aria-label="Search issues"]');
       if (!el) return false;
       const setter = Object.getOwnPropertyDescriptor(
         window.HTMLInputElement.prototype,
@@ -253,7 +224,7 @@ describe("Issues page — resolve/reopen in the real UI", () => {
     })()`);
     expect(typed).toBe(true);
 
-    await waitForTextInUI("No matching issues");
+    await waitForTextInUI(view, "No unresolved issues");
     await waitForRow(message, false);
   }, 30000);
 });

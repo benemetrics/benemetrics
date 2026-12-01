@@ -1,17 +1,27 @@
+import type { ProjectRecord } from "@/hooks/use-projects";
 import { useState, type ReactNode } from "react";
-import { api } from "../lib/api";
-import { Btn } from "./ui-kit";
-import { cn } from "../lib/utils";
+import { Plus, Trash2 } from "lucide-react";
+import {
+  platforms,
+  slugify,
+  validateFlagVariants,
+  type ChannelType,
+  type CreateFlagInput,
+  type FlagType,
+  type FlagValue,
+  type Platform,
+  type Segment,
+} from "@/lib/data";
+import type { FlagView } from "@/lib/flag-view";
+import { remainder } from "@/lib/flag-view";
+import { SplitSlider, WeightInput, armColors } from "@/components/traffic-split";
+import { channelFields, channelTarget, channelTypes, channelVerified } from "@/lib/channels";
+import { Btn } from "@/components/ui-kit";
+import { cn } from "@/lib/utils";
+import { dsnLabel } from "@/lib/app-tabs";
 
 const inputCls =
-  "w-full rounded-md border bg-code px-2 py-1.5 text-sm outline-none focus:border-primary";
-
-// Eden wraps non-2xx responses as { status, value: { error } } — surface the
-// server's message (e.g. an unauthorized/stale credential) instead of a guess.
-function serverError(res: { error?: unknown }): string | null {
-  const err = res.error as { value?: { error?: string } } | undefined;
-  return err?.value?.error ?? null;
-}
+  "w-full rounded-md border bg-card px-2 py-1.5 text-sm outline-none focus:border-primary";
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -22,24 +32,18 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-// The forms own the POST and the pending/error state; the page stays a thin
-// wire-up that reacts to onDone (navigate / reload).
 function Shell({
   title,
-  error,
   onCancel,
   onSubmit,
   canSubmit,
-  submitting,
   submitLabel,
   children,
 }: {
   title: string;
-  error: string | null;
   onCancel: () => void;
   onSubmit: () => void;
   canSubmit: boolean;
-  submitting: boolean;
   submitLabel: string;
   children: ReactNode;
 }) {
@@ -49,77 +53,75 @@ function Shell({
       style={{ boxShadow: "var(--glow)" }}
       onSubmit={(e) => {
         e.preventDefault();
-        if (canSubmit && !submitting) onSubmit();
+        if (canSubmit) onSubmit();
       }}
     >
       <h3 className="font-semibold">{title}</h3>
       {children}
-      {error && <p className="font-mono text-xs text-destructive">{error}</p>}
       <div className="flex justify-end gap-2">
-        <Btn type="button" onClick={onCancel} disabled={submitting}>
+        <Btn type="button" onClick={onCancel}>
           Cancel
         </Btn>
-        <Btn
-          type="submit"
-          variant="primary"
-          disabled={!canSubmit || submitting}
-          data-submitting={submitting || undefined}
-        >
-          {submitting ? "Saving…" : submitLabel}
+        <Btn type="submit" variant="primary" disabled={!canSubmit}>
+          {submitLabel}
         </Btn>
       </div>
     </form>
   );
 }
 
-// Eden's composed tree is not typed through treaty here (same as lib/api.ts),
-// so each form declares the record shape it reads back.
-interface CreatedProject {
-  id: string;
+export interface ProjectFormInput {
   name: string;
-  slug: string;
   description: string;
 }
 
+export type ProjectFormResult = Pick<ProjectRecord, "id" | "name" | "description">;
+
 export function ProjectForm({
+  project,
   onDone,
   onCancel,
+  submit,
 }: {
-  onDone: (p: CreatedProject) => void;
+  project?: ProjectFormResult;
+  onDone: (p: ProjectFormResult) => void;
   onCancel: () => void;
+  submit: (input: ProjectFormInput) => Promise<ProjectFormResult>;
 }) {
-  const [f, setF] = useState({ name: "", description: "" });
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const submit = async () => {
-    setSubmitting(true);
-    setError(null);
-    const res = await api["api/admin/projects"].post({
-      name: f.name.trim(),
-      description: f.description.trim() || undefined,
-    });
-    setSubmitting(false);
-    if (res.error) {
-      setError(serverError(res) ?? "Failed to create the project.");
-      return;
+  const [f, setF] = useState({
+    name: project?.name ?? "",
+    description: project?.description ?? "",
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const save = async () => {
+    setError("");
+    setSaving(true);
+    try {
+      onDone(
+        await submit({
+          name: f.name.trim(),
+          description: f.description.trim(),
+        }),
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save project.");
+    } finally {
+      setSaving(false);
     }
-    onDone(res.data as CreatedProject);
   };
-
   return (
     <Shell
-      title="New project"
-      error={error}
+      title={project ? "Edit project" : "New project"}
       onCancel={onCancel}
-      onSubmit={submit}
-      canSubmit={!!f.name.trim()}
-      submitting={submitting}
-      submitLabel="Create project"
+      onSubmit={save}
+      canSubmit={!saving && !!f.name.trim()}
+      submitLabel={saving ? "Saving…" : project ? "Save project" : "Create project"}
     >
       <Field label="Name">
         <input
           autoFocus
+          aria-label="Project name"
           value={f.name}
           onChange={(e) => setF({ ...f, name: e.target.value })}
           placeholder="Payments"
@@ -134,235 +136,221 @@ export function ProjectForm({
           className={inputCls}
         />
       </Field>
-      <p className="text-xs text-muted-foreground">
-        A default testing environment is created with the project.
-      </p>
+      {project && (
+        <p className="text-xs text-muted-foreground">
+          Project ID stays unchanged: <code>{project.id}</code>
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
     </Shell>
   );
 }
 
-// The backend stores the platform as a free string; these are the SDK ids
-// the DSN consumers expect.
-const platformOptions = ["javascript", "node", "swift"] as const;
+export interface AppFormInput {
+  name: string;
+  platform: Platform;
+}
+
+export interface AppFormResult {
+  id: string;
+  name: string;
+  platform: string;
+}
 
 export function AppForm({
-  projectId,
   projectName,
+  app,
   onDone,
   onCancel,
+  submit,
 }: {
-  projectId: string;
   projectName: string;
-  onDone: (a: { id: string; name: string; platform: string }) => void;
+  app?: { name: string; platform: string };
+  onDone: (a: AppFormResult) => void;
   onCancel: () => void;
+  submit: (input: AppFormInput) => Promise<AppFormResult>;
 }) {
-  const [f, setF] = useState<{
-    name: string;
-    platform: (typeof platformOptions)[number];
-  }>({ name: "", platform: "javascript" });
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const submit = async () => {
-    setSubmitting(true);
-    setError(null);
-    const res = await api["api/admin/projects"][projectId]["apps"].post({
-      name: f.name.trim(),
-      platform: f.platform,
-    });
-    setSubmitting(false);
-    if (res.error) {
-      setError(serverError(res) ?? "Failed to create the app.");
-      return;
+  const [f, setF] = useState<{ name: string; platform: Platform }>({
+    name: app?.name ?? "",
+    platform: (app?.platform as Platform | undefined) ?? "frontend",
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const save = async () => {
+    setError("");
+    setSaving(true);
+    try {
+      onDone(await submit(f));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save app.");
+    } finally {
+      setSaving(false);
     }
-    onDone(res.data as { id: string; name: string; platform: string });
   };
-
   return (
     <Shell
-      title={`New app in ${projectName}`}
-      error={error}
+      title={app ? "Edit app" : `New app in ${projectName}`}
       onCancel={onCancel}
-      onSubmit={submit}
-      canSubmit={!!f.name.trim()}
-      submitting={submitting}
-      submitLabel="Create app"
+      onSubmit={save}
+      canSubmit={!saving && !!f.name.trim()}
+      submitLabel={saving ? "Saving…" : app ? "Save app" : "Create app"}
     >
       <Field label="Name">
         <input
           autoFocus
+          aria-label="App name"
           value={f.name}
           onChange={(e) => setF({ ...f, name: e.target.value })}
           placeholder="Android Shop"
           className={inputCls}
         />
       </Field>
-      <div className="space-y-1 text-xs text-muted-foreground">
-        Platform
-        <div
-          className="flex flex-wrap gap-2"
-          role="group"
-          aria-label="Platform"
-        >
-          {platformOptions.map((p) => (
-            <button
-              type="button"
-              key={p}
-              onClick={() => setF({ ...f, platform: p })}
-              className={cn(
-                "rounded-sm border px-2 py-1 text-xs",
-                f.platform === p
-                  ? "border-primary text-primary"
-                  : "text-muted-foreground",
-              )}
-            >
-              {p}
-            </button>
-          ))}
+      {/* The platform is fixed at creation: it decides the app's tabs and ingest paths. */}
+      {!app && (
+        <div className="space-y-1 text-xs text-muted-foreground">
+          Platform
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Platform">
+            {(Object.keys(platforms) as Platform[]).map((p) => (
+              <Btn
+                type="button"
+                key={p}
+                onClick={() => setF({ ...f, platform: p })}
+                className={cn(
+                  "rounded-sm border px-2 py-1 text-xs capitalize",
+                  f.platform === p ? "border-primary text-primary" : "text-muted-foreground",
+                )}
+              >
+                {p}
+              </Btn>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
       <p className="text-xs text-muted-foreground">
-        The app gets a public key; the DSN is composed from it on the app
-        screen.
+        {app
+          ? `The platform, app ID and ${dsnLabel({ platform: f.platform })} stay unchanged.`
+          : `A ${dsnLabel({ platform: f.platform })} is generated. New apps start empty, with no issues, events or alert rules.`}
       </p>
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
     </Shell>
   );
 }
 
-// The channel types the backend notifiers implement, with the config keys
-// each notifier requires (backend/alerting/notifiers.ts).
-const channelTypes = [
-  "webhook",
-  "slack",
-  "rocketchat",
-  "email",
-  "pagerduty",
-  "opsgenie",
-  "msteams",
-  "victorops",
-] as const;
-type ChannelType = (typeof channelTypes)[number];
-
-const channelFields: Record<
-  ChannelType,
-  { key: string; label: string; placeholder: string }[]
-> = {
-  webhook: [
-    {
-      key: "url",
-      label: "Webhook URL",
-      placeholder: "https://hooks.company.dev/alerts",
-    },
-  ],
-  slack: [
-    { key: "token", label: "Bot token", placeholder: "xoxb-…" },
-    { key: "channel", label: "Channel", placeholder: "#alerts" },
-  ],
-  rocketchat: [
-    {
-      key: "webhookUrl",
-      label: "Webhook URL",
-      placeholder: "https://chat.company.dev/hooks/…",
-    },
-  ],
-  email: [
-    { key: "host", label: "SMTP host", placeholder: "smtp.company.dev" },
-    { key: "from", label: "From", placeholder: "alerts@company.dev" },
-    { key: "to", label: "To", placeholder: "oncall@company.dev" },
-  ],
-  pagerduty: [
-    {
-      key: "routing_key",
-      label: "Routing key",
-      placeholder: "Events API v2 routing key",
-    },
-  ],
-  opsgenie: [{ key: "api_key", label: "API key", placeholder: "Genie key" }],
-  msteams: [
-    {
-      key: "webhookUrl",
-      label: "Webhook URL",
-      placeholder: "Office connector URL",
-    },
-  ],
-  victorops: [
-    { key: "api_key", label: "API key", placeholder: "VictorOps API id" },
-    {
-      key: "routing_key",
-      label: "Routing key",
-      placeholder: "Team routing key",
-    },
-  ],
-};
+export interface ChannelFormInput {
+  name: string;
+  type: ChannelType;
+  config: Record<string, unknown>;
+}
 
 export function ChannelForm({
-  projectId,
   onDone,
   onCancel,
+  submit,
+  initial,
 }: {
-  projectId: string;
-  onDone: (c: { id: string; name: string; type: string }) => void;
+  onDone: () => void;
   onCancel: () => void;
+  submit: (input: ChannelFormInput) => Promise<unknown>;
+  initial?:
+    | {
+        name: string;
+        type: ChannelType;
+        config: Record<string, unknown>;
+        secretsConfigured?: string[];
+      }
+    | undefined;
 }) {
+  // Secrets the server holds but never sent: blank in the form means "keep".
+  // Typing into one marks it touched, and only touched secrets are submitted.
+  const [touchedSecrets, setTouchedSecrets] = useState<string[]>([]);
   const [f, setF] = useState<{
     type: ChannelType;
     name: string;
     config: Record<string, string>;
-  }>({ type: "webhook", name: "", config: {} });
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  }>(() => ({
+    type: initial?.type ?? "slack",
+    name: initial?.name ?? "",
+    config: initial
+      ? Object.fromEntries(
+          channelFields[initial.type].map((field) => {
+            const value = initial.config[field.key];
+            return [
+              field.key,
+              typeof value === "string" ? value : value == null ? "" : String(value),
+            ];
+          }),
+        )
+      : {},
+  }));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
   const fields = channelFields[f.type];
-  const configComplete = fields.every(
-    (field) => (f.config[field.key] ?? "").trim().length > 0,
-  );
-
-  const submit = async () => {
-    setSubmitting(true);
-    setError(null);
-    const res = await api["api/admin/alerting"]["channels"].post({
-      name: f.name.trim(),
-      type: f.type,
-      config: Object.fromEntries(
-        fields.map((field) => [field.key, f.config[field.key]!.trim()]),
-      ),
-      projectId,
-    });
-    setSubmitting(false);
-    if (res.error) {
+  const keptSecrets =
+    initial && f.type === initial.type
+      ? (initial.secretsConfigured ?? []).filter((key) => !touchedSecrets.includes(key))
+      : [];
+  const complete = channelVerified(f.type, f.config, keptSecrets);
+  const save = async () => {
+    setError("");
+    setSaving(true);
+    try {
+      // Non-secrets are sent as-is ("" clears a field). Untouched secrets are
+      // omitted so the backend keeps the stored value; only typed secrets go.
+      const config: Record<string, string> = {};
+      for (const field of channelFields[f.type]) {
+        const value = f.config[field.key] ?? "";
+        if (field.secret && !touchedSecrets.includes(field.key)) continue;
+        if (!initial && value.trim() === "") continue;
+        config[field.key] = value;
+      }
+      await submit({ name: f.name.trim(), type: f.type, config });
+      onDone();
+    } catch (cause) {
       setError(
-        serverError(res) ??
-          "Failed to create the channel — check the config values.",
+        cause instanceof Error
+          ? cause.message
+          : initial
+            ? "Could not save channel."
+            : "Could not add channel.",
       );
-      return;
+    } finally {
+      setSaving(false);
     }
-    onDone(res.data as { id: string; name: string; type: string });
   };
-
   return (
     <Shell
-      title="New alert channel"
-      error={error}
+      title={initial ? "Edit alert channel" : "New alert channel"}
       onCancel={onCancel}
-      onSubmit={submit}
-      canSubmit={!!f.name.trim() && configComplete}
-      submitting={submitting}
-      submitLabel="Add channel"
+      onSubmit={save}
+      canSubmit={!saving && !!f.name.trim() && complete}
+      submitLabel={
+        saving ? (initial ? "Saving…" : "Adding…") : initial ? "Save changes" : "Add channel"
+      }
     >
       <div className="flex flex-wrap gap-2">
         {channelTypes.map((t) => (
-          <button
+          <Btn
             type="button"
             key={t}
-            onClick={() => setF({ ...f, type: t })}
+            onClick={() => {
+              setTouchedSecrets([]);
+              setF({ ...f, type: t, config: {} });
+            }}
             className={cn(
               "rounded-sm border px-2 py-1 text-xs capitalize",
-              f.type === t
-                ? "border-primary text-primary"
-                : "text-muted-foreground",
+              f.type === t ? "border-primary text-primary" : "text-muted-foreground",
             )}
           >
             {t}
-          </button>
+          </Btn>
         ))}
       </div>
       <Field label="Name">
@@ -375,147 +363,358 @@ export function ChannelForm({
         />
       </Field>
       {fields.map((field) => (
-        <Field key={field.key} label={field.label}>
+        <Field key={field.key} label={`${field.label}${field.optional ? " (optional)" : ""}`}>
           <input
+            type={field.secret ? "password" : "text"}
+            autoComplete="off"
             value={f.config[field.key] ?? ""}
-            onChange={(e) =>
+            onChange={(e) => {
+              if (field.secret && !touchedSecrets.includes(field.key)) {
+                setTouchedSecrets([...touchedSecrets, field.key]);
+              }
               setF({
                 ...f,
                 config: { ...f.config, [field.key]: e.target.value },
-              })
+              });
+            }}
+            placeholder={
+              field.secret && keptSecrets.includes(field.key)
+                ? "Saved — type to replace, blank keeps it"
+                : field.placeholder
             }
-            placeholder={field.placeholder}
             className={cn(inputCls, "font-mono text-xs")}
           />
         </Field>
       ))}
+      {initial && keptSecrets.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Secrets are saved — leave blank to keep them.
+        </p>
+      )}
+      {complete && (
+        <p className="text-xs text-muted-foreground">
+          Target: <span className="font-mono">{channelTarget(f.type, f.config, keptSecrets)}</span>
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
     </Shell>
   );
 }
 
-// Flag keys are unique per scope and the backend stores them as-is; normalize
-// in the UI so the duplicate check means the same thing as on the server.
-const slugify = (value: string) =>
-  value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+function defaultForType(type: FlagType): FlagValue {
+  return type === "boolean" ? false : type === "number" ? 0 : type === "json" ? {} : "";
+}
 
-// A new flag is project-scoped: it applies to every app of the project
-// unless a narrower app flag with the same key overrides it. Boolean flags
-// ship as control/treatment; a custom treatment key is sent as an explicit
-// variant pair (weights must sum to 100 on the backend).
+function parseFlagValue(type: FlagType, raw: string): FlagValue {
+  if (type === "boolean") {
+    if (raw !== "true" && raw !== "false") throw new Error("Boolean values must be true or false.");
+    return raw === "true";
+  }
+  if (type === "number") {
+    if (!raw.trim() || !Number.isFinite(Number(raw)))
+      throw new Error("Number values must be finite numbers.");
+    return Number(raw);
+  }
+  if (type === "json") {
+    try {
+      return JSON.parse(raw) as FlagValue;
+    } catch {
+      throw new Error("JSON values must be valid JSON.");
+    }
+  }
+  return raw;
+}
+
+function valueText(value: FlagValue): string {
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+interface VariantDraft {
+  id: string;
+  key: string;
+  value: string;
+  weight: number;
+}
+
+export function EditStep({ n, title, hint, action, children }: { n: number; title: string; hint?: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="relative pl-10" aria-label={title}>
+      <span className="absolute left-0 top-0 flex h-7 w-7 items-center justify-center rounded-full border border-primary/40 bg-primary/10 font-mono text-xs font-semibold text-primary">
+        {n}
+      </span>
+      <span className="absolute bottom-0 left-[13px] top-8 w-px bg-border" aria-hidden />
+      <div className="mb-2 flex min-h-7 flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold">{title}</h3>
+          {hint && <p className="text-[11px] text-muted-foreground">{hint}</p>}
+        </div>
+        {action}
+      </div>
+      <div className="space-y-3 pb-2">{children}</div>
+    </section>
+  );
+}
+
 export function FlagForm({
-  projectId,
-  existingKeys,
+  flag,
+  segments,
   onDone,
   onCancel,
+  submit,
 }: {
-  projectId: string;
-  existingKeys: string[];
-  onDone: (f: { id: string; key: string }) => void;
+  flag?: FlagView;
+  segments: Segment[];
+  onDone: () => void;
   onCancel: () => void;
+  submit: (input: CreateFlagInput, flag?: FlagView) => Promise<void>;
 }) {
   const [f, setF] = useState({
-    key: "",
-    description: "",
-    rollout: 100,
-    treatment: "treatment",
+    key: flag?.key ?? "",
+    description: flag?.description ?? "",
+    type: flag?.type ?? ("boolean" as FlagType),
+    defaultValue: flag ? valueText(flag.defaultValue) : "false",
+    primaryMetric: flag?.primaryMetric ?? "conversion",
   });
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const key = slugify(f.key);
-  const duplicate = existingKeys.includes(key);
-  const valid =
-    !!key &&
-    !!f.treatment.trim() &&
-    slugify(f.treatment) !== "control" &&
-    !duplicate;
-
-  const submit = async () => {
-    setSubmitting(true);
-    setError(null);
-    const treatment = slugify(f.treatment);
-    const res = await api["api/admin/feature-flags"].post({
-      key,
-      name: key,
-      description: f.description.trim() || undefined,
-      type: "boolean",
-      defaultValue: false,
-      variants: [
-        { key: "control", name: "Control", value: false, weight: 50 },
-        { key: treatment, name: "Treatment", value: true, weight: 50 },
-      ],
-      rolloutPercentage: Math.max(0, Math.min(100, Math.round(f.rollout))),
-      projectId,
-    });
-    setSubmitting(false);
-    if (res.error) {
-      setError(serverError(res) ?? "Failed to create the flag.");
-      return;
-    }
-    onDone(res.data as { id: string; key: string });
+  const [groups, setGroups] = useState<string[]>(flag?.groups ?? []);
+  const [variants, setVariants] = useState<VariantDraft[]>(
+    flag
+      ? flag.variants.map((v) => ({
+          id: crypto.randomUUID(),
+          key: v.key,
+          value: valueText(v.value),
+          weight: v.weight,
+        }))
+      : [{ id: crypto.randomUUID(), key: "treatment", value: "true", weight: 50 }],
+  );
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const patchVariant = (id: string, patch: Partial<VariantDraft>) =>
+    setVariants((rows) => rows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+  const changeType = (type: FlagType) => {
+    const next = defaultForType(type);
+    setF({ ...f, type, defaultValue: valueText(next) });
+    setVariants((rows) => rows.map((row) => ({ ...row, value: valueText(next) })));
+    setError("");
   };
-
+  const def = remainder(variants.map((v) => v.weight));
+  const save = async () => {
+    setError("");
+    try {
+      const input: CreateFlagInput = {
+        ...f,
+        key: slugify(f.key),
+        description: f.description.trim(),
+        primaryMetric: f.primaryMetric.trim() || "conversion",
+        defaultValue: parseFlagValue(f.type, f.defaultValue),
+        groups,
+        variants: variants.map((v) => ({
+          key: v.key.trim(),
+          value: parseFlagValue(f.type, v.value),
+          weight: v.weight,
+        })),
+      };
+      if (!input.key) throw new Error("Flag key is required.");
+      const errors = validateFlagVariants(input.type, input.variants);
+      if (errors.length) throw new Error(errors.join(" "));
+      setSaving(true);
+      await submit(input, flag);
+      onDone();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save flag.");
+    } finally {
+      setSaving(false);
+    }
+  };
   return (
-    <Shell
-      title="New feature flag"
-      error={error}
-      onCancel={onCancel}
-      onSubmit={submit}
-      canSubmit={valid}
-      submitting={submitting}
-      submitLabel="Create flag"
+    <form
+      className="panel min-w-0 overflow-hidden"
+      aria-label={flag ? `Edit ${flag.key}` : "New feature flag"}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
     >
-      <Field label="Flag key">
+      <header className="space-y-3 border-b bg-muted/30 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold">{flag ? "Editing flag" : "New feature flag"}</h2>
+          <span className="rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground">
+            {flag ? flag.status : "starts as draft"}
+          </span>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_140px]">
+          <input
+            autoFocus={!flag}
+            disabled={!!flag}
+            aria-label="Flag key"
+            value={f.key}
+            onChange={(e) => {
+              setF({ ...f, key: e.target.value });
+              setError("");
+            }}
+            placeholder="new-checkout"
+            className={cn(inputCls, "font-mono text-base font-semibold disabled:opacity-70")}
+          />
+          <select
+            disabled={!!flag}
+            aria-label="Flag type"
+            value={f.type}
+            onChange={(e) => changeType(e.target.value as FlagType)}
+            className={cn(inputCls, "disabled:opacity-70")}
+          >
+            {["boolean", "string", "number", "json"].map((t) => (
+              <option key={t} value={t}>{t}</option>
+            ))}
+          </select>
+        </div>
         <input
-          autoFocus
-          value={f.key}
-          onChange={(e) => setF({ ...f, key: e.target.value })}
-          placeholder="new-checkout"
-          className={inputCls}
-        />
-      </Field>
-      {key && duplicate && (
-        <p className="text-xs text-destructive" role="alert">
-          A flag with this key already exists.
-        </p>
-      )}
-      <Field label="Description">
-        <input
+          aria-label="Description"
+          placeholder="What does this flag change?"
           value={f.description}
           onChange={(e) => setF({ ...f, description: e.target.value })}
           className={inputCls}
         />
-      </Field>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Rollout %">
-          <input
-            type="number"
-            min={0}
-            max={100}
-            value={f.rollout}
-            onChange={(e) =>
-              setF({
-                ...f,
-                rollout: Math.max(0, Math.min(100, Number(e.target.value))),
-              })
-            }
-            className={inputCls}
+        {flag && <p className="text-[11px] text-muted-foreground">Key and type are locked after creation.</p>}
+      </header>
+
+      <div className="space-y-4 p-4">
+        <EditStep n={1} title="Who" hint="The flag only serves users in the groups you attach.">
+          <div className="flex flex-wrap gap-2 text-xs">
+            {segments.map((g) => {
+              const on = groups.includes(g.id);
+              return (
+                <label
+                  key={g.id}
+                  className={cn(
+                    "flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5",
+                    on ? "border-primary bg-primary/10 text-primary" : "bg-card",
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    className="accent-primary"
+                    checked={on}
+                    aria-label={`Attach ${g.name}`}
+                    onChange={(e) => setGroups(e.target.checked ? [...groups, g.id] : groups.filter((id) => id !== g.id))}
+                  />
+                  {g.name}
+                </label>
+              );
+            })}
+          </div>
+          {groups.length === 0 && (
+            <p role="note" className="text-xs font-medium text-destructive">
+              No groups attached — this flag serves nobody.
+            </p>
+          )}
+        </EditStep>
+
+        <EditStep
+          n={2}
+          title="What they get"
+          hint="The default gets whatever the variants leave."
+          action={
+            <Btn
+              type="button"
+              onClick={() =>
+                setVariants((rows) => [
+                  ...rows,
+                  { id: crypto.randomUUID(), key: `variant-${rows.length + 1}`, value: valueText(defaultForType(f.type)), weight: 0 },
+                ])
+              }
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add variant
+            </Btn>
+          }
+        >
+          <SplitSlider
+            arms={variants}
+            onWeights={(ws) => setVariants((rows) => rows.map((r, i) => ({ ...r, weight: ws[i] ?? 0 })))}
           />
-        </Field>
-        <Field label="Treatment variant key">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <div className="space-y-2 rounded-lg border border-dashed p-3">
+              <div className="flex items-center gap-2 text-xs">
+                <i className="h-2 w-2 rounded-full bg-muted-foreground/25" />
+                <span className="font-mono font-medium">default</span>
+                <span className="ml-auto font-mono">Default gets {def}%</span>
+              </div>
+              <input
+                aria-label="Default value"
+                value={f.defaultValue}
+                onChange={(e) => setF({ ...f, defaultValue: e.target.value })}
+                className={cn(inputCls, "font-mono text-xs")}
+              />
+              <div className="text-[11px] text-muted-foreground">served outside variants</div>
+            </div>
+            {variants.map((variant, index) => {
+              const others = variants.reduce((s, v) => (v.id === variant.id ? s : s + v.weight), 0);
+              return (
+                <div key={variant.id} className="space-y-2 rounded-lg border p-3">
+                  <div className="flex items-center gap-2">
+                    <i className={cn("h-2 w-2 shrink-0 rounded-full", armColors[index % armColors.length])} />
+                    <input
+                      aria-label={`Variant ${index + 1} key`}
+                      value={variant.key}
+                      onChange={(e) => {
+                        patchVariant(variant.id, { key: e.target.value });
+                        setError("");
+                      }}
+                      className={cn(inputCls, "font-mono text-xs font-medium")}
+                    />
+                    <Btn
+                      type="button"
+                      aria-label={`Remove variant ${index + 1}`}
+                      onClick={() => setVariants((rows) => rows.filter((row) => row.id !== variant.id))}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Btn>
+                  </div>
+                  <input
+                    aria-label={`Variant ${index + 1} value`}
+                    value={variant.value}
+                    onChange={(e) => patchVariant(variant.id, { value: e.target.value })}
+                    className={cn(inputCls, "font-mono text-xs")}
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] text-muted-foreground">share %</span>
+                    <WeightInput
+                      label={`Variant ${index + 1}`}
+                      weight={variant.weight}
+                      max={Math.round((100 - others) * 10) / 10}
+                      onChange={(weight) => patchVariant(variant.id, { weight })}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </EditStep>
+
+        <EditStep n={3} title="Results" hint="The metric used to pick a winner.">
           <input
-            value={f.treatment}
-            onChange={(e) => setF({ ...f, treatment: e.target.value })}
-            className={cn(inputCls, "font-mono text-xs")}
+            aria-label="Primary metric"
+            value={f.primaryMetric}
+            onChange={(e) => setF({ ...f, primaryMetric: e.target.value })}
+            className={cn(inputCls, "font-mono")}
           />
-        </Field>
+        </EditStep>
+
+        {error && (
+          <p role="alert" className="text-xs text-destructive">
+            {error}
+          </p>
+        )}
       </div>
-      <p className="text-xs text-muted-foreground">
-        Created project-wide and starts as a draft — enable it from the list.
-      </p>
-    </Shell>
+      <footer className="sticky bottom-0 flex justify-end gap-2 border-t bg-card p-3">
+        <Btn type="button" onClick={onCancel}>Cancel</Btn>
+        <Btn type="submit" variant="primary" disabled={saving || !f.key.trim()}>
+          {saving ? "Saving…" : flag ? "Save flag" : "Create draft flag"}
+        </Btn>
+      </footer>
+    </form>
   );
 }

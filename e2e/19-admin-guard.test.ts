@@ -1,48 +1,83 @@
 /**
  * E2E: admin auth enforcement boundaries.
  *
- * /api/admin/* and the UI surface (/events) always require the configured
- * credentials: unauthenticated mutations must fail with 401 and leave no
- * side effect. The suite always bootstraps an identity provider (via
- * `e2e/preload.ts`), so admin requests authenticate with the OIDC admin JWT.
+ * /api/* requires the OIDC admin credential: unauthenticated or invalid
+ * mutations fail with 401 and leave no side effect, and an authenticated
+ * identity without the admin group is refused the admin-only surfaces.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import { connect } from "node:net";
-import { app, ADMIN_HEADERS } from "./test-helpers";
+import { db } from "db";
+import { permissionRules } from "db/schema/permissions";
+import {
+  ADMIN_HEADERS,
+  startTestServer,
+  type TestServer,
+} from "./test-helpers";
+import { identityId, oidcProvider } from "./oidc-provider";
+let testServer: TestServer;
+let memberHeaders: Record<string, string>;
 
-let baseUrl = "";
-let server: any;
+async function projectNames(): Promise<string[]> {
+  const response = await fetch(`${testServer.baseUrl}/api/projects`, {
+    headers: ADMIN_HEADERS,
+  });
+  return ((await response.json()) as Array<{ name: string }>).map(
+    (project) => project.name,
+  );
+}
 
-beforeAll(() => {
-  app.listen(0);
-  server = (app as any).server;
-  baseUrl = `http://localhost:${server.port}`;
+beforeAll(async () => {
+  testServer = await startTestServer();
+  // An authenticated, non-admin identity: its group is allowed in and it
+  // may write to the test project, but it is not in the `admin` group.
+  await db
+    .insert(permissionRules)
+    .values({
+      name: "e2e-member",
+      group: "e2e-member",
+      isEnabled: true,
+      canWrite: false,
+    })
+    .onConflictDoNothing();
+  const grant = await fetch(`${testServer.baseUrl}/api/permissions/grants`, {
+    method: "POST",
+    headers: ADMIN_HEADERS,
+    body: JSON.stringify({
+      identityId: identityId("e2e-member"),
+      label: "e2e member",
+      projectIds: [testServer.projectId],
+      canWrite: true,
+      isEnabled: true,
+    }),
+  });
+  expect(grant.status).toBe(200);
+  memberHeaders = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${await oidcProvider.sign({
+      claims: { sub: "e2e-member", groups: ["e2e-member"] },
+    })}`,
+  };
 });
 
 afterAll(() => {
-  delete process.env.OIDC_ISSUER;
-  server.stop(true);
+  testServer?.stop();
 });
 
 describe("Admin guard enforcement", () => {
-  it("rejects admin mutations without a token", async () => {
-    const response = await fetch(`${baseUrl}/api/admin/projects`, {
+  it("rejects a mutation without a token and creates nothing", async () => {
+    const response = await fetch(`${testServer.baseUrl}/api/projects`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: "Unauth" }),
     });
     expect(response.status).toBe(401);
-
-    const list = await fetch(`${baseUrl}/api/admin/projects`, {
-      headers: ADMIN_HEADERS,
-    });
-    const body = (await list.json()) as { data: Array<{ name: string }> };
-    expect(body.data.some((project) => project.name === "Unauth")).toBe(false);
+    expect(await projectNames()).not.toContain("Unauth");
   });
 
-  it("rejects an invalid admin token", async () => {
-    const response = await fetch(`${baseUrl}/api/admin/projects`, {
+  it("rejects an invalid token and creates nothing", async () => {
+    const response = await fetch(`${testServer.baseUrl}/api/projects`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -51,24 +86,25 @@ describe("Admin guard enforcement", () => {
       body: JSON.stringify({ name: "WrongToken" }),
     });
     expect(response.status).toBe(401);
+    expect(await projectNames()).not.toContain("WrongToken");
   });
 
-  it("rejects a multi-byte token of the same length with 401, not 500", async () => {
-    // Same character count as the admin token, different byte length: the
-    // constant-time compare must not blow up on the length mismatch.
+  it("answers a non-ASCII credential with 401, not 500", async () => {
     // A raw socket is the only way to send a lone latin-1 byte in a header.
-    const port = (server as any).server?.port ?? (server as any).port;
     const request = Buffer.concat([
       Buffer.from(
-        `GET /api/admin/projects HTTP/1.1\r\nHost: localhost\r\nAuthorization: API-Key `,
+        "GET /api/projects HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ",
         "latin1",
       ),
       Buffer.from([0xe9]),
-      Buffer.from("e2e-admin-toke\r\nConnection: close\r\n\r\n", "latin1"),
+      Buffer.from("token\r\nConnection: close\r\n\r\n", "latin1"),
     ]);
-
     const raw = await new Promise<string>((resolve, reject) => {
-      const socket = connect(port, "127.0.0.1", () => socket.write(request));
+      const socket = connect(
+        Number(new URL(testServer.baseUrl).port),
+        "127.0.0.1",
+        () => socket.write(request),
+      );
       let data = "";
       socket.on("data", (chunk) => {
         data += chunk.toString("latin1");
@@ -76,50 +112,52 @@ describe("Admin guard enforcement", () => {
       socket.on("end", () => resolve(data));
       socket.on("error", reject);
     });
-
-    expect(raw).toContain(" 401 ");
-    expect(raw).not.toContain(" 500 ");
+    expect(raw.split("\r\n")[0]).toBe("HTTP/1.1 401 Unauthorized");
   });
 
-  it("accepts the configured admin token", async () => {
-    const response = await fetch(`${baseUrl}/api/admin/projects`, {
+  it("accepts the admin token on the admin API and the UI surface", async () => {
+    const created = await fetch(`${testServer.baseUrl}/api/projects`, {
       method: "POST",
       headers: ADMIN_HEADERS,
       body: JSON.stringify({ name: `Guarded-${Date.now()}` }),
     });
-    expect(response.status).toBe(200);
+    expect(created.status).toBe(200);
+    const events = await fetch(
+      `${testServer.baseUrl}/api/apps/${testServer.appId}/events`,
+      { headers: ADMIN_HEADERS },
+    );
+    expect(events.status).toBe(200);
   });
 
-  it("rejects the UI surface without admin credentials", async () => {
-    const events = await fetch(`${baseUrl}/events`);
+  it("rejects the UI surface without credentials", async () => {
+    const events = await fetch(
+      `${testServer.baseUrl}/api/apps/${testServer.appId}/events`,
+    );
     expect(events.status).toBe(401);
-
-    const unauthenticatedAdmin = await fetch(`${baseUrl}/api/admin/projects`);
-    expect(unauthenticatedAdmin.status).toBe(401);
   });
 
-  it("requires admin auth on the UI surface", async () => {
-    const events = await fetch(`${baseUrl}/events`);
-    expect(events.status).toBe(401);
-
-    // The same surface accepts the OIDC admin JWT.
-    const authed = await fetch(`${baseUrl}/events`, { headers: ADMIN_HEADERS });
-    expect(authed.status).toBe(200);
-  });
-
-  it("keeps the admin JWT valid alongside an identity provider", async () => {
-    // The provider adds an identity; the admin JWT still authenticates.
-    // Unauthenticated UI requests still fail closed.
-    const events = await fetch(`${baseUrl}/events`);
-    expect(events.status).toBe(401);
-
-    const withToken = await fetch(`${baseUrl}/events`, {
-      headers: ADMIN_HEADERS,
-    });
-    expect(withToken.status).toBe(200);
-    const admin = await fetch(`${baseUrl}/api/admin/projects`, {
-      headers: ADMIN_HEADERS,
-    });
-    expect(admin.status).toBe(200);
+  it("refuses admin-only routes to an authenticated non-admin identity", async () => {
+    for (const [method, path, body] of [
+      ["POST", "/api/projects", { name: "Member project" }],
+      ["DELETE", `/api/projects/${testServer.projectId}`, undefined],
+      ["GET", "/api/permissions/rules", undefined],
+      ["GET", "/api/settings/events-ttl", undefined],
+      ["GET", "/api/notifications/dlq", undefined],
+    ] as const) {
+      const response = await fetch(`${testServer.baseUrl}${path}`, {
+        method,
+        headers: memberHeaders,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      expect(`${method} ${path} ${response.status}`).toBe(
+        `${method} ${path} 403`,
+      );
+    }
+    expect(await projectNames()).not.toContain("Member project");
+    const project = await fetch(
+      `${testServer.baseUrl}/api/projects/${testServer.projectId}`,
+      { headers: ADMIN_HEADERS },
+    );
+    expect(project.status).toBe(200);
   });
 });

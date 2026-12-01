@@ -6,9 +6,9 @@ import "./src/styles.css";
 
 const root = createRoot(document.getElementById("root")!);
 
-// Resolve the auth mode before rendering: an active OIDC provider sends the
-// browser into the authorization-code flow from startup — OIDC is the only
-// sign-in path.
+// Resolve the OIDC session before rendering: an active provider sends the
+// browser into the authorization-code flow from startup, and the callback
+// exchanges its code before the router reads the URL.
 void bootstrapOidc().finally(() => {
   root.render(
     <React.StrictMode>

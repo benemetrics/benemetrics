@@ -9,11 +9,9 @@
 #
 # Notes:
 #   - `build: .` compiles the TypeScript bundle (Dockerfile runs `bun build`).
-#   - The admin token is generated randomly at boot (printed to the backend's
-#     stdout) and is NOT configurable via env var (see AGENTS.md auth section).
-#     The `ADMIN_TOKEN` env var is intentionally absent: it is a no-op.
-#   - The test suite boots its own backend instances in-process and captures the
-#     printed token via `console.log` interception, so it needs no external token.
+#   - Authentication is OIDC only; there is no admin-token credential.
+#   - The test suite boots its own backend instances in-process with its OIDC
+#     provider stub, so it needs no external token.
 
 services:
   postgres:
@@ -25,6 +23,16 @@ services:
         reservations:
           cpus: "0.5"
           memory: 512M
+
+  valkey:
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+        reservations:
+          cpus: "0.1"
+          memory: 64M
 
   clickhouse:
     deploy:
@@ -83,13 +91,5 @@ services:
       S3_ACCESS_KEY_ID: rustfsadmin
       S3_SECRET_ACCESS_KEY: rustfsadmin
       PORT: "31337"
-      # Stress test rate limits - high enough for baseline
-      INGEST_RATE_LIMIT_GLOBAL_PER_SEC: "10000"
-      INGEST_RATE_LIMIT_PER_IP_PER_SEC: "5000"
-      INGEST_RATE_LIMIT_PER_FP_PER_SEC: "1000"
-      INGEST_RATE_LIMIT_BURST_SECONDS: "5"
-      INGEST_MAX_ENVELOPE_BYTES: "1048576"
-      INGEST_MAX_DECOMPRESSED_BYTES: "4194304"
-      INGEST_MAX_LARGE_ENVELOPE_BYTES: "20971520"
     ports:
       - "31337:31337"

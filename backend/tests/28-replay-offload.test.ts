@@ -8,7 +8,7 @@
  * reaches it asynchronously through NATS). Object keys embed the segment
  * start time, so listing a session's keys is already playback order.
  *
- * The read path is `GET /api/admin/events/:eventId/replay/:replayId`:
+ * The read path is `GET /api/apps/:appId/replays/:replayId`:
  * it pages presigned URLs (`cursor` + `limit`) and the browser fetches the
  * bytes straight from the object store. When the write fails, the payload
  * stays inline and ingestion is unaffected.
@@ -18,7 +18,7 @@
  */
 
 import { describe, it, expect, beforeAll } from "bun:test";
-import { s3 } from "../storage";
+import { S3Client } from "bun";
 import {
   handleFetch as appFetch,
   startTestApp,
@@ -26,6 +26,17 @@ import {
   ADMIN_HEADERS,
   type TestApp,
 } from "./test-helpers";
+// A fresh client per call: Bun's global `s3` stops working after a listener
+// starts in the process, and the suite starts one per file.
+function objectStore(): S3Client {
+  return new S3Client({
+    bucket: process.env.S3_BUCKET ?? "benemetrics-replays",
+    endpoint: process.env.S3_ENDPOINT ?? "http://localhost:9100",
+    accessKeyId: process.env.S3_ACCESS_KEY_ID ?? "rustfsadmin",
+    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? "rustfsadmin",
+    region: process.env.S3_REGION ?? "us-east-1",
+  });
+}
 
 const START_MS = 1_700_000_000_000;
 
@@ -102,8 +113,8 @@ function buildEnvelope(
   return lines.join("\n");
 }
 
-// The DSN carries the public key as the userinfo and the numeric project
-// number as the path, exactly what resolveAuthorizedApp expects.
+// The DSN carries the public key as the userinfo (which resolveAuthorizedApp
+// reads) and a fixed `/1` path the Sentry SDKs require.
 async function sendEnvelope(envelope: string): Promise<Response> {
   const dsn = new URL(testServer.dsn);
   return await appFetch(`${testServer.baseUrl}/api${dsn.pathname}/envelope/`, {
@@ -133,35 +144,18 @@ function objectKeyFor(options: {
   return `replays/${testServer.projectId}/${testServer.appId}/${options.replayKey}/${startedAt}-${options.eventId}-${options.index}.json`;
 }
 
-function replayQuery(eventId: string, replayId: string, query = ""): string {
-  return `${testServer.baseUrl}/api/admin/events/${eventId}/replay/${replayId}${query}`;
+function replayRequest(replayId: string, query = ""): Promise<Response> {
+  return appFetch(
+    `${testServer.baseUrl}/api/apps/${testServer.appId}/replays/${replayId}${query}`,
+    { headers: ADMIN_HEADERS },
+  );
 }
 
-function replayRequest(
-  eventId: string,
-  replayId: string,
-  query = "",
-): Promise<Response> {
-  return appFetch(replayQuery(eventId, replayId, query), {
-    headers: ADMIN_HEADERS,
-  });
-}
-
-// Ingestion is asynchronous (NATS -> ClickHouse): the event must exist
-// before the replay endpoint can resolve its project/app scope.
-async function waitForReplay(
-  eventId: string,
-  replayId: string,
-  query = "",
-  timeoutMs = 15000,
-): Promise<ReplayPage> {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    const response = await replayRequest(eventId, replayId, query);
-    if (response.ok) return (await response.json()) as ReplayPage;
-    await Bun.sleep(100);
-  }
-  throw new Error(`replay for event ${eventId} never became available`);
+// Ingest uploads the segments before it responds, so one read suffices.
+async function readReplay(replayId: string, query = ""): Promise<ReplayPage> {
+  const response = await replayRequest(replayId, query);
+  expect(response.status).toBe(200);
+  return (await response.json()) as ReplayPage;
 }
 
 beforeAll(async () => {
@@ -171,7 +165,7 @@ beforeAll(async () => {
 describe("Replay segment offload to the S3-compatible object store", () => {
   it("uploads recording segments, stores a pointer row and presigns the read path", async () => {
     const eventId = crypto.randomUUID();
-    const replayId = "4f9a4f9a4f9a4f9a4f9a4f9a4f9a4f9a";
+    const replayId = crypto.randomUUID();
     const replayEvent = replayEventPayload(replayId);
     const recording = replayRecording();
 
@@ -196,7 +190,7 @@ describe("Replay segment offload to the S3-compatible object store", () => {
     // The segment landed in the object store, keyed by app + replay id and
     // prefixed with the segment start so listing is playback order.
     const key = objectKeyFor({ replayKey: replayId, eventId, index: 1 });
-    const uploaded = await s3.file(key).text();
+    const uploaded = await objectStore().file(key).text();
     expect(JSON.parse(uploaded)).toEqual(recording);
 
     // The stored row keeps the metadata inline and just the object key
@@ -217,19 +211,21 @@ describe("Replay segment offload to the S3-compatible object store", () => {
     // The events API still serves the row: list summary + detail metadata.
     const list = await apiGet<{
       data: Array<{ id: string; itemTypes: string[] }>;
-    }>(`/events?appId=${testServer.appId}`);
+    }>(`/api/apps/${testServer.appId}/events`);
     expect(list.data.find((row) => row.id === eventId)?.itemTypes).toEqual([
       "replay_event",
       "replay_recording",
     ]);
 
-    const detail = await apiGet<Record<string, unknown>>(`/events/${eventId}`);
+    const detail = await apiGet<Record<string, unknown>>(
+      `/api/apps/${testServer.appId}/events/${eventId}`,
+    );
     expect(detail.replay_id).toBe(replayId);
     expect(detail.segment_id).toBe(3);
 
     // The replay read path returns a presigned URL for the segment, in
     // playback order, and the bytes come straight from the object store.
-    const page = await waitForReplay(eventId, replayId);
+    const page = await readReplay(replayId);
     expect(page.replayId).toBe(replayId);
     expect(page.available).toBe(true);
     expect(page.hasMore).toBe(false);
@@ -245,7 +241,7 @@ describe("Replay segment offload to the S3-compatible object store", () => {
 
   it("keys the segment by the error event's contexts.replay id", async () => {
     const eventId = crypto.randomUUID();
-    const replayId = "8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b";
+    const replayId = crypto.randomUUID();
     const recording = replayRecording();
 
     // The envelope carries the error event, not a replay_event item: the
@@ -273,10 +269,10 @@ describe("Replay segment offload to the S3-compatible object store", () => {
     expect(response.status).toBe(200);
 
     const key = objectKeyFor({ replayKey: replayId, eventId, index: 1 });
-    expect(JSON.parse(await s3.file(key).text())).toEqual(recording);
+    expect(JSON.parse(await objectStore().file(key).text())).toEqual(recording);
 
     // The issue page asks for the replay id the error event carries.
-    const page = await waitForReplay(eventId, replayId);
+    const page = await readReplay(replayId);
     expect(page.available).toBe(true);
     expect(page.segments).toHaveLength(1);
     expect(page.segments[0]!.key).toBe(key);
@@ -301,10 +297,12 @@ describe("Replay segment offload to the S3-compatible object store", () => {
 
     // Without replay metadata the message id keys the object.
     const key = objectKeyFor({ replayKey: eventId, eventId, index: 0 });
-    expect(JSON.parse(await s3.file(key).text())).toEqual(recording);
+    expect(JSON.parse(await objectStore().file(key).text())).toEqual(recording);
 
     await waitForStoredEvent(eventId);
-    const detail = await apiGet<{ key: string }>(`/events/${eventId}`);
+    const detail = await apiGet<{ key: string }>(
+      `/api/apps/${testServer.appId}/events/${eventId}`,
+    );
     expect(detail.key).toBe(key);
   }, 30000);
 
@@ -335,7 +333,9 @@ describe("Replay segment offload to the S3-compatible object store", () => {
     }>;
     expect(storedItems[0]!.payload).toEqual(event);
 
-    const detail = await apiGet<Record<string, unknown>>(`/events/${eventId}`);
+    const detail = await apiGet<Record<string, unknown>>(
+      `/api/apps/${testServer.appId}/events/${eventId}`,
+    );
     expect(detail.message).toBe(event.message);
   }, 30000);
 
@@ -382,14 +382,13 @@ describe("Replay segment offload to the S3-compatible object store", () => {
       200,
     );
 
-    const first = await waitForReplay(earlyId, replayId, "?limit=1");
+    const first = await readReplay(replayId, "?limit=1");
     expect(first.segments).toHaveLength(1);
     expect(first.segments[0]!.key).toContain(earlyId);
     expect(first.hasMore).toBe(true);
     expect(first.nextCursor).toBe(first.segments[0]!.key);
 
     const secondResponse = await replayRequest(
-      earlyId,
       replayId,
       `?limit=1&cursor=${encodeURIComponent(first.nextCursor!)}`,
     );
@@ -415,18 +414,15 @@ describe("Replay segment offload to the S3-compatible object store", () => {
     expect(lateEvents[2]!.data?.texts).toBe("thank-you");
 
     // A cursor outside this replay's prefix is rejected.
-    const invalid = await replayRequest(
-      earlyId,
-      replayId,
-      "?cursor=replays/other",
-    );
+    const invalid = await replayRequest(replayId, "?cursor=replays/other");
     expect(invalid.status).toBe(400);
   }, 30000);
 
   it("keeps recording payloads inline when the object store write fails", async () => {
-    const originalWrite = s3.write;
-    (s3 as unknown as { write: typeof s3.write }).write = (() =>
-      Promise.reject(new Error("object store unavailable"))) as typeof s3.write;
+    // Point the store at an unreachable endpoint: the write must fail and
+    // the recording stay inline.
+    const originalEndpoint = process.env.S3_ENDPOINT;
+    process.env.S3_ENDPOINT = "http://127.0.0.1:1";
     try {
       const eventId = crypto.randomUUID();
       const recording = replayRecording();
@@ -454,10 +450,12 @@ describe("Replay segment offload to the S3-compatible object store", () => {
       }>;
       expect(storedItems[0]!.payload).toEqual(recording);
 
-      const detail = await apiGet<unknown>(`/events/${eventId}`);
+      const detail = await apiGet<unknown>(
+        `/api/apps/${testServer.appId}/events/${eventId}`,
+      );
       expect(detail).toEqual(recording);
     } finally {
-      (s3 as unknown as { write: typeof s3.write }).write = originalWrite;
+      process.env.S3_ENDPOINT = originalEndpoint;
     }
   }, 30000);
 });

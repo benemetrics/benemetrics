@@ -1,0 +1,580 @@
+/**
+ * Remaining pure-domain branches: flag validation, release validation,
+ * metric sample extraction, the OTLP value/kind switches, Prometheus
+ * parsing, channel redaction, the egress guard, the log regex gate and the
+ * scrape schedule.
+ */
+import { describe, it, expect, spyOn } from "bun:test";
+import {
+  assertTargetingRules,
+  assertValue,
+  assertVariants,
+} from "../domain/flag-validation";
+import { expectHttpError } from "./assert-http";
+import { extractMetricSamples } from "../domain/metrics-samples";
+import { validRelease } from "../domain/envelope";
+import { convertOtlpToEnvelopes } from "../domain/otlp-convert";
+import type { ParsedItem } from "../domain/envelope";
+import { redactChannelConfig } from "../alert-channels/helpers";
+import {
+  assertSafeEgressUrl,
+  fetchEgress,
+  isDisallowedLiteral,
+} from "../domain/egress";
+import { checkLogRegex } from "shared/log-pipeline";
+import { isScrapeDue, parsePrometheusText } from "../domain/prometheus";
+
+describe("flag validation", () => {
+  it("checks variant uniqueness and weight totals", () => {
+    expect(() =>
+      assertVariants(
+        [
+          { key: "a", weight: 50, value: 1 },
+          { key: "b", weight: 50, value: 1 },
+        ],
+        "number",
+      ),
+    ).not.toThrow();
+    expect(() =>
+      assertVariants([{ key: "a", weight: 40, value: 1 }], "number"),
+    ).not.toThrow();
+    expectHttpError(
+      () =>
+        assertVariants(
+          [
+            { key: "a", weight: 50, value: 1 },
+            { key: "a", weight: 50, value: 1 },
+          ],
+          "number",
+        ),
+      400,
+      "unique",
+    );
+    expectHttpError(
+      () =>
+        assertVariants(
+          [
+            { key: "a", weight: 60, value: 1 },
+            { key: "b", weight: 60, value: 1 },
+          ],
+          "number",
+        ),
+      400,
+      "exceed 100",
+    );
+  });
+
+  it("enforces the declared flag value type", () => {
+    expectHttpError(() => assertValue("boolean", "true"), 400, "boolean");
+    expectHttpError(() => assertValue("number", Infinity), 400, "finite");
+    expectHttpError(() => assertValue("string", 1), 400, "string");
+    expectHttpError(() => assertValue("json", "{"), 400, "valid JSON");
+    expectHttpError(
+      () => assertValue("json", 1),
+      400,
+      "requires a JSON string value",
+    );
+    expect(() => assertValue("json", '{"a":1}')).not.toThrow();
+    expect(() => assertValue("unknown", 1)).not.toThrow();
+  });
+
+  it("validates targeting attributes and array operators", () => {
+    expectHttpError(
+      () =>
+        assertTargetingRules([
+          { attribute: "plan", operator: "equals", value: "pro" },
+        ]),
+      400,
+      'must start with "user." or "context."',
+    );
+    expectHttpError(
+      () =>
+        assertTargetingRules([
+          { attribute: "user.plan", operator: "in", value: "pro" },
+        ]),
+      400,
+      "requires an array",
+    );
+    expectHttpError(
+      () =>
+        assertTargetingRules([
+          { attribute: "user.plan", operator: "equals", value: ["pro"] },
+        ]),
+      400,
+      "requires a scalar",
+    );
+  });
+});
+
+describe("validRelease", () => {
+  it("keeps bounded, query-safe strings only", () => {
+    expect(validRelease("1.2.3-beta+abc")).toBe("1.2.3-beta+abc");
+    expect(validRelease("x".repeat(200))).toHaveLength(200);
+    for (const bad of ["", "x".repeat(201), 'a"b', "a\nb", "a\tb", 1, null]) {
+      expect(validRelease(bad)).toBeNull();
+    }
+  });
+});
+
+describe("extractMetricSamples", () => {
+  function item(
+    header: Partial<ParsedItem["header"]> & Pick<ParsedItem["header"], "type">,
+    payload: unknown,
+  ): ParsedItem {
+    return {
+      header: { content_type: "application/json", length: 0, ...header },
+      payload,
+    };
+  }
+
+  it("extracts event levels, tags, dimensions and measurements", () => {
+    const samples = extractMetricSamples({
+      projectId: "p",
+      appId: "a",
+      eventId: "e",
+      receivedAt: "2026-01-01T00:00:00.000Z",
+      items: [
+        item(
+          { type: "event" },
+          {
+            transaction: "GET /x",
+            level: "fatal",
+            tags: { plan: "pro", count: 2, flag: true, ignored: null },
+          },
+        ),
+        item({ type: "event" }, { level: "warning" }),
+        item({ type: "event" }, { level: "INFO" }),
+        item({ type: "event" }, { level: 42 }),
+        item(
+          { type: "transaction" },
+          {
+            start_timestamp: 1,
+            timestamp: 2,
+            measurements: {
+              lcp: 1.5,
+              string: "2.5",
+              duration: 3,
+              bad: "nope",
+              object: { value: 4 },
+            },
+          },
+        ),
+        item({ type: "transaction" }, { start_timestamp: "x", timestamp: 2 }),
+        item({ type: "span" }, { foo: "bar" }),
+        item({ type: "event" }, "not-an-object"),
+      ],
+    });
+
+    // Per item: every item counts as an event; fatal gets its own counter;
+    // a missing or non-string level is an error; a timed transaction adds
+    // its computed duration (ms, overriding the payload's), failure_rate and
+    // its numeric measurements.
+    expect(
+      samples.map(({ metric, dimension, value }) => [metric, dimension, value]),
+    ).toEqual([
+      ["event_count", "GET /x", 1],
+      ["fatal_count", "GET /x", 1],
+      ["event_count", "", 1],
+      ["event_count", "", 1],
+      ["event_count", "", 1],
+      ["error_count", "", 1],
+      ["event_count", "", 1],
+      ["duration", "", 1000],
+      ["failure_rate", "", 0],
+      ["lcp", "", 1.5],
+      ["string", "", 2.5],
+      ["object", "", 4],
+      ["event_count", "", 1],
+      ["event_count", "", 1],
+      ["error_count", "", 1],
+    ]);
+    expect(samples.every((sample) => sample.projectId === "p")).toBe(true);
+    const fatal = samples.find((sample) => sample.metric === "fatal_count");
+    expect(fatal?.tags).toEqual({ plan: "pro", count: "2", flag: "true" });
+    expect(samples.find((sample) => sample.metric === "string")?.value).toBe(
+      2.5,
+    );
+  });
+
+  it("records a 0/1 failure_rate sample per timed transaction", () => {
+    const transaction = (status: unknown) =>
+      item(
+        { type: "transaction" },
+        {
+          start_timestamp: 1,
+          timestamp: 2,
+          contexts: { trace: { status } },
+          measurements: { failure_rate: 5 },
+        },
+      );
+    const failures = extractMetricSamples({
+      projectId: "p",
+      appId: "a",
+      eventId: "e",
+      receivedAt: "2026-01-01T00:00:00.000Z",
+      items: [
+        transaction("ok"),
+        transaction("cancelled"),
+        transaction(undefined),
+        transaction("internal_error"),
+        item({ type: "transaction" }, { start_timestamp: "x", timestamp: 2 }),
+        item({ type: "event" }, { level: "error" }),
+      ],
+    })
+      .filter((sample) => sample.metric === "failure_rate")
+      .map((sample) => sample.value);
+    expect(failures).toEqual([0, 0, 0, 1]);
+  });
+
+  it("counts sessions per release: one sample per metric and release", () => {
+    const samples = extractMetricSamples({
+      projectId: "p",
+      appId: "a",
+      eventId: "e",
+      receivedAt: "2026-01-01T00:00:00.000Z",
+      items: [
+        item(
+          { type: "session" },
+          { init: true, status: "ok", attrs: { release: "1.0" } },
+        ),
+        item(
+          { type: "session" },
+          { init: true, status: "crashed", attrs: { release: "1.0" } },
+        ),
+        // A later update of an already-counted session: crash only.
+        item(
+          { type: "session" },
+          { status: "crashed", attrs: { release: "2.0" } },
+        ),
+        // Abnormal is not a crash; an ongoing update adds nothing.
+        item(
+          { type: "session" },
+          { init: true, status: "abnormal", attrs: { release: "2.0" } },
+        ),
+        item({ type: "session" }, { status: "ok", attrs: { release: "3.0" } }),
+        item(
+          { type: "sessions" },
+          {
+            attrs: { release: "1.0" },
+            aggregates: [
+              { exited: 3, errored: "1", crashed: 2 },
+              { abnormal: 1, crashed: "bad" },
+              // Negative counts from a broken SDK are ignored.
+              { exited: -5, crashed: -1 },
+            ],
+          },
+        ),
+      ],
+    });
+
+    const counts = samples.map(({ metric, dimension, value }) => [
+      metric,
+      dimension,
+      value,
+    ]);
+    expect(counts).toEqual([
+      ["session_total", "1.0", 9],
+      ["session_crashed", "1.0", 3],
+      ["session_total", "2.0", 1],
+      ["session_crashed", "2.0", 1],
+    ]);
+  });
+});
+
+describe("OTLP value and kind switches", () => {
+  it("unwraps bool, array and kvlist values and all span kinds", () => {
+    const envelopes = convertOtlpToEnvelopes({
+      resourceSpans: [
+        {
+          scopeSpans: [
+            {
+              spans: [
+                {
+                  traceId: "t",
+                  spanId: "root",
+                  kind: 4,
+                  startTimeUnixNano: "1",
+                  endTimeUnixNano: "2",
+                  attributes: [
+                    { key: "bool", value: { boolValue: true } },
+                    {
+                      key: "array",
+                      value: {
+                        arrayValue: {
+                          values: [{ intValue: "1" }, { stringValue: "x" }],
+                        },
+                      },
+                    },
+                    {
+                      key: "kv",
+                      value: {
+                        kvlistValue: {
+                          values: [
+                            { key: "a", value: { doubleValue: 1.5 } },
+                            { key: "", value: { boolValue: false } },
+                          ],
+                        },
+                      },
+                    },
+                    { key: "missing", value: {} },
+                  ],
+                },
+                {
+                  traceId: "t",
+                  spanId: "child",
+                  parentSpanId: "root",
+                  kind: 5,
+                  status: { code: 2 },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    const transaction = envelopes![0]!.items[0]!.payload as Record<
+      string,
+      unknown
+    >;
+    expect(transaction.op).toBe("producer");
+    expect(transaction.tags).toEqual({
+      bool: "true",
+      array: JSON.stringify([1, "x"]),
+      kv: JSON.stringify({ a: 1.5 }),
+    });
+    const spans = transaction.spans as Array<Record<string, unknown>>;
+    expect(spans[0]?.op).toBe("consumer");
+    expect(spans[0]?.status).toBe("error");
+  });
+});
+
+describe("parsePrometheusText", () => {
+  it("parses counters, gauges, labels and timestamps", async () => {
+    const samples = await parsePrometheusText([
+      "# HELP checkout_orders_total Total orders.",
+      "# TYPE checkout_orders_total counter",
+      'checkout_orders_total{route="/pay",code="200"} 42 1395066363000',
+      "checkout_temp_celsius 23.5",
+      "",
+    ]);
+    expect(samples).toEqual([
+      {
+        metric: "checkout_orders_total",
+        value: 42,
+        tags: { route: "/pay", code: "200" },
+      },
+      { metric: "checkout_temp_celsius", value: 23.5, tags: {} },
+    ]);
+  });
+
+  it("skips buckets, non-finite values, malformed lines and filters prefixes", async () => {
+    const lines = [
+      'http_request_duration_seconds_bucket{le="0.1"} 5',
+      "http_request_duration_seconds_sum 12.5",
+      "http_request_duration_seconds_count 5",
+      "broken_nan NaN",
+      "broken_inf +Inf",
+      "not a sample line",
+      "other_metric 1",
+    ];
+    expect(
+      (await parsePrometheusText(lines)).map((s) => s.metric).sort(),
+    ).toEqual([
+      "http_request_duration_seconds_count",
+      "http_request_duration_seconds_sum",
+      "other_metric",
+    ]);
+    expect(
+      (await parsePrometheusText(lines, ["http_request_duration_seconds_"]))
+        .map((s) => s.metric)
+        .sort(),
+    ).toEqual([
+      "http_request_duration_seconds_count",
+      "http_request_duration_seconds_sum",
+    ]);
+  });
+
+  it("unescapes label values", async () => {
+    const [sample] = await parsePrometheusText([
+      'msg_total{path="a\\"b\\\\c\\nd"} 1',
+    ]);
+    expect(sample?.tags).toEqual({ path: 'a"b\\c\nd' });
+  });
+
+  it("stops reading the source once it has 1000 samples", async () => {
+    let read = 0;
+    async function* endless() {
+      for (;;) {
+        read += 1;
+        yield `metric_${read} 1`;
+      }
+    }
+    expect(await parsePrometheusText(endless())).toHaveLength(1000);
+    expect(read).toBe(1000);
+  });
+});
+
+describe("channel config redaction", () => {
+  it("strips secret values but reports them by key", async () => {
+    const redacted = redactChannelConfig("slack", {
+      token: "xoxb-secret",
+      channel: "#alerts",
+    });
+    expect(redacted.config).toEqual({ channel: "#alerts" });
+    expect(redacted.secretsConfigured).toEqual(["token"]);
+  });
+
+  it("redacts SMTP passwords and notifier-only keys", async () => {
+    expect(
+      redactChannelConfig("email", {
+        host: "smtp",
+        from: "a@b",
+        to: "c@d",
+        user: "u",
+        password: "p",
+      }),
+    ).toEqual({
+      config: { host: "smtp", from: "a@b", to: "c@d", user: "u" },
+      secretsConfigured: ["password"],
+    });
+    expect(
+      redactChannelConfig("webhook", {
+        url: "https://hooks.example.com/a",
+        secret: "s3cret",
+        headers: { Authorization: "Bearer x" },
+      }),
+    ).toEqual({
+      config: { url: "https://hooks.example.com/a" },
+      secretsConfigured: ["secret", "headers"],
+    });
+    expect(
+      redactChannelConfig("slack", {
+        token: "xoxb-secret",
+        webhookUrl: "https://hooks.slack.com/x",
+      }).secretsConfigured,
+    ).toEqual(["token", "webhookUrl"]);
+  });
+
+  it("echoes non-secret keys untouched", async () => {
+    expect(
+      redactChannelConfig("opsgenie", { api_key: "k", priority: "P2" }),
+    ).toEqual({ config: { priority: "P2" }, secretsConfigured: ["api_key"] });
+  });
+});
+
+describe("egress guard", () => {
+  it("denies dangerous IP literals", async () => {
+    for (const raw of [
+      "http://169.254.169.254/latest/meta-data/",
+      "http://169.254.169.254:80/",
+      "http://[::ffff:169.254.169.254]/",
+      "http://224.0.0.1/",
+      "http://0.0.0.0/",
+      "http://[::]/",
+      "http://[ff02::1]/",
+      "http://[fe80::1]/",
+      "http://255.255.255.255/",
+      "http://[::ffff:224.0.0.1]/",
+      "ftp://example.com/x",
+    ]) {
+      expect(isDisallowedLiteral(raw)).toBe(true);
+      await expect(assertSafeEgressUrl(raw)).rejects.toThrow("egress denied");
+    }
+  });
+
+  it("allows loopback, private and public literals", async () => {
+    for (const raw of [
+      "http://127.0.0.1/",
+      "http://10.0.0.5/",
+      "http://192.168.1.1/",
+      "http://[::1]/",
+      "http://8.8.8.8/",
+      "http://[::ffff:10.0.0.5]/",
+    ]) {
+      expect(isDisallowedLiteral(raw)).toBe(false);
+      // Literals need no DNS, so this stays offline-safe.
+      expect((await assertSafeEgressUrl(raw)).hostname).toContain(
+        raw.includes("[") ? "::" : raw.split("/")[2]!.split(":")[0]!,
+      );
+    }
+  });
+
+  it("fails closed on unresolvable hosts", async () => {
+    await expect(
+      assertSafeEgressUrl("http://nonexistent.invalid/"),
+    ).rejects.toThrow("could not be resolved");
+  });
+
+  it("refuses redirects into denied ranges", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: () => Response.redirect("http://169.254.169.254/", 302),
+    });
+    try {
+      await expect(
+        fetchEgress(`http://127.0.0.1:${server.port}/`),
+      ).rejects.toThrow("disallowed");
+    } finally {
+      server.stop();
+    }
+  });
+
+  it("fetches allowed targets", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: () => new Response("ok"),
+    });
+    try {
+      const response = await fetchEgress(`http://127.0.0.1:${server.port}/`);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe("ok");
+    } finally {
+      server.stop();
+    }
+  });
+});
+
+describe("log regex gate", () => {
+  it("accepts safe patterns", async () => {
+    expect(checkLogRegex("(?<msg>.*)")).toBeNull();
+    expect(checkLogRegex("^(?<ts>\\S+) (?<level>\\w+) (?<msg>.*)$")).toBeNull();
+  });
+
+  it("rejects invalid and overlong patterns", async () => {
+    expect(checkLogRegex("(?<msg>")).not.toBeNull();
+    expect(checkLogRegex(`(?<m>${"a".repeat(300)})`)).toContain("exceeds");
+  });
+
+  it("rejects catastrophic backtracking", async () => {
+    expect(checkLogRegex("(a+)+$")).toContain("too slow");
+    expect(checkLogRegex("(x+x+)+y")).toContain("too slow");
+  });
+
+  // BUG: the gate is a 5ms wall-clock budget, so a busy event loop or a GC
+  // pause rejects a linear pattern. Simulated here with a slow clock.
+  it.failing("accepts a linear pattern on a loaded machine", () => {
+    let now = 0;
+    const clock = spyOn(performance, "now").mockImplementation(
+      () => (now += 3),
+    );
+    try {
+      expect(checkLogRegex("(?<msg>.*)")).toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+});
+
+describe("scrape due decision", () => {
+  it("is due when never scraped or unparseable", async () => {
+    expect(isScrapeDue(null, 1_000_000, 60)).toBe(true);
+    expect(isScrapeDue(Number.NaN, 1_000_000, 60)).toBe(true);
+  });
+
+  it("compares elapsed time against the frequency", async () => {
+    expect(isScrapeDue(1_000_000, 1_059_999, 60)).toBe(false);
+    expect(isScrapeDue(1_000_000, 1_060_000, 60)).toBe(true);
+    expect(isScrapeDue(1_000_000, 2_000_000, 60)).toBe(true);
+  });
+});

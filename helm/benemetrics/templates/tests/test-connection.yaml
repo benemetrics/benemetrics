@@ -16,21 +16,14 @@ spec:
       env:
         - name: BASE_URL
           value: "http://{{ include "benemetrics.fullname" . }}-backend:{{ .Values.backend.service.port }}"
-        - name: ADMIN_TOKEN
-          valueFrom:
-            secretKeyRef:
-              name: {{ include "benemetrics.secretName" . }}
-              key: admin-token
       command:
         - bun
         - -e
         - |
           const base = process.env.BASE_URL!;
-          const headers = { Authorization: `API-Key ${process.env.ADMIN_TOKEN}` };
-          const projects = await fetch(`${base}/api/admin/projects`, { headers });
-          if (!projects.ok) {
-            console.error(`the admin API answered ${projects.status}`);
+          const response = await fetch(base, { redirect: "manual" });
+          if (response.status >= 400) {
+            console.error(`the backend answered ${response.status}`);
             process.exit(1);
           }
-          const body = (await projects.json()) as { data: unknown[] };
-          console.log(`the admin API is reachable — ${body.data.length} project(s) configured`);
+          console.log(`the backend is reachable (${response.status})`);

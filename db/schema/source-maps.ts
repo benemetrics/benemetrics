@@ -1,4 +1,12 @@
-import { pgTable, text, index, uuid } from "drizzle-orm/pg-core";
+import {
+  bytea,
+  index,
+  pgTable,
+  primaryKey,
+  text,
+  unique,
+  uuid,
+} from "drizzle-orm/pg-core";
 import { isoTimestamp } from "./timestamps";
 import { sql } from "drizzle-orm/sql";
 import { apps } from "./apps";
@@ -10,37 +18,31 @@ export const sourceMaps = pgTable(
       .default(sql`uuidv7()`)
       .primaryKey(),
     appId: uuid("app_id")
-      .references(() => apps.id, { onDelete: 'cascade' })
+      .references(() => apps.id, { onDelete: "cascade" })
       .notNull(),
-    release: text("release").notNull(),
+    release: text("release"),
     dist: text("dist"),
     filename: text("filename").notNull(),
+    debugId: uuid("debug_id"),
     mapJson: text("map_json").notNull(),
     updatedAt: isoTimestamp("updated_at")
       .notNull()
       .default(sql`now()`)
       .$onUpdate(() => sql`now()`),
   },
-  (table) => [index().on(table.appId)],
+  (table) => [
+    // `dist` is part of the identity: the same filename can exist once per
+    // distribution. NULLS NOT DISTINCT makes the dist-less upload a single
+    // row instead of one per upload.
+    unique()
+      .on(table.appId, table.release, table.dist, table.filename)
+      .nullsNotDistinct(),
+    index().on(table.appId, table.debugId),
+  ],
 );
 
-export const artifactPublicFields = {
-  id: sourceMaps.id,
-  appId: sourceMaps.appId,
-  release: sourceMaps.release,
-  dist: sourceMaps.dist,
-  name: sourceMaps.filename,
-  size: sql<number>`octet_length(${sourceMaps.mapJson})`,
-  updatedAt: sourceMaps.updatedAt,
-};
-
-export type SourceMap = typeof sourceMaps.$inferSelect;
 export type SourceMapInsert = typeof sourceMaps.$inferInsert;
 
-// CI upload token for source maps (sentry-cli / SENTRY_AUTH_TOKEN).
-// Scoped to one project + environment; only the SHA-256 hash of the
-// raw token is ever stored. The raw token is returned once at creation
-// (and once per rotation).
 export const sourceMapTokens = pgTable(
   "source_map_tokens",
   {
@@ -49,29 +51,26 @@ export const sourceMapTokens = pgTable(
       .primaryKey(),
     appId: uuid("app_id")
       .notNull()
-      .references(() => apps.id, { onDelete: 'cascade' }),
+      .references(() => apps.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull(),
     tokenPrefix: text("token_prefix").notNull(),
-    name: text("name").notNull(),
     createdBy: text("created_by").notNull(),
     lastUsedAt: isoTimestamp("last_used_at"),
-    expiresAt: isoTimestamp("expires_at"),
-    revokedAt: isoTimestamp("revoked_at"),
   },
-  (t) => [index().on(t.appId), index().on(t.tokenHash)],
+  (t) => [unique().on(t.appId), unique().on(t.tokenHash)],
 );
 
-export const tokenPublicFields = {
-  id: sourceMapTokens.id,
-  name: sourceMapTokens.name,
-  appId: sourceMapTokens.appId,
-  tokenPrefix: sourceMapTokens.tokenPrefix,
-  createdBy: sourceMapTokens.createdBy,
-  lastUsedAt: sourceMapTokens.lastUsedAt,
-  expiresAt: sourceMapTokens.expiresAt,
-  revokedAt: sourceMapTokens.revokedAt,
-};
-
-export type SourceMapToken = typeof sourceMapTokens.$inferSelect;
-export type SourceMapTokenInsert = typeof sourceMapTokens.$inferInsert;
-
+export const sourceMapChunks = pgTable(
+  "source_map_chunks",
+  {
+    appId: uuid("app_id")
+      .references(() => apps.id, { onDelete: "cascade" })
+      .notNull(),
+    checksum: text("checksum").notNull(),
+    bytes: bytea("bytes").notNull(),
+    createdAt: isoTimestamp("created_at")
+      .notNull()
+      .default(sql`now()`),
+  },
+  (t) => [primaryKey({ columns: [t.appId, t.checksum] })],
+);

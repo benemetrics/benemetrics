@@ -1,13 +1,17 @@
-import type { Notifier } from "./notifier";
-import { requireString } from "./helpers";
+import type { AlertNotification } from "../protocol/alerting";
+import { DELIVERY_TIMEOUT_MS, requireString } from "./helpers";
+import { fetchEgress } from "../domain/egress";
 
-export const msTeamsNotifier: Notifier = {
-  type: "msteams",
-  async send(notification, config) {
-    const webhookUrl = requireString(config, "webhookUrl", "msteams");
-    const response = await fetch(webhookUrl, {
+export async function sendMsTeams(
+  notification: AlertNotification,
+  config: Record<string, unknown>,
+): Promise<void> {
+  const response = await fetchEgress(
+    requireString(config, "webhookUrl", "msteams"),
+    {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
       body: JSON.stringify({
         type: "message",
         attachments: [
@@ -28,11 +32,11 @@ export const msTeamsNotifier: Notifier = {
           },
         ],
       }),
-    });
-    if (!response.ok) {
-      throw new Error(
-        `microsoft teams webhook responded with status ${response.status}`,
-      );
-    }
-  },
-};
+    },
+  );
+  if (!response.ok) {
+    throw new Error(
+      `microsoft teams webhook responded with status ${response.status}`,
+    );
+  }
+}

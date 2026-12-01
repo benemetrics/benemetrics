@@ -60,11 +60,8 @@ spec:
                 secretKeyRef:
                   name: {{ include "benemetrics.secretName" . }}
                   key: database-url
-            - name: ADMIN_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "benemetrics.secretName" . }}
-                  key: admin-token
+            - name: REDIS_URL
+              value: {{ include "benemetrics.valkeyUrl" . | quote }}
             - name: NATS_SERVERS
               value: {{ include "benemetrics.natsServers" . | quote }}
             - name: NATS_STREAM_MAX_BYTES
@@ -119,35 +116,22 @@ spec:
                 secretKeyRef:
                   name: {{ include "benemetrics.secretName" . }}
                   key: object-storage-secret-access-key
-            - name: ALERT_EVALUATION_INTERVAL_MS
-              value: {{ .Values.config.alertEvaluationIntervalMs | quote }}
+            - name: ALERT_EVALUATION_CRON
+              value: {{ .Values.config.alertEvaluationCron | quote }}
             - name: INIT_RETRY_ATTEMPTS
               value: {{ .Values.config.initRetryAttempts | quote }}
             - name: INIT_RETRY_DELAY_MS
               value: {{ .Values.config.initRetryDelayMs | quote }}
-            {{- with .Values.oidc.issuer }}
             - name: OIDC_ISSUER
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with .Values.oidc.clientId }}
+              value: {{ required "oidc.issuer is required: only OIDC authentication is supported" .Values.oidc.issuer | quote }}
             - name: OIDC_CLIENT_ID
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with .Values.oidc.clientSecret }}
-            - name: OIDC_CLIENT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "benemetrics.secretName" $ }}
-                  key: oidc-client-secret
-            {{- end }}
-            {{- if .Values.oidc.issuer }}
+              value: {{ required "oidc.clientId is required: only OIDC authentication is supported" .Values.oidc.clientId | quote }}
             - name: OIDC_SCOPES
               value: {{ .Values.oidc.scopes | quote }}
-            {{- end }}
-            {{- with .Values.oidc.audience }}
-            - name: OIDC_AUDIENCE
-              value: {{ . | quote }}
-            {{- end }}
+            - name: OIDC_ADMIN_GROUP
+              value: {{ .Values.oidc.adminGroup | quote }}
+            - name: OIDC_GROUPS_CLAIM
+              value: {{ .Values.oidc.groupsClaim | quote }}
             {{- with .Values.backend.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

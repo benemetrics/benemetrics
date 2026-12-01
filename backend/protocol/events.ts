@@ -7,9 +7,6 @@ export interface StoredEvent {
   receivedAt: string;
 }
 
-// One ingested item on the `benemetrics.events` JetStream subject. ClickHouse
-// ingests it from NATS; the side-effects consumer (`backend/consumer.ts`)
-// applies the Postgres transitions.
 export interface BenemetricsEventMessage {
   id: string;
   projectId: string;
@@ -17,6 +14,7 @@ export interface BenemetricsEventMessage {
   envelopeHeader: string;
   envelopeItems: string;
   issueEvents?: string;
+  release?: string;
   receivedAt: string;
   type: "envelope" | "store";
 }

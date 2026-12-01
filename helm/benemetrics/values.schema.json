@@ -6,7 +6,6 @@
   "properties": {
     "nameOverride": { "type": "string" },
     "fullnameOverride": { "type": "string" },
-    "adminToken": { "type": "string" },
     "image": {
       "type": "object",
       "properties": {
@@ -80,14 +79,23 @@
         }
       }
     },
+    "valkey": {
+      "type": "object",
+      "properties": {
+        "url": { "type": "string" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
     "oidc": {
       "type": "object",
       "properties": {
         "issuer": { "type": "string" },
         "clientId": { "type": "string" },
-        "clientSecret": { "type": "string" },
-        "scopes": { "type": "string" }
-      }
+        "scopes": { "type": "string" },
+        "adminGroup": { "type": "string" },
+        "groupsClaim": { "type": "string" }
+      },
+      "required": ["issuer", "clientId"]
     },
     "dependencies": {
       "type": "object",
@@ -95,7 +103,8 @@
         "postgres": { "$ref": "#/definitions/dependency" },
         "clickhouse": { "$ref": "#/definitions/dependency" },
         "nats": { "$ref": "#/definitions/dependency" },
-        "objectStorage": { "$ref": "#/definitions/dependency" }
+        "objectStorage": { "$ref": "#/definitions/dependency" },
+        "valkey": { "$ref": "#/definitions/dependency" }
       }
     }
   },

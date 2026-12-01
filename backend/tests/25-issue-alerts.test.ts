@@ -7,76 +7,43 @@
  *   - "regression" rules fire when a resolved issue receives a new event
  *   - repeats while unresolved never re-fire; the cooldown applies per issue
  *   - app-scoped issue rules only affect their app
- *   - /api/admin/issues list/get/patch endpoints
+ *   - /api/apps/:appId/issues list/get/patch endpoints
  *   - rule CRUD validation for triggers (issue triggers reject threshold fields)
  * Runs in-process through app.handle (no listener, no port).
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
-import { handleFetch as fetch, TEST_ORIGIN, ADMIN_HEADERS } from "./test-helpers";
-
+import {
+  handleFetch as fetch,
+  TEST_ORIGIN,
+  startTestApp,
+  makeApiRequest,
+  issueUrl,
+  uniq,
+  json,
+  type TestApp,
+  waitFor,
+  makeWebhookWaiter,
+  connectTestNats,
+} from "./test-helpers";
+import { jetstreamManager, type JetStreamManager } from "@nats-io/jetstream";
+import type { NatsConnection } from "@nats-io/transport-node";
+import { STREAMS } from "../nats";
+const apiRequest = makeApiRequest(() => TEST_ORIGIN);
 const baseUrl = TEST_ORIGIN;
 
 let webhookServer: any;
 let webhookUrl = "";
 const webhookCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+const waitForWebhook = makeWebhookWaiter(() => webhookCalls);
+let nats: NatsConnection;
+let jsm: JetStreamManager;
 
-const uniq = () =>
-  Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
-
-async function apiRequest(
-  method: string,
-  path: string,
-  body?: unknown,
-  token: string = ADMIN_HEADERS.Authorization,
-): Promise<Response> {
-  const options: RequestInit = {
-    method,
-    headers: { "Content-Type": "application/json", Authorization: token },
-  };
-  if (body !== undefined) options.body = JSON.stringify(body);
-  return fetch(`${baseUrl}${path}`, options);
-}
-
-async function json<T>(response: Response): Promise<T> {
-  return (await response.json()) as T;
-}
-
-interface TestApp {
-  projectId: string;
-  id: string;
-  appNumber: number;
-  publicKey: string;
-}
-
-async function makeApp(): Promise<TestApp> {
-  const project = await json<{ id: string }>(
-    await apiRequest("POST", "/api/admin/projects", {
-      name: `IssueProj-${uniq()}`,
-    }),
-  );
-  const appRecord = await json<{
-    id: string;
-    number: number;
-    publicKey: string;
-  }>(
-    await apiRequest("POST", `/api/admin/projects/${project.id}/apps`, {
-      name: `IssueApp-${uniq()}`,
-    }),
-  );
-  return { projectId: project.id, appNumber: appRecord.number, ...appRecord };
-}
-
-async function makeAppInProject(projectId: string): Promise<TestApp> {
-  const appRecord = await json<{
-    id: string;
-    publicKey: string;
-  }>(
-    await apiRequest("POST", `/api/admin/projects/${projectId}/apps`, {
-      name: `IssueApp-${uniq()}`,
-    }),
-  );
-  return { projectId, ...appRecord };
+// Issue alerts are published inside the ingestion transaction, so once the
+// issue state is visible every alert for it is in the QUEUE stream (which
+// carries only notifications): an unchanged last sequence proves no firing.
+async function notifySeq(): Promise<number> {
+  return (await jsm.streams.info(STREAMS.QUEUE)).state.last_seq;
 }
 
 async function ingestEvent(
@@ -84,7 +51,7 @@ async function ingestEvent(
   event: Record<string, unknown>,
 ): Promise<Response> {
   return fetch(
-    `${baseUrl}/api/${t.appNumber}/store/?sentry_key=${encodeURIComponent(t.publicKey)}`,
+    `${baseUrl}/api/1/store/?sentry_key=${encodeURIComponent(t.publicKey)}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -95,22 +62,6 @@ async function ingestEvent(
 
 function errorEvent(message: string, level = "error"): Record<string, unknown> {
   return { event_id: crypto.randomUUID(), level, message, environment: "test" };
-}
-
-async function waitFor<T>(
-  fn: () => Promise<T>,
-  predicate: (value: T) => boolean,
-  timeoutMs = 5000,
-): Promise<T> {
-  const start = Date.now();
-  let last: T;
-  while (Date.now() - start < timeoutMs) {
-    last = await fn();
-    if (predicate(last)) return last;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  last = await fn();
-  return last;
 }
 
 interface IssueDto {
@@ -128,56 +79,26 @@ interface IssueDto {
   latestEventId: string | null;
 }
 
-interface IncidentDto {
-  id: string;
-  ruleId: string;
-  appId: string | null;
-  trigger: string;
-  metric: string | null;
-  value: number | null;
-  threshold: number | null;
-  issueFingerprint: string | null;
-  status: string;
-  triggeredAt: string;
-  resolvedAt: string | null;
-}
-
 async function listIssues(appId: string, status?: string): Promise<IssueDto[]> {
-  const terms = [`app:${appId}`];
-  if (status) terms.push(`is:${status}`);
-  const query = `/api/admin/issues?query=${encodeURIComponent(terms.join(" "))}`;
+  const query = issueUrl(appId, status ? { statuses: [status] } : {});
   return (await json<{ data: IssueDto[] }>(await apiRequest("GET", query)))
     .data;
 }
 
-async function listIncidents(appId: string): Promise<IncidentDto[]> {
-  return (
-    await json<{ data: IncidentDto[] }>(
-      await apiRequest("GET", `/api/admin/alerting/incidents?appId=${appId}`),
-    )
-  ).data;
-}
-
-async function makeChannel(appId: string): Promise<{ id: string }> {
+async function makeChannel(projectId: string): Promise<{ id: string }> {
   return json<{ id: string }>(
-    await apiRequest("POST", "/api/admin/alerting/channels", {
+    await apiRequest("POST", `/api/projects/${projectId}/channels`, {
       name: `issue-web-${uniq()}`,
       type: "webhook",
       config: { url: webhookUrl },
-      appId,
     }),
-  );
-}
-
-function waitForWebhook(predicate: (body: Record<string, unknown>) => boolean) {
-  return waitFor(
-    () => Promise.resolve(webhookCalls.map((call) => call.body)),
-    (bodies) => bodies.some(predicate),
   );
 }
 
 describe("Issue alerting (new issue / regression)", () => {
   beforeAll(async () => {
+    nats = await connectTestNats();
+    jsm = await jetstreamManager(nats);
     webhookServer = Bun.serve({
       port: 0,
       fetch: async (request) => {
@@ -192,13 +113,16 @@ describe("Issue alerting (new issue / regression)", () => {
     webhookUrl = `http://localhost:${webhookServer.port}/hook`;
   });
 
-  afterAll(() => {
+  afterAll(async () => {
     webhookServer.stop();
+    await nats.close();
   });
 
   describe("Rule CRUD validation for triggers", () => {
     it("creates issue-trigger rules and reports null threshold fields", async () => {
+      const t = await startTestApp();
       const created = await json<{
+        appId: string;
         id: string;
         trigger: string;
         metric: string | null;
@@ -206,10 +130,9 @@ describe("Issue alerting (new issue / regression)", () => {
         threshold: number | null;
         windowSeconds: number | null;
       }>(
-        await apiRequest("POST", "/api/admin/alerting/rules", {
+        await apiRequest("POST", `/api/apps/${t.id}/rules`, {
           name: `new issue rule ${uniq()}`,
           trigger: "new_issue",
-          cooldownSeconds: 300,
         }),
       );
 
@@ -219,12 +142,20 @@ describe("Issue alerting (new issue / regression)", () => {
       expect(created.threshold).toBeNull();
       expect(created.windowSeconds).toBeNull();
 
-      await apiRequest("DELETE", `/api/admin/alerting/rules/${created.id}`);
+      await apiRequest(
+        "DELETE",
+        `/api/apps/${created.appId}/rules/${created.id}`,
+      );
     });
 
     it("defaults to the threshold trigger when omitted (backward compatible)", async () => {
-      const created = await json<{ id: string; trigger: string }>(
-        await apiRequest("POST", "/api/admin/alerting/rules", {
+      const t = await startTestApp();
+      const created = await json<{
+        id: string;
+        trigger: string;
+        appId: string;
+      }>(
+        await apiRequest("POST", `/api/apps/${t.id}/rules`, {
           name: `legacy rule ${uniq()}`,
           metric: "error_count",
           operator: "gt",
@@ -233,11 +164,15 @@ describe("Issue alerting (new issue / regression)", () => {
         }),
       );
       expect(created.trigger).toBe("threshold");
-      await apiRequest("DELETE", `/api/admin/alerting/rules/${created.id}`);
+      await apiRequest(
+        "DELETE",
+        `/api/apps/${created.appId}/rules/${created.id}`,
+      );
     });
 
     it("rejects issue triggers carrying threshold fields (400)", async () => {
-      const response = await apiRequest("POST", "/api/admin/alerting/rules", {
+      const t = await startTestApp();
+      const response = await apiRequest("POST", `/api/apps/${t.id}/rules`, {
         name: `bad issue rule ${uniq()}`,
         trigger: "new_issue",
         metric: "error_count",
@@ -249,7 +184,8 @@ describe("Issue alerting (new issue / regression)", () => {
     });
 
     it("rejects threshold rules missing metric fields (400)", async () => {
-      const response = await apiRequest("POST", "/api/admin/alerting/rules", {
+      const t = await startTestApp();
+      const response = await apiRequest("POST", `/api/apps/${t.id}/rules`, {
         name: `incomplete rule ${uniq()}`,
         trigger: "threshold",
         operator: "gt",
@@ -260,8 +196,9 @@ describe("Issue alerting (new issue / regression)", () => {
     });
 
     it("switches a rule to an issue trigger and back (PATCH)", async () => {
-      const created = await json<{ id: string }>(
-        await apiRequest("POST", "/api/admin/alerting/rules", {
+      const t = await startTestApp();
+      const created = await json<{ id: string; appId: string }>(
+        await apiRequest("POST", `/api/apps/${t.id}/rules`, {
           name: `switch rule ${uniq()}`,
           metric: "error_count",
           operator: "gt",
@@ -275,9 +212,13 @@ describe("Issue alerting (new issue / regression)", () => {
         metric: string | null;
         windowSeconds: number | null;
       }>(
-        await apiRequest("PATCH", `/api/admin/alerting/rules/${created.id}`, {
-          trigger: "regression",
-        }),
+        await apiRequest(
+          "PATCH",
+          `/api/apps/${created.appId}/rules/${created.id}`,
+          {
+            trigger: "regression",
+          },
+        ),
       );
       expect(switched.trigger).toBe("regression");
       expect(switched.metric).toBeNull();
@@ -286,57 +227,49 @@ describe("Issue alerting (new issue / regression)", () => {
       // Switching back without the metric fields fails...
       const backInvalid = await apiRequest(
         "PATCH",
-        `/api/admin/alerting/rules/${created.id}`,
+        `/api/apps/${created.appId}/rules/${created.id}`,
         { trigger: "threshold" },
       );
       expect(backInvalid.status).toBe(400);
 
       // ...but with them it succeeds.
       const back = await json<{ trigger: string; metric: string | null }>(
-        await apiRequest("PATCH", `/api/admin/alerting/rules/${created.id}`, {
-          trigger: "threshold",
-          metric: "error_count",
-          operator: "gt",
-          threshold: 2,
-          windowSeconds: 600,
-        }),
+        await apiRequest(
+          "PATCH",
+          `/api/apps/${created.appId}/rules/${created.id}`,
+          {
+            trigger: "threshold",
+            metric: "error_count",
+            operator: "gt",
+            threshold: 2,
+            windowSeconds: 600,
+          },
+        ),
       );
       expect(back.trigger).toBe("threshold");
       expect(back.metric).toBe("error_count");
 
-      await apiRequest("DELETE", `/api/admin/alerting/rules/${created.id}`);
+      await apiRequest(
+        "DELETE",
+        `/api/apps/${created.appId}/rules/${created.id}`,
+      );
     });
   });
 
   describe("New-issue trigger", () => {
     it("fires once on first occurrence and tracks the issue", async () => {
-      const t = await makeApp();
+      const t = await startTestApp();
       const ruleName = `new issue ${uniq()}`;
-      const channel = await makeChannel(t.id);
+      const channel = await makeChannel(t.projectId);
 
-      await apiRequest("POST", "/api/admin/alerting/rules", {
+      await apiRequest("POST", `/api/apps/${t.id}/rules`, {
         name: ruleName,
         trigger: "new_issue",
-        cooldownSeconds: 0,
         channelIds: [channel.id],
-        appId: t.id,
       });
 
       const message = `brand new problem ${uniq()}`;
       await ingestEvent(t, errorEvent(message));
-
-      const incidents = await waitFor(
-        () => listIncidents(t.id),
-        (data) => data.length > 0,
-      );
-      expect(incidents.length).toBe(1);
-      expect(incidents[0]!.trigger).toBe("new_issue");
-      expect(incidents[0]!.metric).toBeNull();
-      expect(incidents[0]!.value).toBeNull();
-      expect(incidents[0]!.threshold).toBeNull();
-      expect(incidents[0]!.issueFingerprint).toBe(`msg:${message}`);
-      expect(incidents[0]!.status).toBe("resolved");
-      expect(incidents[0]!.resolvedAt).not.toBeNull();
 
       const bodies = await waitForWebhook(
         (b) => b.ruleName === ruleName && b.trigger === "new_issue",
@@ -344,7 +277,10 @@ describe("Issue alerting (new issue / regression)", () => {
       const notification = bodies.find((b) => b.ruleName === ruleName)!;
       expect((notification.issue as { title: string }).title).toBe(message);
 
-      const issues = await listIssues(t.id);
+      const issues = await waitFor(
+        () => listIssues(t.id),
+        (rows) => rows.length === 1 && rows[0]?.eventCount === 1,
+      );
       expect(issues.length).toBe(1);
       expect(issues[0]!.fingerprint).toBe(`msg:${message}`);
       expect(issues[0]!.title).toBe(message);
@@ -352,22 +288,20 @@ describe("Issue alerting (new issue / regression)", () => {
       expect(issues[0]!.eventCount).toBe(1);
 
       const fetched = await json<IssueDto>(
-        await apiRequest("GET", `/api/admin/issues/${issues[0]!.id}`),
+        await apiRequest("GET", `/api/apps/${t.id}/issues/${issues[0]!.id}`),
       );
       expect(fetched.id).toBe(issues[0]!.id);
     });
 
     it("records repeats without re-firing while the issue is unresolved", async () => {
-      const t = await makeApp();
+      const t = await startTestApp();
       const ruleName = `repeat rule ${uniq()}`;
-      const channel = await makeChannel(t.id);
+      const channel = await makeChannel(t.projectId);
 
-      await apiRequest("POST", "/api/admin/alerting/rules", {
+      await apiRequest("POST", `/api/apps/${t.id}/rules`, {
         name: ruleName,
         trigger: "new_issue",
-        cooldownSeconds: 0,
         channelIds: [channel.id],
-        appId: t.id,
       });
 
       const message = `repeating problem ${uniq()}`;
@@ -377,6 +311,7 @@ describe("Issue alerting (new issue / regression)", () => {
         () => listIssues(t.id),
         (issues) => issues.length === 1 && issues[0]!.eventCount === 1,
       );
+      const before = await notifySeq();
       await ingestEvent(t, errorEvent(message));
       await ingestEvent(t, errorEvent(message));
 
@@ -385,49 +320,45 @@ describe("Issue alerting (new issue / regression)", () => {
         (data) => data[0]?.eventCount === 3,
       );
       expect(issues[0]!.status).toBe("unresolved");
-
-      // Give any stray (wrong) firing a chance to land, then assert only one incident.
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      const incidents = await listIncidents(t.id);
-      expect(incidents.length).toBe(1);
-      expect(incidents[0]!.trigger).toBe("new_issue");
+      expect(await notifySeq()).toBe(before);
+      await waitForWebhook((b) => b.ruleName === ruleName);
+      expect(
+        webhookCalls.filter((call) => call.body.ruleName === ruleName),
+      ).toHaveLength(1);
     });
 
     it("does not fire for a regression rule when the issue is first created", async () => {
-      const t = await makeApp();
-      const channel = await makeChannel(t.id);
+      const t = await startTestApp();
+      const ruleName = `strict regression ${uniq()}`;
+      const channel = await makeChannel(t.projectId);
 
-      await apiRequest("POST", "/api/admin/alerting/rules", {
-        name: `strict regression ${uniq()}`,
+      await apiRequest("POST", `/api/apps/${t.id}/rules`, {
+        name: ruleName,
         trigger: "regression",
-        cooldownSeconds: 0,
         channelIds: [channel.id],
-        appId: t.id,
       });
 
+      const before = await notifySeq();
       await ingestEvent(t, errorEvent(`never regressed ${uniq()}`));
 
       await waitFor(
         () => listIssues(t.id),
         (issues) => issues.length === 1,
       );
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      expect((await listIncidents(t.id)).length).toBe(0);
+      expect(await notifySeq()).toBe(before);
     });
   });
 
   describe("Regression trigger", () => {
     it("fires when a resolved issue receives a new event, then not again while unresolved", async () => {
-      const t = await makeApp();
+      const t = await startTestApp();
       const ruleName = `regression rule ${uniq()}`;
-      const channel = await makeChannel(t.id);
+      const channel = await makeChannel(t.projectId);
 
-      await apiRequest("POST", "/api/admin/alerting/rules", {
+      await apiRequest("POST", `/api/apps/${t.id}/rules`, {
         name: ruleName,
         trigger: "regression",
-        cooldownSeconds: 0,
         channelIds: [channel.id],
-        appId: t.id,
       });
 
       const message = `regressed problem ${uniq()}`;
@@ -440,22 +371,13 @@ describe("Issue alerting (new issue / regression)", () => {
       expect(issue!.status).toBe("unresolved");
 
       const resolved = await json<IssueDto>(
-        await apiRequest("PATCH", `/api/admin/issues/${issue!.id}`, {
+        await apiRequest("PATCH", `/api/apps/${t.id}/issues/${issue!.id}`, {
           status: "resolved",
         }),
       );
       expect(resolved.status).toBe("resolved");
 
       await ingestEvent(t, errorEvent(message));
-
-      const incidents = await waitFor(
-        () => listIncidents(t.id),
-        (data) => data.length > 0,
-      );
-      expect(incidents.length).toBe(1);
-      expect(incidents[0]!.trigger).toBe("regression");
-      expect(incidents[0]!.issueFingerprint).toBe(`msg:${message}`);
-      expect(incidents[0]!.status).toBe("resolved");
 
       const bodies = await waitForWebhook(
         (b) => b.ruleName === ruleName && b.trigger === "regression",
@@ -465,121 +387,111 @@ describe("Issue alerting (new issue / regression)", () => {
 
       const reopened = await waitFor(
         () => listIssues(t.id),
-        (issues) => issues[0]?.status === "unresolved",
+        (issues) =>
+          issues[0]?.status === "unresolved" && issues[0]?.eventCount === 2,
       );
       expect(reopened[0]!.eventCount).toBe(2);
 
       // A further event on the still-unresolved issue must not re-fire.
+      const before = await notifySeq();
       await ingestEvent(t, errorEvent(message));
       await waitFor(
         () => listIssues(t.id),
         (issues) => issues[0]?.eventCount === 3,
       );
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      expect((await listIncidents(t.id)).length).toBe(1);
+      expect(await notifySeq()).toBe(before);
+      expect(
+        webhookCalls.filter((call) => call.body.ruleName === ruleName),
+      ).toHaveLength(1);
     });
 
-    it("applies the cooldown per issue, not per rule", async () => {
-      const t = await makeApp();
-      const channel = await makeChannel(t.id);
+    it("fires every regression of every issue", async () => {
+      const t = await startTestApp();
+      const ruleName = `every regression ${uniq()}`;
+      const channel = await makeChannel(t.projectId);
 
-      await apiRequest("POST", "/api/admin/alerting/rules", {
-        name: `cooled regression ${uniq()}`,
+      await apiRequest("POST", `/api/apps/${t.id}/rules`, {
+        name: ruleName,
         trigger: "regression",
-        cooldownSeconds: 3600,
         channelIds: [channel.id],
-        appId: t.id,
       });
 
-      const messageA = `cooldown problem A ${uniq()}`;
-      const messageB = `cooldown problem B ${uniq()}`;
+      const regress = async (message: string, times: number) => {
+        await ingestEvent(t, errorEvent(message));
+        const issues = await waitFor(
+          () => listIssues(t.id),
+          (rows) =>
+            rows.some((issue) => issue.fingerprint === `msg:${message}`),
+        );
+        const issue = issues.find(
+          (row) => row.fingerprint === `msg:${message}`,
+        )!;
+        for (let i = 1; i <= times; i++) {
+          await apiRequest("PATCH", `/api/apps/${t.id}/issues/${issue.id}`, {
+            status: "resolved",
+          });
+          await ingestEvent(t, errorEvent(message));
+          await waitForWebhook(
+            (b) =>
+              b.ruleName === ruleName &&
+              (b.issue as { title: string }).title === message &&
+              webhookCalls.filter(
+                (call) =>
+                  call.body.ruleName === ruleName &&
+                  (call.body.issue as { title: string }).title === message,
+              ).length >= i,
+          );
+        }
+      };
 
-      // First regression on issue A fires...
-      await ingestEvent(t, errorEvent(messageA));
-      const [issueA] = await waitFor(
-        () => listIssues(t.id),
-        (issues) => issues.length === 1,
-      );
-      await apiRequest("PATCH", `/api/admin/issues/${issueA!.id}`, {
-        status: "resolved",
-      });
-      await ingestEvent(t, errorEvent(messageA));
-      await waitFor(
-        () => listIncidents(t.id),
-        (data) => data.length === 1,
-      );
+      const messageA = `regression problem A ${uniq()}`;
+      const messageB = `regression problem B ${uniq()}`;
+      // A regresses twice within the hour; both fire. B fires independently.
+      const before = await notifySeq();
+      await regress(messageA, 2);
+      await regress(messageB, 1);
 
-      // ...a second regression on issue A within the cooldown does not...
-      await apiRequest("PATCH", `/api/admin/issues/${issueA!.id}`, {
-        status: "resolved",
-      });
-      await ingestEvent(t, errorEvent(messageA));
-
-      // ...but issue B regressing in the same window still fires.
-      await ingestEvent(t, errorEvent(messageB));
-      // Ingest side effects are chained per app and applied after the
-      // response; wait for the new issue before resolving it.
-      const issuesB = await waitFor(
-        () => listIssues(t.id),
-        (issues) =>
-          issues.some((issue) => issue.fingerprint === `msg:${messageB}`),
-      );
-      const issueB = issuesB.find(
-        (issue) => issue.fingerprint === `msg:${messageB}`,
-      )!;
-      await apiRequest("PATCH", `/api/admin/issues/${issueB.id}`, {
-        status: "resolved",
-      });
-      await ingestEvent(t, errorEvent(messageB));
-
-      const incidents = await waitFor(
-        () => listIncidents(t.id),
-        (data) => data.length === 2,
+      expect(await notifySeq()).toBe(before + 3);
+      const fired = webhookCalls.filter(
+        (call) => call.body.ruleName === ruleName,
       );
       expect(
-        incidents.map((incident) => incident.issueFingerprint).sort(),
-      ).toEqual([`msg:${messageA}`, `msg:${messageB}`].sort());
-
-      // Nothing further lands for the suppressed issue A repeat.
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      expect((await listIncidents(t.id)).length).toBe(2);
+        fired.map((call) => (call.body.issue as { title: string }).title),
+      ).toEqual([messageA, messageA, messageB]);
     });
 
     it("scopes issue rules to their app", async () => {
-      const appA = await makeApp();
-      const appB = await makeApp();
-      const channel = await makeChannel(appA.id);
+      const appA = await startTestApp();
+      const appB = await startTestApp();
+      const ruleName = `app scoped issue rule ${uniq()}`;
+      const channel = await makeChannel(appA.projectId);
 
-      await apiRequest("POST", "/api/admin/alerting/rules", {
-        name: `app scoped issue rule ${uniq()}`,
+      await apiRequest("POST", `/api/apps/${appA.id}/rules`, {
+        name: ruleName,
         trigger: "new_issue",
-        cooldownSeconds: 0,
         channelIds: [channel.id],
-        appId: appA.id,
       });
 
       const message = `scoped problem ${uniq()}`;
+      const before = await notifySeq();
       await ingestEvent(appB, errorEvent(message));
       await waitFor(
         () => listIssues(appB.id),
         (issues) => issues.length === 1,
       );
-
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      expect((await listIncidents(appB.id)).length).toBe(0);
+      expect(await notifySeq()).toBe(before);
 
       await ingestEvent(appA, errorEvent(message));
-      const incidentsA = await waitFor(
-        () => listIncidents(appA.id),
-        (data) => data.length === 1,
-      );
-      expect(incidentsA[0]!.appId).toBe(appA.id);
+      await waitForWebhook((b) => b.ruleName === ruleName);
+      expect(
+        webhookCalls.filter((call) => call.body.ruleName === ruleName),
+      ).toHaveLength(1);
     });
   });
 
   describe("Issues endpoints", () => {
     it("projects the occurrence's title, culprit, level, type and release", async () => {
-      const t = await makeApp();
+      const t = await startTestApp();
       const message = `projected ${uniq()}`;
 
       const ingestRes = await ingestEvent(t, {
@@ -611,10 +523,7 @@ describe("Issue alerting (new issue / regression)", () => {
       const issues = await waitFor(
         async () =>
           json<{ data: IssueDto[] }>(
-            await apiRequest(
-              "GET",
-              `/api/admin/issues?query=${encodeURIComponent(`app:${t.id}`)}`,
-            ),
+            await apiRequest("GET", issueUrl(t.id, {})),
           ),
         (body) => body.data.length === 1,
       );
@@ -657,10 +566,7 @@ describe("Issue alerting (new issue / regression)", () => {
       const updated = await waitFor(
         async () =>
           json<{ data: IssueDto[] }>(
-            await apiRequest(
-              "GET",
-              `/api/admin/issues?query=${encodeURIComponent(`app:${t.id}`)}`,
-            ),
+            await apiRequest("GET", issueUrl(t.id, {})),
           ),
         (body) => body.data[0]?.lastRelease === "1.3.0",
       );
@@ -669,46 +575,40 @@ describe("Issue alerting (new issue / regression)", () => {
       expect(updated.data[0]!.culprit).toBe("app.js:20");
     });
 
-    it("requires admin auth", async () => {
+    it("rejects an unauthenticated issues request (401)", async () => {
       const response = await apiRequest(
         "GET",
-        "/api/admin/issues",
+        `/api/apps/${crypto.randomUUID()}/issues`,
         undefined,
         "",
       );
       expect(response.status).toBe(401);
     });
 
-    it("404s unknown issues and treats unknown list filters as empty", async () => {
+    it("404s unknown issues and rejects unknown list filters", async () => {
+      const t = await startTestApp();
       const missing = await apiRequest(
         "GET",
-        `/api/admin/issues/${crypto.randomUUID()}`,
+        `/api/apps/${t.id}/issues/${crypto.randomUUID()}`,
       );
       expect(missing.status).toBe(404);
 
       const badFilter = await apiRequest(
         "GET",
-        "/api/admin/issues?query=is%3Anope",
+        `/api/apps/${t.id}/issues?bogus=true`,
       );
       expect(badFilter.status).toBe(400);
 
-      // A name that does not resolve is a 404, not a parse error.
-      const badApp = await apiRequest(
-        "GET",
-        "/api/admin/issues?query=app%3Anot-a-uuid",
-      );
-      expect(badApp.status).toBe(404);
-
-      // An unknown app is a 404: the name does not resolve to anything.
+      // An unknown app is out of scope.
       const unknownApp = await apiRequest(
         "GET",
-        `/api/admin/issues?query=${encodeURIComponent(`app:${crypto.randomUUID()}`)}`,
+        issueUrl(crypto.randomUUID(), {}),
       );
       expect(unknownApp.status).toBe(404);
 
       const badPatch = await apiRequest(
         "PATCH",
-        `/api/admin/issues/${crypto.randomUUID()}`,
+        `/api/apps/${t.id}/issues/${crypto.randomUUID()}`,
         {
           status: "closed",
         },
@@ -717,15 +617,15 @@ describe("Issue alerting (new issue / regression)", () => {
 
       const missingPatch = await apiRequest(
         "PATCH",
-        `/api/admin/issues/${crypto.randomUUID()}`,
+        `/api/apps/${t.id}/issues/${crypto.randomUUID()}`,
         { status: "resolved" },
       );
       expect(missingPatch.status).toBe(404);
     });
 
     it("filters by status and app", async () => {
-      const t = await makeApp();
-      const other = await makeApp();
+      const t = await startTestApp();
+      const other = await startTestApp();
 
       const message = `filterable problem ${uniq()}`;
       await ingestEvent(t, errorEvent(message));
@@ -739,7 +639,7 @@ describe("Issue alerting (new issue / regression)", () => {
       const unresolved = await listIssues(t.id, "unresolved");
       expect(unresolved.map((i) => i.id)).toEqual([issue!.id]);
 
-      await apiRequest("PATCH", `/api/admin/issues/${issue!.id}`, {
+      await apiRequest("PATCH", `/api/apps/${t.id}/issues/${issue!.id}`, {
         status: "resolved",
       });
       expect((await listIssues(t.id, "resolved")).map((i) => i.id)).toEqual([
@@ -754,7 +654,7 @@ describe("Issue alerting (new issue / regression)", () => {
     });
 
     it("exposes the latest stored event id for drill-down", async () => {
-      const t = await makeApp();
+      const t = await startTestApp();
       const message = `latest event problem ${uniq()}`;
       const firstId = crypto.randomUUID();
       const secondId = crypto.randomUUID();
@@ -774,48 +674,13 @@ describe("Issue alerting (new issue / regression)", () => {
       expect(updated[0]!.latestEventId).toBe(secondId);
 
       const fetched = await json<IssueDto>(
-        await apiRequest("GET", `/api/admin/issues/${issue!.id}`),
+        await apiRequest("GET", `/api/apps/${t.id}/issues/${issue!.id}`),
       );
       expect(fetched.latestEventId).toBe(secondId);
     });
 
-    it("filters by project across its apps and validates the filter", async () => {
-      const t = await makeApp();
-      const second = await makeAppInProject(t.projectId);
-      const outsider = await makeApp();
-
-      await ingestEvent(t, errorEvent(`project scoped A ${uniq()}`));
-      await ingestEvent(second, errorEvent(`project scoped B ${uniq()}`));
-      await ingestEvent(outsider, errorEvent(`project scoped C ${uniq()}`));
-
-      const byProject = await waitFor(
-        async () =>
-          json<{ data: IssueDto[] }>(
-            await apiRequest(
-              "GET",
-              `/api/admin/issues?query=${encodeURIComponent(`project:${t.projectId}`)}`,
-            ),
-          ),
-        (result) => result.data.length === 2,
-      );
-      expect(byProject.data.length).toBe(2);
-      expect(new Set(byProject.data.map((issue) => issue.appId))).toEqual(
-        new Set([t.id, second.id]),
-      );
-
-      // The app filter still narrows to a single app.
-      expect((await listIssues(t.id)).length).toBe(1);
-      expect((await listIssues(second.id)).length).toBe(1);
-
-      const unknownProject = await apiRequest(
-        "GET",
-        `/api/admin/issues?query=${encodeURIComponent(`project:${crypto.randomUUID()}`)}`,
-      );
-      expect(unknownProject.status).toBe(404);
-    });
-
     it("searches issues by title and fingerprint", async () => {
-      const t = await makeApp();
+      const t = await startTestApp();
       const message = `wombat overflow ${uniq()}`;
       const exception = {
         event_id: crypto.randomUUID(),
@@ -846,19 +711,13 @@ describe("Issue alerting (new issue / regression)", () => {
       );
 
       const byTitle = await json<{ data: IssueDto[] }>(
-        await apiRequest(
-          "GET",
-          `/api/admin/issues?query=${encodeURIComponent(`app:${t.id} wombat overflow`)}`,
-        ),
+        await apiRequest("GET", issueUrl(t.id, { text: ["wombat overflow"] })),
       );
       expect(byTitle.data.map((issue) => issue.title)).toEqual([message]);
 
       // The frame-derived fingerprint matches even though the title does not.
       const byFingerprint = await json<{ data: IssueDto[] }>(
-        await apiRequest(
-          "GET",
-          `/api/admin/issues?query=${encodeURIComponent(`app:${t.id} validateCart`)}`,
-        ),
+        await apiRequest("GET", issueUrl(t.id, { text: ["validateCart"] })),
       );
       expect(byFingerprint.data.length).toBe(1);
       expect(byFingerprint.data[0]!.fingerprint).toBe(
@@ -868,14 +727,14 @@ describe("Issue alerting (new issue / regression)", () => {
       const noHits = await json<{ data: IssueDto[] }>(
         await apiRequest(
           "GET",
-          `/api/admin/issues?query=${encodeURIComponent(`app:${t.id} nothing-matches-this`)}`,
+          issueUrl(t.id, { text: ["nothing-matches-this"] }),
         ),
       );
       expect(noHits.data.length).toBe(0);
     });
 
     it("fingerprints the crash frame (SDKs send frames oldest-first)", async () => {
-      const t = await makeApp();
+      const t = await startTestApp();
       const exceptionFor = (entry: string) => ({
         type: "TypeError",
         value: "cannot checkout",

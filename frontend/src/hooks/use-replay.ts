@@ -1,9 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../lib/api";
-
-// Session replay read path (docs/session-replays.md §5): pages of presigned
-// segment URLs from GET /api/admin/events/:eventId/replay/:replayId; the
-// browser fetches the bytes directly — the backend never proxies payloads.
+import { api } from "@/lib/api";
 
 type ReplayPage = {
   replayId: string;
@@ -13,27 +9,17 @@ type ReplayPage = {
   hasMore: boolean;
 };
 
-// rrweb events stay untyped here — the player receives them as sent.
 export type RrwebEvent = Record<string, unknown>;
 
 export type ReplayState = "idle" | "loading" | "ready" | "missing" | "error";
 
-/** The error event's `contexts.replay.replay_id` — a replay link on the event. */
-export function replayIdFromPayload(
-  payload: Record<string, unknown> | null,
-): string | null {
-  if (!payload) return null;
-  const contexts = payload["contexts"] as Record<string, unknown> | undefined;
-  const replay = contexts?.["replay"] as Record<string, unknown> | undefined;
-  const id = replay?.["replay_id"];
-  return typeof id === "string" && id.length > 0 ? id : null;
-}
-
-/** Loads the full session: walks `nextCursor`, then each presigned URL.
+/**
+ * Loads the full session: walks `nextCursor`, then each presigned URL.
  * The plain `fetch(seg.url)` carries no auth header on purpose — it would
- * break the presigned S3 signature. */
+ * break the presigned object-store signature.
+ */
 export function useReplay(
-  eventId: string | undefined,
+  appId: string | undefined,
   replayId: string | null,
   open: boolean,
 ) {
@@ -41,44 +27,38 @@ export function useReplay(
   const [state, setState] = useState<ReplayState>("idle");
 
   useEffect(() => {
-    if (!open || !eventId || !replayId) return;
+    if (!open || !appId || !replayId) return;
     let alive = true;
     setState("loading");
     setEvents(null);
 
-    (async () => {
+    void (async () => {
       try {
         const segments: ReplayPage["segments"] = [];
         let cursor: string | undefined;
-        // page cap guards a pathological cursor chain; endpoint max is 50/page
         for (let page = 0; page < 200; page += 1) {
-          const res: { error?: unknown; status?: number; data?: ReplayPage } =
-            await api["events"][eventId]["replay"][replayId].get({
-              query: {
-                ...(cursor ? { cursor } : {}),
-                limit: 50,
-              },
-            });
+          const params = new URLSearchParams({ limit: "50" });
+          if (cursor) params.set("cursor", cursor);
+          const result = await api.get<ReplayPage>(
+            `/api/apps/${appId}/replays/${encodeURIComponent(replayId)}?${params.toString()}`,
+          );
           if (!alive) return;
-          if (res.error || !res.data)
-            throw new Error(
-              `replay list failed${res.status ? ` (${res.status})` : ""}`,
-            );
-          if (!res.data.available) {
+          if (!result.available) {
             setState("missing");
             return;
           }
-          segments.push(...res.data.segments);
-          if (!res.data.hasMore || !res.data.nextCursor) break;
-          cursor = res.data.nextCursor;
+          segments.push(...result.segments);
+          if (!result.hasMore || !result.nextCursor) break;
+          cursor = result.nextCursor;
         }
 
         const rrweb: RrwebEvent[] = [];
-        for (const seg of segments) {
-          const res = await fetch(seg.url);
-          if (!res.ok)
-            throw new Error(`segment fetch failed (${res.status})`);
-          const payload = (await res.json()) as unknown;
+        for (const segment of segments) {
+          const response = await fetch(segment.url);
+          if (!response.ok) {
+            throw new Error(`segment fetch failed (${response.status})`);
+          }
+          const payload: unknown = await response.json();
           if (Array.isArray(payload)) rrweb.push(...(payload as RrwebEvent[]));
         }
         if (!alive) return;
@@ -92,7 +72,7 @@ export function useReplay(
     return () => {
       alive = false;
     };
-  }, [open, eventId, replayId]);
+  }, [appId, replayId, open]);
 
   return { events, state };
 }

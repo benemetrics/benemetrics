@@ -1,88 +1,186 @@
-import { treaty } from "@elysiajs/eden";
-
-// Backend access from the SPA.
-//
-// Credential model (backend/auth.ts): one `authorization` header carrying
-// `Bearer <id>` — an OIDC provider JWT from the login flow in lib/oidc.ts.
-// Only the raw ID token is stored — a single sessionStorage key, per-tab and
-// cleared on close.
-
+import authEnv from "./auth-env";
 const TOKEN_KEY = "benemetrics.credential";
+export const REFRESH_KEY = "benemetrics.refresh";
+export const EXPIRES_KEY = "benemetrics.expires";
 
-function isIdToken(token: string): boolean {
-  return token.split(".").length === 3;
+export class ApiError extends Error {
+  readonly status: number;
+  readonly body: unknown;
+
+  constructor(status: number, message: string, body: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.body = body;
+  }
 }
 
-/** The raw credential, whichever surface is active. */
-export function getToken(): string | null {
+function storage(): Storage | null {
   try {
-    return sessionStorage.getItem(TOKEN_KEY);
+    return typeof sessionStorage === "undefined" ? null : sessionStorage;
   } catch {
     return null;
   }
 }
 
-export function setToken(token: string | null): void {
+export function getToken(): string | null {
   try {
-    if (token) sessionStorage.setItem(TOKEN_KEY, token);
-    else sessionStorage.removeItem(TOKEN_KEY);
+    return storage()?.getItem(TOKEN_KEY) ?? null;
   } catch {
-    // Storage unavailable/private mode: the session re-prompts per load.
+    return null;
+  }
+}
+
+export function getRefreshToken(): string | null {
+  try {
+    return storage()?.getItem(REFRESH_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function setSessionTokens(options: {
+  idToken: string | null;
+  refreshToken?: string | null;
+  expiresAt?: number | null;
+}): void {
+  try {
+    const store = storage();
+    if (!store) return;
+    if (options.idToken) store.setItem(TOKEN_KEY, options.idToken);
+    else store.removeItem(TOKEN_KEY);
+    if (options.refreshToken) store.setItem(REFRESH_KEY, options.refreshToken);
+    else store.removeItem(REFRESH_KEY);
+    if (options.expiresAt) store.setItem(EXPIRES_KEY, String(options.expiresAt));
+    else store.removeItem(EXPIRES_KEY);
+  } catch {
+  }
+}
+
+export function clearSession(): void {
+  setSessionTokens({ idToken: null, refreshToken: null, expiresAt: null });
+}
+
+function decodePayload(token: string): Record<string, unknown> | null {
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts[1]) return null;
+  try {
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const claims = JSON.parse(atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4))) as unknown;
+    return claims && typeof claims === "object" ? (claims as Record<string, unknown>) : null;
+  } catch {
+    return null;
   }
 }
 
 /** Decodes the ID token payload for display claims (name/email) — no
  * signature check here; the backend verifies the JWT on every request. */
-export function readIdTokenClaims(): { name?: string; email?: string } {
+export function readIdTokenClaims(): {
+  name?: string;
+  email?: string;
+  sub?: string;
+  isAdmin: boolean;
+} {
   const idToken = getToken();
-  if (!idToken || !isIdToken(idToken)) return {};
-  try {
-    const payload = idToken.split(".")[1];
-    if (!payload) return {};
-    const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
-    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
-    const json = atob(padded);
-    const claims = JSON.parse(json) as { name?: unknown; email?: unknown };
-    return {
-      ...(typeof claims.name === "string" ? { name: claims.name } : {}),
-      ...(typeof claims.email === "string" ? { email: claims.email } : {}),
-    };
-  } catch {
-    return {};
-  }
-}
-
-function authHeaders(): Record<string, string> {
-  const token = getToken();
-  if (!token) return {};
+  if (!idToken) return { isAdmin: false };
+  const claims = decodePayload(idToken);
+  if (!claims) return { isAdmin: false };
+  const raw = claims[authEnv["OIDC_GROUPS_CLAIM"] ?? "groups"];
+  const groups = (Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[\s,;|]+/) : [])
+    .map((group) => String(group).trim().toLowerCase());
   return {
-    authorization: `Bearer ${token}`,
+    isAdmin: groups.includes((authEnv["OIDC_ADMIN_GROUP"] ?? "admin").toLowerCase()),
+    ...(typeof claims["name"] === "string" ? { name: claims["name"] } : {}),
+    ...(typeof claims["email"] === "string" ? { email: claims["email"] } : {}),
+    ...(typeof claims["sub"] === "string" ? { sub: claims["sub"] } : {}),
   };
 }
 
-// The composed route tree does not flow through treaty's type-level mapping
-// (same limitation the pre-rewrite client worked around with `as any`): the
-// hooks declare the response shapes they read instead of trusting the proxy.
-export const api = treaty(window.location.origin, {
-  headers: (path, options) => authHeaders() as never,
-}) as any;
-
-// Cursor pages: a full page means there may be more (db/dao/cursor.ts).
-export const PAGE_SIZE = 100;
-
-export function isHttpError(res: {
-  status?: number;
-}): res is { status: number } {
-  return typeof res.status === "number" && res.status >= 400;
+export function readTokenExpiry(idToken: string | null = getToken()): number | null {
+  if (!idToken) return null;
+  const claims = decodePayload(idToken);
+  const exp = claims?.["exp"];
+  return typeof exp === "number" && Number.isFinite(exp) ? exp * 1000 : null;
 }
+
+type UnauthorizedHandler = () => Promise<boolean>;
+
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+  unauthorizedHandler = handler;
+}
+
+export interface ApiRequestInit {
+  method?: string;
+  body?: unknown;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+}
+
+export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Promise<T> {
+  const request = async (): Promise<Response> => {
+    const headers = new Headers(init.headers);
+    if (init.body !== undefined && !headers.has("content-type")) {
+      headers.set("content-type", "application/json");
+    }
+    const token = getToken();
+    if (token && !headers.has("authorization")) {
+      headers.set("authorization", `Bearer ${token}`);
+    }
+    return fetch(path, {
+      method: init.method ?? "GET",
+      headers,
+      ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+      ...(init.signal ? { signal: init.signal } : {}),
+    });
+  };
+
+  let response = await request();
+  if (response.status === 401 && unauthorizedHandler && (await unauthorizedHandler()))
+    response = await request();
+
+  const body =
+    response.status === 204
+      ? undefined
+      : (response.headers.get("content-type") ?? "").includes("application/json")
+        ? await response.json().catch(() => undefined)
+        : await response.text();
+  if (!response.ok) {
+    const error = (body as { error?: unknown } | undefined)?.error;
+    throw new ApiError(
+      response.status,
+      typeof error === "string" ? error : `${response.status} ${response.statusText}`,
+      body,
+    );
+  }
+  return body as T;
+}
+
+export const api = {
+  get: <T>(path: string, signal?: AbortSignal) => apiFetch<T>(path, signal ? { signal } : {}),
+  post: <T>(path: string, body?: unknown) =>
+    apiFetch<T>(path, {
+      method: "POST",
+      ...(body === undefined ? {} : { body }),
+    }),
+  patch: <T>(path: string, body?: unknown) =>
+    apiFetch<T>(path, {
+      method: "PATCH",
+      ...(body === undefined ? {} : { body }),
+    }),
+  put: <T>(path: string, body?: unknown) =>
+    apiFetch<T>(path, {
+      method: "PUT",
+      ...(body === undefined ? {} : { body }),
+    }),
+  delete: <T>(path: string) => apiFetch<T>(path, { method: "DELETE" }),
+};
 
 // App DSNs are composed, never stored: the caller builds the SDK url for the
-// origin it reached (apps carry publicKey + number only).
-export function appDsn(app: { publicKey: string; number: number }): string {
-  return `http://${app.publicKey}@${window.location.host}/${app.number}`;
-}
-
-/** The credential as the NATS auth callout expects it in CONNECT `auth_token`. */
-export function feedCredential(): string | null {
-  return getToken();
+// origin it reached. The key identifies the app; the trailing `/1` is only
+// there because Sentry SDKs require an integer project id in the path.
+export function appDsn(app: { publicKey: string }): string {
+  // Same scheme as the UI: an https deployment must not hand out http DSNs.
+  return `${window.location.protocol}//${app.publicKey}@${window.location.host}/1`;
 }

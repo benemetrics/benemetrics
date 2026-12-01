@@ -1,95 +1,86 @@
-import { db } from "db";
+import { db, type DbConn } from "db";
 import {
   projects,
-  type Project,
   type ProjectInsert,
   projectPublicFields,
 } from "db/schema/project";
-import { eq, and, desc, inArray, count, gt } from "drizzle-orm";
-import { conflict, notFound } from "backend/errors";
+import { apps, appPublicFields } from "db/schema/apps";
+import { eq, and, desc, inArray, lt, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
-import { whereNotNull } from "db/utils";
-import { apps } from "db/schema/apps";
-import { appDAO } from "../apps";
+import { one, whereNotNull } from "db/utils";
 
 export const projectDAO = {
-  create: async (data: ProjectInsert) => {
-    const [created] = await db
-      .insert(projects)
-      .values(data)
-      .returning(projectPublicFields);
-    return created;
-  },
+  create: (data: ProjectInsert, conn: DbConn = db) =>
+    conn.insert(projects).values(data).returning(projectPublicFields).then(one),
 
-  // Creates a project, throwing on slug conflict. Kept separate from `create`
-  // for call sites that want the explicit "unique" semantics.
-  createUnique: async (data: ProjectInsert) => {
-    const [created] = await db
-      .insert(projects)
-      .values(data)
-      .returning(projectPublicFields);
-    return created;
-  },
-
-  duplicate: async (
+  duplicate: (
     sourceId: string,
-    overrides: { name?: string; slug?: string; description?: string },
-  ) => {
-    const source = await projectDAO.findByIdOrThrow(sourceId);
-    const name = overrides.name?.trim() || `${source.name} (copy)`;
-    const project = await projectDAO.create({
-      name,
-      description: overrides.description ?? source.description,
-    });
+    overrides: { name?: string; description?: string },
+  ) =>
+    db.transaction(async (tx) => {
+      const [source] = await tx
+        .select(projectPublicFields)
+        .from(projects)
+        .where(eq(projects.id, sourceId));
+      if (!source) return;
+      const project = await projectDAO.create(
+        {
+          name: overrides.name ?? `${source.name} (copy)`,
+          description: overrides.description ?? source.description,
+        },
+        tx,
+      );
+      await tx.insert(apps).select(
+        tx
+          .select({
+            projectId: sql`${project.id}::uuid`.as("project_id"),
+            name: apps.name,
+            platform: apps.platform,
+          })
+          .from(apps)
+          .where(eq(apps.projectId, sourceId)),
+      );
+      return project;
+    }),
 
-    const apps = await appDAO.listByProject(project.id);
-    const duplicatedApps = await Promise.all(
-      apps.map((app) =>
-        appDAO.create({
-          projectId: project.id,
-          name: app.name,
-          platform: app.platform,
-          publicKey: crypto.randomUUID().replace(/-/g, "").slice(0, 32),
-        }),
-      ),
-    );
-    return { project, apps: duplicatedApps };
-  },
-
-  findById: (id: string) => db
+  findById: (id: string) =>
+    db
       .select(projectPublicFields)
       .from(projects)
       .where(eq(projects.id, id))
       .limit(1)
       .then(([row]) => row),
 
-  findByIdOrThrow: async (id: string) => {
-    const project = await projectDAO.findById(id);
-    if (!project) throw notFound("Project", id);
-    return project;
-  },
-
-  list: (
-    page: {
-      cursor?: string;
-      limit?: number;
-    },
-    options: {
-      projectIds?: string[];
-    },
+  update: (
+    id: string,
+    data: Partial<Pick<ProjectInsert, "name" | "description">>,
   ) =>
     db
-      .select({ ...projectPublicFields, appCount: count(apps.id) })
+      .update(projects)
+      .set(data)
+      .where(eq(projects.id, id))
+      .returning(projectPublicFields)
+      .then(([row]) => row),
+
+  list: (page: { cursor?: string; limit?: number }, projectIds: string[]) =>
+    db
+      .select(projectPublicFields)
       .from(projects)
       .where(
         and(
-          whereNotNull(inArray, projects.id, options?.projectIds),
-          whereNotNull(gt, projects.id, page?.cursor),
+          inArray(projects.id, projectIds),
+          whereNotNull(lt, projects.id, page.cursor),
         ),
       )
       .orderBy(desc(projects.id))
-      .rightJoin(apps, eq(apps.projectId, projects.id))
-      .limit(cursorLimit(page?.limit)),
+      .limit(cursorLimit(page.limit)),
 
   delete: (id: string) => db.delete(projects).where(eq(projects.id, id)),
+
+  // Unpaginated on purpose: only the key column, to clear per-app caches.
+  appPublicKeys: (id: string) =>
+    db
+      .select({ publicKey: appPublicFields.publicKey })
+      .from(apps)
+      .where(eq(apps.projectId, id)),
 };

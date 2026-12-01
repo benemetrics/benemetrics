@@ -13,17 +13,17 @@ import {
   jetstream as createJetstream,
   type JetStreamClient,
 } from "@nats-io/jetstream";
-import { listStoredEvents } from "../events-store";
+import { eventsDAO } from "clickhouse";
 import {
   connectTestNats,
   startTestApp,
-  TEST_EVENTS_SUBJECT,
   waitForConsumerAck,
   waitForStoredEvent,
+  makeEventPublisher,
 } from "./test-helpers";
-
 let nats: NatsConnection;
 let jetstream: JetStreamClient;
+const publishEventMessage = makeEventPublisher(() => jetstream);
 
 beforeAll(async () => {
   nats = await connectTestNats();
@@ -33,13 +33,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await nats.close();
 });
-
-function publishEventMessage(message: Record<string, unknown>) {
-  return jetstream.publish(
-    TEST_EVENTS_SUBJECT,
-    new TextEncoder().encode(JSON.stringify(message)),
-  );
-}
 
 describe("Hop 2: NATS -> ClickHouse", () => {
   it("inserts a directly published message and acknowledges after the insert", async () => {
@@ -60,7 +53,7 @@ describe("Hop 2: NATS -> ClickHouse", () => {
       type: "store",
     };
 
-    const first = await publishEventMessage(message);
+    const first = await publishEventMessage(message, app.projectId, app.appId);
     const stored = await waitForStoredEvent(eventId);
     expect(stored.projectId).toBe(app.projectId);
     expect(stored.appId).toBe(app.appId);
@@ -71,10 +64,10 @@ describe("Hop 2: NATS -> ClickHouse", () => {
 
     // A redelivery of the identical message collapses under FINAL: the
     // project still holds exactly one row for the event id.
-    const second = await publishEventMessage(message);
+    const second = await publishEventMessage(message, app.projectId, app.appId);
     await waitForConsumerAck("clickhouse-events", second.seq);
 
-    const { data } = await listStoredEvents({
+    const data = await eventsDAO.list({
       projectId: app.projectId,
       limit: 100,
     });

@@ -1,0 +1,254 @@
+import { Outlet } from "react-router-dom";
+import { Link, useNavigate, useParams } from "@/components/app-link";
+import { NotFoundPage } from "@/components/not-found";
+import { Copy, Pencil, RotateCw, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+import { copyToClipboard } from "@/lib/clipboard";
+import { api, appDsn } from "@/lib/api";
+import { dsnLabel, visibleAppTabs } from "@/lib/app-tabs";
+import { isServiceApp } from "@/lib/data";
+import { timeAgoReal } from "@/lib/time";
+import {
+  useAppDetail,
+  type AppOutlet,
+  type AppRecord,
+  type SourceMapTokenRecord,
+} from "@/hooks/use-apps";
+import { AppForm } from "@/components/create-forms";
+import { ConfirmAction } from "@/components/confirm-action";
+import { Btn, Crumbs, Pill } from "@/components/ui-kit";
+
+export default function AppLayout() {
+  const params = useParams();
+  const navigate = useNavigate();
+  const { data: detail, notFound, error, reload } = useAppDetail(params.projectId, params.appId);
+  const [action, setAction] = useState<"rotate" | "delete" | "token" | null>(null);
+  const [editing, setEditing] = useState(false);
+  // Keyed by app: the layout stays mounted when switching apps.
+  const [revealed, setRevealed] = useState<{ appId: string; token: string } | null>(null);
+
+  if (notFound) return <NotFoundPage />;
+  if (error) {
+    return (
+      <div role="alert" className="panel space-y-3 p-4 text-sm text-destructive">
+        <p>{error}</p>
+        <Btn onClick={reload}>Retry</Btn>
+      </div>
+    );
+  }
+  // A reload keeps the current app on screen (and the tab mounted); only the
+  // first load, or a switch to another app, shows the placeholder.
+  if (!detail || detail.app.id !== params.appId) {
+    return <div className="panel p-6 text-sm text-muted-foreground">Loading app…</div>;
+  }
+
+  const { project, app, sourceMapToken, tokenError } = detail;
+  const revealedToken = revealed?.appId === app.id ? revealed.token : null;
+  const dsn = appDsn(app);
+  const ingestLabel = dsnLabel(app);
+
+  const rotateToken = async () => {
+    try {
+      const rotated = await api.post<SourceMapTokenRecord & { token: string }>(
+        `/api/apps/${app.id}/source-map-token/rotate`,
+      );
+      setRevealed({ appId: app.id, token: rotated.token });
+      reload();
+      toast.success("Source map token rotated");
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : "Could not rotate token");
+    }
+  };
+
+  return (
+    <div className="min-w-0 space-y-5">
+      <div>
+        <Crumbs
+          items={[
+            { label: "projects", to: "/" },
+            {
+              label: project.name,
+              to: "/projects/$projectId",
+              params: { projectId: project.id },
+            },
+            { label: app.name },
+          ]}
+        />
+        <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+          <h1 className="min-w-0 break-words text-2xl font-bold">{app.name}</h1>
+          <div className="flex gap-2">
+            <Btn title="Edit app" aria-label="Edit app" onClick={() => setEditing(true)}>
+              <Pencil className="h-4 w-4" />
+            </Btn>
+            <Btn
+              variant="danger"
+              title="Delete app"
+              aria-label="Delete app"
+              onClick={() => setAction("delete")}
+            >
+              <Trash2 className="h-4 w-4" />
+            </Btn>
+          </div>
+        </div>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Pill>{app.platform}</Pill>
+        </div>
+        <div className="mt-2 grid max-w-3xl grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+          <Btn
+            onClick={() => copyToClipboard(dsn, ingestLabel)}
+            className="min-w-0 bg-code px-2 py-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
+            title={`Copy ${ingestLabel}`}
+            aria-label={`Copy ${ingestLabel}`}
+          >
+            <span className="text-primary">{ingestLabel}</span>
+            <span className="min-w-0 flex-1 truncate">{dsn}</span>
+            <Copy className="h-3 w-3 shrink-0" />
+          </Btn>
+          <Btn
+            title={`Rotate ${ingestLabel} public key`}
+            aria-label={`Rotate ${ingestLabel} public key`}
+            onClick={() => setAction("rotate")}
+          >
+            <RotateCw className="h-4 w-4" />
+          </Btn>
+        </div>
+      </div>
+
+      {editing && (
+        <AppForm
+          projectName={project.name}
+          app={app}
+          onCancel={() => setEditing(false)}
+          submit={(input) =>
+            api.patch<AppRecord>(`/api/apps/${app.id}`, { name: input.name })
+          }
+          onDone={() => {
+            setEditing(false);
+            reload();
+            toast.success("App saved");
+          }}
+        />
+      )}
+
+      {!isServiceApp(app) && (
+        <div className="panel flex flex-wrap items-center gap-3 p-3 text-xs">
+          <div className="min-w-0 flex-1">
+            <div className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+              Source map token
+            </div>
+            <div className="mt-0.5 text-muted-foreground">
+              Used by build scripts to upload source maps.
+            </div>
+          </div>
+          {tokenError ? (
+            <span className="text-muted-foreground">{tokenError}</span>
+          ) : sourceMapToken ? (
+            <>
+              <code className="rounded-sm border bg-code px-2 py-1 font-mono">
+                {sourceMapToken.tokenPrefix}…
+              </code>
+              <span className="text-muted-foreground">
+                last used {timeAgoReal(sourceMapToken.lastUsedAt)}
+              </span>
+              <Btn
+                title="Rotate source map token"
+                aria-label="Rotate source map token"
+                onClick={() => setAction("token")}
+              >
+                <RotateCw className="h-4 w-4" />
+              </Btn>
+            </>
+          ) : (
+            <>
+              <span className="text-muted-foreground">No token yet</span>
+              <Btn variant="primary" onClick={rotateToken}>
+                Create token
+              </Btn>
+            </>
+          )}
+          {revealedToken && (
+            <div className="w-full space-y-2 rounded-md border border-warning/40 bg-warning/5 p-3">
+              <p className="text-warning">Copy now — this token is shown only once.</p>
+              <code className="block break-all rounded-sm bg-code px-2 py-1.5 font-mono">
+                {revealedToken}
+              </code>
+              <div className="flex gap-2">
+                <Btn onClick={() => copyToClipboard(revealedToken, "Source map token")}>
+                  <Copy className="h-4 w-4" />
+                  Copy token
+                </Btn>
+                <Btn onClick={() => setRevealed(null)}>Done</Btn>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <nav className="-mx-4 flex gap-1 overflow-x-auto border-b px-4">
+        {visibleAppTabs(app).map((tab) => (
+          <Link
+            key={tab.to}
+            to={tab.to}
+            params={params}
+            activeOptions={{ exact: "exact" in tab }}
+            className="whitespace-nowrap border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground hover:text-foreground"
+            activeProps={{ className: "!border-primary !text-foreground" }}
+          >
+            {tab.label}
+          </Link>
+        ))}
+      </nav>
+      <Outlet key={app.id} context={{ app, reload } satisfies AppOutlet} />
+      <ConfirmAction
+        open={action === "token"}
+        onClose={() => setAction(null)}
+        title="Rotate source map token?"
+        description="Replace the token and reveal the new value once. Update upload scripts after rotation."
+        label="Rotate token"
+        onConfirm={() => {
+          setAction(null);
+          void rotateToken();
+        }}
+      />
+      <ConfirmAction
+        open={action === "rotate"}
+        onClose={() => setAction(null)}
+        title={`Rotate ${ingestLabel} public key?`}
+        description={`Replace the public key. Update your app's ${ingestLabel} after rotation.`}
+        label="Rotate key"
+        onConfirm={async () => {
+          setAction(null);
+          try {
+            await api.post<AppRecord>(`/api/apps/${app.id}/rotate-key`);
+            reload();
+            toast.success(`${ingestLabel} public key rotated`);
+          } catch (cause) {
+            toast.error(cause instanceof Error ? cause.message : "Could not rotate the key");
+          }
+        }}
+      />
+      <ConfirmAction
+        open={action === "delete"}
+        onClose={() => setAction(null)}
+        title={`Delete ${app.name}?`}
+        description="This removes the app and its issues, events and alert rules."
+        label="Delete app"
+        danger
+        onConfirm={async () => {
+          setAction(null);
+          try {
+            await api.delete(`/api/apps/${app.id}`);
+            toast.success("App deleted");
+            navigate({
+              to: "/projects/$projectId",
+              params: { projectId: project.id },
+            });
+          } catch (cause) {
+            toast.error(cause instanceof Error ? cause.message : "Could not delete the app");
+          }
+        }}
+      />
+    </div>
+  );
+}

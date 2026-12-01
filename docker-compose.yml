@@ -7,6 +7,7 @@
 x-app-environment: &app-environment
   NODE_ENV: production
   DATABASE_URL: postgres://postgres:mysecretpassword@postgres:5432/benemetrics
+  REDIS_URL: redis://valkey:6379
   NATS_SERVERS: nats://nats:4222
   NATS_STREAM_MAX_BYTES: "1073741824"
   # The backend's NATS config user (AUTH account; also the auth-callout
@@ -25,24 +26,25 @@ x-app-environment: &app-environment
   S3_REGION: us-east-1
   S3_ACCESS_KEY_ID: rustfsadmin
   S3_SECRET_ACCESS_KEY: rustfsadmin
-  # Ingest rate limits (can be overridden per test)
-  INGEST_RATE_LIMIT_PER_IP_PER_SEC: ${INGEST_RATE_LIMIT_PER_IP_PER_SEC:-10}
-  INGEST_RATE_LIMIT_PER_FP_PER_SEC: ${INGEST_RATE_LIMIT_PER_FP_PER_SEC:-5}
-  INGEST_RATE_LIMIT_GLOBAL_PER_SEC: ${INGEST_RATE_LIMIT_GLOBAL_PER_SEC:-200}
-  INGEST_RATE_LIMIT_BURST_SECONDS: ${INGEST_RATE_LIMIT_BURST_SECONDS:-2}
-  INGEST_MAX_ENVELOPE_BYTES: ${INGEST_MAX_ENVELOPE_BYTES:-1048576}
-  INGEST_MAX_DECOMPRESSED_BYTES: ${INGEST_MAX_DECOMPRESSED_BYTES:-4194304}
-  INGEST_MAX_LARGE_ENVELOPE_BYTES: ${INGEST_MAX_LARGE_ENVELOPE_BYTES:-20971520}
-  INGEST_MAX_OTLP_BYTES: ${INGEST_MAX_OTLP_BYTES:-4194304}
   INGEST_MAX_ENVELOPE_ITEMS: ${INGEST_MAX_ENVELOPE_ITEMS:-100}
   INGEST_MAX_REPLAY_ITEMS: ${INGEST_MAX_REPLAY_ITEMS:-500}
   INGEST_MAX_OTLP_SPANS: ${INGEST_MAX_OTLP_SPANS:-1000}
   TRUST_PROXY: ${TRUST_PROXY:-false}
   INGEST_BLOCK_TTL_HOURS: ${INGEST_BLOCK_TTL_HOURS:-24}
+  # OIDC is validated at runtime, and the same public values are passed as
+  # build args below so the SPA bundle can start the login flow.
+  OIDC_ISSUER: ${OIDC_ISSUER:-}
+  OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+  OIDC_SCOPES: ${OIDC_SCOPES:-}
+  OIDC_ADMIN_GROUP: ${OIDC_ADMIN_GROUP:-admin}
+  OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-groups}
+  OIDC_ALLOW_INSECURE_HTTP: ${OIDC_ALLOW_INSECURE_HTTP:-false}
+  # Public NATS WebSocket origin for the live feed.
+  NATS_WS_URL: ${NATS_WS_URL:-}
 
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:18-alpine
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: mysecretpassword
@@ -50,7 +52,7 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
     deploy:
       resources:
         limits:
@@ -59,6 +61,28 @@ services:
         reservations:
           cpus: "1.0"
           memory: 1G
+
+  # Permission cache and alerting lock. Auth requests fail closed without it.
+  valkey:
+    image: valkey/valkey:8-alpine
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - valkey_data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+        reservations:
+          cpus: "0.1"
+          memory: 64M
 
   clickhouse:
     image: clickhouse/clickhouse-server:latest
@@ -98,9 +122,8 @@ services:
       NATS_WEBSOCKET_PORT: "9222"
       NATS_STORE_DIR: /data
       NATS_MAX_FILE_STORE: 4GB
-      # Auth callout: the backend answers every non-config-user connection
-      # (see docs/nats.md). The issuer keypair is dev material; production
-      # generates its own pair.
+      # Auth callout: the backend answers every non-config-user connection.
+      # The issuer keypair is dev material; production generates its own pair.
       NATS_AUTH_USER: ${NATS_AUTH_USER:-sentries-auth}
       NATS_AUTH_PASSWORD: ${NATS_AUTH_PASSWORD:-sentries-dev-auth-pass}
       NATS_INTERNAL_USER: ${CLICKHOUSE_NATS_USER:-sentries-internal}
@@ -173,8 +196,8 @@ services:
       rc ls local/benemetrics-replays >/dev/null 2>&1 || rc mb local/benemetrics-replays;
       tries=0;
       until rc bucket cors list local/benemetrics-replays 2>/dev/null | grep -q 'Allowed origins'; do
-        tries=$((tries+1));
-        if [ $tries -gt 3 ]; then echo 'CORS rule did not persist'; exit 1; fi;
+        tries=$$((tries+1));
+        if [ $$tries -gt 3 ]; then echo 'CORS rule did not persist'; exit 1; fi;
         printf '%s' '{\"rules\":[{\"allowedOrigins\":[\"*\"],\"allowedMethods\":[\"GET\",\"HEAD\"],\"allowedHeaders\":[\"*\"],\"exposeHeaders\":[\"ETag\",\"Content-Length\",\"Content-Type\"],\"maxAgeSeconds\":3000}]}' | rc bucket cors set local/benemetrics-replays -;
         sleep 1;
       done;
@@ -201,14 +224,23 @@ services:
     ports:
       - "8080:8080"
 
-  # The API and the UI. Serves them on http://localhost:31337/ui.
+  # The API and the UI. Serves them on http://localhost:31337.
   backend:
-    build: .
+    build:
+      context: .
+      args:
+        OIDC_ISSUER: ${OIDC_ISSUER:-}
+        OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+        OIDC_SCOPES: ${OIDC_SCOPES:-}
+        OIDC_ALLOW_INSECURE_HTTP: ${OIDC_ALLOW_INSECURE_HTTP:-false}
+        NATS_WS_URL: ${NATS_WS_URL:-}
     depends_on:
       postgres:
         condition: service_started
       clickhouse:
         condition: service_started
+      valkey:
+        condition: service_healthy
       nats:
         condition: service_started
       rustfs-init:
@@ -229,6 +261,7 @@ services:
 
 volumes:
   postgres_data:
+  valkey_data:
   clickhouse_data:
   clickhouse_logs:
   nats_data:
@@ -254,7 +287,7 @@ configs:
       }
 
       # Everything shares the global account; the isolation is the callout's
-      # per-user claim (sub-only, app shards) — docs/nats.md. The config
+      # per-user claim (sub-only, app shards). The config
       # users bypass the callout: the backend is the auth service itself and
       # the ClickHouse engine is a deployment-internal consumer.
       authorization {

@@ -4,7 +4,7 @@
  * The side-effects consumer applies one-shot, race-safe transitions: a
  * redelivered message never creates a second issue nor re-fires a
  * `new_issue` alert. No event payload is stored in Postgres — the issue
- * row and the incident are the only observable side effects.
+ * row is the observable side effect.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
@@ -18,13 +18,16 @@ import {
   connectTestNats,
   handleFetch as fetch,
   startTestApp,
-  TEST_EVENTS_SUBJECT,
   TEST_ORIGIN,
   waitFor,
+  issueUrl,
+  makeEventPublisher,
+  waitForConsumerAck,
 } from "./test-helpers";
-
+import { STREAM_CONSUMERS } from "../stream-consumers";
 let nats: NatsConnection;
 let jetstream: JetStreamClient;
+const publishEventMessage = makeEventPublisher(() => jetstream);
 let webhookServer: any;
 let webhookUrl = "";
 const webhookCalls: Array<Record<string, unknown>> = [];
@@ -48,24 +51,14 @@ afterAll(async () => {
   await nats.close();
 });
 
-function publishEventMessage(message: Record<string, unknown>) {
-  return jetstream.publish(
-    TEST_EVENTS_SUBJECT,
-    new TextEncoder().encode(JSON.stringify(message)),
-  );
-}
-
 async function listIssues(
   appId: string,
 ): Promise<
   Array<{ id: string; fingerprint: string; status: string; eventCount: number }>
 > {
-  const response = await fetch(
-    `${TEST_ORIGIN}/api/admin/issues?query=${encodeURIComponent(`app:${appId}`)}`,
-    {
-      headers: ADMIN_HEADERS,
-    },
-  );
+  const response = await fetch(`${TEST_ORIGIN}${issueUrl(appId, {})}`, {
+    headers: ADMIN_HEADERS,
+  });
   return (
     (await response.json()) as {
       data: Array<{
@@ -84,27 +77,24 @@ describe("Hop 3: NATS -> Postgres", () => {
     const message = `hop three ${crypto.randomUUID()}`;
 
     const channel = (await (
-      await fetch(`${TEST_ORIGIN}/api/admin/alerting/channels`, {
+      await fetch(`${TEST_ORIGIN}/api/projects/${app.projectId}/channels`, {
         method: "POST",
         headers: ADMIN_HEADERS,
         body: JSON.stringify({
           name: `hop3-channel-${crypto.randomUUID().slice(0, 8)}`,
           type: "webhook",
           config: { url: webhookUrl },
-          appId: app.appId,
         }),
       })
     ).json()) as { id: string };
     const ruleName = `hop3 rule ${crypto.randomUUID().slice(0, 8)}`;
-    await fetch(`${TEST_ORIGIN}/api/admin/alerting/rules`, {
+    await fetch(`${TEST_ORIGIN}/api/apps/${app.appId}/rules`, {
       method: "POST",
       headers: ADMIN_HEADERS,
       body: JSON.stringify({
         name: ruleName,
         trigger: "new_issue",
-        cooldownSeconds: 0,
         channelIds: [channel.id],
-        appId: app.appId,
       }),
     });
 
@@ -129,7 +119,7 @@ describe("Hop 3: NATS -> Postgres", () => {
       type: "store",
     };
 
-    await publishEventMessage(eventMessage);
+    await publishEventMessage(eventMessage, app.projectId, app.appId);
 
     const issues = await waitFor(
       () => listIssues(app.appId),
@@ -148,55 +138,53 @@ describe("Hop 3: NATS -> Postgres", () => {
 
     // A duplicate delivery of the identical message must not create a
     // second issue nor re-fire the one-shot new_issue alert.
-    await publishEventMessage(eventMessage);
-    await Bun.sleep(500);
-
-    expect(await listIssues(app.appId)).toHaveLength(1);
-    expect(
-      webhookCalls.filter((body) => body.ruleName === ruleName),
-    ).toHaveLength(1);
-    const incidents = (await (
-      await fetch(
-        `${TEST_ORIGIN}/api/admin/alerting/incidents?appId=${app.appId}`,
-        {
-          headers: ADMIN_HEADERS,
-        },
-      )
-    ).json()) as { data: Array<{ trigger: string }> };
-    expect(incidents.data).toHaveLength(1);
-    expect(incidents.data[0]!.trigger).toBe("new_issue");
+    const { seq } = await publishEventMessage(
+      eventMessage,
+      app.projectId,
+      app.appId,
+    );
+    await waitForConsumerAck(STREAM_CONSUMERS.events, seq);
 
     // The message-id guard keeps the counter at 1.
     const afterRedelivery = await listIssues(app.appId);
     expect(afterRedelivery).toHaveLength(1);
     expect(afterRedelivery[0]!.eventCount).toBe(1);
+    expect(
+      webhookCalls.filter((body) => body.ruleName === ruleName),
+    ).toHaveLength(1);
   });
 
   it("counts every item of a fingerprint in the message", async () => {
     const app = await startTestApp();
     const message = `hop three occurrences ${crypto.randomUUID()}`;
-    const eventId = crypto.randomUUID();
+    const messageId = crypto.randomUUID();
+    const firstEventId = crypto.randomUUID();
+    const secondEventId = crypto.randomUUID();
 
     // Two items, one fingerprint: the transition fires once, the counter
     // grows by the occurrence count.
-    await publishEventMessage({
-      id: eventId,
-      projectId: app.projectId,
-      appId: app.appId,
-      envelopeHeader: JSON.stringify({ event_id: eventId }),
-      envelopeItems: JSON.stringify([
-        {
-          header: { type: "event", length: 0 },
-          payload: { event_id: eventId, level: "error", message },
-        },
-        {
-          header: { type: "event", length: 0 },
-          payload: { event_id: eventId, level: "error", message },
-        },
-      ]),
-      receivedAt: new Date().toISOString(),
-      type: "store",
-    });
+    await publishEventMessage(
+      {
+        id: messageId,
+        projectId: app.projectId,
+        appId: app.appId,
+        envelopeHeader: JSON.stringify({ event_id: messageId }),
+        envelopeItems: JSON.stringify([
+          {
+            header: { type: "event", length: 0 },
+            payload: { event_id: firstEventId, level: "error", message },
+          },
+          {
+            header: { type: "event", length: 0 },
+            payload: { event_id: secondEventId, level: "error", message },
+          },
+        ]),
+        receivedAt: new Date().toISOString(),
+        type: "store",
+      },
+      app.projectId,
+      app.appId,
+    );
 
     const issues = await waitFor(
       () => listIssues(app.appId),
@@ -213,20 +201,24 @@ describe("Hop 3: NATS -> Postgres", () => {
 
     const publish = async () => {
       const eventId = crypto.randomUUID();
-      await publishEventMessage({
-        id: eventId,
-        projectId: app.projectId,
-        appId: app.appId,
-        envelopeHeader: JSON.stringify({ event_id: eventId }),
-        envelopeItems: JSON.stringify([
-          {
-            header: { type: "event", length: 0 },
-            payload: { event_id: eventId, level: "error", message },
-          },
-        ]),
-        receivedAt: new Date().toISOString(),
-        type: "store",
-      });
+      await publishEventMessage(
+        {
+          id: eventId,
+          projectId: app.projectId,
+          appId: app.appId,
+          envelopeHeader: JSON.stringify({ event_id: eventId }),
+          envelopeItems: JSON.stringify([
+            {
+              header: { type: "event", length: 0 },
+              payload: { event_id: eventId, level: "error", message },
+            },
+          ]),
+          receivedAt: new Date().toISOString(),
+          type: "store",
+        },
+        app.projectId,
+        app.appId,
+      );
     };
 
     await publish();
@@ -249,28 +241,32 @@ describe("Hop 3: NATS -> Postgres", () => {
     const base = crypto.randomUUID();
     const publish = async (fingerprint: string, user: string | null) => {
       const eventId = crypto.randomUUID();
-      await publishEventMessage({
-        id: eventId,
-        projectId: app.projectId,
-        appId: app.appId,
-        envelopeHeader: JSON.stringify({ event_id: eventId }),
-        envelopeItems: JSON.stringify([]),
-        issueEvents: JSON.stringify([
-          {
-            eventId,
-            fingerprint,
-            title: `Error ${base}`,
-            culprit: "app.js:1",
-            level: "error",
-            type: "error",
-            release: "1.0.0",
-            environment: "test",
-            user,
-          },
-        ]),
-        receivedAt: new Date().toISOString(),
-        type: "store",
-      });
+      await publishEventMessage(
+        {
+          id: eventId,
+          projectId: app.projectId,
+          appId: app.appId,
+          envelopeHeader: JSON.stringify({ event_id: eventId }),
+          envelopeItems: JSON.stringify([]),
+          issueEvents: JSON.stringify([
+            {
+              eventId,
+              fingerprint,
+              title: `Error ${base}`,
+              culprit: "app.js:1",
+              level: "error",
+              type: "error",
+              release: "1.0.0",
+              environment: "test",
+              user,
+            },
+          ]),
+          receivedAt: new Date().toISOString(),
+          type: "store",
+        },
+        app.projectId,
+        app.appId,
+      );
     };
 
     // Fingerprint A sees three distinct users; B one; C none.
@@ -284,7 +280,7 @@ describe("Hop 3: NATS -> Postgres", () => {
     const page = await waitFor(
       async () => {
         const response = await fetch(
-          `${TEST_ORIGIN}/api/admin/issues?sort=users&query=${encodeURIComponent(`app:${app.appId}`)}`,
+          `${TEST_ORIGIN}${issueUrl(app.appId, {}, { sort: "users" })}`,
           { headers: ADMIN_HEADERS },
         );
         return (await response.json()) as {
@@ -295,8 +291,8 @@ describe("Hop 3: NATS -> Postgres", () => {
       // The read syncs the counts and then orders on them; the sync is a
       // set value, so a repeat read converges even if the index lags.
       (result) => {
-        if (result.meta.sort !== "users") return false;
-        if (result.data.length < 3) return false;
+        if (result?.meta?.sort !== "users") return false;
+        if (!result?.data || result.data.length < 3) return false;
         return result.data.some(
           (row) => row.fingerprint === fingerprintA && row.userCount === 3,
         );

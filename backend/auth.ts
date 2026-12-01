@@ -1,44 +1,25 @@
-import { env } from "bun";
-import { sourceMapTokenDAO } from "db/dao/source-maps/tokens";
-import { unauthorized } from "backend/errors";
+import { env, redis } from "bun";
+import { status, type Elysia } from "elysia";
+import { appDAO } from "db/dao/apps";
 import * as jose from "jose";
 import * as client from "openid-client";
-import { cache } from 'backend/cache';
+import { sentryKey } from "./domain/route-schemas";
 import { permissionGrantDAO } from "db/dao/permissions/grants";
+import { cache } from "./cache";
 
-export interface SentryAuthTarget {
-  publicKey: string;
-}
-
-export interface SentryAuthResult {
-  valid: boolean;
-  publicKey?: string;
-}
-
-export interface UploadAuthResult {
-  valid: boolean;
-  error?: string;
-  token?: {
-    id: string;
-    projectId: string;
-    appId: string;
-    expiresAt: string | null;
-    revokedAt: string | null;
-  };
-}
-
-const allowInsecure = env.OIDC_ALLOW_INSECURE_HTTP === "true";
-const config =
+const jwksURI = (
   env.OIDC_ISSUER && env.OIDC_CLIENT_ID
     ? await client.discovery(
         new URL(env.OIDC_ISSUER),
         env.OIDC_CLIENT_ID,
-        env.OIDC_CLIENT_SECRET,
         undefined,
-        allowInsecure ? { execute: [client.allowInsecureRequests] } : undefined,
+        undefined,
+        env.OIDC_ALLOW_INSECURE_HTTP === "true"
+          ? { execute: [client.allowInsecureRequests] }
+          : undefined,
       )
-    : null;
-const jwksURI = config?.serverMetadata().jwks_uri;
+    : null
+)?.serverMetadata().jwks_uri;
 const jwks = jwksURI
   ? jose.createRemoteJWKSet(new URL(jwksURI), {
       timeoutDuration: 5_000,
@@ -46,112 +27,132 @@ const jwks = jwksURI
     })
   : null;
 
-const { value: cacheAllowedGroups, write } = await cache.AUTH_GROUPS;
-
-// The groups claim, split on the delimiters the common IdPs use.
-function readGroups(payload: jose.JWTPayload) {
-  const claim = env.OIDC_GROUPS_CLAIM ?? "groups";
-  const raw = payload[claim];
-  const list = Array.isArray(raw)
-    ? raw
-    : typeof raw === "string"
-      ? raw.split(/[\s,;|]+/)
-      : [];
-  return new Set(
-    list
-      .map((group) => String(group).trim().toLowerCase())
-      .filter((group) => group.length > 0),
-  );
-}
-
 export const verifyWithIdP = async (token: string) => {
   if (!jwks) return null;
-  const clientId = env.OIDC_CLIENT_ID ?? env.OAUTH_CLIENT_ID;
-  const issuer = env.OIDC_ISSUER;
+  const clientId = env.OIDC_CLIENT_ID;
   try {
     const { payload } = await jose.jwtVerify(token, jwks, {
       audience: clientId,
       requiredClaims: ["exp"],
       clockTolerance: 5,
-      issuer,
+      issuer: env.OIDC_ISSUER,
     });
 
-    // The authorized party must be this client.
     if (payload.azp !== undefined && payload.azp !== clientId) return null;
-    return { id: `${payload.iss}-${payload.sub}`, groups: readGroups(payload) };
+    const raw = payload[env.OIDC_GROUPS_CLAIM ?? "groups"];
+    const groups = new Set(
+      (Array.isArray(raw)
+        ? raw
+        : typeof raw === "string"
+          ? raw.split(/[\s,;|]+/)
+          : []
+      )
+        .map((group) => String(group).trim().toLowerCase())
+        .filter((group) => group.length > 0),
+    );
+    return {
+      id: `${payload.iss}-${payload.sub}`,
+      groups,
+      isAdmin: groups.has((env.OIDC_ADMIN_GROUP ?? "admin").toLowerCase()),
+    };
   } catch (error) {
     console.log(error);
     return null;
   }
 };
 
-export const resolveIdentity = async ({ request }: { request: Request }) => {
-  const authHeader = request.headers.get("authorization");
-  if (!authHeader) throw unauthorized();
-  const [type, token] = authHeader.split(" ");
-  if (!type || !token) throw unauthorized();
+type User = NonNullable<Awaited<ReturnType<typeof verifyWithIdP>>>;
 
-  const allowedGroups = cacheAllowedGroups ?? await write(permissionGrantDAO.getAllowedGroups())
+export function requireAdmin(user: { isAdmin: boolean }): void {
+  if (!user.isAdmin) throw status(403, { error: "Admin access required" });
+}
 
-  switch (type) {
-    case "Bearer": {
-      const identity = await verifyWithIdP(token);
-      if (identity && allowedGroups.intersection(identity.groups).size > 0)
-        return { user: identity };
-      throw unauthorized();
-    }
-    default:
-      throw unauthorized();
-  }
+export function isMutation(request: Request): boolean {
+  return !["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase());
+}
+
+/** Out of scope is a 404, so an id outside the scope is indistinguishable from one that does not exist. */
+export function assertInScope(id: string, ids: string[]): void {
+  if (!ids.includes(id)) throw status(404, "");
+}
+
+/** Not writable is a 403: the id exists in scope, but this identity may not change it. */
+export function assertWritable(id: string, writableIds: string[]): void {
+  if (!writableIds.includes(id))
+    throw status(403, { error: "Write access required" });
+}
+
+export const projectsAndAppsPermissions = async (user: User) => {
+  // Keyed by groups too: an IdP group change never invalidates this cache.
+  const groups = [...user.groups].sort();
+  // A scope computed before an invalidation is written under the old
+  // generation, never read.
+  const { write, value } = await cache.PERMISSIONS(
+    `${(await redis.get("PERMISSIONS_GENERATION")) ?? "0"}:${user.id}:${groups.join(",")}`,
+  );
+  return (
+    value ??
+    write(
+      user.isAdmin
+        ? permissionGrantDAO.getAdminGrantWithPermissions()
+        : permissionGrantDAO.getUserGrantWithPermissions(user.id, groups),
+    )
+  );
 };
 
+export const withPermissions = (app: Elysia) =>
+  app.resolve(
+    async (
+      ctx: any,
+    ): Promise<{
+      user: User;
+      perms: Awaited<ReturnType<typeof projectsAndAppsPermissions>>;
+    }> => {
+      if (ctx.perms) return { user: ctx.user, perms: ctx.perms };
+      const [type, token] =
+        ctx.request.headers.get("authorization")?.split(" ") ?? [];
+      const user =
+        type === "Bearer" && token ? await verifyWithIdP(token) : null;
+      const perms = user && (await projectsAndAppsPermissions(user));
+      if (!user || !perms?.admitted)
+        throw status(401, {
+          error: "Unauthorized - Admin authentication required",
+        });
+      if (isMutation(ctx.request) && !perms.canWrite)
+        throw status(403, { error: "Write access required" });
+      return { user, perms };
+    },
+  );
+
+export async function invalidatePermissions(): Promise<void> {
+  await redis.incr("PERMISSIONS_GENERATION");
+}
+
 // Sentry SDK authentication: the DSN public key is sent either as the
-// `sentry_key` query parameter or inside the `X-Sentry-Auth` header.
+// `sentry_key` query parameter, inside the `X-Sentry-Auth` header,
+// or (Vector log sink) as `X-Glitchlog-Key`.
 export function extractSentryKey(request: Request): string | undefined {
-  const authHeader = request.headers.get("X-Sentry-Auth");
+  // Lowercased: stored keys are emitted lowercase and compared exactly.
   return (
     new URL(request.url).searchParams.get("sentry_key") ??
-    authHeader?.match(/sentry_key=([^,]+)/)?.[1]
-  );
+    request.headers.get("X-Sentry-Auth")?.match(/sentry_key=([^,]+)/)?.[1] ??
+    request.headers.get("X-Glitchlog-Key") ??
+    undefined
+  )?.toLowerCase();
 }
 
-export function validateAuth(
+export async function evaluationScope(
   request: Request,
-  target: SentryAuthTarget,
-): SentryAuthResult {
-  const sentryKey = extractSentryKey(request);
-
-  if (!sentryKey) return { valid: false };
-
-  return { valid: sentryKey === target.publicKey, publicKey: sentryKey };
-}
-
-// Tokens are scoped to one project and stored hashed;
-// only the bearer (SENTRY_AUTH_TOKEN) or X-Upload-Token header is accepted.
-export async function validateUploadAuth(
-  request: Request,
-): Promise<UploadAuthResult> {
-  const bearer = request.headers.get("Authorization");
-  const raw =
-    (bearer?.startsWith("Bearer ") ? bearer.slice(7) : undefined) ??
-    request.headers.get("X-Upload-Token");
-
-  if (!raw) return { valid: false, error: "Missing upload token" };
-  const token = await sourceMapTokenDAO.findByHash(
-    new Bun.CryptoHasher("sha256").update(raw).digest("hex"),
-  );
-  if (!token) return { valid: false, error: "Invalid upload token" };
-  if (token.revokedAt) return { valid: false, error: "Revoked upload token" };
-  if (token.expiresAt && token.expiresAt <= new Date().toISOString())
-    return { valid: false, error: "Expired upload token" };
-
-  // Bookkeeping for the admin token list; never fail an upload because
-  // the usage timestamp could not be written.
-  try {
-    await sourceMapTokenDAO.touchLastUsed(token.id);
-  } catch (error) {
-    console.warn("[Auth] Failed to record upload token use:", error);
-  }
-
-  return { valid: true, token };
+): Promise<{ projectId: string; publicKey: string }> {
+  const invalid = status(401, {
+    error: "A valid DSN key is required for flag evaluation",
+  });
+  const publicKey =
+    extractSentryKey(request) ??
+    request.headers.get("X-API-Key") ??
+    request.headers.get("Authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
+  if (!publicKey || !sentryKey.allows(publicKey)) throw invalid;
+  const app = await appDAO.findByPublicKey(publicKey);
+  if (!app) throw invalid;
+  return { projectId: app.projectId, publicKey };
 }

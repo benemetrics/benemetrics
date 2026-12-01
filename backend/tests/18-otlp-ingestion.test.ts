@@ -17,8 +17,10 @@ import {
   ADMIN_HEADERS,
   waitFor,
   waitForApiGet,
+  startTestApp,
+  json,
+  type TestApp,
 } from "./test-helpers";
-
 const baseUrl = TEST_ORIGIN;
 
 let nats: NatsConnection;
@@ -31,63 +33,19 @@ afterAll(async () => {
   await nats.close();
 });
 
-const uniq = () =>
-  Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
 const hex = (length: number) =>
   Array.from(crypto.getRandomValues(new Uint8Array(length)))
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("")
     .slice(0, length);
 
-async function adminRequest(
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<Response> {
-  const options: RequestInit = {
-    method,
-    headers: ADMIN_HEADERS,
-  };
-  if (body !== undefined) options.body = JSON.stringify(body);
-  return fetch(`${baseUrl}${path}`, options);
-}
-
-async function json<T>(response: Response): Promise<T> {
-  return (await response.json()) as T;
-}
-
-interface OtlpApp {
-  projectId: string;
-  id: string;
-  appNumber: number;
-  publicKey: string;
-}
-
-async function makeApp(): Promise<OtlpApp> {
-  const project = await json<{ id: string }>(
-    await adminRequest("POST", "/api/admin/projects", {
-      name: `OtlpProj-${uniq()}`,
-    }),
-  );
-  const appRecord = await json<{
-    id: string;
-    number: number;
-    publicKey: string;
-  }>(
-    await adminRequest("POST", `/api/admin/projects/${project.id}/apps`, {
-      name: `OtlpApp-${uniq()}`,
-    }),
-  );
-  return { projectId: project.id, appNumber: appRecord.number, ...appRecord };
-}
-
 async function postOtlp(
-  appRecord: OtlpApp,
+  appRecord: TestApp,
   payload: unknown,
   headers: Record<string, string> = {},
 ): Promise<Response> {
   return fetch(
-    `${baseUrl}/api/${appRecord.appNumber}/otlp/v1/traces?sentry_key=${encodeURIComponent(appRecord.publicKey)}`,
+    `${baseUrl}/api/1/otlp/v1/traces?sentry_key=${encodeURIComponent(appRecord.publicKey)}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json", ...headers },
@@ -130,7 +88,7 @@ function otlpBatch(
 
 describe("OTLP/JSON ingestion", () => {
   it("ingests a trace batch and exposes it as a transaction", async () => {
-    const appRecord = await makeApp();
+    const appRecord = await startTestApp();
     const traceId = hex(32);
     const rootSpanId = hex(16);
     const childSpanId = hex(16);
@@ -151,7 +109,7 @@ describe("OTLP/JSON ingestion", () => {
     expect(ids).toEqual([rootSpanId]);
 
     const event = await waitForApiGet<Record<string, any>>(
-      `/events/${rootSpanId}`,
+      `/api/apps/${appRecord.id}/events/${rootSpanId}`,
     );
     expect(event.transaction).toBe("GET /api/orders");
     expect(event.trace_id).toBe(traceId);
@@ -166,7 +124,7 @@ describe("OTLP/JSON ingestion", () => {
   });
 
   it("converts measurements and error status", async () => {
-    const appRecord = await makeApp();
+    const appRecord = await startTestApp();
     const failing = span({
       name: "POST /api/payments",
       attributes: [
@@ -182,7 +140,7 @@ describe("OTLP/JSON ingestion", () => {
     expect(response.status).toBe(200);
 
     const event = await waitForApiGet<Record<string, any>>(
-      `/events/${failingSpanId}`,
+      `/api/apps/${appRecord.id}/events/${failingSpanId}`,
     );
     expect(event.status).toBe("error");
     expect(event.measurements.duration.value).toBe(150);
@@ -191,7 +149,7 @@ describe("OTLP/JSON ingestion", () => {
   });
 
   it("stores each trace of a batch as its own transaction", async () => {
-    const appRecord = await makeApp();
+    const appRecord = await startTestApp();
     const first = span();
     const second = span();
 
@@ -203,33 +161,31 @@ describe("OTLP/JSON ingestion", () => {
     expect(ids).toContain(second.spanId as string);
 
     for (const id of ids) {
-      const event = await waitForApiGet<Record<string, any>>(`/events/${id}`);
+      const event = await waitForApiGet<Record<string, any>>(
+        `/api/apps/${appRecord.id}/events/${id}`,
+      );
       expect(event.transaction).toBe("GET /api/orders");
       expect(event.spans).toHaveLength(0);
     }
   });
 
   it("rejects a request without a DSN key (401)", async () => {
-    const appRecord = await makeApp();
-    const response = await fetch(
-      `${baseUrl}/api/${appRecord.appNumber}/otlp/v1/traces`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(otlpBatch(span())),
-      },
-    );
+    const response = await fetch(`${baseUrl}/api/1/otlp/v1/traces`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(otlpBatch(span())),
+    });
     expect(response.status).toBe(401);
   });
 
   it("rejects a non-OTLP payload (400)", async () => {
-    const appRecord = await makeApp();
+    const appRecord = await startTestApp();
     const response = await postOtlp(appRecord, { foo: "bar" });
     expect(response.status).toBe(400);
   });
 
   it("rejects protobuf-encoded payloads (400)", async () => {
-    const appRecord = await makeApp();
+    const appRecord = await startTestApp();
     const response = await postOtlp(appRecord, "0a120a08011200", {
       "Content-Type": "application/x-protobuf",
     });
@@ -237,7 +193,7 @@ describe("OTLP/JSON ingestion", () => {
   });
 
   it("accepts an empty batch", async () => {
-    const appRecord = await makeApp();
+    const appRecord = await startTestApp();
     const response = await postOtlp(appRecord, { resourceSpans: [] });
     expect(response.status).toBe(200);
     const { ids } = await json<{ ids: string[] }>(response);
@@ -245,7 +201,7 @@ describe("OTLP/JSON ingestion", () => {
   });
 
   it("extracts metric samples from the trace", async () => {
-    const appRecord = await makeApp();
+    const appRecord = await startTestApp();
     const root = span({
       attributes: [
         { key: "sentry.measurement.custom", value: { doubleValue: 7 } },
@@ -277,7 +233,10 @@ describe("OTLP/JSON ingestion", () => {
       async () =>
         received
           .flatMap((payload) => payload.trim().split("\n"))
-          .map((line) => JSON.parse(line) as SampleRow)
+          .flatMap((line) => {
+            const parsed: unknown = JSON.parse(line);
+            return (Array.isArray(parsed) ? parsed : [parsed]) as SampleRow[];
+          })
           .filter((row) => ids.includes(row.eventId)),
       (mine) => mine.some((row) => row.metric === "duration"),
     );
@@ -293,7 +252,7 @@ describe("OTLP/JSON ingestion", () => {
   });
 
   it("lists OTLP transactions in the events feed", async () => {
-    const appRecord = await makeApp();
+    const appRecord = await startTestApp();
     const root = span();
     const rootSpanId = root.spanId as string;
 
@@ -305,15 +264,13 @@ describe("OTLP/JSON ingestion", () => {
         json<{
           data: Array<{ id: string; itemTypes: string[] }>;
         }>(
-          await fetch(
-            `${baseUrl}/events/?projectId=${encodeURIComponent(appRecord.projectId)}&limit=1`,
-            { headers: ADMIN_HEADERS },
-          ),
+          await fetch(`${baseUrl}/api/apps/${appRecord.id}/events?limit=1`, {
+            headers: ADMIN_HEADERS,
+          }),
         ),
       (body) => body.data.some((item) => item.id === rootSpanId),
     );
     const stored = feed.data.find((item) => item.id === rootSpanId);
-    expect(stored).toBeDefined();
     expect(stored?.itemTypes).toEqual(["transaction"]);
   });
 });

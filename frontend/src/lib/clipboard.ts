@@ -1,11 +1,10 @@
-/** Clipboard write helper: resolves true only after the write succeeds, so
- * callers show their transient confirmation off the result (there is no
- * global toaster in the SPA). */
-export async function copyToClipboard(value: string): Promise<boolean> {
+import { toast } from "sonner";
+
+export async function copyToClipboard(value: string, label: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(value);
-    return true;
+    toast.success(`${label} copied to clipboard`);
   } catch {
-    return false;
+    toast.error(`Could not copy ${label}. Please try again.`);
   }
 }

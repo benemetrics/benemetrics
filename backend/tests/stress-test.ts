@@ -16,7 +16,7 @@ const headers = {
   Authorization: `Bearer ${adminJwt}`,
 };
 
-const projectResp = await fetch(`${BASE_URL}/api/admin/projects`, {
+const projectResp = await fetch(`${BASE_URL}/api/projects`, {
   method: "POST",
   headers,
   body: JSON.stringify({ name: `Stress ${Date.now()}` }),
@@ -24,18 +24,15 @@ const projectResp = await fetch(`${BASE_URL}/api/admin/projects`, {
 if (!projectResp.ok) throw new Error(`Project failed: ${projectResp.status}`);
 const project = (await projectResp.json()) as any;
 
-const appResp = await fetch(
-  `${BASE_URL}/api/admin/projects/${project.id}/apps`,
-  {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ name: "Stress App" }),
-  },
-);
+const appResp = await fetch(`${BASE_URL}/api/projects/${project.id}/apps`, {
+  method: "POST",
+  headers,
+  body: JSON.stringify({ name: "Stress App", platform: "frontend" }),
+});
 if (!appResp.ok) throw new Error(`App failed: ${appResp.status}`);
 const app = (await appResp.json()) as any;
 
-const url = `${BASE_URL}/api/${app.appNumber}/envelope/?sentry_key=${app.publicKey}`;
+const url = `${BASE_URL}/api/1/envelope/?sentry_key=${app.publicKey}`;
 console.log(
   `🚀 Stressing ${url} at ${RPS} RPS for ${DURATION} (unique event_id + unique issue per request)...`,
 );
@@ -95,7 +92,7 @@ await new Promise<void>((resolve) => {
 const pct = (p: number) => {
   const s = latencies.sort((a, b) => a - b);
   if (s.length === 0) return "-";
-  return s[Math.min(Math.floor(s.length * p), s.length - 1)].toFixed(1);
+  return s[Math.min(Math.floor(s.length * p), s.length - 1)]!.toFixed(1);
 };
 const wall = (performance.now() - start) / 1000;
 console.log(`Summary:
@@ -115,7 +112,7 @@ console.log(`Summary:
 // has no totals, so "more" is a full page.
 await new Promise((r) => setTimeout(r, 5000));
 const issuesResp = await fetch(
-  `${BASE_URL}/api/admin/issues?query=app:${app.id}&limit=100`,
+  `${BASE_URL}/api/apps/${app.id}/issues?limit=100`,
   { headers },
 );
 if (issuesResp.ok) {

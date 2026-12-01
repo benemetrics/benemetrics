@@ -1,23 +1,37 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { copyToClipboard } from "../lib/clipboard";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { toast } from "sonner";
+import { copyToClipboard } from "@/lib/clipboard";
 
-afterEach(() => vi.restoreAllMocks());
+const success = spyOn(toast, "success").mockImplementation(() => "");
+const error = spyOn(toast, "error").mockImplementation(() => "");
+
+afterEach(() => {
+  success.mockClear();
+  error.mockClear();
+});
 
 describe("Clipboard confirmation", () => {
-  it("resolves true only after a successful write", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
+  it("confirms the copied item only after a successful write", async () => {
+    const writeText = async () => {};
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: { writeText },
     });
-    await expect(copyToClipboard("dsn-value")).resolves.toBe(true);
-    expect(writeText).toHaveBeenCalledWith("dsn-value");
+    await copyToClipboard("dsn-value", "DSN");
+    expect(success).toHaveBeenCalledWith("DSN copied to clipboard");
   });
+
   it("does not claim a failed copy succeeded", async () => {
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
-      value: { writeText: vi.fn().mockRejectedValue(new Error("Denied")) },
+      value: {
+        writeText: async () => {
+          throw new Error("Denied");
+        },
+      },
     });
-    await expect(copyToClipboard("dsn-value")).resolves.toBe(false);
+    await copyToClipboard("dsn-value", "DSN");
+    expect(success).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalled();
   });
 });

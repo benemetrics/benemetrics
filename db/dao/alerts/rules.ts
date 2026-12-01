@@ -1,106 +1,162 @@
-import { db } from "db";
+import { db, type DbConn } from "db";
 import {
   alertRules,
+  alertRuleChannels,
   type AlertRuleInsert,
   alertRulePublicFields,
 } from "db/schema/alerts";
-import { and, desc, eq, isNull, lt, sql } from "drizzle-orm";
-import { conflict, notFound } from "backend/errors";
-import { uniqueViolationConstraint } from "db/pg-errors";
-import type {
-  AlertMetric,
-  AlertOperator,
-  AlertRule,
-  AlertRuleFilters,
-  AlertTrigger,
-} from "backend/protocol/alerting";
+import { apps } from "db/schema/apps";
+import type { AlertTrigger } from "backend/protocol/alerting";
+import { and, desc, eq, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
-import { whereNotNull } from "db/utils";
+import { one, whereNotNull } from "db/utils";
 
-const SCOPE_NAME_CONSTRAINT = "alert_rules_name_app_id_idx";
-const GLOBAL_NAME_CONSTRAINT = "alert_rules_name_project_id_idx";
+const alertRuleWithChannels = {
+  ...alertRulePublicFields,
+  channelIds: sql<
+    string[]
+  >`coalesce(jsonb_agg(${alertRuleChannels.channelId} order by ${alertRuleChannels.channelId}) filter (where ${alertRuleChannels.channelId} is not null), '[]'::jsonb)`,
+};
 
-type AlertRuleCreateInput = Omit<AlertRuleInsert, "id">;
+function selectRulesWithChannels(where?: SQL, conn: DbConn = db) {
+  return conn
+    .select(alertRuleWithChannels)
+    .from(alertRules)
+    .leftJoin(alertRuleChannels, eq(alertRuleChannels.ruleId, alertRules.id))
+    .where(where)
+    .groupBy(alertRules.id);
+}
+
+async function setChannels(
+  ruleId: string,
+  channelIds: string[],
+  conn: DbConn,
+): Promise<void> {
+  await conn
+    .delete(alertRuleChannels)
+    .where(eq(alertRuleChannels.ruleId, ruleId));
+  const unique = [...new Set(channelIds)];
+  if (unique.length === 0) return;
+  await conn
+    .insert(alertRuleChannels)
+    .values(unique.map((channelId) => ({ ruleId, channelId })));
+}
 
 export const alertRuleDAO = {
-  create: async (data: AlertRuleCreateInput) => {
-    const [created] = await db
-      .insert(alertRules)
-      .values({ ...data })
-      .returning(alertRulePublicFields);
-    return created;
+  create: async (data: Omit<AlertRuleInsert, "id">, channelIds: string[]) => {
+    const { id } = await db.transaction(async (tx) => {
+      const row = one(
+        await tx
+          .insert(alertRules)
+          .values(data)
+          .returning({ id: alertRules.id }),
+      );
+      await setChannels(row.id, channelIds, tx);
+      return row;
+    });
+    return one(await selectRulesWithChannels(eq(alertRules.id, id)).limit(1));
   },
 
   findById: (id: string) =>
-    db
-      .select(alertRulePublicFields)
-      .from(alertRules)
-      .where(eq(alertRules.id, id))
+    selectRulesWithChannels(eq(alertRules.id, id))
       .limit(1)
       .then(([row]) => row),
 
-  findByIdOrThrow: async (id: string) => {
-    const rule = await alertRuleDAO.findById(id);
-    if (!rule) {
-      throw notFound("Alert rule", id);
-    }
-    return rule;
-  },
+  findInApp: (appId: string, id: string) =>
+    selectRulesWithChannels(
+      and(eq(alertRules.appId, appId), eq(alertRules.id, id)),
+    )
+      .limit(1)
+      .then(([row]) => row),
 
-  listPaged: async (options: {
-    appId: string | null;
-    projectId?: string | null;
-    cursor?: string;
-    limit?: number;
-  }) => {
-    const limit = cursorLimit(options.limit);
-    const where = and(
-      whereNotNull(eq, alertRules.appId, options.appId ?? undefined),
-      whereNotNull(lt, alertRules.id, options.cursor),
-    );
-
-    const data = await db
-      .select(alertRulePublicFields)
-      .from(alertRules)
-      .where(where)
+  listPaged: (options: { appId: string; cursor?: string; limit?: number }) =>
+    selectRulesWithChannels(
+      and(
+        eq(alertRules.appId, options.appId),
+        whereNotNull(lt, alertRules.id, options.cursor),
+      ),
+    )
       .orderBy(desc(alertRules.id))
-      .limit(limit);
+      .limit(cursorLimit(options.limit)),
 
-    return data;
-  },
+  listEnabled: (appId: string, trigger: AlertTrigger, conn: DbConn = db) =>
+    selectRulesWithChannels(
+      and(
+        eq(alertRules.appId, appId),
+        eq(alertRules.trigger, trigger),
+        eq(alertRules.isEnabled, true),
+      ),
+      conn,
+    ),
 
-  updateOrThrow: async (id: string, data: Partial<AlertRuleInsert>) => {
-    try {
-      const [updated] = await db
-        .update(alertRules)
-        .set({ ...data, updatedAt: new Date().toISOString() })
-        .where(eq(alertRules.id, id))
-        .returning(alertRulePublicFields);
-      if (!updated) {
-        throw notFound("Alert rule", id);
-      }
-      return updated;
-    } catch (err) {
-      const constraint = uniqueViolationConstraint(err);
-      if (
-        data.name !== undefined &&
-        (constraint === SCOPE_NAME_CONSTRAINT ||
-          constraint === GLOBAL_NAME_CONSTRAINT)
-      ) {
-        throw conflict(`Alert rule already exists in this scope: ${data.name}`);
-      }
-      throw err;
-    }
-  },
+  listThresholdApps: () =>
+    db
+      .selectDistinct({ appId: alertRules.appId, projectId: apps.projectId })
+      .from(alertRules)
+      .innerJoin(apps, eq(alertRules.appId, apps.id))
+      .where(
+        and(
+          eq(alertRules.trigger, "threshold"),
+          eq(alertRules.isEnabled, true),
+        ),
+      ),
 
-  delete: (id: string) => db.delete(alertRules).where(eq(alertRules.id, id)),
-
-  touchTriggered: (
+  // Serialises the read-merge-write. The route's pre-read is only for
+  // authorisation; the merge itself uses the locked row.
+  updateMerged: async (
     id: string,
-    triggeredAt: string,
-  ) =>
+    build: (
+      current: typeof alertRules.$inferSelect,
+    ) => Partial<AlertRuleInsert>,
+    channelIds?: string[],
+  ) => {
+    return (await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(alertRules)
+        .where(eq(alertRules.id, id))
+        .for("update");
+      if (!current) return false;
+      await tx
+        .update(alertRules)
+        .set(build(current))
+        .where(eq(alertRules.id, id));
+      if (channelIds !== undefined) await setChannels(id, channelIds, tx);
+      return true;
+    }))
+      ? alertRuleDAO.findById(id)
+      : undefined;
+  },
+
+  delete: (appId: string, id: string) =>
+    db
+      .delete(alertRules)
+      .where(and(eq(alertRules.appId, appId), eq(alertRules.id, id))),
+
+  /**
+   * The threshold cooldown: claims a firing only when the rule has not fired
+   * since `since`. The conditional update is atomic, so concurrent evaluators
+   * cannot both fire.
+   */
+  claimFiring: (id: string, at: string, since: string) =>
     db
       .update(alertRules)
-      .set({ lastTriggeredAt: triggeredAt })
+      .set({ lastTriggeredAt: at })
+      .where(
+        and(
+          eq(alertRules.id, id),
+          or(
+            isNull(alertRules.lastTriggeredAt),
+            lte(alertRules.lastTriggeredAt, since),
+          ),
+        ),
+      )
+      .returning({ id: alertRules.id })
+      .then((rows) => rows.length > 0),
+
+  recordTriggered: (id: string, at: string | null, conn: DbConn = db) =>
+    conn
+      .update(alertRules)
+      .set({ lastTriggeredAt: at })
       .where(eq(alertRules.id, id)),
 };

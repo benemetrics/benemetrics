@@ -2,10 +2,12 @@ import {
   pgTable,
   text,
   integer,
+  real,
   index,
   uniqueIndex,
   uuid,
-  real,
+  primaryKey,
+  jsonb,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
@@ -14,117 +16,90 @@ import { projects } from "./project";
 export const featureFlags = pgTable(
   "feature_flags",
   {
-    id: uuid("id").default(sql`uuidv7()`).primaryKey(),
+    id: uuid("id")
+      .default(sql`uuidv7()`)
+      .primaryKey(),
     key: text("key").notNull(),
-    name: text("name").notNull(),
     description: text("description").default(""),
     type: text("type").notNull(),
-    defaultValue: text("default_value").notNull(),
-    variants: text("variants").notNull().default("[]"),
-    targetingRules: text("targeting_rules").notNull().default("[]"),
-    segments: text("segments").notNull().default("[]"),
+    value: text("value").notNull().default(""),
     status: text("status").notNull().default("draft"),
-    projectId: uuid("project_id").notNull().references(() => projects.id, { onDelete: 'cascade' }),
-    rolloutPercentage: integer("rollout_percentage").notNull().default(100),
-    experiment: text("experiment"),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    primaryMetric: text("primary_metric").notNull().default("conversion"),
+    // Every write sets it explicitly: it versions the OFREP ETag.
     updatedAt: isoTimestamp("updated_at")
       .notNull()
-      .default(sql`now()`)
-      .$onUpdate(() => sql`now()`),
+      .default(sql`now()`),
   },
-  (table) => [
-    index().on(table.key),
-    index().on(table.status),
-    index().on(table.projectId), 
-  ],
+  (table) => [uniqueIndex().on(table.projectId, table.key)],
 );
 
 export type FeatureFlag = typeof featureFlags.$inferSelect;
 
-export const featureFlagPublicFields = {
-  id: featureFlags.id,
-  key: featureFlags.key,
-  name: featureFlags.name,
-  description: featureFlags.description,
-  type: featureFlags.type,
-  defaultValue: featureFlags.defaultValue,
-  variants: featureFlags.variants,
-  targetingRules: featureFlags.targetingRules,
-  segments: featureFlags.segments,
-  status: featureFlags.status,
-  rolloutPercentage: featureFlags.rolloutPercentage,
-  projectId: featureFlags.projectId,
-  experiment: featureFlags.experiment,
-  updatedAt: featureFlags.updatedAt,
-};
-
-export const userFeatureFlagAssigment = pgTable(
-  "user_feature_flags_assigment",
+export const flagVariants = pgTable(
+  "flag_variants",
   {
-    id: uuid("id").default(sql`uuidv7()`).primaryKey(),
-    flagId: uuid("flag_id").notNull().references(() => featureFlags.id, { onDelete: 'cascade' }),
-    userId: uuid("user_id").notNull(),
-    variantKey: text("variant_key").notNull(),
-    context: text("context").notNull().default("{}"),
-    assignedAt: isoTimestamp("assigned_at").notNull(),
+    flagId: uuid("flag_id")
+      .notNull()
+      .references(() => featureFlags.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    name: text("name").notNull(),
+    value: jsonb("value").notNull(),
+    // One decimal place is the contract: the UI sends 1-decimal weights
+    // ("12.5", "1 in 250" → 0.4), so the column must not be integer.
+    weight: real("weight").notNull(),
+    position: integer("position").notNull().default(0),
   },
-  (table) => [
-    uniqueIndex().on(
-      table.flagId,
-      table.userId,
-    ),
-    index().on(table.flagId),
-    index().on(table.userId)
-  ],
+  (table) => [primaryKey({ columns: [table.flagId, table.key] })],
 );
 
-export type ExperimentAssignment = typeof userFeatureFlagAssigment.$inferSelect;
+export const segments = pgTable(
+  "segments",
+  {
+    id: uuid("id")
+      .default(sql`uuidv7()`)
+      .primaryKey(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description").default(""),
+    match: text("match").notNull().default("all"),
+  },
+  (table) => [index().on(table.projectId)],
+);
 
-export const assignmentPublicFields = {
-  id: userFeatureFlagAssigment.id,
-  flagId: userFeatureFlagAssigment.flagId,
-  userId: userFeatureFlagAssigment.userId,
-  variantKey: userFeatureFlagAssigment.variantKey,
-  context: userFeatureFlagAssigment.context,
-  assignedAt: userFeatureFlagAssigment.assignedAt,
-};
+export const segmentRules = pgTable(
+  "segment_rules",
+  {
+    segmentId: uuid("segment_id")
+      .notNull()
+      .references(() => segments.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    attribute: text("attribute").notNull(),
+    operator: text("operator").notNull(),
+    value: jsonb("value").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.segmentId, table.position] })],
+);
 
-export const segments = pgTable("segments", {
-  id: uuid("id")
-    .default(sql`uuidv7()`)
-    .primaryKey(),
-  name: text("name").notNull(),
-  description: text("description").default(""),
-  rules: text("rules").notNull().default("[]"),
-});
+export const flagSegments = pgTable(
+  "flag_segments",
+  {
+    flagId: uuid("flag_id")
+      .notNull()
+      .references(() => featureFlags.id, { onDelete: "cascade" }),
+    segmentId: uuid("segment_id")
+      .notNull()
+      .references(() => segments.id, { onDelete: "cascade" }),
+    position: integer("position").notNull().default(0),
+  },
+  (table) => [
+    primaryKey({ columns: [table.flagId, table.segmentId] }),
+    index().on(table.segmentId),
+  ],
+);
 
 export type Segment = typeof segments.$inferSelect;
-
-export const segmentPublicFields = {
-  id: segments.id,
-  name: segments.name,
-  description: segments.description,
-  rules: segments.rules,
-};
-
-export const featureFlagMetrics = pgTable(
-  "experiment_metrics",
-  {
-    id: uuid("id").default(sql`uuidv7()`).primaryKey(),
-    flagId: uuid("flag_id").notNull().references(() => featureFlags.id, { onDelete: 'cascade' }),
-    variantKey: text("variant_key").notNull(),
-    userId: text("user_id").notNull(),
-    metricName: text("metric_name").notNull(),
-    value: real("value").notNull().default(1),
-    recordedAt: isoTimestamp("recorded_at").notNull(),
-  },
-  (table) => [
-    index().on(
-      table.flagId,
-      table.metricName,
-    ),
-    index().on(table.flagId)
-  ],
-);
-
-export type ExperimentMetric = typeof featureFlagMetrics.$inferSelect;

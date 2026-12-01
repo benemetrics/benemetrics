@@ -1,118 +1,191 @@
 /**
- * Admin API test: the notification DLQ lives in JetStream, not Postgres.
- *
- * Entries are published directly to the `snotify.dlq` stream (a terminal
- * delivery failure would republish there via the worker), then the admin
- * endpoints list and dismiss them. DELETE is idempotent.
+ * Admin API test: the notification DLQ lives in JetStream and is fed by
+ * MAX_DELIVERIES advisories. The original delivery stays in the QUEUE
+ * stream, so the API resolves it back by `stream_seq` to list, page,
+ * dismiss or resend it.
  */
 
-import { describe, it, expect, afterAll, beforeAll } from "bun:test";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+  beforeEach,
+} from "bun:test";
 import type { NatsConnection } from "@nats-io/transport-node";
-import { connect } from "@nats-io/transport-node";
 import { jetstreamManager } from "@nats-io/jetstream";
 import {
   ADMIN_HEADERS,
+  connectTestNats,
   handleFetch,
   TEST_ORIGIN,
+  json,
+  startTestApp,
+  waitFor,
+  type TestApp,
 } from "./test-helpers";
-import { TOPICS } from "../nats";
+import { STREAMS, TOPICS } from "../nats";
+import { STREAM_CONSUMERS } from "../stream-consumers";
 
-let nats: NatsConnection | null = null;
-let jsm: Awaited<ReturnType<typeof jetstreamManager>> | null = null;
+let nats: NatsConnection;
+let jsm: Awaited<ReturnType<typeof jetstreamManager>>;
+let app: TestApp;
+
+const ADVISORY = `$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.QUEUE.${STREAM_CONSUMERS.notifications}`;
+
+// A channel that fails immediately, so the consumer naks and the original
+// stays in the QUEUE stream for the API to resolve. The id must be real:
+// unknown ids are dropped as unknown-channel instead of staying queued.
+async function failingChannel(name: string): Promise<Record<string, unknown>> {
+  const created = await json<{ id: string }>(
+    await handleFetch(`${TEST_ORIGIN}/api/projects/${app.projectId}/channels`, {
+      method: "POST",
+      headers: ADMIN_HEADERS,
+      body: JSON.stringify({
+        name,
+        type: "webhook",
+        config: { url: "http://127.0.0.1:1/hook" },
+      }),
+    }),
+  );
+  return { id: created.id, name, type: "webhook" };
+}
+
+async function publishDeadLetter(
+  title: string,
+  channelName: string,
+): Promise<number> {
+  const original = await jsm.jetstream().publish(
+    TOPICS.NOTIFY,
+    new TextEncoder().encode(
+      JSON.stringify({
+        notification: { title },
+        channel: await failingChannel(channelName),
+      }),
+    ),
+  );
+  const advisory = await jsm.jetstream().publish(
+    ADVISORY,
+    new TextEncoder().encode(
+      JSON.stringify({
+        stream: STREAMS.QUEUE,
+        consumer: STREAM_CONSUMERS.notifications,
+        deliveries: 5,
+        stream_seq: original.seq,
+      }),
+    ),
+  );
+  return advisory.seq;
+}
+
+interface DeadLetter {
+  seq: number;
+  notification: { title: string } | null;
+  channel: { name: string } | null;
+  attempts: number;
+  error: string;
+}
+
+async function list(query = "limit=100"): Promise<DeadLetter[]> {
+  const response = await handleFetch(
+    `${TEST_ORIGIN}/api/notifications/dlq?${query}`,
+    {
+      headers: ADMIN_HEADERS,
+    },
+  );
+  expect(response.status).toBe(200);
+  return (await response.json()) as DeadLetter[];
+}
+
+function dlq(path: string, method: string): Promise<Response> {
+  return handleFetch(`${TEST_ORIGIN}/api/notifications/dlq/${path}`, {
+    method,
+    headers: ADMIN_HEADERS,
+  });
+}
 
 beforeAll(async () => {
-  nats = await connect({
-    servers: process.env.NATS_SERVERS || "nats://localhost:4222",
-    user: process.env.NATS_AUTH_USER || "sentries-auth",
-    pass: process.env.NATS_AUTH_PASSWORD || "sentries-dev-auth-pass",
-  });
+  nats = await connectTestNats();
   jsm = await jetstreamManager(nats);
-  // The backend's boot (via test-helpers) already ensured the DLQ stream
-  // topology; this publish path needs the stream to exist.
+  app = await startTestApp();
+});
+
+beforeEach(async () => {
+  await jsm.streams.purge(STREAMS.DLQ);
 });
 
 afterAll(async () => {
-  await nats?.close();
+  await nats.close();
 });
 
-function publishDeadLetter(entry: {
-  notification: Record<string, unknown>;
-  channel: Record<string, unknown>;
-  attempts: number;
-  error: string;
-  failedAt: string;
-}) {
-  return jsm!.jetstream().publish(
-    TOPICS.NOTIFY_DLQ,
-    new TextEncoder().encode(JSON.stringify(entry)),
-  );
-}
-
 describe("Admin: notification DLQ", () => {
-  it("lists DLQ entries newest-first and dismisses one by seq", async () => {
-    const now = new Date().toISOString();
+  it("resolves advisories to their original deliveries and dismisses one", async () => {
+    const seqA = await publishDeadLetter("First", "webhook-a");
+    const seqB = await publishDeadLetter("Second", "webhook-b");
 
-    const a = await publishDeadLetter({
-      notification: { title: "First" },
-      channel: { id: "c1", name: "webhook", type: "webhook", config: {} },
-      attempts: 3,
-      error: "connection refused",
-      failedAt: now,
-    });
-    const b = await publishDeadLetter({
+    const entries = await list();
+    expect(entries.map((entry) => entry.seq)).toEqual([seqB, seqA]);
+    expect(entries[0]).toMatchObject({
       notification: { title: "Second" },
-      channel: { id: "c2", name: "slack", type: "slack", config: {} },
+      channel: { name: "webhook-b" },
       attempts: 5,
-      error: "rate limited",
-      failedAt: now,
+      error: "max deliveries exceeded",
     });
 
-    const seqA = a.seq;
-    const seqB = b.seq;
+    const dismiss = await dlq(String(seqB), "DELETE");
+    expect(dismiss.status).toBe(200);
+    expect(await dismiss.json()).toEqual({ dismissed: true });
+    expect((await list()).map((entry) => entry.seq)).toEqual([seqA]);
+  });
 
-    // List: newest first → b then a.
-    const listRes = await handleFetch(
-      `${TEST_ORIGIN}/api/admin/notifications/dlq`,
-      { headers: ADMIN_HEADERS },
-    );
-    expect(listRes.status).toBe(200);
-    const list = (await listRes.json()) as { data: Array<{ seq: number }> };
-    expect(list.data.map((e) => e.seq)).toEqual([seqB, seqA]);
+  it("pages newest-first with the cursor", async () => {
+    const oldest = await publishDeadLetter("Page 1", "webhook-p1");
+    const middle = await publishDeadLetter("Page 2", "webhook-p2");
+    const newest = await publishDeadLetter("Page 3", "webhook-p3");
 
-    // Dismiss the newer one (seqB).
-    const dismissRes = await handleFetch(
-      `${TEST_ORIGIN}/api/admin/notifications/dlq/${seqB}`,
-      { method: "DELETE", headers: ADMIN_HEADERS },
-    );
-    expect(dismissRes.status).toBe(200);
-    expect((await dismissRes.json()) as { dismissed: boolean }).toEqual({
-      dismissed: true,
-    });
+    const first = await list("limit=2");
+    expect(first.map((entry) => entry.seq)).toEqual([newest, middle]);
+    const second = await list(`limit=2&cursor=${first.at(-1)!.seq}`);
+    expect(second.map((entry) => entry.seq)).toEqual([oldest]);
+  });
 
-    // Dismissing again is idempotent → false.
-    const again = await handleFetch(
-      `${TEST_ORIGIN}/api/admin/notifications/dlq/${seqB}`,
-      { method: "DELETE", headers: ADMIN_HEADERS },
-    );
-    expect((await again.json()) as { dismissed: boolean }).toEqual({
-      dismissed: false,
-    });
+  it("resends the original delivery and drops the entry", async () => {
+    const seq = await publishDeadLetter("Resend me", "webhook-resend");
+    const received: string[] = [];
+    const subscription = nats.subscribe(TOPICS.NOTIFY);
+    const pump = (async () => {
+      for await (const message of subscription) {
+        received.push(new TextDecoder().decode(message.data));
+      }
+    })();
+    await nats.flush();
 
-    // The list no longer contains seqB.
-    const list2 = (await (await handleFetch(
-      `${TEST_ORIGIN}/api/admin/notifications/dlq`,
-      { headers: ADMIN_HEADERS },
-    )).json()) as { data: Array<{ seq: number }> };
-    expect(list2.data.map((e) => e.seq)).toEqual([seqA]);
+    try {
+      expect((await dlq(`${seq}/resend`, "POST")).status).toBe(200);
+      await waitFor(
+        async () => received.some((payload) => payload.includes("Resend me")),
+        (republished) => republished,
+        10000,
+      );
+      expect(
+        received.filter((payload) => payload.includes("Resend me")),
+      ).toHaveLength(1);
+      expect(await list()).toEqual([]);
+    } finally {
+      subscription.unsubscribe();
+      await pump;
+    }
+  });
+
+  it("answers unknown entries: dismiss is a no-op, resend is a 404", async () => {
+    const dismiss = await dlq("999999999", "DELETE");
+    expect(dismiss.status).toBe(200);
+    expect(await dismiss.json()).toEqual({ dismissed: false });
+    expect((await dlq("999999999/resend", "POST")).status).toBe(404);
   });
 
   it("answers an empty list when the DLQ has no entries", async () => {
-    const res = await handleFetch(
-      `${TEST_ORIGIN}/api/admin/notifications/dlq`,
-      { headers: ADMIN_HEADERS },
-    );
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { data: unknown[] };
-    expect(body.data).toEqual([]);
+    expect(await list()).toEqual([]);
   });
 });

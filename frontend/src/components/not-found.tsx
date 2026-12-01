@@ -1,6 +1,5 @@
-import { Link } from "react-router-dom";
+import { Link } from "@/components/app-link";
 
-// Harbor's __root.tsx NotFoundComponent, rendered by the "*"-path route.
 export function NotFoundPage() {
   return (
     <div className="flex min-h-[70vh] items-center justify-center px-4">

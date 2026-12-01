@@ -90,9 +90,11 @@ function emptyDraft(): RuleDraft {
 export function AlertRules({
   appId,
   channels,
+  canWrite,
 }: {
   appId: string;
   channels: Array<{ id: string; name: string }>;
+  canWrite: boolean;
 }) {
   const { rules, error: loadError, loading, reload } = useAlertRules(appId);
   const emittedMeasurements = useMeasurements(appId);
@@ -173,6 +175,7 @@ export function AlertRules({
         <h2 className="text-sm font-semibold">Alert Rules</h2>
         <Btn
           variant="primary"
+          disabled={!canWrite}
           onClick={() => {
             setError("");
             setDraft(emptyDraft());
@@ -467,6 +470,7 @@ export function AlertRules({
               <Btn
                 title="Edit rule"
                 aria-label={`Edit rule ${rule.name}`}
+                disabled={!canWrite}
                 onClick={() => {
                   setDraft(draftFor(rule));
                   setError("");
@@ -477,6 +481,7 @@ export function AlertRules({
               <Btn
                 title="Delete rule"
                 aria-label={`Delete rule ${rule.name}`}
+                disabled={!canWrite}
                 variant="danger"
                 onClick={() => setRemoving(rule)}
               >
@@ -484,6 +489,7 @@ export function AlertRules({
               </Btn>
               <Toggle
                 label={`Toggle ${rule.name}`}
+                disabled={!canWrite}
                 on={rule.isEnabled}
                 onChange={(enabled) => {
                   if (toggling !== rule.id) void toggle(rule, enabled);

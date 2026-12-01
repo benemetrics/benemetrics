@@ -46,6 +46,7 @@ export default function AppLayout() {
   }
 
   const { project, app, sourceMapToken, tokenError } = detail;
+  const canWrite = project.canWrite ?? false;
   // A tab the platform does not have (e.g. Log setup on a frontend app),
   // reached by URL, sends the user to the app's issues instead.
   const tabs = visibleAppTabs(app);
@@ -88,13 +89,19 @@ export default function AppLayout() {
         <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
           <h1 className="min-w-0 break-words text-2xl font-bold">{app.name}</h1>
           <div className="flex gap-2">
-            <Btn title="Edit app" aria-label="Edit app" onClick={() => setEditing(true)}>
+            <Btn
+              title="Edit app"
+              aria-label="Edit app"
+              disabled={!canWrite}
+              onClick={() => setEditing(true)}
+            >
               <Pencil className="h-4 w-4" />
             </Btn>
             <Btn
               variant="danger"
               title="Delete app"
               aria-label="Delete app"
+              disabled={!canWrite}
               onClick={() => {
                 setPurge(false);
                 setAction("delete");
@@ -121,6 +128,7 @@ export default function AppLayout() {
           <Btn
             title={`Rotate ${ingestLabel} public key`}
             aria-label={`Rotate ${ingestLabel} public key`}
+            disabled={!canWrite}
             onClick={() => setAction("rotate")}
           >
             <RotateCw className="h-4 w-4" />
@@ -210,7 +218,7 @@ export default function AppLayout() {
           </Link>
         ))}
       </nav>
-      <Outlet key={app.id} context={{ app, reload } satisfies AppOutlet} />
+      <Outlet key={app.id} context={{ app, reload, canWrite } satisfies AppOutlet} />
       <ConfirmAction
         open={action === "token"}
         onClose={() => setAction(null)}

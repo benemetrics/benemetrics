@@ -22,6 +22,8 @@ export interface AppService {
 export interface AppOutlet {
   app: AppRecord;
   reload: () => void;
+  /** Whether the user may write to the app's project (and so the app). */
+  canWrite: boolean;
 }
 
 export interface SourceMapTokenRecord {
@@ -42,7 +44,8 @@ export function useAppDetail(projectId: string | undefined, appId: string | unde
           .get<SourceMapTokenRecord>(`/api/apps/${appId}/source-map-token`, signal)
           .catch((cause: unknown) => {
             if (!(cause instanceof ApiError) || ![403, 404].includes(cause.status)) throw cause;
-            if (cause.status === 403) tokenError = "Admin access required to manage source-map tokens.";
+            if (cause.status === 403)
+              tokenError = "Admin access required to manage source-map tokens.";
             return null;
           }),
       ]);

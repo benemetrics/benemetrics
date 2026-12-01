@@ -27,7 +27,7 @@ function toForm(config: ScrapeConfig | null): ScrapeForm {
 
 export default function MetricsSetupPage() {
   const params = useParams();
-  const { app, reload } = useOutletContext<AppOutlet>();
+  const { app, reload, canWrite } = useOutletContext<AppOutlet>();
   const [form, setForm] = useState<ScrapeForm>(() => toForm(app.service?.scrapeConfig ?? null));
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -93,11 +93,11 @@ export default function MetricsSetupPage() {
           <div className="flex items-center gap-3">
             <span className="text-xs text-muted-foreground">{dirty ? "Unsaved changes" : ""}</span>
             {app.service?.scrapeConfig && (
-              <Btn variant="danger" disabled={saving} onClick={remove}>
+              <Btn variant="danger" disabled={saving || !canWrite} onClick={remove}>
                 Remove
               </Btn>
             )}
-            <Btn variant="primary" disabled={saving} onClick={save}>
+            <Btn variant="primary" disabled={saving || !canWrite} onClick={save}>
               <Save className="h-3.5 w-3.5" />
               {saving ? "Saving…" : "Save"}
             </Btn>

@@ -28,7 +28,7 @@ const input = "w-full min-w-0 rounded-md border bg-background px-2.5 py-2 font-m
 
 export default function LogSetupPage() {
   const params = useParams();
-  const { app, reload } = useOutletContext<AppOutlet>();
+  const { app, reload, canWrite } = useOutletContext<AppOutlet>();
   const [p, setP] = useState<Pipeline>(() => pipelineFor(app.service?.logConfig ?? null));
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -140,7 +140,7 @@ export default function LogSetupPage() {
           </h2>
           <div className="flex items-center gap-3">
             <span className="text-xs text-muted-foreground">{dirty ? "Unsaved changes" : ""}</span>
-            <Btn variant="primary" disabled={saving} onClick={save}>
+            <Btn variant="primary" disabled={saving || !canWrite} onClick={save}>
               <Save className="h-3.5 w-3.5" />
               {saving ? "Saving…" : "Save"}
             </Btn>

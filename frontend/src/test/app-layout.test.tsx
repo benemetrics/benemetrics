@@ -56,3 +56,33 @@ it("does not show an app's freshly rotated token on another app", async () => {
   await screen.findByText("smt_5678…");
   expect(screen.queryByText("smt_secret_of_a1")).toBeNull();
 });
+
+it("redirects a tab the app's platform lacks to the app's issues", async () => {
+  routes["GET /api/apps/s1"] = { ...app("s1"), platform: "service" };
+  routes["GET /api/apps/s1/source-map-token"] = null;
+  const page = (name: string) => <p>{name} page</p>;
+  const router = createMemoryRouter(
+    [
+      {
+        path: "/projects/:projectId/apps/:appId",
+        element: <AppLayout />,
+        children: [
+          { index: true, element: page("issues") },
+          { path: "log-setup", element: page("log setup") },
+          { path: "releases", element: page("releases") },
+        ],
+      },
+    ],
+    { initialEntries: ["/projects/p/apps/a1/log-setup"] },
+  );
+  render(<RouterProvider router={router} />);
+  await screen.findByText("issues page");
+  expect(router.state.location.pathname).toBe("/projects/p/apps/a1");
+
+  await act(() => router.navigate("/projects/p/apps/s1/releases"));
+  await screen.findByText("issues page");
+  expect(router.state.location.pathname).toBe("/projects/p/apps/s1");
+
+  await act(() => router.navigate("/projects/p/apps/s1/log-setup"));
+  expect(await screen.findByText("log setup page")).toBeTruthy();
+});

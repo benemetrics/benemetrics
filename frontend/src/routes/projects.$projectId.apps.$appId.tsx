@@ -1,12 +1,12 @@
-import { Outlet } from "react-router-dom";
-import { Link, useNavigate, useParams } from "@/components/app-link";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { buildHref, Link, useNavigate, useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
 import { Copy, Pencil, RotateCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { copyToClipboard } from "@/lib/clipboard";
 import { api, appDsn } from "@/lib/api";
-import { dsnLabel, visibleAppTabs } from "@/lib/app-tabs";
+import { appTabs, dsnLabel, visibleAppTabs } from "@/lib/app-tabs";
 import { isServiceApp } from "@/lib/data";
 import { timeAgoReal } from "@/lib/time";
 import {
@@ -22,6 +22,7 @@ import { Btn, Crumbs, Pill } from "@/components/ui-kit";
 export default function AppLayout() {
   const params = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { data: detail, notFound, error, reload } = useAppDetail(params.projectId, params.appId);
   const [action, setAction] = useState<"rotate" | "delete" | "token" | null>(null);
   const [editing, setEditing] = useState(false);
@@ -45,6 +46,14 @@ export default function AppLayout() {
   }
 
   const { project, app, sourceMapToken, tokenError } = detail;
+  // A tab the platform does not have (e.g. Log setup on a frontend app),
+  // reached by URL, sends the user to the app's issues instead.
+  const tabs = visibleAppTabs(app);
+  if (
+    appTabs.some((tab) => !tabs.includes(tab) && buildHref(tab.to, params) === location.pathname)
+  ) {
+    return <Navigate replace to={buildHref("/projects/$projectId/apps/$appId", params)} />;
+  }
   const revealedToken = revealed?.appId === app.id ? revealed.token : null;
   const dsn = appDsn(app);
   const ingestLabel = dsnLabel(app);
@@ -188,7 +197,7 @@ export default function AppLayout() {
       )}
 
       <nav className="-mx-4 flex gap-1 overflow-x-auto border-b px-4">
-        {visibleAppTabs(app).map((tab) => (
+        {tabs.map((tab) => (
           <Link
             key={tab.to}
             to={tab.to}

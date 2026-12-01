@@ -1090,6 +1090,38 @@ describe("Alerting (channels, rules, threshold evaluation)", () => {
       expect(notification.threshold).toBe(400);
     });
 
+    it("does not fire a below-threshold latency rule without samples", async () => {
+      const appRecord = await startTestApp();
+      const channel = await json<{ id: string }>(
+        await apiRequest(
+          "POST",
+          `/api/projects/${appRecord.projectId}/channels`,
+          {
+            name: `quiet-${uniq()}`,
+            type: "webhook",
+            config: { url: webhookUrl },
+          },
+        ),
+      );
+      await apiRequest("POST", `/api/apps/${appRecord.id}/rules`, {
+        name: `fast p95 ${uniq()}`,
+        metric: "latency",
+        operator: "lt",
+        threshold: 50,
+        windowSeconds: 3600,
+        measurement: "duration",
+        percentile: 95,
+        channelIds: [channel.id],
+      });
+
+      // No transactions: the p95 has no value, so "below 50" is not true.
+      await evaluateThresholdRules(appRecord.id, appRecord.projectId);
+      const [rule] = await json<Array<{ lastTriggeredAt: string | null }>>(
+        await apiRequest("GET", `/api/apps/${appRecord.id}/rules`),
+      );
+      expect(rule!.lastTriggeredAt).toBeNull();
+    });
+
     it("delivers through slack and rocketchat channels via their webhook URLs", async () => {
       const appRecord = await startTestApp();
       const ruleName = `multi channel ${uniq()}`;

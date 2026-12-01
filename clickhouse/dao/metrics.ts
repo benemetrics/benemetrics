@@ -184,7 +184,7 @@ export const metricsDAO = {
     metric: string;
     quantile: number;
     since: string;
-  }): Promise<number> {
+  }): Promise<number | null> {
     const filters = metricsWhere({
       ...options,
       appIds: [options.appId],
@@ -198,8 +198,10 @@ export const metricsDAO = {
         mergeParams([filters.params, { q: options.quantile / 100 }]),
       ),
     );
-    const value = Number(row?.value ?? 0);
-    return Number.isFinite(value) ? value : 0;
+    // No samples is NaN, which the JSON output sends as null: keep it null,
+    // not 0, so "below N" never fires on silence.
+    const value = row?.value == null ? NaN : Number(row.value);
+    return Number.isFinite(value) ? value : null;
   },
 
   // `projectId` is the sort-key prefix: without it the read scans every

@@ -54,7 +54,7 @@ async function computeRuleValue(
   windowSeconds: number,
   measurement: string | null,
   percentile: number | null,
-): Promise<number> {
+): Promise<number | null> {
   const since = new Date(Date.now() - windowSeconds * 1000).toISOString();
   switch (metric) {
     case "event_count":
@@ -104,7 +104,11 @@ export async function evaluateThresholdRules(
         rule.measurement,
         rule.percentile,
       );
-      if (!(operator === "gt" ? value > threshold : value < threshold)) {
+      // A latency with no samples has no value to compare.
+      if (
+        value === null ||
+        !(operator === "gt" ? value > threshold : value < threshold)
+      ) {
         continue;
       }
       const selected = selectChannels(rule, channels);

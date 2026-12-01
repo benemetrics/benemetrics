@@ -10,6 +10,8 @@ interface ListEventsOptions {
   projectId?: string;
   appIds?: string[];
   since?: string;
+  until?: string;
+  level?: string;
 }
 
 export const eventsDAO = {
@@ -48,6 +50,15 @@ export const eventsDAO = {
             `receivedAt >= parseDateTime64BestEffortOrNull({since:String}, 3)`,
             { since: options.since },
           )
+        : undefined,
+      options.until
+        ? raw(
+            `receivedAt <= parseDateTime64BestEffortOrNull({until:String}, 3)`,
+            { until: options.until },
+          )
+        : undefined,
+      options.level
+        ? raw(`level = {level:String}`, { level: options.level })
         : undefined,
       after,
     ]);
@@ -122,5 +133,6 @@ export const eventsDAO = {
       ),
     ),
 
-  insert: (rows: readonly EventRow[]): Promise<void> => chInsert(events, rows),
+  insert: (rows: readonly Omit<EventRow, "level">[]): Promise<void> =>
+    chInsert(events, rows),
 };

@@ -78,9 +78,9 @@ export const projectDAO = {
   delete: (id: string) => db.delete(projects).where(eq(projects.id, id)),
 
   // Unpaginated on purpose: only the key column, to clear per-app caches.
-  appPublicKeys: (id: string) =>
+  appKeys: (id: string) =>
     db
-      .select({ publicKey: appPublicFields.publicKey })
+      .select({ id: apps.id, publicKey: appPublicFields.publicKey })
       .from(apps)
       .where(eq(apps.projectId, id)),
 };

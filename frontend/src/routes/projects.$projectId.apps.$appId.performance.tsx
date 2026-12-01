@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { useParams } from "@/components/app-link";
+import { useOutletContext } from "react-router-dom";
+import type { AppOutlet } from "@/hooks/use-apps";
 import { Btn, Pill, Stat } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
 import { useAppPerformance, useLiveMetrics } from "@/hooks/use-performance";
@@ -123,9 +124,9 @@ function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | nul
 }
 
 export default function PerformancePage() {
-  const params = useParams();
-  const { transactions, vitals, loading, error, reload } = useAppPerformance(params.appId);
-  const live = useLiveMetrics(params.projectId, params.appId, reload);
+  const { app } = useOutletContext<AppOutlet>();
+  const { transactions, vitals, loading, error, reload } = useAppPerformance(app.projectId, app.id);
+  const live = useLiveMetrics(app.projectId, app.id, reload);
   const [selected, setSelected] = useState<string | null>(null);
 
   if (loading) {

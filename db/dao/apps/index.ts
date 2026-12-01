@@ -69,7 +69,12 @@ export const appDAO = {
       .update(apps)
       .set({ publicKey: sql`gen_random_uuid()` })
       .where(eq(apps.id, id))
-      .returning(appPublicFields)
+      // `old.` (Postgres 18) reads the row this very update replaced, so
+      // concurrent rotations each get the key they retired.
+      .returning({
+        ...appPublicFields,
+        previousPublicKey: sql<string>`replace(old.public_key::text, '-', '')`,
+      })
       .then(([row]) => row),
 
   delete: (id: string) =>

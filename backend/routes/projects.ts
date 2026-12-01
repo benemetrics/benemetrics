@@ -20,6 +20,7 @@ import {
 } from "../auth";
 import { appName, assertFound, idCursorQuery } from "../domain/route-schemas";
 import { appPlatform } from "shared/apps";
+import { queueAppPurge } from "../domain/app-purge";
 
 const channelType =
   "'email' | 'webhook' | 'slack' | 'rocketchat' | 'pagerduty' | 'opsgenie' | 'msteams' | 'victorops'";
@@ -187,20 +188,27 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
             }),
           },
         )
-        .delete("/", async ({ params: { id }, user }) => {
-          requireAdmin(user);
-          // Keys are read before the delete but invalidated after it, so a log
-          // push landing in between cannot re-cache a deleted app.
-          const keys = await projectDAO.appPublicKeys(id);
-          await projectDAO.delete(id);
-          await Promise.all(
-            keys.map(async ({ publicKey }) =>
-              invalidateLogPipeline(publicKey),
-            ),
-          );
-          await invalidatePermissions();
-          return { success: true };
-        })
+        .delete(
+          "/",
+          async ({ params: { id }, user, query }) => {
+            requireAdmin(user);
+            // Keys are read before the delete but invalidated after it, so a
+            // log push landing in between cannot re-cache a deleted app.
+            const apps = await projectDAO.appKeys(id);
+            // Without `purge`, the apps' stored data stays (unreachable)
+            // until retention expires it.
+            if (query.purge === "true") {
+              for (const app of apps) await queueAppPurge(id, app.id);
+            }
+            await projectDAO.delete(id);
+            await Promise.all(
+              apps.map(({ publicKey }) => invalidateLogPipeline(publicKey)),
+            );
+            await invalidatePermissions();
+            return { success: true };
+          },
+          { query: arktype({ purge: "'true' | 'false'?" }) },
+        )
         .post(
           "/duplicate",
           async ({ params: { id }, body, user }) => {

@@ -18,6 +18,7 @@ export default function ProjectPage() {
   const { data: p, notFound, error, reload } = useProjectDetail(projectId);
   const [form, setForm] = useState<"app" | "project" | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [purge, setPurge] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
 
   if (notFound) return <NotFoundPage />;
@@ -81,7 +82,10 @@ export default function ProjectPage() {
                   variant="danger"
                   title="Delete project"
                   aria-label="Delete project"
-                  onClick={() => setDeleting(true)}
+                  onClick={() => {
+                    setPurge(false);
+                    setDeleting(true);
+                  }}
                 >
                   <Trash2 className="h-4 w-4" />
                 </Btn>
@@ -184,19 +188,30 @@ export default function ProjectPage() {
         open={deleting}
         onClose={() => setDeleting(false)}
         title={`Delete ${p.name}?`}
-        description="This removes the project and all of its apps, feature flags and alert channels."
+        description="This removes the project and all of its apps, feature flags and alert channels. The apps' stored events, metrics and replays become inaccessible and are kept until the retention period expires them."
         label="Delete project"
         danger
         onConfirm={async () => {
           try {
-            await api.delete(`/api/projects/${p.id}`);
+            await api.delete(`/api/projects/${p.id}?purge=${purge}`);
             toast.success("Project deleted");
             navigate({ to: "/" });
           } catch (cause) {
             toast.error(cause instanceof Error ? cause.message : "Could not delete project");
           }
         }}
-      />
+      >
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5 accent-destructive"
+            checked={purge}
+            onChange={(e) => setPurge(e.target.checked)}
+          />
+          Also delete the apps' stored events, metrics and replays, about an hour from now. This
+          cannot be undone.
+        </label>
+      </ConfirmAction>
     </div>
   );
 }

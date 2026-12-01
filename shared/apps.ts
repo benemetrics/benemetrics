@@ -20,7 +20,7 @@ export const logConfigSchema = arktype({
 });
 
 export const scrapeConfigSchema = arktype({
-  url: /^https?:\/\//,
+  url: /^https?:\/\/[^/?#\s]+/,
   frequency: "60 <= number.integer <= 3600",
   prefixes: "string[]",
 });

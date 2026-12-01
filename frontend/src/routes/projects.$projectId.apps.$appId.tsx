@@ -25,6 +25,7 @@ export default function AppLayout() {
   const { data: detail, notFound, error, reload } = useAppDetail(params.projectId, params.appId);
   const [action, setAction] = useState<"rotate" | "delete" | "token" | null>(null);
   const [editing, setEditing] = useState(false);
+  const [purge, setPurge] = useState(false);
   // Keyed by app: the layout stays mounted when switching apps.
   const [revealed, setRevealed] = useState<{ appId: string; token: string } | null>(null);
 
@@ -85,7 +86,10 @@ export default function AppLayout() {
               variant="danger"
               title="Delete app"
               aria-label="Delete app"
-              onClick={() => setAction("delete")}
+              onClick={() => {
+                setPurge(false);
+                setAction("delete");
+              }}
             >
               <Trash2 className="h-4 w-4" />
             </Btn>
@@ -120,9 +124,7 @@ export default function AppLayout() {
           projectName={project.name}
           app={app}
           onCancel={() => setEditing(false)}
-          submit={(input) =>
-            api.patch<AppRecord>(`/api/apps/${app.id}`, { name: input.name })
-          }
+          submit={(input) => api.patch<AppRecord>(`/api/apps/${app.id}`, { name: input.name })}
           onDone={() => {
             setEditing(false);
             reload();
@@ -232,13 +234,13 @@ export default function AppLayout() {
         open={action === "delete"}
         onClose={() => setAction(null)}
         title={`Delete ${app.name}?`}
-        description="This removes the app and its issues, events and alert rules."
+        description="This removes the app, its issues and alert rules. Its stored events, metrics and replays become inaccessible and are kept until the retention period expires them."
         label="Delete app"
         danger
         onConfirm={async () => {
           setAction(null);
           try {
-            await api.delete(`/api/apps/${app.id}`);
+            await api.delete(`/api/apps/${app.id}?purge=${purge}`);
             toast.success("App deleted");
             navigate({
               to: "/projects/$projectId",
@@ -248,7 +250,18 @@ export default function AppLayout() {
             toast.error(cause instanceof Error ? cause.message : "Could not delete the app");
           }
         }}
-      />
+      >
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5 accent-destructive"
+            checked={purge}
+            onChange={(e) => setPurge(e.target.checked)}
+          />
+          Also delete its stored events, metrics and replays, about an hour from now. This cannot be
+          undone.
+        </label>
+      </ConfirmAction>
     </div>
   );
 }

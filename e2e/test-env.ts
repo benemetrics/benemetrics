@@ -61,6 +61,7 @@ await redis.flushdb();
   // (from before the NODE_ENV prefix) would block creating the test one.
   const stale = [
     ["QUEUE", "benemetrics-backend-consumer-notifications"],
+    ["QUEUE", "benemetrics-backend-consumer-app-purges"],
     ["CONSUMERS", "benemetrics-backend-consumer-events"],
   ] as const;
   for (const [stream, name] of stale) {
@@ -75,6 +76,7 @@ await redis.flushdb();
     ["CONSUMERS", "clickhouse-metrics", "benemetrics.metrics"],
     ["CONSUMERS", STREAM_CONSUMERS.events, "benemetrics.events.*.*"],
     ["QUEUE", STREAM_CONSUMERS.notifications, "snotify.deliver"],
+    ["QUEUE", STREAM_CONSUMERS.appPurges, "benemetrics.apps.purge"],
   ] as const) {
     try {
       await manager.consumers.delete(stream, name);

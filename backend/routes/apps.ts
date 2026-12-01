@@ -34,6 +34,7 @@ import {
 } from "../auth";
 import { appName, assertFound, cursorQuery } from "../domain/route-schemas";
 import { logConfigSchema, scrapeConfigSchema } from "shared/apps";
+import { queueAppPurge } from "../domain/app-purge";
 
 const URL_TTL_SECONDS = 900;
 
@@ -185,9 +186,10 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
           );
         })
         .post("/rotate-key", async ({ params: { appId } }) => {
-          const previous = await assertFound(appDAO.findById(appId));
-          const rotated = await assertFound(appDAO.rotatePublicKey(appId));
-          await invalidateLogPipeline(previous.publicKey);
+          const { previousPublicKey, ...rotated } = await assertFound(
+            appDAO.rotatePublicKey(appId),
+          );
+          await invalidateLogPipeline(previousPublicKey);
           return rotated;
         })
         .put(
@@ -235,12 +237,22 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
               sourceMapTokenDAO.rotateForApp(appId, user.id),
             ),
         )
-        .delete("/", async ({ params: { appId } }) => {
-          const deleted = await assertFound(appDAO.delete(appId));
-          await invalidateLogPipeline(deleted.publicKey);
-          await invalidatePermissions();
-          return { success: true };
-        })
+        .delete(
+          "/",
+          async ({ params: { appId }, query }) => {
+            // Without `purge`, the stored events, metrics and replays stay
+            // (unreachable) until retention expires them.
+            if (query.purge === "true") {
+              const { projectId } = await assertFound(appDAO.findById(appId));
+              await queueAppPurge(projectId, appId);
+            }
+            const deleted = await assertFound(appDAO.delete(appId));
+            await invalidateLogPipeline(deleted.publicKey);
+            await invalidatePermissions();
+            return { success: true };
+          },
+          { query: arktype({ purge: "'true' | 'false'?" }) },
+        )
         .get(
           "/events",
           async ({ params: { appId }, query }) => {
@@ -251,6 +263,8 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
                   cursor: query.cursor,
                   limit: query.limit,
                   since: query.since,
+                  until: query.until,
+                  level: query.level,
                   projectId,
                   appIds: [appId],
                 })
@@ -285,6 +299,8 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
               cursor: "string?",
               limit: "string.integer.parse?",
               since: "string?",
+              until: "string?",
+              level: "'fatal' | 'error' | 'warning' | 'info'?",
             }),
           },
         )

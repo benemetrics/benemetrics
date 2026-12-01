@@ -15,6 +15,7 @@ interface ChColumn<T> {
   readonly type: string;
   readonly insert: boolean;
   readonly default?: string;
+  readonly materialized?: string;
   /** Phantom field so `InferSelect` can recover the TS type. */
   readonly __type?: T;
 }
@@ -22,6 +23,8 @@ interface ChColumn<T> {
 interface ColumnOptions {
   insert?: boolean;
   default?: string;
+  /** Computed by ClickHouse from the row on every insert; never written. */
+  materialized?: string;
 }
 
 function column<T>(
@@ -34,6 +37,9 @@ function column<T>(
     type,
     insert: options.insert ?? true,
     ...(options.default !== undefined ? { default: options.default } : {}),
+    ...(options.materialized !== undefined
+      ? { materialized: options.materialized }
+      : {}),
   };
 }
 
@@ -105,12 +111,15 @@ export function chTable<C extends Record<string, ChColumn<any>>>(
   const all = Object.values(columns);
   const columnNames = all.map((entry) => entry.name);
   const selectList = columnNames.map(quoteIdentifier).join(", ");
-  const payloadSelectList = columnNames
-    .filter((columnName) => columnName !== "receivedAt")
-    .map(quoteIdentifier)
+  const payloadSelectList = all
+    .filter(
+      (entry) =>
+        entry.name !== "receivedAt" && entry.materialized === undefined,
+    )
+    .map((entry) => quoteIdentifier(entry.name))
     .join(", ");
   const insertColumns = all
-    .filter((entry) => entry.insert)
+    .filter((entry) => entry.insert && entry.materialized === undefined)
     .map((entry) => entry.name);
 
   const createTableSql = ({
@@ -123,6 +132,10 @@ export function chTable<C extends Record<string, ChColumn<any>>>(
           (entry) =>
             `${quoteIdentifier(entry.name)} ${entry.type}${
               entry.default !== undefined ? ` DEFAULT ${entry.default}` : ""
+            }${
+              entry.materialized !== undefined
+                ? ` MATERIALIZED ${entry.materialized}`
+                : ""
             }`,
         )
         .join(", ")})`,

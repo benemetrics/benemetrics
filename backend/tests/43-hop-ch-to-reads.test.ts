@@ -122,6 +122,15 @@ describe("Hop 4: ClickHouse -> reads", () => {
     expect(since.data).toHaveLength(2);
     expect(since.data.map((item) => item.id)).toEqual([latest, newest]);
 
+    // An `until` closes the window: only the event before it stays.
+    const until = (await (
+      await fetch(
+        `${TEST_ORIGIN}/api/apps/${app.appId}/events?limit=10&until=${encodeURIComponent(new Date(now - 90_000).toISOString())}`,
+        { headers: ADMIN_HEADERS },
+      )
+    ).json()) as ListBody;
+    expect(until.data.map((item) => item.id)).toEqual([oldest]);
+
     const paged = (await (
       await fetch(`${TEST_ORIGIN}/api/apps/${app.appId}/events?limit=2`, {
         headers: ADMIN_HEADERS,
@@ -153,5 +162,59 @@ describe("Hop 4: ClickHouse -> reads", () => {
       },
     );
     expect(missing.status).toBe(404);
+  });
+
+  it("filters the list by the level the Events tab shows", async () => {
+    const app = await startTestApp();
+    const now = Date.now();
+    // Each item list maps to the level the frontend derives for it.
+    const cases: Array<[string, unknown[]]> = [
+      ["warning", [{ header: { type: "event" }, payload: { level: "warning" } }]],
+      ["info", [{ header: { type: "event" }, payload: { level: "debug" } }]],
+      ["error", [{ header: { type: "event" }, payload: {} }]],
+      ["info", [{ header: { type: "transaction" }, payload: {} }]],
+      ["error", [{ header: { type: "feedback" }, payload: {} }]],
+      [
+        "fatal",
+        [
+          { header: { type: "transaction" }, payload: { level: "info" } },
+          { header: { type: "event" }, payload: { level: "fatal" } },
+        ],
+      ],
+    ];
+    const ids = cases.map(() => crypto.randomUUID());
+    await eventsDAO.insert(
+      cases.map(([, items], index) => ({
+        id: ids[index]!,
+        projectId: app.projectId,
+        appId: app.appId,
+        envelopeHeader: "{}",
+        envelopeItems: JSON.stringify(items),
+        release: "",
+        receivedAt: new Date(now - index * 1000).toISOString(),
+      })),
+    );
+
+    const idsAt = async (level: string) =>
+      (
+        (await (
+          await fetch(
+            `${TEST_ORIGIN}/api/apps/${app.appId}/events?limit=10&level=${level}`,
+            { headers: ADMIN_HEADERS },
+          )
+        ).json()) as ListBody
+      ).data.map((item) => item.id);
+    for (const level of ["fatal", "error", "warning", "info"]) {
+      expect(await idsAt(level)).toEqual(
+        ids.filter((_, index) => cases[index]![0] === level),
+      );
+    }
+    expect(
+      (
+        await fetch(`${TEST_ORIGIN}/api/apps/${app.appId}/events?level=debug`, {
+          headers: ADMIN_HEADERS,
+        })
+      ).status,
+    ).toBe(400);
   });
 });

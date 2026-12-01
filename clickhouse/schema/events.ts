@@ -25,6 +25,11 @@ export const natsEvents = chNatsTable(
   { consumer: "clickhouse-events", subject: "benemetrics.events.*.*" },
 );
 
+// The first item of a type in the stored envelope ('' when there is none).
+const firstItem = (types: string) =>
+  `arrayFirst(item -> JSONExtractString(item, 'header', 'type') IN (${types}), JSONExtractArrayRaw(envelopeItems))`;
+const eventLevel = `JSONExtractString(if(${firstItem("'event'")} != '', ${firstItem("'event'")}, ${firstItem("'transaction', 'span'")}), 'payload', 'level')`;
+
 export const events = chTable(
   "benemetrics_events",
   {
@@ -34,6 +39,13 @@ export const events = chTable(
     envelopeHeader: chString("envelopeHeader"),
     envelopeItems: chString("envelopeItems"),
     release: chString("release", { insert: false }),
+    // The level the Events tab shows and filters by, derived as the
+    // frontend's `eventLevel` (frontend/src/lib/event-view.ts) does: the
+    // event's level (else the transaction's), debug read as info, and
+    // otherwise info for a transaction and error for anything else.
+    level: chString("level", {
+      materialized: `multiIf(${eventLevel} = 'debug', 'info', ${eventLevel} IN ('fatal', 'error', 'warning', 'info'), ${eventLevel}, ${firstItem("'transaction', 'span'")} != '', 'info', 'error')`,
+    }),
     receivedAt: chDateTime64("receivedAt"),
   },
   {

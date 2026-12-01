@@ -24,6 +24,9 @@ export default function EventsPage() {
   const [time, setTime] = useState("all");
   const [sinceInput, setSinceInput] = useState("");
   const [untilInput, setUntilInput] = useState("");
+  // Taken when the preset is picked, not per render: a fresh `Date.now()` on
+  // every render would change the query and refetch in a loop.
+  const [presetSince, setPresetSince] = useState<string>();
   const [replay, setReplay] = useState<OpenReplay | null>(null);
 
   const invalid =
@@ -36,7 +39,13 @@ export default function EventsPage() {
       ? undefined
       : time === "since" || time === "range"
         ? sinceInput
-        : new Date(Date.now() - Number(time) * 3_600_000).toISOString();
+        : presetSince;
+  const until = !invalid && time === "range" ? untilInput : undefined;
+  const filter = new URLSearchParams({
+    ...(since ? { since } : {}),
+    ...(until ? { until } : {}),
+    ...(level !== "all" ? { level } : {}),
+  }).toString();
 
   const {
     events,
@@ -47,22 +56,20 @@ export default function EventsPage() {
     hasMore,
     loadMore,
     prepend,
-  } = useAppEvents(params.appId, since, !invalid);
+  } = useAppEvents(params.appId, filter, !invalid);
   const live = useAppLiveFeed({
     projectId: params.projectId,
     appId: params.appId,
-    onEvent: (item) => prepend(toStoredEvent(item)),
+    // A live event is newer than any closed range's end.
+    onEvent: (item) => {
+      const record = toStoredEvent(item);
+      if (!until && (level === "all" || toEventView(record).level === level)) prepend(record);
+    },
   });
 
   if (eventsNotFound) return <NotFoundPage />;
 
-  const views = events.map(toEventView);
-  const visible = views
-    .filter((event) => level === "all" || event.level === level)
-    .filter(
-      (event) =>
-        time !== "range" || !untilInput || Date.parse(event.timestamp) <= Date.parse(untilInput),
-    );
+  const visible = events.map(toEventView);
 
   const openReplay = (event: EventView) => {
     if (!event.replayId) {
@@ -96,7 +103,11 @@ export default function EventsPage() {
             aria-label="Event time filter"
             value={time}
             className="rounded-md border bg-card px-2 py-2"
-            onChange={(e) => setTime(e.target.value)}
+            onChange={(e) => {
+              const hours = Number(e.target.value);
+              if (hours) setPresetSince(new Date(Date.now() - hours * 3_600_000).toISOString());
+              setTime(e.target.value);
+            }}
           >
             <option value="all">All time</option>
             <option value="1">Last hour</option>

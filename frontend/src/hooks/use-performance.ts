@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, getToken } from "@/lib/api";
 import { subscribeSubject } from "@/lib/live-events";
 
@@ -43,8 +43,14 @@ export interface PerformanceVitals {
   cls: number | null;
 }
 
+// The projectId lets the metric-store reads use its primary key.
+interface Scope {
+  projectId: string;
+  appId: string;
+}
+
 async function fetchBreakdown(
-  appId: string,
+  scope: Scope,
   metric: string,
   from: string,
   to: string,
@@ -53,7 +59,7 @@ async function fetchBreakdown(
 ): Promise<PerfBreakdownRow[]> {
   const params = new URLSearchParams({
     metric,
-    appId,
+    ...scope,
     from,
     to,
     limit: "100",
@@ -69,14 +75,14 @@ async function fetchBreakdown(
 // Hourly duration points for the top 100 transactions, ranked as the
 // duration breakdown ranks them.
 async function fetchTransactionSeries(
-  appId: string,
+  scope: Scope,
   from: string,
   to: string,
   signal: AbortSignal,
 ): Promise<SeriesPoint[]> {
   const params = new URLSearchParams({
     metric: "duration",
-    appId,
+    ...scope,
     from,
     to,
     stepSeconds: "3600",
@@ -90,17 +96,17 @@ async function fetchTransactionSeries(
 }
 
 async function fetchVitalP75(
-  appId: string,
+  scope: Scope,
   metric: string,
   from: string,
   to: string,
   signal: AbortSignal,
 ): Promise<number | null> {
-  const [row] = await fetchBreakdown(appId, metric, from, to, signal, true);
+  const [row] = await fetchBreakdown(scope, metric, from, to, signal, true);
   return row && row.count > 0 ? row.p75 : null;
 }
 
-export function useAppPerformance(appId: string | undefined) {
+export function useAppPerformance(projectId: string, appId: string) {
   const [transactions, setTransactions] = useState<PerformanceTransaction[]>([]);
   const [vitals, setVitals] = useState<PerformanceVitals>({
     lcp: null,
@@ -110,21 +116,13 @@ export function useAppPerformance(appId: string | undefined) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const loadedApp = useRef<string | null>(null);
 
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
 
   useEffect(() => {
-    if (!appId) {
-      setLoading(false);
-      return;
-    }
+    const scope = { projectId, appId };
     const controller = new AbortController();
     let alive = true;
-    if (loadedApp.current !== appId) {
-      loadedApp.current = appId;
-      setLoading(true);
-    }
     setError(null);
     const to = new Date();
     const fromIso = new Date(to.getTime() - WINDOW_MS).toISOString();
@@ -135,16 +133,16 @@ export function useAppPerformance(appId: string | undefined) {
         // `failure_rate` has one sample per timed transaction, like
         // `duration`, so both breakdowns rank the same transactions.
         const [duration, failures, points, lcp, inp, cls] = await Promise.all([
-          fetchBreakdown(appId, "duration", fromIso, toIso, controller.signal),
-          fetchBreakdown(appId, "failure_rate", fromIso, toIso, controller.signal),
+          fetchBreakdown(scope, "duration", fromIso, toIso, controller.signal),
+          fetchBreakdown(scope, "failure_rate", fromIso, toIso, controller.signal),
           // The charts are secondary: a failed series read leaves them empty
           // instead of failing the table and the vitals.
-          fetchTransactionSeries(appId, fromIso, toIso, controller.signal).catch(
+          fetchTransactionSeries(scope, fromIso, toIso, controller.signal).catch(
             (): SeriesPoint[] => [],
           ),
-          fetchVitalP75(appId, "lcp", fromIso, toIso, controller.signal),
-          fetchVitalP75(appId, "inp", fromIso, toIso, controller.signal),
-          fetchVitalP75(appId, "cls", fromIso, toIso, controller.signal),
+          fetchVitalP75(scope, "lcp", fromIso, toIso, controller.signal),
+          fetchVitalP75(scope, "inp", fromIso, toIso, controller.signal),
+          fetchVitalP75(scope, "cls", fromIso, toIso, controller.signal),
         ]);
         const rows = duration.filter((row) => row.dimension.length > 0);
         const failureByDimension = new Map(failures.map((row) => [row.dimension, row.mean]));
@@ -201,23 +199,15 @@ export function useAppPerformance(appId: string | undefined) {
       alive = false;
       controller.abort();
     };
-  }, [appId, reloadKey]);
+  }, [projectId, appId, reloadKey]);
 
   return { transactions, vitals, loading, error, reload };
 }
 
-export function useLiveMetrics(
-  projectId: string | undefined,
-  appId: string | undefined,
-  onRefetch: () => void,
-): boolean {
+export function useLiveMetrics(projectId: string, appId: string, onRefetch: () => void): boolean {
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
-    if (!projectId || !appId) {
-      setConnected(false);
-      return;
-    }
     let timer: ReturnType<typeof setTimeout> | null = null;
     const close = subscribeSubject(
       `benemetrics.metrics.${projectId}.${appId}`,

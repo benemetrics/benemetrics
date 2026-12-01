@@ -145,12 +145,31 @@ function sanitizeKeyPart(value: string): string {
   return value.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 128) || "_";
 }
 
+const appReplayPrefix = (projectId: string, appId: string) =>
+  `replays/${sanitizeKeyPart(projectId)}/${sanitizeKeyPart(appId)}/`;
+
 export function replayObjectPrefix(
   projectId: string,
   appId: string,
   replayId: string,
 ): string {
-  return `replays/${sanitizeKeyPart(projectId)}/${sanitizeKeyPart(appId)}/${sanitizeKeyPart(replayId)}/`;
+  return `${appReplayPrefix(projectId, appId)}${sanitizeKeyPart(replayId)}/`;
+}
+
+/** Deletes every replay segment the app has stored. */
+export async function purgeAppReplays(
+  projectId: string,
+  appId: string,
+): Promise<void> {
+  const store = objectStore();
+  const prefix = appReplayPrefix(projectId, appId);
+  // Each pass deletes the page it listed, so the next list starts over.
+  for (;;) {
+    const page = await store.list({ prefix, maxKeys: 1000 });
+    const keys = (page.contents ?? []).map((entry) => entry.key);
+    if (keys.length === 0) return;
+    await Promise.all(keys.map((key) => store.delete(key)));
+  }
 }
 
 function replayIdOf(payload: unknown): string | null {

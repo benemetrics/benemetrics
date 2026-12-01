@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Btn } from "@/components/ui-kit";
 import {
   Dialog,
@@ -16,6 +17,7 @@ export function ConfirmAction({
   description,
   label,
   danger = false,
+  children,
 }: {
   open: boolean;
   onClose: () => void;
@@ -24,6 +26,8 @@ export function ConfirmAction({
   description: string;
   label: string;
   danger?: boolean;
+  /** Extra options shown between the description and the buttons. */
+  children?: ReactNode;
 }) {
   return (
     <Dialog
@@ -37,6 +41,7 @@ export function ConfirmAction({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
+        {children}
         <DialogFooter>
           <Btn onClick={onClose}>Cancel</Btn>
           <Btn

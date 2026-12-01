@@ -14,6 +14,10 @@ import { notifiers } from "./alert-channels";
 import { projectsAndAppsPermissions, verifyWithIdP } from "./auth";
 import type { NotificationDelivery } from "./protocol/notifications";
 import type { ConsumerMessages } from "@nats-io/jetstream";
+import type { AppPurge } from "./protocol/app-purge";
+import { appDAO } from "db/dao/apps";
+import { retentionDAO } from "clickhouse";
+import { purgeAppReplays } from "./domain/ingest";
 
 // Notification delivery retry schedule: 30s, 1m, 2m, 5m, 5m; the last value
 // repeats if max_deliver is raised.
@@ -46,19 +50,25 @@ async function subscribe(
 let stopped = false;
 let eventsMessages: ConsumerMessages | null = null;
 let notificationsMessages: ConsumerMessages | null = null;
+let appPurgesMessages: ConsumerMessages | null = null;
 let authSubscription: { unsubscribe(): void } | null = null;
 
 export async function stopConsumers(): Promise<void> {
   stopped = true;
   authSubscription?.unsubscribe();
   authSubscription = null;
-  for (const messages of [eventsMessages, notificationsMessages]) {
+  for (const messages of [
+    eventsMessages,
+    notificationsMessages,
+    appPurgesMessages,
+  ]) {
     try {
       await messages?.close();
     } catch {}
   }
   eventsMessages = null;
   notificationsMessages = null;
+  appPurgesMessages = null;
   try {
     // Closing the connection also cancels the pull requests still in flight,
     // so the next file's consumer is the only receiver.
@@ -172,6 +182,48 @@ export async function stopConsumers(): Promise<void> {
       "[NOTIF] consumer setup failed:",
       err instanceof Error ? err.message : err,
     );
+  }
+})();
+
+// Deleted apps' stored data, purged once the queued job is due. A job not yet
+// due goes back with a delay; a failed purge is retried a minute later. Both
+// deletes are idempotent, so a redelivery mid-purge is harmless.
+(async () => {
+  const sub = await subscribe(STREAMS.QUEUE, STREAM_CONSUMERS.appPurges);
+  if (!sub) return;
+  appPurgesMessages = sub;
+  if (stopped) {
+    await sub.close();
+    return;
+  }
+  for await (const message of sub) {
+    let job: AppPurge;
+    try {
+      job = message.json() as AppPurge;
+    } catch {
+      console.error("[app-purge] Dropping unparsable message");
+      message.ack();
+      continue;
+    }
+    const wait = Date.parse(job.purgeAfter) - Date.now();
+    if (wait > 0) {
+      message.nak(wait);
+      continue;
+    }
+    try {
+      // The app delete failed after the job was queued: keep its data.
+      if (!(await appDAO.findById(job.appId))) {
+        await retentionDAO.purgeApp(job.projectId, job.appId);
+        await purgeAppReplays(job.projectId, job.appId);
+      }
+      message.ack();
+    } catch (err) {
+      console.error(
+        `[app-purge] Purge of app ${job.appId} failed:`,
+        err instanceof Error ? err.message : err,
+      );
+      message.nak(60_000);
+    }
   }
 })();
 

@@ -526,12 +526,14 @@ describe("Projects & Apps Management", () => {
       (await log({ mappings: [{ target: "message", kind: "magic" }] })).status,
     ).toBe(400);
     expect((await log({ version: 0 })).status).toBe(400);
-    const scrape = (frequency: number) =>
+    const scrape = (frequency: number, url = "https://metrics.example.com/metrics") =>
       apiRequest("PUT", `/api/apps/${appData.id}/scrape-config`, {
-        url: "https://metrics.example.com/metrics",
+        url,
         frequency,
         prefixes: [],
       });
+    expect((await scrape(60, "http://")).status).toBe(400);
+    expect((await scrape(60, "https:///metrics")).status).toBe(400);
     expect((await scrape(30)).status).toBe(400);
     expect((await scrape(7200)).status).toBe(400);
     expect((await scrape(60.5)).status).toBe(400);

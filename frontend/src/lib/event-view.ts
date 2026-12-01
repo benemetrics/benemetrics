@@ -45,6 +45,20 @@ function titleOf(record: StoredEventRecord, payload: Record<string, unknown> | n
   return "Event";
 }
 
+// Mirrored by the ClickHouse `level` column the Events tab filters on
+// (clickhouse/schema/events.ts): debug reads as info, and a missing or unknown
+// level is info for a transaction and error for anything else.
+export function eventLevel(
+  payload: Record<string, unknown> | null | undefined,
+  isTransaction: boolean,
+): Level {
+  const level = payload?.["level"];
+  if (level === "debug") return "info";
+  if (typeof level === "string" && ["fatal", "error", "warning", "info"].includes(level))
+    return level as Level;
+  return isTransaction ? "info" : "error";
+}
+
 export function toEventView(record: StoredEventRecord): EventView {
   const payload = record.event ?? record.transaction ?? null;
   const tags = asObject(payload?.["tags"]);
@@ -53,7 +67,6 @@ export function toEventView(record: StoredEventRecord): EventView {
   const os = asObject(contexts?.["os"]);
   const user = asObject(payload?.["user"]);
   const replayId = asString(asObject(contexts?.["replay"])?.["replay_id"]);
-  const level = payload?.["level"];
   const rawTimestamp = payload?.["timestamp"];
   const date =
     typeof rawTimestamp === "number"
@@ -66,14 +79,7 @@ export function toEventView(record: StoredEventRecord): EventView {
     id: record.id,
     issueId: "",
     title: titleOf(record, payload),
-    level:
-      level === "debug"
-        ? "info"
-        : typeof level === "string" && ["fatal", "error", "warning", "info"].includes(level)
-          ? (level as Level)
-          : record.transaction
-            ? "info"
-            : "error",
+    level: eventLevel(payload, !!record.transaction),
     timestamp: date && !Number.isNaN(date.getTime()) ? date.toISOString() : record.receivedAt,
     release: asString(payload?.["release"]) ?? asString(tags?.["release"]) ?? "",
     environment: asString(payload?.["environment"]) ?? asString(tags?.["environment"]) ?? "",

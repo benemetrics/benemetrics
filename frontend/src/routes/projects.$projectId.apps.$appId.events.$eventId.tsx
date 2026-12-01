@@ -2,6 +2,7 @@ import { Link, useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
 import { useResource } from "@/hooks/use-resource";
 import { api } from "@/lib/api";
+import { eventLevel } from "@/lib/event-view";
 
 function titleOf(payload: Record<string, unknown>): string {
   const exception = payload["exception"] as
@@ -52,7 +53,7 @@ export default function EventDetailPage() {
       <div className="panel min-w-0 space-y-3 p-5">
         <div className="flex flex-wrap items-center gap-2">
           <span className="rounded-sm border bg-muted px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted-foreground">
-            {typeof data["level"] === "string" ? data["level"] : "error"}
+            {eventLevel(data, data["type"] === "transaction" || "start_timestamp" in data)}
           </span>
           <span className="break-all font-mono text-xs text-muted-foreground">
             {params["eventId"]}

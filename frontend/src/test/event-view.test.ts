@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { toEventView, type StoredEventRecord } from "../lib/event-view";
+import { eventLevel, toEventView, type StoredEventRecord } from "../lib/event-view";
 
 function record(overrides: Partial<StoredEventRecord> = {}): StoredEventRecord {
   return {
@@ -69,5 +69,18 @@ describe("backend event presentation", () => {
   it("treats debug levels as info", () => {
     const view = toEventView(record({ event: { level: "debug" } }));
     expect(view.level).toBe("info");
+  });
+});
+
+describe("eventLevel", () => {
+  it("reads debug as info and keeps the known levels", () => {
+    expect(eventLevel({ level: "debug" }, false)).toBe("info");
+    expect(eventLevel({ level: "warning" }, true)).toBe("warning");
+  });
+
+  it("falls back to info for a transaction and error otherwise", () => {
+    expect(eventLevel({}, true)).toBe("info");
+    expect(eventLevel({ level: "loud" }, false)).toBe("error");
+    expect(eventLevel(null, false)).toBe("error");
   });
 });

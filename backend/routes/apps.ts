@@ -1,0 +1,370 @@
+import { Elysia, status } from "elysia";
+import { type as arktype } from "arktype";
+import { appDAO } from "db/dao/apps";
+import { sourceMapTokenDAO } from "db/dao/source-maps/tokens";
+import { alertRuleDAO } from "db/dao/alerts/rules";
+import { alertChannelDAO } from "db/dao/alerts/channels";
+import {
+  NO_THRESHOLD,
+  normalizeRule,
+  ruleFields,
+} from "../domain/alerting/rules";
+import { issueDAO } from "db/dao/issues";
+import { eventsDAO, metricsDAO, releaseEventsDAO } from "clickhouse";
+import { summarizeReleases } from "../domain/releases";
+import {
+  objectStore,
+  replayObjectPrefix,
+  convertSpanToTransaction,
+} from "../domain/ingest";
+import {
+  parseStoredEnvelope,
+  normalizeTransactionPayload,
+} from "../domain/envelope";
+import { isDisallowedLiteral } from "../domain/egress";
+import { checkLogRegex } from "shared/log-pipeline";
+import { invalidateLogPipeline } from "../cache";
+import {
+  assertInScope,
+  assertWritable,
+  invalidatePermissions,
+  isMutation,
+  withPermissions,
+  requireAdmin,
+} from "../auth";
+import { appName, assertFound, cursorQuery } from "../domain/route-schemas";
+import { logConfigSchema, scrapeConfigSchema } from "shared/apps";
+
+const URL_TTL_SECONDS = 900;
+
+const ruleParams = arktype({ appId: "string.uuid", ruleId: "string.uuid" });
+
+async function assertChannelsInProject(
+  channelIds: string[],
+  appId: string,
+): Promise<void> {
+  if (channelIds.length === 0) return;
+  const { projectId } = await assertFound(appDAO.findById(appId));
+  const unique = [...new Set(channelIds)];
+  const found = new Set(
+    (await alertChannelDAO.findExistingIds(projectId, unique)).map(
+      (channel) => channel.id,
+    ),
+  );
+  const unknown = unique.filter((id) => !found.has(id));
+  if (unknown.length > 0) {
+    throw status(400, {
+      error: `unknown alert channel ids for this project: ${unknown.join(", ")}`,
+    });
+  }
+}
+
+export const appsRoutes = new Elysia({ prefix: "/apps" })
+  .use(withPermissions)
+  .group(
+    "/:appId",
+    {
+      // Nested routes add their own path params; "+": "ignore" keeps them, since
+      // ArkType cannot delete keys from Bun's non-configurable router params.
+      params: arktype({ "+": "ignore", appId: "string.uuid" }),
+    },
+    (app) =>
+      app
+        .onBeforeHandle(({ params: { appId }, perms, request }) => {
+          assertInScope(appId, perms.appIds);
+          if (isMutation(request)) assertWritable(appId, perms.writableAppIds);
+        })
+        .get("/", ({ params: { appId } }) =>
+          assertFound(appDAO.findById(appId)),
+        )
+        .patch(
+          "/",
+          ({ params: { appId }, body }) =>
+            assertFound(appDAO.update(appId, body)),
+          // The platform is fixed at creation: it decides which tabs, configs
+          // and ingest paths the app has, so a change is rejected, not stripped.
+          { body: arktype({ name: appName }).onUndeclaredKey("reject") },
+        )
+        .get(
+          "/rules",
+          ({ params: { appId }, query }) =>
+            alertRuleDAO.listPaged({
+              appId,
+              cursor: query.cursor,
+              limit: query.limit,
+            }),
+          {
+            query: cursorQuery,
+          },
+        )
+        .post(
+          "/rules",
+          async ({ params: { appId }, body }) => {
+            const { channelIds = [], ...rule } = body;
+            await assertChannelsInProject(channelIds, appId);
+            return alertRuleDAO.create(
+              {
+                ...rule,
+                ...normalizeRule(
+                  { trigger: "threshold", ...NO_THRESHOLD },
+                  rule,
+                ),
+                appId,
+              },
+              channelIds,
+            );
+          },
+          {
+            body: arktype({ ...ruleFields, name: "string" }).onUndeclaredKey(
+              "reject",
+            ),
+          },
+        )
+        .patch(
+          "/rules/:ruleId",
+          async ({ params: { appId, ruleId }, body }) => {
+            await assertFound(alertRuleDAO.findInApp(appId, ruleId));
+            const { channelIds, ...patch } = body;
+            if (channelIds) await assertChannelsInProject(channelIds, appId);
+            // The merge runs against the locked row inside `updateMerged`, so
+            // concurrent PATCHes merge onto the latest state instead of
+            // clobbering each other.
+            return assertFound(
+              alertRuleDAO.updateMerged(
+                ruleId,
+                (rule) => ({ ...patch, ...normalizeRule(rule, patch) }),
+                channelIds,
+              ),
+            );
+          },
+          {
+            params: ruleParams,
+            body: arktype({
+              ...ruleFields,
+              name: "string?",
+              isEnabled: "boolean?",
+            }).onUndeclaredKey("reject"),
+          },
+        )
+        .delete(
+          "/rules/:ruleId",
+          async ({ params: { appId, ruleId } }) => {
+            await alertRuleDAO.delete(appId, ruleId);
+            return { success: true };
+          },
+          { params: ruleParams },
+        )
+        .get(
+          "/measurements",
+          async ({ params: { appId }, query }) => {
+            const { projectId } = await assertFound(appDAO.findById(appId));
+            return metricsDAO.listMeasurements({
+              projectId,
+              appId,
+              cursor: query.cursor,
+              limit: query.limit,
+            });
+          },
+          {
+            query: cursorQuery,
+          },
+        )
+        // The projectId lets the event-store reads use its primary key.
+        .get("/releases", async ({ params: { appId } }) => {
+          const { projectId } = await assertFound(appDAO.findById(appId));
+          const releases = await releaseEventsDAO.list(projectId, appId);
+          return summarizeReleases(
+            releases,
+            await issueDAO.findByIdentity(appId, [
+              ...new Set(
+                releases.flatMap((release) =>
+                  release.issues.map((issue) => issue.fingerprint),
+                ),
+              ),
+            ]),
+          );
+        })
+        .post("/rotate-key", async ({ params: { appId } }) => {
+          const previous = await assertFound(appDAO.findById(appId));
+          const rotated = await assertFound(appDAO.rotatePublicKey(appId));
+          await invalidateLogPipeline(previous.publicKey);
+          return rotated;
+        })
+        .put(
+          "/log-config",
+          async ({ params: { appId }, body: logConfig }) => {
+            // A hostile regex runs on every ingested line of every tenant on
+            // this replica: reject slow patterns once, at save time.
+            if (logConfig.format === "regex" && logConfig.regex !== "") {
+              const problem = checkLogRegex(logConfig.regex);
+              if (problem) return status(400, { error: problem });
+            }
+            const found = await assertFound(
+              appDAO.update(appId, { logConfig }),
+            );
+            await invalidateLogPipeline(found.publicKey);
+            return found;
+          },
+          { body: logConfigSchema },
+        )
+        .put(
+          "/scrape-config",
+          ({ params: { appId }, body: scrapeConfig }) =>
+            // Sync literal check only (no DNS at save time): deny-listed IP
+            // literals fail fast here; hostnames get the full resolving check
+            // on every scrape.
+            isDisallowedLiteral(scrapeConfig.url)
+              ? status(400, {
+                  error: "Scrape URLs must not target disallowed addresses",
+                })
+              : assertFound(appDAO.update(appId, { scrapeConfig })),
+          { body: scrapeConfigSchema },
+        )
+        .delete("/scrape-config", async ({ params: { appId } }) =>
+          assertFound(await appDAO.update(appId, { scrapeConfig: null })),
+        )
+        .group("/source-map-token", (token) =>
+          token
+            .onBeforeHandle(({ user }) => requireAdmin(user))
+            .get(
+              "",
+              async ({ params: { appId } }) =>
+                (await sourceMapTokenDAO.findByApp(appId)) ?? status(404, ""),
+            )
+            .post("/rotate", ({ params: { appId }, user }) =>
+              sourceMapTokenDAO.rotateForApp(appId, user.id),
+            ),
+        )
+        .delete("/", async ({ params: { appId } }) => {
+          const deleted = await assertFound(appDAO.delete(appId));
+          await invalidateLogPipeline(deleted.publicKey);
+          await invalidatePermissions();
+          return { success: true };
+        })
+        .get(
+          "/events",
+          async ({ params: { appId }, query }) => {
+            const { projectId } = await assertFound(appDAO.findById(appId));
+            return {
+              data: (
+                await eventsDAO.list({
+                  cursor: query.cursor,
+                  limit: query.limit,
+                  since: query.since,
+                  projectId,
+                  appIds: [appId],
+                })
+              ).map((stored) => {
+                const items = (parseStoredEnvelope(stored)?.items ?? []).map(
+                  (item) =>
+                    item.header.type === "span"
+                      ? convertSpanToTransaction(item.header, item.payload)
+                      : item,
+                );
+                const pick = (...types: string[]) =>
+                  items.find((item) => types.includes(item.header.type));
+                const event = pick("event");
+                const transaction = pick("transaction");
+                return {
+                  id: stored.id,
+                  receivedAt: stored.receivedAt,
+                  itemTypes: items.map((item) => item.header.type),
+                  event: event
+                    ? normalizeTransactionPayload(event.payload)
+                    : null,
+                  transaction: transaction
+                    ? normalizeTransactionPayload(transaction.payload)
+                    : null,
+                  feedback: pick("feedback", "user_feedback")?.payload ?? null,
+                };
+              }),
+            };
+          },
+          {
+            query: arktype({
+              cursor: "string?",
+              limit: "string.integer.parse?",
+              since: "string?",
+            }),
+          },
+        )
+        .get(
+          "/events/:eventId",
+          async ({ params: { appId, eventId } }) => {
+            const { projectId } = await assertFound(appDAO.findById(appId));
+            const stored = await assertFound(
+              eventsDAO.findById(eventId, projectId),
+            );
+            if (stored.appId !== appId) return status(404, "");
+            const parsed = await assertFound(parseStoredEnvelope(stored));
+            const eventItem = parsed.items.find(
+              (item) =>
+                item.header.type === "event" ||
+                item.header.type === "transaction",
+            );
+            const feedbackItem = parsed.items.find(
+              (item) =>
+                item.header.type === "feedback" ||
+                item.header.type === "user_feedback",
+            );
+            if (!eventItem && feedbackItem) return feedbackItem.payload;
+            const raw = eventItem?.payload || parsed.items[0]?.payload || {};
+            return eventItem?.payload ? normalizeTransactionPayload(raw) : raw;
+          },
+          {
+            params: arktype({ appId: "string.uuid", eventId: "string" }),
+          },
+        )
+        .get(
+          "/replays/:replayId",
+          async ({ params: { appId, replayId }, query }) => {
+            // The prefix comes from the scope-checked app row, never from the
+            // request, so a replay id can only address this app's segments.
+            const { projectId } = await assertFound(appDAO.findById(appId));
+            const prefix = replayObjectPrefix(projectId, appId, replayId);
+            const cursor = query.cursor;
+            if (cursor && !cursor.startsWith(prefix))
+              return status(400, { error: "Invalid replay cursor" });
+            try {
+              const store = objectStore();
+              const page = await store.list({
+                prefix,
+                maxKeys: Math.min(Math.max(query.limit ?? 10, 1), 50),
+                ...(cursor ? { startAfter: cursor } : {}),
+              });
+              const contents = page.contents ?? [];
+              const nextCursor = page.isTruncated
+                ? (contents.at(-1)?.key ?? null)
+                : null;
+              return {
+                replayId,
+                available: true,
+                expiresAt: new Date(
+                  Date.now() + URL_TTL_SECONDS * 1000,
+                ).toISOString(),
+                segments: contents.map((entry) => ({
+                  key: entry.key,
+                  url: store.presign(entry.key, { expiresIn: URL_TTL_SECONDS }),
+                  bytes: entry.size ?? 0,
+                })),
+                nextCursor,
+                hasMore: nextCursor !== null,
+              };
+            } catch (e) {
+              console.error("[replays] object store list failed:", e);
+              return {
+                replayId,
+                available: false,
+                expiresAt: null,
+                segments: [],
+                nextCursor: null,
+                hasMore: false,
+              };
+            }
+          },
+          {
+            params: arktype({ appId: "string.uuid", replayId: "string" }),
+            query: cursorQuery,
+          },
+        ),
+  );

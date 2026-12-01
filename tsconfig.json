@@ -18,8 +18,8 @@
 
     // Path aliases (relative paths required)
     "paths": {
-      "*": ["./*"],
-      "@public/*": ["./frontend/*"]
+      "@/*": ["./frontend/src/*"],
+      "*": ["./*"]
     },
 
     // Best practices

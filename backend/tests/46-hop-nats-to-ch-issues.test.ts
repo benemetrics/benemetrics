@@ -1,27 +1,31 @@
 /**
- * Hop 5 — NATS -> ClickHouse issue index (the drill-down source).
+ * Hop 2 (issues) — NATS -> ClickHouse issue index.
  *
- * The digests the ingest handler attached to the message land in the
- * derived `sentry_issue_events` index, so the issue's occurrences and
- * stats are read from ClickHouse instead of re-fingerprinting the events.
+ * The digests the ingest handler attached to the message become issue
+ * occurrences in ClickHouse, which serve the issue list filters, the
+ * occurrence drill-down and the stats.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import type { NatsConnection } from "@nats-io/transport-node";
-import { jetstream as createJetstream, type JetStreamClient } from "@nats-io/jetstream";
-import { clickHouseIssueFingerprintsByLevel } from "../clickhouse";
+import {
+  jetstream as createJetstream,
+  type JetStreamClient,
+} from "@nats-io/jetstream";
 import {
   ADMIN_HEADERS,
   connectTestNats,
   handleFetch as fetch,
   startTestApp,
-  TEST_EVENTS_SUBJECT,
   TEST_ORIGIN,
   waitFor,
+  issueUrl,
+  makeEventPublisher,
 } from "./test-helpers";
-
+import type { IssueFilter } from "../domain/issue-types";
 let nats: NatsConnection;
 let jetstream: JetStreamClient;
+const publishEventMessage = makeEventPublisher(() => jetstream);
 
 beforeAll(async () => {
   nats = await connectTestNats();
@@ -31,13 +35,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await nats.close();
 });
-
-function publishEventMessage(message: Record<string, unknown>) {
-  return jetstream.publish(
-    TEST_EVENTS_SUBJECT,
-    new TextEncoder().encode(JSON.stringify(message)),
-  );
-}
 
 function digest(eventId: string, fingerprint: string) {
   return {
@@ -57,31 +54,37 @@ async function findIssueId(
   appId: string,
   fingerprint: string,
 ): Promise<string | undefined> {
-  const response = await fetch(`${TEST_ORIGIN}/api/admin/issues?query=${encodeURIComponent(`app:${appId}`)}`, {
+  const response = await fetch(`${TEST_ORIGIN}${issueUrl(appId, {})}`, {
     headers: ADMIN_HEADERS,
   });
   const issues = (
-    (await response.json()) as { data: Array<{ id: string; fingerprint: string }> }
+    (await response.json()) as {
+      data: Array<{ id: string; fingerprint: string }>;
+    }
   ).data;
   return issues.find((entry) => entry.fingerprint === fingerprint)?.id;
 }
 
-describe("Hop 5: NATS -> ClickHouse issue index", () => {
+describe("Hop 2 (issues): NATS -> ClickHouse issue index", () => {
   it("indexes the digests and serves the occurrences and the stats", async () => {
     const app = await startTestApp();
     const eventId = crypto.randomUUID();
     const fingerprint = `Error@app.js:boom-${eventId}`;
 
-    await publishEventMessage({
-      id: eventId,
-      projectId: app.projectId,
-      appId: app.appId,
-      envelopeHeader: JSON.stringify({ event_id: eventId }),
-      envelopeItems: JSON.stringify([]),
-      issueEvents: JSON.stringify([digest(eventId, fingerprint)]),
-      receivedAt: new Date().toISOString(),
-      type: "store",
-    });
+    await publishEventMessage(
+      {
+        id: eventId,
+        projectId: app.projectId,
+        appId: app.appId,
+        envelopeHeader: JSON.stringify({ event_id: eventId }),
+        envelopeItems: JSON.stringify([]),
+        issueEvents: JSON.stringify([digest(eventId, fingerprint)]),
+        receivedAt: new Date().toISOString(),
+        type: "store",
+      },
+      app.projectId,
+      app.appId,
+    );
 
     // The index is filled asynchronously by the ClickHouse engine.
     const page = await waitFor(
@@ -89,7 +92,7 @@ describe("Hop 5: NATS -> ClickHouse issue index", () => {
         const issueId = await findIssueId(app.appId, fingerprint);
         if (!issueId) return undefined;
         const response = await fetch(
-          `${TEST_ORIGIN}/api/admin/issues/${issueId}/events`,
+          `${TEST_ORIGIN}/api/apps/${app.appId}/issues/${issueId}/events`,
           { headers: ADMIN_HEADERS },
         );
         return (await response.json()) as { data: Array<{ eventId: string }> };
@@ -100,76 +103,115 @@ describe("Hop 5: NATS -> ClickHouse issue index", () => {
 
     expect(page!.data).toHaveLength(1);
     expect(page!.data[0]!.eventId).toBe(eventId);
+  }, 30000);
 
-    const issueId = (await findIssueId(app.appId, fingerprint))!;
-    const stats = (await (
-      await fetch(`${TEST_ORIGIN}/api/admin/issues/${issueId}/stats`, {
-        headers: ADMIN_HEADERS,
-      })
-    ).json()) as {
-      stepSeconds: number;
-      points: Array<{ eventCount: number; userCount: number }>;
-      totals: { eventCount: number; userCount: number };
+  it("paginates occurrences after the cursor instead of repeating the newest", async () => {
+    const app = await startTestApp();
+    const fingerprint = `Error@app.js:page-${crypto.randomUUID()}`;
+    const eventIds = [crypto.randomUUID(), crypto.randomUUID()];
+    const base = Date.now();
+    for (const [index, eventId] of eventIds.entries()) {
+      await publishEventMessage(
+        {
+          id: eventId,
+          projectId: app.projectId,
+          appId: app.appId,
+          envelopeHeader: JSON.stringify({ event_id: eventId }),
+          envelopeItems: JSON.stringify([]),
+          issueEvents: JSON.stringify([digest(eventId, fingerprint)]),
+          receivedAt: new Date(base + index * 1000).toISOString(),
+          type: "store",
+        },
+        app.projectId,
+        app.appId,
+      );
+    }
+
+    const issueId = (await waitFor(
+      () => findIssueId(app.appId, fingerprint),
+      (id) => id !== undefined,
+      15000,
+    ))!;
+
+    const occurrences = async (query: string) => {
+      const response = await fetch(
+        `${TEST_ORIGIN}/api/apps/${app.appId}/issues/${issueId}/events?limit=1${query}`,
+        { headers: ADMIN_HEADERS },
+      );
+      expect(response.status).toBe(200);
+      return (await response.json()) as {
+        data: Array<{ eventId: string }>;
+      };
     };
 
-    expect(stats.totals.eventCount).toBe(1);
-    expect(stats.totals.userCount).toBe(1);
-    expect(stats.points.length).toBeGreaterThan(0);
-    expect(stats.stepSeconds).toBeGreaterThan(0);
+    const first = await waitFor(
+      () => occurrences(""),
+      (page) => page.data[0]?.eventId === eventIds[1],
+      15000,
+    );
+    const newest = first.data[0]!.eventId;
+
+    const second = await occurrences(`&cursor=${newest}`);
+    expect(second.data).toHaveLength(1);
+    expect(second.data[0]!.eventId).toBe(eventIds[0]!);
   }, 30000);
 
   it("filters the issues by the level, the user and the tag", async () => {
     const app = await startTestApp();
-    const eventId = crypto.randomUUID();
-    const fingerprint = `Error@app.js:tagged-${eventId}`;
-
-    await publishEventMessage({
-      id: eventId,
-      projectId: app.projectId,
-      appId: app.appId,
-      envelopeHeader: JSON.stringify({ event_id: eventId }),
-      envelopeItems: JSON.stringify([]),
-      issueEvents: JSON.stringify([
-        { ...digest(eventId, fingerprint), level: "warning", user: "u-gold", tags: { tier: "gold" } },
-      ]),
-      receivedAt: new Date().toISOString(),
-      type: "store",
+    const publish = async (
+      fingerprint: string,
+      extra: Record<string, unknown>,
+    ): Promise<void> => {
+      const eventId = crypto.randomUUID();
+      await publishEventMessage(
+        {
+          id: eventId,
+          projectId: app.projectId,
+          appId: app.appId,
+          envelopeHeader: JSON.stringify({ event_id: eventId }),
+          envelopeItems: JSON.stringify([]),
+          issueEvents: JSON.stringify([
+            { ...digest(eventId, fingerprint), ...extra },
+          ]),
+          receivedAt: new Date().toISOString(),
+          type: "store",
+        },
+        app.projectId,
+        app.appId,
+      );
+    };
+    const tagged = `Error@app.js:tagged-${crypto.randomUUID()}`;
+    const plain = `Error@app.js:plain-${crypto.randomUUID()}`;
+    await publish(tagged, {
+      level: "warning",
+      user: "u-gold",
+      tags: { tier: "gold" },
     });
+    await publish(plain, { tags: { tier: "silver" } });
 
-    // The index is filled asynchronously by the ClickHouse engine.
-    await waitFor(
-      async () =>
-        clickHouseIssueFingerprintsByLevel({
-          level: "warning",
-          appIds: [app.appId],
-        }),
-      (fingerprints) => fingerprints.includes(fingerprint),
-      15000,
-    );
+    // The consumer writes the issue and its occurrence in one transaction.
+    for (const fingerprint of [tagged, plain]) {
+      await waitFor(
+        () => findIssueId(app.appId, fingerprint),
+        (id) => id !== undefined,
+        15000,
+      );
+    }
 
-    const withFilter = async (query: string): Promise<Array<{ fingerprint: string }>> => {
+    const matching = async (filter: IssueFilter): Promise<string[]> => {
       const response = await fetch(
-        `${TEST_ORIGIN}/api/admin/issues?query=${encodeURIComponent(query)}`,
+        `${TEST_ORIGIN}${issueUrl(app.appId, filter)}`,
         { headers: ADMIN_HEADERS },
       );
       expect(response.status).toBe(200);
       return (
         (await response.json()) as { data: Array<{ fingerprint: string }> }
-      ).data;
+      ).data.map((entry) => entry.fingerprint);
     };
 
-    // The level, the user and the tag match any occurrence.
-    const byLevel = await withFilter(`level:warning app:${app.appId}`);
-    expect(byLevel.some((entry) => entry.fingerprint === fingerprint)).toBe(true);
-
-    const byUser = await withFilter(`user:u-gold app:${app.appId}`);
-    expect(byUser.some((entry) => entry.fingerprint === fingerprint)).toBe(true);
-
-    const byTag = await withFilter(`tag:tier:gold app:${app.appId}`);
-    expect(byTag.some((entry) => entry.fingerprint === fingerprint)).toBe(true);
-
-    // A tag that does not match excludes the issue.
-    const byOtherTag = await withFilter(`tag:tier:silver app:${app.appId}`);
-    expect(byOtherTag.some((entry) => entry.fingerprint === fingerprint)).toBe(false);
+    expect(await matching({ levels: ["warning"] })).toEqual([tagged]);
+    expect(await matching({ users: ["u-gold"] })).toEqual([tagged]);
+    expect(await matching({ tags: ["tier:gold"] })).toEqual([tagged]);
+    expect(await matching({ tags: ["tier:silver"] })).toEqual([plain]);
   }, 30000);
 });

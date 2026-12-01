@@ -1,183 +1,203 @@
-import { connect, type NatsConnection } from "@nats-io/transport-node";
+import { connect } from "@nats-io/transport-node";
 import {
   AckPolicy,
-  DeliverPolicy,
-  jetstream,
   jetstreamManager,
-  type JetStreamManager,
+  RetentionPolicy,
 } from "@nats-io/jetstream";
 import { env } from "bun";
-import type { MetricSample } from "./protocol/metrics";
-import type { SentryEventMessage } from "./protocol/events";
+import { STREAM_CONSUMERS } from "./stream-consumers";
 
-export const EVENTS_SUBJECT = "sentry.events";
-export const METRICS_SUBJECT = "sentry.metrics";
-export const FLAG_CHANGE_SUBJECT = "sentry.flags.changed";
+class Bucket {
+  private buffers = new Map<string, unknown[]>();
+  private timer: ReturnType<typeof setInterval>;
+  private stopped = false;
+  private inflight = new Set<Promise<void>>();
 
-export const STREAM_NAME = "SENTRIES";
-// The side-effects and the flags consumers have their own durable, so a
-// test run does not compete with a running deployment for the messages.
-export const SIDE_EFFECTS_CONSUMER =
-  env.NATS_SIDE_EFFECTS_CONSUMER || "side-effects";
-export const FLAGS_CONSUMER = env.NATS_FLAGS_CONSUMER || "flags-consumer";
-
-// The stream's durable pull consumers: ClickHouse attaches its engine
-// tables to them by name.
-const PULL_CONSUMERS: Array<{
-  name: string;
-  subject: string;
-  deliverPolicy?: DeliverPolicy;
-}> = [
-  { name: "clickhouse-events", subject: EVENTS_SUBJECT },
-  { name: "clickhouse-metrics", subject: METRICS_SUBJECT },
-  // A fresh consumer must not replay the whole stream.
-  { name: SIDE_EFFECTS_CONSUMER, subject: EVENTS_SUBJECT, deliverPolicy: DeliverPolicy.New },
-  { name: FLAGS_CONSUMER, subject: FLAG_CHANGE_SUBJECT, deliverPolicy: DeliverPolicy.New },
-];
-
-const INIT_ATTEMPTS = Number(env.INIT_RETRY_ATTEMPTS) || 5;
-const INIT_RETRY_DELAY_MS = Number(env.INIT_RETRY_DELAY_MS) || 1000;
-
-function describe(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-// The stream's disk is bounded: a flood (or a long outage) fills it and the
-// publish fails with a 503 instead of growing the disk without limit. The
-// SDKs retry the 503, so the backpressure reaches the sender.
-const STREAM_MAX_BYTES = Number(env.NATS_STREAM_MAX_BYTES) || 1024 * 1024 * 1024;
-
-async function ensureStream(manager: JetStreamManager): Promise<void> {
-  const subjects = [EVENTS_SUBJECT, METRICS_SUBJECT, FLAG_CHANGE_SUBJECT];
-  const info = await manager.streams.info(STREAM_NAME).catch(() => null);
-  if (!info) {
-    await manager.streams.add({
-      name: STREAM_NAME,
-      subjects,
-      max_bytes: STREAM_MAX_BYTES,
-    });
-    console.log(`[NATS] Created ${STREAM_NAME} stream`);
-    return;
+  constructor() {
+    this.timer = setInterval(() => {
+      const task = this.commit().catch((error) => {
+        // A close during shutdown cancels in-flight publishes; that is
+        // expected, so only report real publish failures.
+        if (!this.stopped) console.error("[nats] publish failed:", error);
+      });
+      this.inflight.add(task);
+      void task.finally(() => this.inflight.delete(task));
+    }, 100);
   }
-  const current = info.config.subjects ?? [];
-  const missing = subjects.filter((subject) => !current.includes(subject));
-  if (missing.length > 0 || (info.config.max_bytes ?? 0) < STREAM_MAX_BYTES) {
-    await manager.streams.update(STREAM_NAME, {
-      ...info.config,
-      subjects: [...current, ...missing],
-      max_bytes: STREAM_MAX_BYTES,
-    });
-  }
-}
 
-async function ensurePullConsumers(manager: JetStreamManager): Promise<void> {
-  for (const { name, subject, deliverPolicy } of PULL_CONSUMERS) {
-    try {
-      await manager.consumers.info(STREAM_NAME, name);
-      continue;
-    } catch {
-      // Not provisioned yet.
-    }
-    await manager.consumers.add(STREAM_NAME, {
-      durable_name: name,
-      ack_policy: AckPolicy.Explicit,
-      filter_subject: subject,
-      ...(deliverPolicy ? { deliver_policy: deliverPolicy } : {}),
-    });
-    console.log(`[NATS] Created durable pull consumer ${name}`);
+  stop(): void {
+    this.stopped = true;
+    clearInterval(this.timer);
+    this.buffers.clear();
   }
-}
 
-// Boot order: NATS first (stream + durable pull consumers), then
-// ClickHouse. Retries, then fails fast — the backend never runs without
-// its services.
-async function initNats(): Promise<NatsConnection> {
-  let connection: NatsConnection | undefined;
-  for (let attempt = 1; ; attempt++) {
-    try {
-      const nc = await connect({ servers: env.NATS_SERVERS });
-      try {
-        const manager = await jetstreamManager(nc);
-        await ensureStream(manager);
-        await ensurePullConsumers(manager);
-      } catch (err) {
-        await nc.close().catch(() => {});
-        throw err;
-      }
-      connection = nc;
-      return nc;
-    } catch (err) {
-      if (attempt >= INIT_ATTEMPTS) throw err;
-      console.error(
-        `[init] NATS attempt ${attempt}/${INIT_ATTEMPTS} failed: ${describe(err)}`,
+  async drain(): Promise<void> {
+    await Promise.allSettled([...this.inflight]);
+  }
+
+  private commit = async () => {
+    const pending = [...this.buffers];
+    this.buffers = new Map();
+    for (const [subject, batch] of pending) {
+      if (batch.length === 0) continue;
+      // JSONEachRow: one object per line. Samples arrive batched per
+      // ingest (arrays), so flatten first — otherwise two ingests
+      // sharing a tick merge into an unparsable multi-line array
+      // batch that ClickHouse drops.
+      await natsStream.publish(
+        subject,
+        batch
+          .flatMap((event) => (Array.isArray(event) ? event : [event]))
+          .map((row) => JSON.stringify(row))
+          .join("\n"),
       );
-      await new Promise((resolve) => setTimeout(resolve, INIT_RETRY_DELAY_MS));
     }
+  };
+
+  push(subject: string, data: unknown): void {
+    const batch = this.buffers.get(subject);
+    if (batch) batch.push(data);
+    else this.buffers.set(subject, [data]);
   }
 }
 
-export const nats = await initNats();
-export const jetstream2 = jetstream(nats);
+export const TOPICS = {
+  EVENTS: "benemetrics.events",
+  ISSUES: "benemetrics.issues",
+  METRICS: "benemetrics.metrics",
+  FLAGS_CHANGED: "flags.changed",
+  FLAGS_PING: "flags.ping",
+  NOTIFY: "snotify.deliver",
+};
 
-// Publishes one ingested event through JetStream (the broker is required;
-// a failure throws and the caller answers 503). Resolves after the stream
-// has stored the message, so at-least-once delivery is JetStream's job.
-export async function publishEvent(event: SentryEventMessage): Promise<void> {
-  await jetstream2.publish(
-    EVENTS_SUBJECT,
-    new TextEncoder().encode(JSON.stringify(event)),
-    { timeout: 2000 },
-  );
-}
+export const FLAG_CHANGE_SUBJECT = TOPICS.FLAGS_CHANGED;
+export const FLAG_PING = TOPICS.FLAGS_PING;
 
-// Publishes the samples extracted from one envelope as JSONEachRow — the
-// ClickHouse NATS engine inserts one row per line. Empty sample lists are
-// a no-op.
-export async function publishMetricSamples(samples: MetricSample[]): Promise<void> {
-  if (samples.length === 0) return;
-  // The tags travel as a JSON string: the ClickHouse column is a String.
-  const payload = samples
-    .map((sample) =>
-      JSON.stringify({ ...sample, tags: JSON.stringify(sample.tags ?? {}) }),
-    )
-    .join("\n");
-  await jetstream2.publish(METRICS_SUBJECT, new TextEncoder().encode(payload), {
-    timeout: 2000,
-  });
-}
+export { STREAM_CONSUMERS as CONSUMERS };
 
-export async function publishFlagChangeEvent(event: {
-  type: string;
-  flagKey: string;
-  flag?: unknown;
-  origin?: string;
-}): Promise<void> {
-  await jetstream2.publish(
-    FLAG_CHANGE_SUBJECT,
-    new TextEncoder().encode(JSON.stringify(event)),
-    { timeout: 2000 },
-  );
-}
+export const STREAMS = {
+  CONSUMERS: "CONSUMERS",
+  QUEUE: "QUEUE",
+  DLQ: "DLQ",
+};
 
-// The SSE fan-out is per-process, so the other instances' changes arrive here.
-export async function consumeFlagChanges(
-  handler: (event: {
-    type: string;
-    flagKey: string;
-    flag?: unknown;
-    origin?: string;
-  }) => void,
+export const nats = await connect({
+  servers: env.NATS_SERVERS,
+  user: env.NATS_AUTH_USER,
+  pass: env.NATS_AUTH_PASSWORD,
+});
+
+export const manager = await jetstreamManager(nats);
+
+// Reconcile the stream configs on every boot: `add` is a no-op when the
+// stream exists with the same shape, while `update` applies config changes
+// such as the duplicate window.
+async function ensureStream(
+  config: Parameters<typeof manager.streams.add>[0],
 ): Promise<void> {
-  const consumer = await jetstream2.consumers.get(STREAM_NAME, FLAGS_CONSUMER);
-  for await (const message of await consumer.consume()) {
-    try {
-      handler(JSON.parse(message.string()) as { type: string; flagKey: string });
-    } catch (err) {
-      console.error(
-        "[flags] Failed to handle the change event:",
-        err instanceof Error ? err.message : err,
-      );
+  try {
+    await manager.streams.add(config);
+  } catch (err) {
+    if (
+      !(err instanceof Error) ||
+      !/already exists|already in use|name already/i.test(err.message)
+    ) {
+      throw err;
     }
-    message.ack();
   }
+  await manager.streams.update(config.name, config);
+}
+
+await ensureStream({
+  name: "CONSUMERS",
+  subjects: [`${TOPICS.EVENTS}.*.*`, TOPICS.METRICS],
+  allow_batched: true,
+  retention: RetentionPolicy.Interest,
+});
+
+const YEAR_NS = 365 * 24 * 60 * 60 * 1_000_000_000;
+
+// QUEUE. The duplicate window covers event redelivery: an issue alert
+// published before its ingestion transaction failed is republished with the
+// same message id when the event is retried, and NATS drops the copy.
+await ensureStream({
+  name: "QUEUE",
+  subjects: [TOPICS.NOTIFY],
+  retention: RetentionPolicy.Workqueue,
+  max_age: YEAR_NS,
+  allow_atomic: true,
+  allow_batched: true,
+  duplicate_window: 70 * 60 * 1_000_000_000,
+});
+
+// DLQ: only the notification consumer's advisories. The DLQ routes resolve
+// every entry against the QUEUE stream.
+await ensureStream({
+  name: "DLQ",
+  allow_direct: true,
+  subjects: [
+    `$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.${STREAMS.QUEUE}.${STREAM_CONSUMERS.notifications}`,
+  ],
+  retention: RetentionPolicy.Limits,
+  max_age: YEAR_NS,
+});
+
+export const natsStream = manager.jetstream();
+
+// Durable consumers for backend consumers (consumer.ts). JetStream validates
+// that stream and consumer names do not contain dots, so these names are
+// dot-free. Idempotent: re-running against existing consumers is a no-op.
+const consumerConfigs = [
+  {
+    stream: STREAMS.CONSUMERS,
+    name: STREAM_CONSUMERS.events,
+    subject: `${TOPICS.EVENTS}.*.*`,
+  },
+  {
+    stream: STREAMS.QUEUE,
+    name: STREAM_CONSUMERS.notifications,
+    subject: TOPICS.NOTIFY,
+    maxDeliver: 5,
+  },
+];
+for (const { stream, name, subject, maxDeliver } of consumerConfigs) {
+  const config = {
+    durable_name: name,
+    filter_subject: subject,
+    ack_policy: AckPolicy.Explicit,
+    ...(maxDeliver !== undefined ? { max_deliver: maxDeliver } : {}),
+  };
+  try {
+    await manager.consumers.add(stream, config);
+  } catch (error) {
+    // The consumer may already exist (deployment restart, or the test
+    // harness pre-creating it before the backend imports). Reconcile the
+    // config instead of crashing the boot.
+    if (
+      error instanceof Error &&
+      error.message.includes("consumer already exists")
+    ) {
+      await manager.consumers.update(stream, name, config);
+    } else {
+      throw error;
+    }
+  }
+}
+
+export const events = new Bucket();
+
+export const metrics = new Bucket();
+
+/**
+ * Closes the shared connection and stops the batch timers. The test preload
+ * re-imports this module per file; leaving the connection open keeps the
+ * previous file's outstanding pull requests alive server-side, so a message
+ * published in the next file can be delivered to a dead inbox and only
+ * redelivered after the consumer's ack wait.
+ */
+export async function closeNats(): Promise<void> {
+  events.stop();
+  metrics.stop();
+  await Promise.all([events.drain(), metrics.drain()]);
+  await nats.close();
 }

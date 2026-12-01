@@ -1,0 +1,73 @@
+import { describe, expect, it } from "bun:test";
+import { toEventView, type StoredEventRecord } from "../lib/event-view";
+
+function record(overrides: Partial<StoredEventRecord> = {}): StoredEventRecord {
+  return {
+    id: "event-1",
+    receivedAt: "2026-11-12T10:00:00.000Z",
+    itemTypes: ["event"],
+    event: null,
+    transaction: null,
+    feedback: null,
+    ...overrides,
+  };
+}
+
+describe("backend event presentation", () => {
+  it("maps an exception event and its replay reference", () => {
+    const view = toEventView(
+      record({
+        event: {
+          timestamp: 1_760_000_000,
+          level: "error",
+          release: "1.2.0",
+          environment: "production",
+          exception: {
+            values: [{ type: "TypeError", value: "Cannot read x" }],
+          },
+          user: { email: "user@example.com" },
+          tags: { browser: "Chrome" },
+          contexts: {
+            browser: { name: "Chrome", version: "131" },
+            os: { name: "Linux" },
+            replay: { replay_id: "replay-1" },
+          },
+        },
+      }),
+    );
+    expect(view.title).toBe("TypeError: Cannot read x");
+    expect(view.level).toBe("error");
+    expect(view.release).toBe("1.2.0");
+    expect(view.environment).toBe("production");
+    expect(view.user).toBe("user@example.com");
+    expect(view.browser).toBe("Chrome 131");
+    expect(view.os).toBe("Linux");
+    expect(view.hasReplay).toBe(true);
+    expect(view.replayId).toBe("replay-1");
+    expect(view.timestamp).toBe(new Date(1_760_000_000_000).toISOString());
+  });
+
+  it("maps a transaction event", () => {
+    const view = toEventView(
+      record({
+        transaction: { transaction: "GET /api/cart", op: "http.server" },
+      }),
+    );
+    expect(view.title).toBe("GET /api/cart (http.server)");
+    expect(view.level).toBe("info");
+    expect(view.hasReplay).toBe(false);
+  });
+
+  it("maps feedback and falls back to receivedAt", () => {
+    const view = toEventView(record({ feedback: { message: "Broken" } }));
+    expect(view.title).toBe("User feedback");
+    expect(view.timestamp).toBe("2026-11-12T10:00:00.000Z");
+    expect(view.release).toBe("");
+    expect(view.environment).toBe("");
+  });
+
+  it("treats debug levels as info", () => {
+    const view = toEventView(record({ event: { level: "debug" } }));
+    expect(view.level).toBe("info");
+  });
+});

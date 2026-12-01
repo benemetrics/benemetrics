@@ -25,6 +25,20 @@ The fully qualified release name.
 {{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
+{{/*
+The NATS auth-callout password. Generated once and read back from the
+secret, like the Postgres password.
+*/}}
+{{- define "benemetrics.natsAuthPassword" -}}
+{{- if .Values.nats.auth.password -}}
+{{- .Values.nats.auth.password -}}
+{{- else -}}
+{{- $existing := (lookup "v1" "Secret" .Release.Namespace (include "benemetrics.secretName" .)) -}}
+{{- $stored := get (default (dict) $existing.data) "nats-auth-password" | b64dec -}}
+{{- default (randAlphaNum 24) $stored -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "benemetrics.labels" -}}
 helm.sh/chart: {{ include "benemetrics.chart" . }}
 {{ include "benemetrics.selectorLabels" . }}
@@ -50,20 +64,6 @@ The name of the secret that holds the sensitive configuration.
 */}}
 {{- define "benemetrics.secretName" -}}
 {{- printf "%s-secrets" (include "benemetrics.fullname" .) -}}
-{{- end -}}
-
-{{/*
-The admin token: the explicit value, or a generated one. The generated value
-is rendered into the secret and printed by the NOTES.
-*/}}
-{{- define "benemetrics.adminToken" -}}
-{{- if .Values.adminToken -}}
-{{- .Values.adminToken -}}
-{{- else -}}
-{{- $existing := (lookup "v1" "Secret" .Release.Namespace (include "benemetrics.secretName" .)) -}}
-{{- $stored := get (default (dict) $existing.data) "admin-token" | b64dec -}}
-{{- default (randAlphaNum 40) $stored -}}
-{{- end -}}
 {{- end -}}
 
 {{/*
@@ -163,6 +163,19 @@ The NATS servers the API and the consumer connect to.
 {{- printf "nats://%s:4222" (include "benemetrics.natsHost" .) -}}
 {{- else -}}
 {{- required "nats.servers is required when dependencies.nats.enabled is false" "" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The Redis URL the API and the consumer connect to.
+*/}}
+{{- define "benemetrics.valkeyUrl" -}}
+{{- if .Values.valkey.url -}}
+{{- .Values.valkey.url -}}
+{{- else if .Values.dependencies.valkey.enabled -}}
+{{- printf "redis://%s-valkey:%v" (include "benemetrics.fullname" .) .Values.valkey.port -}}
+{{- else -}}
+{{- required "valkey.url is required when dependencies.valkey.enabled is false" "" -}}
 {{- end -}}
 {{- end -}}
 

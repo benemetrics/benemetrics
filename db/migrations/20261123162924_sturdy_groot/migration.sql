@@ -1,0 +1,1 @@
+ALTER TABLE "apps" ALTER COLUMN "public_key" SET DEFAULT gen_random_uuid();

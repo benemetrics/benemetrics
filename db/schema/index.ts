@@ -1,17 +1,27 @@
-export { projects, apps } from "./project";
-export { issues } from "./issues";
-export { featureFlags } from "./feature-flags";
-export { segments } from "./segments";
-export { environments } from "./environments";
-export { releases } from "./releases";
-export { experimentAssignments } from "./experiment-assignments";
-export { experimentMetrics } from "./experiment-metrics";
-export { alertChannels } from "./alert-channels";
-export { alertRules } from "./alert-rules";
-export { alertIncidents } from "./alert-incidents";
-export { alertDeadLetters } from "./alert-dead-letters";
-export { alertSilences } from "./alert-silences";
-export { alertRuleHistory } from "./alert-rule-history";
-export { sourceMapTokens } from "./source-map-tokens";
-export { permissionRules, permissionGrants, permissionAudit } from "./permissions";
-export { sourceMaps } from "./source-maps";
+export { projects } from "./project";
+export { apps } from "./apps";
+export { issues, issuePublicFields } from "./issues";
+export {
+  featureFlags,
+  flagSegments,
+  flagVariants,
+  segmentRules,
+  segments,
+} from "./feature-flags";
+
+export {
+  alertChannels,
+  alertRules,
+  alertRuleChannels,
+  channelPublicFields,
+  alertRulePublicFields,
+} from "./alerts";
+export {
+  permissionRules,
+  permissionGrants,
+  permissionsRulesProjects,
+  permissionsGrantsProjects,
+  permissionRulePublicFields,
+  permissionGrantPublicFields,
+} from "./permissions";
+export { sourceMapChunks, sourceMaps, sourceMapTokens } from "./source-maps";

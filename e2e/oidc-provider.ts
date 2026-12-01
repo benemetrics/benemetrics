@@ -49,14 +49,75 @@ async function startProvider(): Promise<OidcProvider> {
   const jwks = { keys: [readPublicJwk()] };
 
   let port = resolvePort();
-  const handler = (request: Request): Response => {
-    const { pathname } = new URL(request.url);
+  // The SPA discovers the provider from the browser, so the stub must allow
+  // the cross-origin read (the UI and the stub are on different ports).
+  const cors = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, OPTIONS",
+    "Access-Control-Allow-Headers": "*",
+  };
+  const handler = async (request: Request): Promise<Response> => {
+    const url = new URL(request.url);
+    const { pathname } = url;
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: cors });
+    }
     const issuer = `http://localhost:${port}/`;
     if (pathname === "/.well-known/openid-configuration") {
-      return Response.json({ issuer, jwks_uri: `${issuer}jwks` });
+      return Response.json(
+        {
+          issuer,
+          jwks_uri: `${issuer}jwks`,
+          authorization_endpoint: `${issuer}authorize`,
+          token_endpoint: `${issuer}token`,
+          response_types_supported: ["code"],
+          subject_types_supported: ["public"],
+          id_token_signing_alg_values_supported: ["RS256"],
+          scopes_supported: ["openid", "email", "profile", "groups"],
+          token_endpoint_auth_methods_supported: ["none"],
+          code_challenge_methods_supported: ["S256"],
+        },
+        { headers: cors },
+      );
     }
-    if (pathname === "/jwks") return Response.json(jwks);
-    return new Response("not found", { status: 404 });
+    if (pathname === "/jwks") return Response.json(jwks, { headers: cors });
+    // The browser login: the stub approves immediately and redirects back
+    // with a code, so the SPA's code exchange can be exercised end to end.
+    if (pathname === "/authorize") {
+      (globalThis as { __sentryOidcAuthorize?: string }).__sentryOidcAuthorize =
+        url.search;
+      const redirect = url.searchParams.get("redirect_uri");
+      const state = url.searchParams.get("state") ?? "";
+      if (!redirect)
+        return new Response("missing redirect_uri", { status: 400 });
+      const target = new URL(redirect);
+      target.searchParams.set("code", "e2e-authorization-code");
+      target.searchParams.set("state", state);
+      return Response.redirect(target.toString(), 302);
+    }
+    if (pathname === "/token" && request.method === "POST") {
+      const idToken = await new jose.SignJWT({
+        sub: "oidc-user-1",
+        email: "oidc@example.com",
+        name: "SSO User",
+        groups: ["admin"],
+      })
+        .setProtectedHeader({ alg: "RS256", kid: "e2e-key" })
+        .setIssuer(issuer)
+        .setAudience(OIDC_CLIENT_ID)
+        .setIssuedAt()
+        .setExpirationTime("5m")
+        .sign(privateKey);
+      return Response.json(
+        {
+          access_token: "e2e-access-token",
+          token_type: "Bearer",
+          id_token: idToken,
+        },
+        { headers: cors },
+      );
+    }
+    return new Response("not found", { status: 404, headers: cors });
   };
 
   let server: ReturnType<typeof Bun.serve>;

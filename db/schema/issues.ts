@@ -1,49 +1,41 @@
-import { pgTable, text, integer, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { index, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
+import { apps } from "./apps";
 
-// One row per error issue of an app, identified by (app_id, fingerprint).
-// `status` flips to "resolved" through the admin API and back to
-// "unresolved" when a new event arrives for the issue — that
-// unresolved-after-resolved transition is the regression the
-// "regression" alert trigger fires on.
 export const issues = pgTable(
   "issues",
   {
-    id: text("id").primaryKey(),
-    appId: text("app_id").notNull(),
+    id: uuid("id")
+      .default(sql`uuidv7()`)
+      .primaryKey(),
+    appId: uuid("app_id")
+      .notNull()
+      .references(() => apps.id, { onDelete: "cascade" }),
     fingerprint: text("fingerprint").notNull(),
-    title: text("title").notNull(),
-    // The presentation fields of the latest occurrence (latest-writer-wins).
-    culprit: text("culprit"),
-    level: text("level").notNull().default("error"),
-    type: text("type").notNull().default("message"),
-    firstRelease: text("first_release"),
-    lastRelease: text("last_release"),
-    // The tags of the latest occurrence — the dimensions an alert rule
-    // filters on.
-    tags: text("tags").notNull().default("{}"),
     status: text("status").notNull().default("unresolved"),
-    eventCount: integer("event_count").notNull().default(1),
-    // The distinct-user count, synced from the ClickHouse issue index when a
-    // `sort=users` read happens (never incremented; the sync is idempotent).
-    userCount: integer("user_count").notNull().default(0),
-    firstSeen: isoTimestamp("first_seen").notNull(),
+    resolvedAt: isoTimestamp("resolved_at"),
+    firstRelease: text("first_release"),
     lastSeen: isoTimestamp("last_seen").notNull(),
-    // Stored event id of the most recent occurrence; the UI drills into it.
-    latestEventId: text("latest_event_id"),
-    createdAt: isoTimestamp("created_at").notNull().default(sql`now()`),
-    updatedAt: isoTimestamp("updated_at").notNull().default(sql`now()`),
+    createdAt: isoTimestamp("created_at")
+      .notNull()
+      .default(sql`now()`),
   },
-  (table) => ({
-    appIdIdx: index("issues_app_id_idx").on(table.appId),
-    statusIdx: index("issues_status_idx").on(table.status),
-    appFingerprintUnique: uniqueIndex("issues_app_fingerprint_idx").on(
-      table.appId,
-      table.fingerprint,
-    ),
-  }),
+  (table) => [
+    uniqueIndex().on(table.appId, table.fingerprint),
+    index().on(table.appId, table.status, table.lastSeen),
+    index().on(table.appId, table.createdAt),
+    index().on(table.lastSeen),
+  ],
 );
 
-export type IssueRow = typeof issues.$inferSelect;
-export type IssueInsert = typeof issues.$inferInsert;
+export const issuePublicFields = {
+  id: issues.id,
+  appId: issues.appId,
+  fingerprint: issues.fingerprint,
+  status: issues.status,
+  resolvedAt: issues.resolvedAt,
+  firstRelease: issues.firstRelease,
+  lastSeen: issues.lastSeen,
+  createdAt: issues.createdAt,
+};

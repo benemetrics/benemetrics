@@ -3,3 +3,9 @@ plugins = ["bun-plugin-tailwind", "./frontend/auth-env-plugin.ts"]
 
 [test]
 preload = ["./e2e/preload.ts"]
+coveragePathIgnorePatterns = [
+  "backend/tests/**",
+  "e2e/**",
+  "frontend/**",
+  "db/schema/**",
+]

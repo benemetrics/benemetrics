@@ -1,0 +1,1 @@
+ALTER TABLE "flag_variants" ALTER COLUMN "weight" SET DATA TYPE real USING "weight"::real;

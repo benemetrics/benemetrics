@@ -1,0 +1,1 @@
+ALTER TABLE "apps" ALTER COLUMN "public_key" SET DATA TYPE uuid USING "public_key"::uuid;

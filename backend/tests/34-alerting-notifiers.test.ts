@@ -6,12 +6,10 @@
  */
 
 import { describe, it, expect, afterEach } from "bun:test";
-import {
-  msTeamsNotifier,
-  opsgenieNotifier,
-  pagerDutyNotifier,
-  victorOpsNotifier,
-} from "../alerting/notifiers";
+import { sendMsTeams } from "../alert-channels/msteams";
+import { sendOpsgenie } from "../alert-channels/opsgenie";
+import { sendPagerDuty } from "../alert-channels/pagerduty";
+import { sendVictorOps } from "../alert-channels/victorops";
 import type { AlertNotification } from "../protocol/alerting";
 
 const realFetch = globalThis.fetch;
@@ -58,21 +56,22 @@ afterEach(() => {
 describe("Alerting notifiers", () => {
   it("sends a PagerDuty event", async () => {
     const calls = captureFetch();
-    await pagerDutyNotifier.send(notification, { routing_key: "pd-key" });
+    await sendPagerDuty(notification, { routing_key: "pd-key" });
 
     expect(calls.length).toBe(1);
-    expect(calls[0]!.url).toBe("https://events.pagerduty.com/v2/envelopes");
+    expect(calls[0]!.url).toBe("https://events.pagerduty.com/v2/enqueue");
     const body = bodyOf(calls[0]!);
-    expect(body.routingKey).toBe("pd-key");
-    expect(body.eventAction).toBe("trigger");
+    expect(body.routing_key).toBe("pd-key");
+    expect(body.event_action).toBe("trigger");
     const payload = body.payload as Record<string, unknown>;
     expect(payload.summary).toBe(notification.title);
     expect(payload.severity).toBe("critical");
+    expect(payload.custom_details).toMatchObject({ metric: "error_count" });
   });
 
   it("sends an Opsgenie alert", async () => {
     const calls = captureFetch();
-    await opsgenieNotifier.send(notification, { api_key: "og-key" });
+    await sendOpsgenie(notification, { api_key: "og-key" });
 
     expect(calls[0]!.url).toBe("https://api.opsgenie.com/v2/alerts");
     const headers = calls[0]!.init.headers as Record<string, string>;
@@ -82,20 +81,47 @@ describe("Alerting notifiers", () => {
     expect(body.priority).toBe("P1");
   });
 
+  it("sends Opsgenie responders as a list and honours the EU region", async () => {
+    const calls = captureFetch();
+    const responders = [{ name: "ops", type: "team" }];
+    await sendOpsgenie(notification, {
+      api_key: "og-key",
+      region: "eu",
+      responders,
+    });
+
+    expect(calls[0]!.url).toBe("https://api.eu.opsgenie.com/v2/alerts");
+    expect(bodyOf(calls[0]!).responders).toEqual(responders);
+  });
+
   it("sends a Microsoft Teams card", async () => {
     const calls = captureFetch();
-    await msTeamsNotifier.send(notification, { webhookUrl: "https://teams.example/hook" });
+    await sendMsTeams(notification, {
+      webhookUrl: "https://127.0.0.1/hook",
+    });
 
-    expect(calls[0]!.url).toBe("https://teams.example/hook");
+    expect(calls[0]!.url).toBe("https://127.0.0.1/hook");
     const body = bodyOf(calls[0]!);
-    expect(body.type).toBe("message");
-    const attachments = body.attachments as Array<Record<string, unknown>>;
-    expect(attachments.length).toBe(1);
+    expect(body).toMatchObject({
+      type: "message",
+      attachments: [
+        {
+          contentType: "application/vnd.microsoft.card.adaptive",
+          content: {
+            type: "AdaptiveCard",
+            body: [
+              { type: "TextBlock", text: notification.title },
+              { type: "TextBlock", text: notification.message },
+            ],
+          },
+        },
+      ],
+    });
   });
 
   it("sends a VictorOps alert", async () => {
     const calls = captureFetch();
-    await victorOpsNotifier.send(notification, {
+    await sendVictorOps(notification, {
       api_key: "vo-api",
       routing_key: "vo-route",
     });
@@ -104,31 +130,31 @@ describe("Alerting notifiers", () => {
       "https://alert.victorops.com/integrations/generic/20131114/alert/vo-api/vo-route",
     );
     const body = bodyOf(calls[0]!);
-    expect(body.message).toBe(notification.title);
-    expect(body.severity).toBe("critical");
+    expect(body.message_type).toBe("CRITICAL");
+    expect(body.state_message).toBe(notification.message);
   });
 
   it("rejects a notifier without its credentials", async () => {
     captureFetch();
-    await expect(pagerDutyNotifier.send(notification, {})).rejects.toThrow(
+    await expect(sendPagerDuty(notification, {})).rejects.toThrow(
       "pagerduty notifier requires config.routing_key",
     );
-    await expect(opsgenieNotifier.send(notification, {})).rejects.toThrow(
+    await expect(sendOpsgenie(notification, {})).rejects.toThrow(
       "opsgenie notifier requires config.api_key",
     );
-    await expect(msTeamsNotifier.send(notification, {})).rejects.toThrow(
+    await expect(sendMsTeams(notification, {})).rejects.toThrow(
       "msteams notifier requires config.webhookUrl",
     );
-    await expect(
-      victorOpsNotifier.send(notification, { api_key: "a" }),
-    ).rejects.toThrow("victorops notifier requires config.routing_key");
+    await expect(sendVictorOps(notification, { api_key: "a" })).rejects.toThrow(
+      "victorops notifier requires config.routing_key",
+    );
   });
 
   it("reports a vendor failure", async () => {
     globalThis.fetch = (async () =>
       new Response("nope", { status: 500 })) as unknown as typeof fetch;
     await expect(
-      pagerDutyNotifier.send(notification, { routing_key: "pd-key" }),
+      sendPagerDuty(notification, { routing_key: "pd-key" }),
     ).rejects.toThrow("pagerduty events API responded with status 500");
   });
 });

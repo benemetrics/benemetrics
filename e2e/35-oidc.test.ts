@@ -6,34 +6,66 @@
  * verifies the provider's JWTs with the published key.
  *
  * A verified identity is an id (`<issuer>-<subject>`) — there is no user
- * profile — so a provider JWT only authenticates when a permission grant
- * exists for that id. The tests create one with the admin token.
+ * profile — and a provider JWT only authenticates when one of its groups
+ * has an enabled permission rule. The tests grant the identity one project
+ * with the admin JWT.
  */
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import * as jose from "jose";
-import app from "../backend/index";
-import { identityId, oidcProvider } from "./oidc-provider";
+import { app, ADMIN_HEADERS } from "./test-helpers";
+import { db } from "db";
+import { permissionRules } from "db/schema/permissions";
+import { identityId, oidcProvider, type SignOptions } from "./oidc-provider";
 
-const ADMIN = "API-Key e2e-admin-token";
 const SUBJECT = "e2e-oidc-user";
+// The group the test identity authenticates with. It needs a permission
+// rule so the allowed-groups gate admits tokens carrying it; the grant
+// itself is read-nothing, so the identity stays out of scope.
+const GROUP = "e2e-oidc";
 
 let server: ReturnType<typeof Bun.serve>;
 let baseUrl = "";
+let appId = "";
+let projectId = "";
 
 beforeAll(async () => {
   app.listen(0);
   server = (app as unknown as { server: ReturnType<typeof Bun.serve> }).server;
   baseUrl = `http://localhost:${server.port}`;
 
+  // The group rule the gate checks. Seeded directly: the rules endpoint
+  // does not accept a group.
+  await db
+    .insert(permissionRules)
+    .values({ name: GROUP, group: GROUP, isEnabled: true, canWrite: false })
+    .onConflictDoNothing();
+
+  const project = (await (
+    await fetch(`${baseUrl}/api/projects`, {
+      method: "POST",
+      headers: ADMIN_HEADERS,
+      body: JSON.stringify({ name: `OIDC ${Date.now()}` }),
+    })
+  ).json()) as { id: string };
+  const createdApp = (await (
+    await fetch(`${baseUrl}/api/projects/${project.id}/apps`, {
+      method: "POST",
+      headers: ADMIN_HEADERS,
+      body: JSON.stringify({ name: "OIDC App", platform: "frontend" }),
+    })
+  ).json()) as { id: string };
+  appId = createdApp.id;
+  projectId = project.id;
+
   // The grant for the provider identity.
-  const created = await fetch(`${baseUrl}/api/admin/permissions/grants`, {
+  const created = await fetch(`${baseUrl}/api/permissions/grants`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: ADMIN },
+    headers: ADMIN_HEADERS,
     body: JSON.stringify({
       identityId: identityId(SUBJECT),
       label: "e2e oidc identity",
-      environments: [],
-      appPrefixes: [],
+      projectIds: [project.id],
+      isEnabled: true,
     }),
   });
   expect(created.status).toBe(200);
@@ -43,39 +75,35 @@ afterAll(() => {
   server?.stop(true);
 });
 
-async function sign(options: {
-  audience?: string | string[];
-  claims?: Record<string, unknown>;
-  issuer?: string;
-  expiresIn?: string | null;
-  alg?: string;
-  key?: CryptoKey;
-} = {}): Promise<string> {
-  return oidcProvider.sign(options);
+async function sign(options: SignOptions = {}): Promise<string> {
+  return oidcProvider.sign({
+    ...options,
+    claims: { groups: [GROUP], ...options.claims },
+  });
 }
 
 async function adminStatus(token: string): Promise<number> {
-  const response = await fetch(`${baseUrl}/api/admin/projects`, {
+  const response = await fetch(`${baseUrl}/api/projects`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   return response.status;
 }
 
 describe("OIDC authentication", () => {
-  it("accepts a provider JWT on the admin API", async () => {
+  it("accepts a provider JWT and scopes the projects to its grant", async () => {
     const token = await sign({ claims: { sub: SUBJECT } });
-    const response = await fetch(`${baseUrl}/api/admin/projects`, {
+    const response = await fetch(`${baseUrl}/api/projects`, {
       headers: { Authorization: `Bearer ${token}` },
     });
 
     expect(response.status).toBe(200);
-    const body = (await response.json()) as { data: unknown[] };
-    expect(Array.isArray(body.data)).toBe(true);
+    const body = (await response.json()) as Array<{ id: string }>;
+    expect(body.map((project) => project.id)).toEqual([projectId]);
   });
 
   it("accepts a provider JWT on the UI surface", async () => {
     const token = await sign({ claims: { sub: SUBJECT } });
-    const response = await fetch(`${baseUrl}/events`, {
+    const response = await fetch(`${baseUrl}/api/apps/${appId}/events`, {
       headers: { Authorization: `Bearer ${token}` },
     });
 
@@ -87,7 +115,7 @@ describe("OIDC authentication", () => {
       audience: "someone-else",
       claims: { sub: SUBJECT },
     });
-    const response = await fetch(`${baseUrl}/api/admin/projects`, {
+    const response = await fetch(`${baseUrl}/api/projects`, {
       headers: { Authorization: `Bearer ${token}` },
     });
 
@@ -103,15 +131,10 @@ describe("OIDC authentication", () => {
       .setIssuedAt()
       .setExpirationTime("5m")
       .sign(unknown.privateKey);
-    const response = await fetch(`${baseUrl}/api/admin/projects`, {
+    const response = await fetch(`${baseUrl}/api/projects`, {
       headers: { Authorization: `Bearer ${token}` },
     });
 
-    expect(response.status).toBe(401);
-  });
-
-  it("rejects missing credentials", async () => {
-    const response = await fetch(`${baseUrl}/events`);
     expect(response.status).toBe(401);
   });
 
@@ -123,7 +146,7 @@ describe("OIDC authentication", () => {
     expect(await adminStatus(token)).toBe(401);
   });
 
-  it("maps a token from another issuer to another identity", async () => {
+  it("rejects a token from another issuer", async () => {
     const token = await sign({
       issuer: "https://other-issuer.example.com",
       claims: { sub: SUBJECT },
@@ -132,7 +155,7 @@ describe("OIDC authentication", () => {
     expect(await adminStatus(token)).toBe(401);
   });
 
-  it("rejects a token from another issuer", async () => {
+  it("rejects an issuer that differs only by a trailing slash", async () => {
     const token = await sign({
       issuer: `${oidcProvider.issuer}/`,
       claims: { sub: SUBJECT },
@@ -153,46 +176,48 @@ describe("OIDC authentication", () => {
     expect(await adminStatus(token)).toBe(401);
   });
 
-  it("answers an unknown filter name and an out-of-scope name alike", async () => {
+  it("answers an unknown app id and an out-of-scope app id alike", async () => {
     const token = await sign({ claims: { sub: SUBJECT } });
 
     // An app that exists — the identity's grant is read-nothing, so the
     // app is out of its scope.
-    const project = await fetch(`${baseUrl}/api/admin/projects`, {
+    const project = await fetch(`${baseUrl}/api/projects`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: ADMIN },
+      headers: ADMIN_HEADERS,
       body: JSON.stringify({ name: `OIDC probe ${Date.now()}` }),
     });
     const projectId = ((await project.json()) as { id: string }).id;
-    const created = await fetch(`${baseUrl}/api/admin/projects/${projectId}/apps`, {
+    const created = await fetch(`${baseUrl}/api/projects/${projectId}/apps`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: ADMIN },
-      body: JSON.stringify({ name: "hidden-api" }),
+      headers: ADMIN_HEADERS,
+      body: JSON.stringify({ name: "hidden-api", platform: "frontend" }),
     });
-    const appName = ((await created.json()) as { name: string }).name;
+    const appId = ((await created.json()) as { id: string }).id;
 
     const unknown = await fetch(
-      `${baseUrl}/api/admin/issues?query=${encodeURIComponent("app:does-not-exist")}`,
+      `${baseUrl}/api/apps/${crypto.randomUUID()}/issues`,
       { headers: { Authorization: `Bearer ${token}` } },
     );
-    const hidden = await fetch(
-      `${baseUrl}/api/admin/issues?query=${encodeURIComponent(`app:${appName}`)}`,
-      { headers: { Authorization: `Bearer ${token}` } },
-    );
+    const hidden = await fetch(`${baseUrl}/api/apps/${appId}/issues`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
 
-    // The list cannot tell an unknown name from an out-of-scope one.
-    expect(unknown.status).toBe(200);
-    expect(hidden.status).toBe(200);
-    const unknownBody = (await unknown.json()) as { data: unknown[] };
-    const hiddenBody = (await hidden.json()) as { data: unknown[] };
-    expect(unknownBody.data.length).toBe(0);
-    expect(hiddenBody.data.length).toBe(0);
+    // Both an unknown app and an out-of-scope app are 404s.
+    expect(unknown.status).toBe(404);
+    expect(hidden.status).toBe(404);
   });
 
   it("rejects a token whose authorized party is another client", async () => {
     const token = await sign({
       claims: { sub: SUBJECT, azp: "other-client" },
       audience: [oidcProvider.clientId, "other-client"],
+    });
+    expect(await adminStatus(token)).toBe(401);
+  });
+
+  it("rejects a token with neither a granted identity nor a ruled group", async () => {
+    const token = await sign({
+      claims: { sub: "e2e-oidc-stranger", groups: ["e2e-no-such-group"] },
     });
     expect(await adminStatus(token)).toBe(401);
   });

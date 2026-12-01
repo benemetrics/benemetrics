@@ -1,9 +1,9 @@
 /**
  * Hop 1 — HTTP ingest -> NATS JetStream.
  *
- * A DSN-ingested envelope must land as a message on the `sentry.events`
+ * A DSN-ingested envelope must land as a message on the `benemetrics.events`
  * subject before the request answers 200, with its metric samples on
- * `sentry.metrics`. ClickHouse and Postgres are covered by the other hops
+ * `benemetrics.metrics`. ClickHouse and Postgres are covered by the other hops
  * (backend/tests/41, backend/tests/42, backend/tests/43, backend/tests/45).
  */
 
@@ -20,7 +20,6 @@ import {
   TEST_STREAM,
   waitFor,
 } from "./test-helpers";
-
 let nats: NatsConnection;
 
 beforeAll(async () => {
@@ -32,10 +31,10 @@ afterAll(async () => {
 });
 
 describe("Hop 1: ingest -> NATS", () => {
-  it("publishes an ingested envelope to sentry.events and answers the event id", async () => {
+  it("publishes an ingested envelope to benemetrics.events.{projectId}.{appId} and answers the event id", async () => {
     const app = await startTestApp();
     const eventId = crypto.randomUUID();
-    const url = new URL(`${TEST_ORIGIN}/api/${app.ingestKey}/envelope/`);
+    const url = new URL(`${TEST_ORIGIN}/api/1/envelope/`);
     url.searchParams.set("sentry_key", app.publicKey);
 
     const envelope = [
@@ -57,12 +56,25 @@ describe("Hop 1: ingest -> NATS", () => {
     expect(response.status).toBe(200);
     expect(((await response.json()) as { id: string }).id).toBe(eventId);
 
-    // The request only returns after the publish; the message is now the
-    // last one on the subject.
+    // The publish is batched (a 100ms flush), so the shard's newest message
+    // may still be a previous run's: poll until this event id shows up.
     const manager = await jetstreamManager(nats);
-    const message = await manager.streams.getMessage(TEST_STREAM, {
-      last_by_subj: TEST_EVENTS_SUBJECT,
-    });
+    const shard = `${TEST_EVENTS_SUBJECT}.${app.projectId}.${app.appId}`;
+    const message = await waitFor(
+      async () => {
+        const found = await manager.streams
+          .getMessage(TEST_STREAM, {
+            last_by_subj: shard,
+          })
+          .catch(() => null);
+        if (!found) return null;
+        const parsed = JSON.parse(new TextDecoder().decode(found.data)) as {
+          id: string;
+        };
+        return parsed.id === eventId ? found : null;
+      },
+      (found) => found !== null,
+    );
     expect(message).not.toBeNull();
 
     const published = JSON.parse(new TextDecoder().decode(message!.data)) as {
@@ -94,18 +106,19 @@ describe("Hop 1: ingest -> NATS", () => {
     expect(digests[0]!.type).toBe("message");
   });
 
-  it("answers 503 when a message cannot be published", async () => {
-    // A DSN for an app that does not exist is rejected before publishing;
-    // the publish path itself is exercised by every other ingestion test.
+  it("rejects an event without a DSN key (401)", async () => {
     const response = await fetch(`${TEST_ORIGIN}/api/000000/store/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ event_id: crypto.randomUUID(), message: "unknown app" }),
+      body: JSON.stringify({
+        event_id: crypto.randomUUID(),
+        message: "unknown app",
+      }),
     });
     expect(response.status).toBe(401);
   });
 
-  it("publishes the extracted metric samples to sentry.metrics", async () => {
+  it("publishes the extracted metric samples to benemetrics.metrics", async () => {
     const app = await startTestApp();
     const eventId = crypto.randomUUID();
 
@@ -123,7 +136,7 @@ describe("Hop 1: ingest -> NATS", () => {
     })();
     await nats.flush();
 
-    const url = new URL(`${TEST_ORIGIN}/api/${app.ingestKey}/envelope/`);
+    const url = new URL(`${TEST_ORIGIN}/api/1/envelope/`);
     url.searchParams.set("sentry_key", app.publicKey);
     const envelope = [
       JSON.stringify({ event_id: eventId, sent_at: new Date().toISOString() }),
@@ -161,7 +174,10 @@ describe("Hop 1: ingest -> NATS", () => {
       async () =>
         received
           .flatMap((payload) => payload.trim().split("\n"))
-          .map((line) => JSON.parse(line) as SampleRow)
+          .flatMap((line) => {
+            const parsed: unknown = JSON.parse(line);
+            return (Array.isArray(parsed) ? parsed : [parsed]) as SampleRow[];
+          })
           .filter((row) => row.eventId === eventId),
       (mine) => mine.length > 0,
     );
@@ -204,10 +220,13 @@ describe("Hop 1: ingest -> NATS", () => {
     await nats.flush();
 
     const ingest = async (eventId: string, level: string) => {
-      const url = new URL(`${TEST_ORIGIN}/api/${app.ingestKey}/envelope/`);
+      const url = new URL(`${TEST_ORIGIN}/api/1/envelope/`);
       url.searchParams.set("sentry_key", app.publicKey);
       const envelope = [
-        JSON.stringify({ event_id: eventId, sent_at: new Date().toISOString() }),
+        JSON.stringify({
+          event_id: eventId,
+          sent_at: new Date().toISOString(),
+        }),
         JSON.stringify({ type: "event", length: 0 }),
         JSON.stringify({
           event_id: eventId,
@@ -238,9 +257,14 @@ describe("Hop 1: ingest -> NATS", () => {
       async () =>
         received
           .flatMap((payload) => payload.trim().split("\n"))
-          .map((line) => JSON.parse(line) as SampleRow)
+          .flatMap((line) => {
+            const parsed: unknown = JSON.parse(line);
+            return (Array.isArray(parsed) ? parsed : [parsed]) as SampleRow[];
+          })
           .filter((row) => ingestedIds.includes(row.eventId)),
+      // Every event's samples must be in before absences mean anything.
       (mine) =>
+        mine.some((row) => row.eventId === infoId) &&
         mine.some(
           (row) => row.eventId === errorId && row.metric === "error_count",
         ) &&

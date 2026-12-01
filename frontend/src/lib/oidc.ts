@@ -1,167 +1,233 @@
 import * as client from "openid-client";
-import authEnv from "virtual:auth-env";
-import { getAdminToken, setAdminToken } from "./api";
+import authEnv from "./auth-env";
+import {
+  clearSession,
+  getRefreshToken,
+  getToken,
+  readIdTokenClaims,
+  readTokenExpiry,
+  setSessionTokens,
+  setUnauthorizedHandler,
+} from "./api";
 
-// Authorization-code + PKCE login for the SPA, built on openid-client.
-//
-// Provider settings are compiled into the bundle from the server environment
-// by `frontend/auth-env-plugin.ts` (`virtual:auth-env`); there is no runtime
-// config endpoint. The browser discovers the provider, runs the authorization
-// request with state/nonce/PKCE, exchanges the code, and stores the resulting
-// ID token in the same slot as the admin token. The backend verifies that
-// token against the provider's JWKS.
-//
-// `bootstrapOidc()` runs before React renders: with a provider configured and
-// no token stored the browser is sent to the identity provider immediately.
-// A failed exchange falls back to the admin-token prompt for the session
-// instead of retrying in a loop.
+// OIDC authorization-code + PKCE from the browser. The backend verifies the
+// resulting ID token against the provider's JWKS on every admin request
+// (backend/auth.ts), so the ID token — not the access token — is the bearer
+// credential we store.
 
 const STATE_KEY = "benemetrics.oidc.state";
 const VERIFIER_KEY = "benemetrics.oidc.verifier";
-const NONCE_KEY = "benemetrics.oidc.nonce";
-const FAILED_KEY = "benemetrics.oidc.failed";
+const RETURN_KEY = "benemetrics.oidc.returnTo";
 
-const ISSUER = (authEnv.OIDC_ISSUER ?? authEnv.OAUTH_ISSUER)?.replace(
-  /\/+$/,
-  "",
-);
-const CLIENT_ID = authEnv.OIDC_CLIENT_ID ?? authEnv.OAUTH_CLIENT_ID;
-const SCOPE = authEnv.OIDC_SCOPES ?? "openid email profile";
-const ENABLED = Boolean(ISSUER && CLIENT_ID);
+const ISSUER = (authEnv["OIDC_ISSUER"] ?? "").replace(/\/+$/, "");
+const CLIENT_ID = authEnv["OIDC_CLIENT_ID"] ?? "";
+const SCOPES = ["openid", "groups", ...(authEnv["OIDC_SCOPES"] ?? "").split(/\s+/)]
+  .filter((scope, index, all) => scope.length > 0 && all.indexOf(scope) === index)
+  .join(" ");
+const ALLOW_INSECURE_HTTP = authEnv["OIDC_ALLOW_INSECURE_HTTP"] === "true";
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+export const CALLBACK_PATH = "/auth/callback";
+const LOGIN_PATH = "/";
 
-let cached: {
-  key: string;
-  configuration: Promise<client.Configuration>;
-} | null = null;
+let configurationPromise: Promise<client.Configuration | null> | null = null;
 
-// Discovery is memoized per issuer/client id. HTTP issuers are only accepted
-// for loopback (local development and e2e); everything else must use TLS.
-function getConfiguration(): Promise<client.Configuration> {
-  if (!ISSUER || !CLIENT_ID) {
-    return Promise.reject(new Error("OIDC issuer/client id missing"));
+function sessionGet(key: string): string | null {
+  try {
+    return typeof sessionStorage === "undefined" ? null : sessionStorage.getItem(key);
+  } catch {
+    return null;
   }
+}
 
-  const key = `${ISSUER}|${CLIENT_ID}`;
-  if (cached?.key !== key) {
-    const issuer = new URL(ISSUER);
-    const configuration = client.discovery(
-      issuer,
-      CLIENT_ID,
-      undefined,
-      client.None(),
-      {
-        timeout: 10,
-        ...(LOOPBACK_HOSTS.has(issuer.hostname)
-          ? { execute: [client.allowInsecureRequests] }
-          : {}),
-      },
-    );
-    cached = { key, configuration };
-    void configuration.catch(() => {
-      if (cached?.configuration === configuration) cached = null;
+function sessionSet(key: string, value: string): void {
+  try {
+    sessionStorage?.setItem(key, value);
+  } catch {
+  }
+}
+
+function sessionRemove(key: string): void {
+  try {
+    sessionStorage?.removeItem(key);
+  } catch {
+  }
+}
+
+function getConfiguration(): Promise<client.Configuration | null> {
+  if (typeof window === "undefined" || typeof document === "undefined" || !ISSUER || !CLIENT_ID)
+    return Promise.resolve(null);
+  configurationPromise ??= client
+    .discovery(new URL(ISSUER), CLIENT_ID, undefined, client.None(), {
+      timeout: 10,
+      ...(ALLOW_INSECURE_HTTP ? { execute: [client.allowInsecureRequests] } : {}),
+    })
+    .catch((error: unknown) => {
+      console.error("[auth] OIDC discovery failed:", error);
+      return null;
     });
-  }
-
-  return cached.configuration;
+  return configurationPromise;
 }
 
-function redirectUri(): string {
-  return `${window.location.origin}/ui/auth/callback`;
+function isCallback(): boolean {
+  return window.location.pathname.replace(/\/+$/, "") === CALLBACK_PATH.replace(/\/+$/, "");
 }
 
-function isCallbackPath(): boolean {
-  return window.location.pathname.replace(/\/+$/, "").endsWith("/auth/callback");
-}
-
-async function startOidcLogin(): Promise<void> {
-  const configuration = await getConfiguration();
+async function startLogin(configuration: client.Configuration): Promise<void> {
+  // A provider error already came back once: render the app instead of
+  // bouncing into the same failing flow forever.
+  if (new URLSearchParams(window.location.search).has("auth_error")) return;
 
   const verifier = client.randomPKCECodeVerifier();
   const challenge = await client.calculatePKCECodeChallenge(verifier);
   const state = client.randomState();
-  const nonce = client.randomState();
-  sessionStorage.setItem(STATE_KEY, state);
-  sessionStorage.setItem(VERIFIER_KEY, verifier);
-  sessionStorage.setItem(NONCE_KEY, nonce);
+  sessionSet(STATE_KEY, state);
+  sessionSet(VERIFIER_KEY, verifier);
+  if (!isCallback()) {
+    sessionSet(
+      RETURN_KEY,
+      `${window.location.pathname}${window.location.search}${window.location.hash}`,
+    );
+  }
 
   const url = client.buildAuthorizationUrl(configuration, {
-    redirect_uri: redirectUri(),
-    scope: SCOPE,
+    redirect_uri: `${window.location.origin}${CALLBACK_PATH}`,
+    scope: SCOPES,
     state,
-    nonce,
     code_challenge: challenge,
     code_challenge_method: "S256",
   });
   window.location.assign(url.href);
 }
 
-async function completeOidcLogin(): Promise<boolean> {
-  if (!ENABLED) return false;
-
+async function completeLogin(configuration: client.Configuration): Promise<boolean> {
   const params = new URLSearchParams(window.location.search);
+  if (params.has("error")) {
+    params.delete("error");
+    params.delete("error_description");
+    history.replaceState(null, "", `${LOGIN_PATH}?auth_error=1`);
+    return false;
+  }
+
   const code = params.get("code");
   const state = params.get("state");
-  const expectedState = sessionStorage.getItem(STATE_KEY);
-  const verifier = sessionStorage.getItem(VERIFIER_KEY);
-  const nonce = sessionStorage.getItem(NONCE_KEY);
-  sessionStorage.removeItem(STATE_KEY);
-  sessionStorage.removeItem(VERIFIER_KEY);
-  sessionStorage.removeItem(NONCE_KEY);
+  const expectedState = sessionGet(STATE_KEY);
+  const verifier = sessionGet(VERIFIER_KEY);
+  sessionRemove(STATE_KEY);
+  sessionRemove(VERIFIER_KEY);
 
-  if (!code || !state || !verifier || !nonce || state !== expectedState) {
-    return false;
+  if (!code || !state || !verifier || state !== expectedState) return false;
+
+  const tokens = await client.authorizationCodeGrant(configuration, new URL(window.location.href), {
+    expectedState,
+    idTokenExpected: true,
+    pkceCodeVerifier: verifier,
+  });
+
+  if (!tokens.id_token) {
+    throw new Error("OIDC provider did not return an ID token");
   }
-
-  const configuration = await getConfiguration();
-  const tokens = await client.authorizationCodeGrant(
-    configuration,
-    new URL(window.location.href),
-    {
-      pkceCodeVerifier: verifier,
-      expectedState,
-      expectedNonce: nonce,
-      idTokenExpected: true,
-    },
+  const expiresIn = tokens.expiresIn();
+  setSessionTokens({
+    idToken: tokens.id_token,
+    refreshToken: tokens.refresh_token ?? null,
+    expiresAt:
+      expiresIn !== undefined ? Date.now() + expiresIn * 1000 : readTokenExpiry(tokens.id_token),
+  });
+  const returnTo = sessionGet(RETURN_KEY);
+  sessionRemove(RETURN_KEY);
+  // Only same-origin paths: reject protocol-relative URLs (`//host`).
+  history.replaceState(
+    null,
+    "",
+    returnTo?.startsWith("/") && !returnTo.startsWith("//") ? returnTo : LOGIN_PATH,
   );
-
-  // Throws when the ID token is missing or fails signature/claim validation.
-  tokens.claims();
-  if (typeof tokens.id_token !== "string" || tokens.id_token.length === 0) {
-    return false;
-  }
-
-  setAdminToken(tokens.id_token, "oidc");
   return true;
 }
 
-/** Runs before the app renders; redirects into the provider when needed. */
+let refreshPromise: Promise<boolean> | null = null;
+
+async function refresh(configuration: client.Configuration): Promise<boolean> {
+  const refreshToken = getRefreshToken();
+  if (!refreshToken) return false;
+  refreshPromise ??= client
+    .refreshTokenGrant(configuration, refreshToken)
+    .then((tokens) => {
+      const idToken = tokens.id_token ?? getToken();
+      if (!idToken) return false;
+      const expiresIn = tokens.expiresIn();
+      setSessionTokens({
+        idToken,
+        refreshToken: tokens.refresh_token ?? refreshToken,
+        expiresAt:
+          expiresIn !== undefined ? Date.now() + expiresIn * 1000 : readTokenExpiry(idToken),
+      });
+      return true;
+    })
+    .catch((error: unknown) => {
+      console.error("[auth] OIDC refresh failed:", error);
+      return false;
+    })
+    .finally(() => {
+      refreshPromise = null;
+    });
+  return refreshPromise;
+}
+
 export async function bootstrapOidc(): Promise<void> {
+  const configuration = await getConfiguration();
+  if (!configuration) return;
+
   try {
-    if (isCallbackPath()) {
-      const authenticated = await completeOidcLogin();
-      if (authenticated) {
-        sessionStorage.removeItem(FAILED_KEY);
-      } else {
-        // Do not bounce between the provider and the callback on a broken
-        // exchange: fall back to the admin-token prompt for this session.
-        sessionStorage.setItem(FAILED_KEY, "1");
-      }
-      window.location.replace("/ui/overview");
+    if (isCallback()) {
+      await completeLogin(configuration);
       return;
     }
 
-    if (!ENABLED) return;
-
-    if (getAdminToken()) {
-      sessionStorage.removeItem(FAILED_KEY);
-      return;
+    const token = getToken();
+    if (token) {
+      const expiry = readTokenExpiry(token);
+      if (expiry === null || expiry - 30_000 > Date.now()) return;
+      if (await refresh(configuration)) return;
     }
-    if (sessionStorage.getItem(FAILED_KEY)) return;
-
-    await startOidcLogin();
-  } catch {
-    sessionStorage.setItem(FAILED_KEY, "1");
+    clearSession();
+    await startLogin(configuration);
+  } catch (error) {
+    console.error("[auth] OIDC bootstrap failed:", error);
+    clearSession();
+    // Drop the callback query before rendering so a failed exchange does not
+    // leave the stale code in the URL.
+    if (isCallback()) {
+      history.replaceState(null, "", `${LOGIN_PATH}?auth_error=1`);
+    }
   }
+}
+
+setUnauthorizedHandler(async () => {
+  const configuration = await getConfiguration();
+  if (!configuration) return false;
+  if (await refresh(configuration)) return true;
+  clearSession();
+  try {
+    await startLogin(configuration);
+  } catch (error) {
+    console.error("[auth] OIDC recovery failed:", error);
+  }
+  return false;
+});
+
+export function signOut(): void {
+  clearSession();
+  void getConfiguration().then((configuration) => {
+    if (configuration) void startLogin(configuration);
+    else window.location.reload();
+  });
+}
+
+export function currentUser(): {
+  name?: string;
+  email?: string;
+  isAuthenticated: boolean;
+  isAdmin: boolean;
+} {
+  return { isAuthenticated: Boolean(getToken()), ...readIdTokenClaims() };
 }

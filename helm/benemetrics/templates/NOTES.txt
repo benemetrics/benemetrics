@@ -10,29 +10,27 @@ Benemetrics is installed as release "{{ .Release.Name }}" in namespace "{{ .Rele
 {{- range $.Values.ingress.tls }}
 {{- if has $host .hosts }}{{ $scheme = "https" }}{{ end }}
 {{- end }}
-   {{ $scheme }}://{{ .host }}/ui
+   {{ $scheme }}://{{ .host }}/
 {{- end }}
 
-2. Sign in with the admin token. It is the master credential
-   (`Authorization: API-Key <token>`):
+2. Sign in through the OIDC provider ({{ .Values.oidc.issuer }}).
 
-{{- if .Values.adminToken }}
-   {{ .Values.adminToken }}
-{{- else }}
-   kubectl --namespace {{ .Release.Namespace }} get secret {{ include "benemetrics.secretName" . }} \
-     -o jsonpath='{.data.admin-token}' | base64 -d; echo
-{{- end }}
-{{- if .Values.oidc.issuer }}
+   The admin surface requires a bearer ID token from that provider. Identities
+   whose `{{ .Values.oidc.groupsClaim }}` claim contains
+   `{{ .Values.oidc.adminGroup }}` have admin access; other identities need a
+   permission grant configured under Settings → Permissions.
 
-   An OIDC provider is configured ({{ .Values.oidc.issuer }}): the browser login
-   is the authorization-code + PKCE flow, and the admin token stays valid.
-{{- end }}
+   There is no admin token or API-key credential.
 {{- else }}
 
 1. The API is reachable in-cluster:
 
    kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "benemetrics.fullname" . }}-backend {{ .Values.backend.service.port }}:{{ .Values.backend.service.port }}
-   curl -H "Authorization: API-Key <admin-token>" http://127.0.0.1:{{ .Values.backend.service.port }}/api/admin/projects
+
+2. Open http://127.0.0.1:{{ .Values.backend.service.port }}/ and sign in through
+   the OIDC provider ({{ .Values.oidc.issuer }}).
+
+   There is no admin token or API-key credential.
 {{- end }}
 
 {{- if .Values.dependencies.nats.enabled }}

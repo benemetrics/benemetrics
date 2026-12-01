@@ -6,13 +6,11 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import {
-  issueFingerprint,
-  issuePresentation,
-  issueTitle,
-} from "../issues/grouping";
+import { issueFingerprint, issueDigest } from "../domain/issue-digest";
 
-function errorEvent(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function errorEvent(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
   return {
     event_id: "e1",
     message: "boom",
@@ -21,7 +19,11 @@ function errorEvent(overrides: Record<string, unknown> = {}): Record<string, unk
 }
 
 function frames(...list: Array<Record<string, unknown>>): unknown {
-  return { values: [{ type: "TypeError", value: "boom", stacktrace: { frames: list } }] };
+  return {
+    values: [
+      { type: "TypeError", value: "boom", stacktrace: { frames: list } },
+    ],
+  };
 }
 
 describe("Issue grouping", () => {
@@ -33,7 +35,9 @@ describe("Issue grouping", () => {
     });
 
     it("expands {{ default }} to the default component", () => {
-      const payload = errorEvent({ fingerprint: ["database-error", "{{ default }}"] });
+      const payload = errorEvent({
+        fingerprint: ["database-error", "{{ default }}"],
+      });
       expect(issueFingerprint(payload)).toBe(
         `database-error::${issueFingerprint({ ...payload, fingerprint: undefined })}`,
       );
@@ -90,9 +94,9 @@ describe("Issue grouping", () => {
     });
 
     it("is unknown for an exception without frames", () => {
-      expect(issueFingerprint({ exception: { values: [{ type: "Error" }] } })).toBe(
-        "unknown",
-      );
+      expect(
+        issueFingerprint({ exception: { values: [{ type: "Error" }] } }),
+      ).toBe("unknown");
     });
 
     it("keys a message event by its text", () => {
@@ -108,23 +112,25 @@ describe("Issue grouping", () => {
 
   describe("title", () => {
     it("uses the first exception's type and value", () => {
-      expect(issueTitle(errorEvent({ exception: frames() }))).toBe(
+      expect(issueDigest(errorEvent({ exception: frames() })).title).toBe(
         "TypeError: boom",
       );
     });
 
     it("falls back to the message", () => {
-      expect(issueTitle({ message: "plain failure" })).toBe("plain failure");
+      expect(issueDigest({ message: "plain failure" }).title).toBe(
+        "plain failure",
+      );
     });
 
     it("falls back to the fingerprint", () => {
-      expect(issueTitle({})).toBe("unknown");
+      expect(issueDigest({}).title).toBe("unknown");
     });
   });
 
-  describe("presentation", () => {
+  describe("digest fields", () => {
     it("uses the event's own culprit when present", () => {
-      const presentation = issuePresentation(
+      const presentation = issueDigest(
         errorEvent({
           culprit: "myFunction",
           exception: frames({ filename: "a.js", lineno: 7, function: "boom" }),
@@ -134,7 +140,7 @@ describe("Issue grouping", () => {
     });
 
     it("falls back to the crash frame's filename and line", () => {
-      const presentation = issuePresentation(
+      const presentation = issueDigest(
         errorEvent({
           exception: frames({ filename: "a.js", lineno: 7, function: "boom" }),
         }),
@@ -143,32 +149,32 @@ describe("Issue grouping", () => {
     });
 
     it("has no culprit without a frame", () => {
-      expect(issuePresentation(errorEvent()).culprit).toBeNull();
+      expect(issueDigest(errorEvent()).culprit).toBeNull();
     });
 
     it("normalizes the level and defaults it to error", () => {
-      expect(issuePresentation(errorEvent({ level: "WARNING" })).level).toBe(
+      expect(issueDigest(errorEvent({ level: "WARNING" })).level).toBe(
         "warning",
       );
-      expect(issuePresentation(errorEvent({ level: "fatal" })).level).toBe("fatal");
-      expect(issuePresentation(errorEvent()).level).toBe("error");
-      expect(issuePresentation(errorEvent({ level: "nonsense" })).level).toBe(
+      expect(issueDigest(errorEvent({ level: "fatal" })).level).toBe("fatal");
+      expect(issueDigest(errorEvent()).level).toBe("error");
+      expect(issueDigest(errorEvent({ level: "nonsense" })).level).toBe(
         "error",
       );
     });
 
     it("types an exception event as error and a message as message", () => {
-      expect(issuePresentation(errorEvent({ exception: frames() })).type).toBe(
+      expect(issueDigest(errorEvent({ exception: frames() })).type).toBe(
         "error",
       );
-      expect(issuePresentation(errorEvent()).type).toBe("message");
+      expect(issueDigest(errorEvent()).type).toBe("message");
     });
 
     it("carries the release", () => {
-      expect(issuePresentation(errorEvent({ release: "1.2.3" })).release).toBe(
+      expect(issueDigest(errorEvent({ release: "1.2.3" })).release).toBe(
         "1.2.3",
       );
-      expect(issuePresentation(errorEvent()).release).toBeNull();
+      expect(issueDigest(errorEvent()).release).toBeNull();
     });
   });
 });

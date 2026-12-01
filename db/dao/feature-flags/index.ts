@@ -1,0 +1,236 @@
+import type {
+  FeatureFlagStatus,
+  FeatureFlagVariant,
+} from "shared/feature-flags";
+import { db, type DbConn } from "db";
+import {
+  featureFlags,
+  flagSegments,
+  flagVariants,
+} from "db/schema/feature-flags";
+import { and, desc, eq, getColumns, inArray, sql, type SQL } from "drizzle-orm";
+import type { PgInsertValue } from "drizzle-orm/pg-core";
+import { cursorLimit } from "../cursor";
+import { one } from "db/utils";
+
+export type FeatureFlagRow = typeof featureFlags.$inferSelect & {
+  segments: string[];
+  variants: FeatureFlagVariant[];
+};
+
+export type FeatureFlagPatch = Partial<
+  Omit<PgInsertValue<typeof featureFlags>, "id">
+> & {
+  segments?: string[];
+  variants?: FeatureFlagVariant[];
+};
+
+const featureFlagWithSegments = {
+  ...getColumns(featureFlags),
+  segments: sql<
+    string[]
+  >`coalesce(jsonb_agg(${flagSegments.segmentId} order by ${flagSegments.position}, ${flagSegments.segmentId}) filter (where ${flagSegments.segmentId} is not null), '[]'::jsonb)`,
+  variants: sql<FeatureFlagVariant[]>`coalesce((
+    select jsonb_agg(
+      jsonb_build_object(
+        'key', ${flagVariants.key},
+        'name', ${flagVariants.name},
+        'value', ${flagVariants.value},
+        'weight', ${flagVariants.weight}
+      ) order by ${flagVariants.position}
+    )
+    from ${flagVariants}
+    where ${flagVariants.flagId} = ${featureFlags.id}
+  ), '[]'::jsonb)`,
+};
+
+function selectFlags(where: SQL | undefined, conn: DbConn = db) {
+  return conn
+    .select(featureFlagWithSegments)
+    .from(featureFlags)
+    .leftJoin(flagSegments, eq(flagSegments.flagId, featureFlags.id))
+    .where(where)
+    .groupBy(featureFlags.id);
+}
+
+async function setSegments(
+  flagId: string,
+  segmentIds: string[],
+  conn: DbConn,
+): Promise<void> {
+  await conn.delete(flagSegments).where(eq(flagSegments.flagId, flagId));
+  const unique = [...new Set(segmentIds)];
+  if (unique.length === 0) return;
+  await conn
+    .insert(flagSegments)
+    .values(
+      unique.map((segmentId, position) => ({ flagId, segmentId, position })),
+    )
+    .onConflictDoNothing();
+}
+
+async function setVariants(
+  flagId: string,
+  variants: FeatureFlagVariant[],
+  conn: DbConn,
+): Promise<void> {
+  await conn.delete(flagVariants).where(eq(flagVariants.flagId, flagId));
+  if (variants.length === 0) return;
+  await conn.insert(flagVariants).values(
+    variants.map((variant, position) => ({
+      flagId,
+      key: variant.key,
+      name: variant.name,
+      value: variant.value,
+      weight: variant.weight,
+      position,
+    })),
+  );
+}
+
+export const featureFlagDAO = {
+  countByProject: (projectId: string) =>
+    db.$count(featureFlags, eq(featureFlags.projectId, projectId)),
+
+  create: async (
+    data: Omit<PgInsertValue<typeof featureFlags>, "id"> & {
+      id?: string;
+      segments?: string[];
+      variants?: FeatureFlagVariant[];
+    },
+  ) => {
+    const { segments = [], variants = [], ...values } = data;
+    return db.transaction(async (tx) => {
+      const created = one(
+        await tx
+          .insert(featureFlags)
+          .values(values)
+          .returning({ id: featureFlags.id }),
+      );
+      await setSegments(created.id, segments, tx);
+      await setVariants(created.id, variants, tx);
+      return one(await selectFlags(eq(featureFlags.id, created.id), tx));
+    });
+  },
+
+  findById: (id: string) =>
+    selectFlags(eq(featureFlags.id, id))
+      .limit(1)
+      .then(([row]) => row),
+
+  findByKeyForScope: async (key: string, projectId: string) => {
+    const [row] = await selectFlags(
+      and(eq(featureFlags.key, key), eq(featureFlags.projectId, projectId)),
+    ).limit(1);
+    return row;
+  },
+
+  listForScope: async (projectId: string) =>
+    selectFlags(eq(featureFlags.projectId, projectId)),
+
+  // The configuration version (the OFREP ETag): a digest of every flag's
+  // id, status and updatedAt. Segment and variant edits bump updatedAt.
+  configVersion: async (projectId: string) => {
+    const [row] = await db
+      .select({
+        version: sql<string>`md5(coalesce(string_agg(${featureFlags.id}::text || ':' || ${featureFlags.status} || ':' || ${featureFlags.updatedAt}::text, '|' order by ${featureFlags.id}), ''))`,
+      })
+      .from(featureFlags)
+      .where(eq(featureFlags.projectId, projectId));
+    return `"${row!.version}"`;
+  },
+
+  // Serialises a read-merge-write under a row lock. Two concurrent PATCHes
+  // queue on `FOR UPDATE`, so the second merges onto the first's result
+  // instead of overwriting it.
+  updateMerged: async (
+    id: string,
+    build: (
+      current: FeatureFlagRow,
+      tx: DbConn,
+    ) => FeatureFlagPatch | Promise<FeatureFlagPatch>,
+  ) =>
+    db.transaction(async (tx) => {
+      // Lock the base row first; the aggregate select cannot use FOR UPDATE.
+      const [locked] = await tx
+        .select({ id: featureFlags.id })
+        .from(featureFlags)
+        .where(eq(featureFlags.id, id))
+        .for("update");
+      if (!locked) return;
+      const { segments, variants, ...values } = await build(
+        one(await selectFlags(eq(featureFlags.id, id), tx)),
+        tx,
+      );
+      // updatedAt is always set (it versions the ETag), so the SET is never
+      // empty even when only segments or variants change.
+      await tx
+        .update(featureFlags)
+        .set({ ...values, updatedAt: sql`now()` })
+        .where(eq(featureFlags.id, id));
+      if (segments !== undefined) await setSegments(id, segments, tx);
+      if (variants !== undefined) await setVariants(id, variants, tx);
+      const [updated] = await selectFlags(eq(featureFlags.id, id), tx);
+      return updated;
+    }),
+
+  list: async (options: {
+    cursor?: string;
+    limit?: number;
+    status?: FeatureFlagStatus;
+    type?: string;
+    search?: string;
+    projectId?: string | null;
+    projectIds?: string[];
+  }) => {
+    const limit = cursorLimit(options.limit);
+
+    const scope =
+      options.projectId !== undefined && options.projectId !== null
+        ? eq(featureFlags.projectId, options.projectId)
+        : options.projectIds
+          ? options.projectIds.length === 0
+            ? null
+            : inArray(featureFlags.projectId, options.projectIds)
+          : undefined;
+    if (scope === null) return [];
+
+    const filters = [];
+    if (options.status) filters.push(eq(featureFlags.status, options.status));
+    if (options.type) filters.push(eq(featureFlags.type, options.type));
+    if (options.search)
+      filters.push(
+        sql`lower(${featureFlags.key}) like ${`%${options.search.toLowerCase()}%`}`,
+      );
+
+    let after: SQL | undefined;
+    if (options.cursor) {
+      const [cursorRow] = await db
+        .select({ updatedAt: featureFlags.updatedAt })
+        .from(featureFlags)
+        .where(and(eq(featureFlags.id, options.cursor), scope))
+        .limit(1);
+      if (!cursorRow) return [];
+      after = sql`(${featureFlags.updatedAt}, ${featureFlags.id}) < (${cursorRow.updatedAt}::timestamptz, ${options.cursor}::uuid)`;
+    }
+
+    return await selectFlags(and(scope, ...filters, after))
+      .orderBy(desc(featureFlags.updatedAt), desc(featureFlags.id))
+      .limit(limit);
+  },
+
+  // Only drafts: the status check sits in the WHERE so a flag activated
+  // concurrently is never removed.
+  delete: (id: string, projectIds: string[]) =>
+    db
+      .delete(featureFlags)
+      .where(
+        and(
+          eq(featureFlags.id, id),
+          eq(featureFlags.status, "draft"),
+          projectIds.length > 0
+            ? inArray(featureFlags.projectId, projectIds)
+            : sql`false`,
+        ),
+      ),
+};

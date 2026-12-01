@@ -1,48 +1,91 @@
-import { Elysia } from "elysia";
-import "./arktype-config";
-import { ApiError } from "./errors";
-import ui from "../frontend/index.html";
-import { apiRoutes } from "./routes";
-import { startAlertSweeper } from "./alerting/evaluation";
-import { startDeadLetterWorker } from "./alerting/dead-letters";
-import { initClickHouse } from "./clickhouse";
-import { assertStorageConfigured } from "./storage";
-import { cron } from "@elysiajs/cron";
-import { generateAdminToken } from "./auth";
+import { Elysia, ElysiaCustomStatusResponse } from "elysia";
+import { staticPlugin } from "@elysiajs/static";
+import { configure } from "arktype/config";
+import { requireAdmin, withPermissions } from "./auth";
+import {
+  foreignKeyViolationConstraint,
+  uniqueViolationConstraint,
+} from "db/pg-errors";
+import { initClickHouse } from "clickhouse";
+import { join } from "node:path";
+import ui from "../frontend/public/index.html";
+
+// Must run before any route module constructs an ArkType schema.
+configure({ onUndeclaredKey: "delete" });
+
+// Route modules are dynamic imports so their schemas are built after the
+// global ArkType config above. The side-effects consumers live in
+// `backend/consumer-entry.ts` and never start here: every API replica
+// importing them would duplicate each durable consumer (see the Helm
+// `consumer` Deployment, which must stay a singleton).
+const { startAlertSweeper } = await import("./alerting/sweeper");
+const { startMetricsScraper } = await import("./domain/prometheus");
+const { permissionRoutes } = await import("./routes/permissions");
+const { appsRoutes } = await import("./routes/apps");
+const { issueRoutes } = await import("./routes/issues");
+const { issueDAO } = await import("db/dao/issues");
+const { retentionCutoff } = await import("clickhouse");
+const { projectRoutes } = await import("./routes/projects");
+const { featureFlagRoutes, segmentRoutes } =
+  await import("./routes/feature-flags");
+const { notificationRoutes } = await import("./routes/notifications");
+const { metricsRoutes } = await import("./routes/metrics");
+const { settingsRoutes } = await import("./routes/settings");
+const { ingestionRoutes } = await import("./routes/events");
+const { otlpRoutes } = await import("./routes/otlp");
+const { openFeatureRoutes, trackRoutes } = await import("./routes/ofrep");
+const { sourceMapUploadRoutes } = await import("./routes/cli");
 
 const SERVER_PORT = Number(process.env.PORT) || 31337;
 
-const adminTokenHash = await Bun.password.hash(generateAdminToken());
+const publicRoutes = new Elysia({ name: "public-routes" })
+  .use(ingestionRoutes)
+  .use(otlpRoutes)
+  .use(sourceMapUploadRoutes)
+  .use(trackRoutes);
 
-const app = new Elysia({
+const tokenRoutes = new Elysia({ name: "token-routes" })
+  .use(withPermissions)
+  .use(projectRoutes)
+  .use(appsRoutes)
+  .use(issueRoutes)
+  .use(metricsRoutes)
+  .use(featureFlagRoutes)
+  .use(segmentRoutes);
+
+const adminRoutes = new Elysia({ name: "admin-routes" })
+  .use(withPermissions)
+  .resolve(({ user }) => {
+    requireAdmin(user);
+    return {};
+  })
+  .use(permissionRoutes)
+  .use(settingsRoutes)
+  .use(notificationRoutes);
+
+export const api = new Elysia({ name: "api", prefix: "/api" })
+  .use(publicRoutes)
+  .use(tokenRoutes)
+  .use(adminRoutes);
+
+export const app = new Elysia({
   serve: {
-    // The server-wide body bound: generous enough for the 10 MB source-map
-    // upload, small enough that no request can exhaust the process.
-    maxRequestBodySize: 12 * 1024 * 1024,
     routes: {
-      "/ui": ui,
-      "/ui/*": ui,
+      // SPA routes render the app shell; API requests are handed back to
+      // Elysia. A bare `/*` native route answers only GET/HEAD and returns a
+      // 405 for any other method whose path it matches, which would shadow
+      // ingestion requests such as `/api/:id/envelope/` (the Sentry SDK
+      // always appends the trailing slash).
+      "/*": ui,
+      "/api/*": (request: Request): Response | Promise<Response> =>
+        app.fetch(request),
     },
   },
 })
-  .state("adminTokenHash", adminTokenHash)
-  .use(cron({
-    name: "admin-token-rotation",
-    pattern: "0 0 * * *",
-    run: async () => {
-      app.store.adminTokenHash = await Bun.password.hash(generateAdminToken());
-    },
-  }))
   .onError(({ code, error, set }) => {
-    if (error instanceof ApiError) {
-      set.status = error.httpStatus;
-      // A rate-limited answer carries the Sentry-compatible headers so the
-      // SDKs' own client limiter backs off.
-      if (error.rateLimit) {
-        set.headers["Retry-After"] = String(error.rateLimit.retryAfter);
-        set.headers["X-Sentry-Rate-Limits"] = `${error.rateLimit.retryAfter}:${error.rateLimit.categories}:${error.rateLimit.scope}`;
-      }
-      return { error: error.message };
+    if (error instanceof ElysiaCustomStatusResponse) {
+      set.status = error.code;
+      return error.response;
     }
     if (code === "VALIDATION") {
       set.status = 400;
@@ -52,21 +95,47 @@ const app = new Elysia({
       set.status = 404;
       return { error: "Not found" };
     }
-    console.error(`[${code}] ${error instanceof Error ? error.message : String(error)}`);
+    // An empty update (e.g. PATCH with `{}`) reaches Drizzle's `.set({})`,
+    // which throws "No values to set" client-side. That is a bad request,
+    // not a server failure.
+    if (error instanceof Error && error.message === "No values to set") {
+      set.status = 400;
+      return { error: "No fields to update" };
+    }
+    const constraint = uniqueViolationConstraint(error);
+    if (constraint) {
+      console.error(`[CONFLICT] unique constraint violated: ${constraint}`);
+      set.status = 409;
+      return {
+        error: `A resource with the same unique key already exists (${constraint})`,
+      };
+    }
+    const foreignKey = foreignKeyViolationConstraint(error);
+    if (foreignKey) {
+      console.error(`[CONFLICT] foreign key violated: ${foreignKey}`);
+      set.status = 400;
+      return { error: "A referenced resource does not exist" };
+    }
+    console.error(
+      `[${code}] ${error instanceof Error ? error.message : String(error)}`,
+    );
     set.status = 500;
     return { error: "Internal Server Error" };
   })
-  .get("/", () => Response.redirect("/ui"))
-  .use(apiRoutes);
+  .use(
+    await staticPlugin({
+      assets: join(import.meta.dir, "../frontend/public"),
+      prefix: "/",
+      bunFullstack: true,
+    }),
+  )
+  .use(api)
+  .use(openFeatureRoutes);
 
 if (import.meta.main) {
   app.listen(SERVER_PORT, async () => {
     console.log(`[Server] Sentry backend listening on port ${SERVER_PORT}`);
     try {
-      // NATS is connected when `./nats` is imported (publish side). The
-      // stream and its durable consumers belong to `backend/consumer.ts`;
-      // ClickHouse attaches its engine tables to those durables here.
-      assertStorageConfigured();
       await initClickHouse();
     } catch (err) {
       console.error(
@@ -76,10 +145,27 @@ if (import.meta.main) {
       process.exit(1);
     }
     startAlertSweeper();
-    startDeadLetterWorker();
+    startMetricsScraper();
+
+    Bun.cron(process.env.ISSUE_CLEANUP_CRON ?? "0 3 * * *", async () => {
+      try {
+        const cutoff = await retentionCutoff();
+        if (cutoff === new Date(0).toISOString()) return;
+        const deleted = await issueDAO.deleteStale(
+          new Date(Date.parse(cutoff) - 86_400_000).toISOString(),
+        );
+        if (deleted > 0) {
+          console.log(`[issues] deleted ${deleted} stale issues`);
+        }
+      } catch (err) {
+        console.error(
+          "[issues] cleanup failed:",
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }).unref();
   });
 }
 
 export type App = typeof app;
-
 export default app;

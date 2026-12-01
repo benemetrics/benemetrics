@@ -6,7 +6,6 @@
   "properties": {
     "nameOverride": { "type": "string" },
     "fullnameOverride": { "type": "string" },
-    "adminToken": { "type": "string" },
     "image": {
       "type": "object",
       "properties": {
@@ -67,7 +66,9 @@
                   "type": "object",
                   "properties": {
                     "path": { "type": "string", "minLength": 1 },
-                    "pathType": { "enum": ["Prefix", "Exact", "ImplementationSpecific"] }
+                    "pathType": {
+                      "enum": ["Prefix", "Exact", "ImplementationSpecific"]
+                    }
                   },
                   "required": ["path"]
                 }
@@ -78,14 +79,23 @@
         }
       }
     },
+    "valkey": {
+      "type": "object",
+      "properties": {
+        "url": { "type": "string" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
     "oidc": {
       "type": "object",
       "properties": {
         "issuer": { "type": "string" },
         "clientId": { "type": "string" },
-        "clientSecret": { "type": "string" },
-        "scopes": { "type": "string" }
-      }
+        "scopes": { "type": "string" },
+        "adminGroup": { "type": "string" },
+        "groupsClaim": { "type": "string" }
+      },
+      "required": ["issuer", "clientId"]
     },
     "dependencies": {
       "type": "object",
@@ -93,7 +103,8 @@
         "postgres": { "$ref": "#/definitions/dependency" },
         "clickhouse": { "$ref": "#/definitions/dependency" },
         "nats": { "$ref": "#/definitions/dependency" },
-        "objectStorage": { "$ref": "#/definitions/dependency" }
+        "objectStorage": { "$ref": "#/definitions/dependency" },
+        "valkey": { "$ref": "#/definitions/dependency" }
       }
     }
   },
@@ -114,7 +125,10 @@
           "type": "object",
           "properties": {
             "enabled": { "type": "boolean" },
-            "size": { "type": "string", "pattern": "^[0-9]+(Ei|Pi|Ti|Gi|Mi|Ki|E|P|T|G|M|K)?$" }
+            "size": {
+              "type": "string",
+              "pattern": "^[0-9]+(Ei|Pi|Ti|Gi|Mi|Ki|E|P|T|G|M|K)?$"
+            }
           }
         }
       }

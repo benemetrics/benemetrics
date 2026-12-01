@@ -1,182 +1,296 @@
-/**
- * Live feed: the browser subscribes to NATS directly.
- *
- * There is no backend fan-out: the UI opens its own WebSocket connection
- * to NATS (`nats.ws`) and subscribes to the `sentry.events` subject, where
- * every ingested envelope arrives as one JSON message (`id, projectId,
- * appId, envelopeHeader, envelopeItems, receivedAt, type`). Envelopes are
- * parsed with the same parser the events API uses
- * (`backend/events/utils.ts`), so a live item has exactly the shape the
- * list endpoint returns.
- *
- * One connection serves the whole UI: the pages subscribe to the feed, the
- * sidebar watches the connection state — that state is the health signal,
- * there is no health endpoint to poll.
- *
- * URL: `globalThis.__NATS_WS_URL__` when the deployment injects one
- * (production keeps NATS behind TLS, optionally with a token), otherwise
- * the local dev listener on the UI host (`ws://<hostname>:9222`), which
- * mirrors the NATS service of the compose file. The client reconnects on
- * its own; while it is down the pages keep polling.
- */
+import authEnv from "./auth-env";
+import type { StoredEventRecord } from "./event-view";
 
-import { connect, type NatsConnection, type Subscription } from "nats.ws";
-import {
-  convertSpanToTransaction,
-  normalizeTransactionPayload,
-  parseStoredEnvelope,
-} from "../../../backend/events/utils";
+export interface LiveIssueDigest {
+  eventId: string;
+  fingerprint: string;
+  title: string;
+  culprit: string | null;
+  level: string;
+  type: "error" | "message";
+  release: string | null;
+  environment: string | null;
+  user: string | null;
+  tags: Record<string, string>;
+}
+
+export interface LiveTrackedIssue {
+  id: string;
+  fingerprint: string;
+  title: string;
+}
 
 export interface LiveEventItem {
-  /** Event id, as stored (duplicate retries collapse by this id). */
   id: string;
   projectId: string;
-  appId: string | null;
-  receivedAt: string;
+  appId?: string;
   itemTypes: string[];
-  event: unknown;
-  transaction: unknown;
-  feedback: unknown;
+  event: Record<string, unknown> | null;
+  transaction: Record<string, unknown> | null;
+  feedback: Record<string, unknown> | null;
+  receivedAt: string;
+  issueEvents: LiveIssueDigest[];
 }
 
-export type LiveFeedStatus = "connected" | "disconnected";
-
-export interface LiveFeedHandlers {
-  onItem?: (item: LiveEventItem) => void;
-  onStatus?: (status: LiveFeedStatus) => void;
+export interface LiveIssueUpdate {
+  issues: LiveTrackedIssue[];
+  receivedAt?: string;
 }
 
-/** The subject the API publishes ingested envelopes to. */
-export const LIVE_SUBJECT = "sentry.events";
+export type LiveFeedStatus = "connecting" | "connected" | "closed" | "error";
 
-/** One feed message → an events-API item, or null when unknown. */
-export function parseLiveMessage(raw: string): LiveEventItem | null {
-  let message: {
-    id?: string;
-    projectId?: string;
-    appId?: string | null;
-    envelopeHeader?: string;
-    envelopeItems?: string;
-    receivedAt?: string;
-  };
+type LiveMessage = Record<string, unknown> & {
+  envelopeHeader: string;
+  envelopeItems: string;
+};
+
+export function parseLiveMessages(payload: string): LiveMessage[] {
+  const parsed: LiveMessage[] = [];
+  for (const line of payload.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const value: unknown = JSON.parse(line);
+      if (typeof value !== "object" || value === null || Array.isArray(value)) continue;
+      const record = value as Record<string, unknown>;
+      if (
+        typeof record["envelopeHeader"] !== "string" ||
+        typeof record["envelopeItems"] !== "string"
+      )
+        continue;
+      parsed.push(record as LiveMessage);
+    } catch {
+    }
+  }
+  return parsed;
+}
+
+function toItem(message: LiveMessage): LiveEventItem | null {
+  let items: Array<{ header?: { type?: string }; payload?: unknown }> = [];
   try {
-    message = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(message.envelopeItems);
+    if (!Array.isArray(parsed)) return null;
+    items = parsed as never;
   } catch {
     return null;
   }
-  if (!message || typeof message !== "object" || Array.isArray(message)) return null;
-
-  const parsed = parseStoredEnvelope({
-    envelopeHeader: message.envelopeHeader ?? "{}",
-    envelopeItems: message.envelopeItems ?? "[]",
-  });
-  if (!parsed) return null;
-
-  const items = parsed.items.map((item) =>
-    item.header.type === "span"
-      ? convertSpanToTransaction(item.header, item.payload)
-      : item,
-  );
-  const eventItem = items.find((item) => item.header.type === "event");
-  const transactionItem = items.find((item) => item.header.type === "transaction");
-  const feedbackItem = items.find(
-    (item) => item.header.type === "feedback" || item.header.type === "user_feedback",
-  );
-
+  const type = (item: { header?: { type?: string } }) => item.header?.type ?? "";
+  const pick = (name: string) => items.find((item) => type(item) === name)?.payload;
+  const event = pick("event");
+  const transaction = pick("transaction") ?? pick("span");
+  const feedback = pick("feedback") ?? pick("user_feedback");
+  let issueEvents: LiveIssueDigest[] = [];
+  if (typeof message["issueEvents"] === "string")
+    try {
+      const parsed: unknown = JSON.parse(message["issueEvents"]);
+      if (Array.isArray(parsed)) issueEvents = parsed as LiveIssueDigest[];
+    } catch {}
   return {
-    id: message.id ?? parsed.header.event_id ?? `${Date.now()}`,
-    projectId: message.projectId ?? "",
-    appId: message.appId ?? null,
-    receivedAt: message.receivedAt ?? new Date().toISOString(),
-    itemTypes: items.map((item) => item.header.type),
-    event: eventItem ? normalizeTransactionPayload(eventItem.payload) : null,
-    transaction: transactionItem ? normalizeTransactionPayload(transactionItem.payload) : null,
-    feedback: feedbackItem ? normalizeTransactionPayload(feedbackItem.payload) : null,
+    id: typeof message["id"] === "string" ? message["id"] : "",
+    projectId: typeof message["projectId"] === "string" ? message["projectId"] : "",
+    ...(typeof message["appId"] === "string" ? { appId: message["appId"] } : {}),
+    itemTypes: items.map(type),
+    event: event && typeof event === "object" ? (event as Record<string, unknown>) : null,
+    transaction:
+      transaction && typeof transaction === "object"
+        ? (transaction as Record<string, unknown>)
+        : null,
+    feedback:
+      feedback && typeof feedback === "object" ? (feedback as Record<string, unknown>) : null,
+    receivedAt:
+      typeof message["receivedAt"] === "string" ? message["receivedAt"] : new Date().toISOString(),
+    issueEvents,
   };
 }
 
-function defaultNatsWsUrl(): string {
-  const injected = (globalThis as { __NATS_WS_URL__?: string }).__NATS_WS_URL__;
-  if (injected) return injected;
-  if (typeof window === "undefined") return "ws://localhost:9222";
-  const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${scheme}//${window.location.hostname}:9222`;
-}
-
-type ItemHandler = (item: LiveEventItem) => void;
-type StatusHandler = (status: LiveFeedStatus) => void;
-
-const itemHandlers = new Set<ItemHandler>();
-const statusHandlers = new Set<StatusHandler>();
-let connection: NatsConnection | null = null;
-let subscription: Subscription | null = null;
-let connecting = false;
-let url: string | undefined;
-let currentStatus: LiveFeedStatus = "disconnected";
-
-function announce(status: LiveFeedStatus): void {
-  currentStatus = status;
-  for (const handler of statusHandlers) handler(status);
-}
-
-async function open(): Promise<void> {
-  if (connection || connecting) return;
-  connecting = true;
+export function parseIssueUpdates(payload: string): LiveIssueUpdate | null {
   try {
-    const nc = await connect({ servers: url ?? defaultNatsWsUrl() });
-    connection = nc;
-    subscription = nc.subscribe(LIVE_SUBJECT);
-    // Registration is only complete once the server has the SUB —
-    // otherwise a message published right after "connected" is lost.
-    await nc.flush();
-    announce("connected");
-    void (async () => {
-      if (!subscription) return;
-      for await (const message of subscription) {
-        const parsed = parseLiveMessage(new TextDecoder().decode(message.data));
-        if (!parsed) continue;
-        for (const handler of itemHandlers) handler(parsed);
-      }
-      announce("disconnected");
-    })();
+    const value: unknown = JSON.parse(payload);
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+    const record = value as Record<string, unknown>;
+    if (!Array.isArray(record["issues"])) return null;
+    return {
+      issues: record["issues"] as LiveTrackedIssue[],
+      ...(typeof record["receivedAt"] === "string" ? { receivedAt: record["receivedAt"] } : {}),
+    };
   } catch {
-    announce("disconnected");
-  } finally {
-    connecting = false;
+    return null;
   }
 }
 
-/**
- * Subscribes to the live feed; returns the unsubscribe function. The
- * connection is shared: it opens with the first subscriber and closes with
- * the last one. The feed is best-effort — a failed connect only means no
- * live items.
- */
-export function subscribeLiveFeed(
-  handlers: LiveFeedHandlers,
-  options: { url?: string } = {},
+export function toStoredEvent(item: LiveEventItem): StoredEventRecord {
+  return {
+    id: item.id,
+    receivedAt: item.receivedAt,
+    itemTypes: item.itemTypes,
+    event: item.event,
+    transaction: item.transaction,
+    feedback: item.feedback,
+  };
+}
+
+let nextSubscriptionId = 1;
+
+interface SubjectOptions {
+  url?: string;
+  authToken?: string;
+  getAuthToken?: () => string | null;
+}
+
+export function subscribeSubject(
+  subject: string,
+  handlers: {
+    onMessage: (payload: string) => void;
+    onStatus?: (status: LiveFeedStatus) => void;
+  },
+  options: SubjectOptions = {},
 ): () => void {
-  if (options.url) url = options.url;
-  if (handlers.onItem) itemHandlers.add(handlers.onItem);
-  if (handlers.onStatus) {
-    statusHandlers.add(handlers.onStatus);
-    // A late subscriber learns the state of the shared connection at once.
-    handlers.onStatus(currentStatus);
-  }
-  void open();
+  const url =
+    options.url ??
+    (authEnv["NATS_WS_URL"] ||
+      `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.hostname}:9222`);
+  const sid = String(nextSubscriptionId++);
+  let ws: WebSocket | null = null;
+  let buffer = "";
+  let closed = false;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let attempt = 0;
+
+  const onFrame = (data: string) => {
+    buffer += data;
+    for (;;) {
+      const lineEnd = buffer.indexOf("\r\n");
+      if (lineEnd < 0) return;
+      const line = buffer.slice(0, lineEnd);
+      const op = line.split(" ")[0];
+      if (op === "MSG") {
+        const count = Number(line.split(" ").at(-1));
+        const payloadStart = lineEnd + 2;
+        if (!Number.isFinite(count) || buffer.length < payloadStart + count) return;
+        handlers.onMessage(buffer.slice(payloadStart, payloadStart + count));
+        buffer = buffer.slice(payloadStart + count + 2);
+      } else if (op === "PING") {
+        ws?.send("PONG\r\n");
+        buffer = buffer.slice(lineEnd + 2);
+      } else {
+        buffer = buffer.slice(lineEnd + 2);
+      }
+    }
+  };
+
+  const scheduleReconnect = () => {
+    if (closed) return;
+    attempt += 1;
+    const delay = Math.min(30_000, 1_000 * 2 ** Math.min(attempt, 5));
+    retryTimer = setTimeout(connect, delay);
+  };
+
+  const connect = () => {
+    if (closed) return;
+    handlers.onStatus?.("connecting");
+    try {
+      ws = new WebSocket(url);
+    } catch {
+      handlers.onStatus?.("error");
+      scheduleReconnect();
+      return;
+    }
+    ws.binaryType = "arraybuffer";
+    ws.onopen = () => {
+      attempt = 0;
+      const authToken = options.authToken ?? options.getAuthToken?.() ?? undefined;
+      ws?.send(
+        `CONNECT ${JSON.stringify({
+          verbose: false,
+          pedantic: false,
+          tls_required: false,
+          name: "benemetrics-ui",
+          lang: "js",
+          version: "1.0.0",
+          protocol: 1,
+          ...(authToken ? { auth_token: authToken } : {}),
+        })}\r\n`,
+      );
+      ws?.send(`SUB ${subject} ${sid}\r\n`);
+      handlers.onStatus?.("connected");
+    };
+    ws.onmessage = (event) => {
+      const data: unknown = event.data;
+      if (typeof data === "string") onFrame(data);
+      else if (data instanceof ArrayBuffer) onFrame(new TextDecoder().decode(data));
+      else if (typeof Blob !== "undefined" && data instanceof Blob) void data.text().then(onFrame);
+    };
+    ws.onerror = () => {
+      if (!closed) handlers.onStatus?.("error");
+    };
+    ws.onclose = () => {
+      if (closed) return;
+      handlers.onStatus?.("closed");
+      scheduleReconnect();
+    };
+  };
+
+  connect();
 
   return () => {
-    if (handlers.onItem) itemHandlers.delete(handlers.onItem);
-    if (handlers.onStatus) statusHandlers.delete(handlers.onStatus);
-    if (itemHandlers.size > 0 || statusHandlers.size > 0) return;
+    closed = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    handlers.onStatus?.("closed");
     try {
-      subscription?.unsubscribe();
+      ws?.close();
     } catch {
-      // the connection is already gone
     }
-    subscription = null;
-    const open_connection = connection;
-    connection = null;
-    void open_connection?.close().catch(() => {});
+  };
+}
+
+export function subscribeLiveFeed(
+  handlers: {
+    onItem?: (item: LiveEventItem) => void;
+    onEvent?: (item: LiveEventItem) => void;
+    onIssues?: (update: LiveIssueUpdate) => void;
+    onStatus?: (status: LiveFeedStatus) => void;
+    projectId?: string;
+    appId?: string;
+  },
+  options: SubjectOptions & { projectId?: string; appId?: string } = {},
+): () => void {
+  const projectId = options.projectId ?? handlers.projectId;
+  const appId = options.appId ?? handlers.appId;
+  if (!projectId || !appId) return () => {};
+  const scope = `${projectId}.${appId}`;
+  const subjectOptions: SubjectOptions = {
+    ...(options.url !== undefined ? { url: options.url } : {}),
+    ...(options.authToken !== undefined ? { authToken: options.authToken } : {}),
+    ...(options.getAuthToken !== undefined ? { getAuthToken: options.getAuthToken } : {}),
+  };
+  const closeEvents = subscribeSubject(
+    `benemetrics.events.${scope}`,
+    {
+      onMessage: (payload) => {
+        for (const message of parseLiveMessages(payload)) {
+          const item = toItem(message);
+          if (!item) continue;
+          handlers.onEvent?.(item);
+          handlers.onItem?.(item);
+        }
+      },
+      ...(handlers.onStatus ? { onStatus: handlers.onStatus } : {}),
+    },
+    subjectOptions,
+  );
+
+  const closeIssues = subscribeSubject(
+    `benemetrics.issues.${scope}`,
+    {
+      onMessage: (payload) => {
+        const update = parseIssueUpdates(payload);
+        if (update) handlers.onIssues?.(update);
+      },
+    },
+    subjectOptions,
+  );
+
+  return () => {
+    closeEvents();
+    closeIssues();
   };
 }

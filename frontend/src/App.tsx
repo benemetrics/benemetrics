@@ -1,60 +1,84 @@
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import { AppChrome } from "./app/AppChrome";
-import { Overview } from "./app/pages/Overview";
-import { Issues } from "./app/pages/Issues";
-import { EventDetail } from "./app/pages/EventDetail";
-import { Performance } from "./app/pages/Performance";
-import { Logs } from "./app/pages/Logs";
-import { Alerts } from "./app/pages/Alerts";
-import { NewAlert } from "./app/pages/NewAlert";
-import { EditAlert } from "./app/pages/EditAlert";
-import { AlertChannels } from "./app/pages/AlertChannels";
-import { ChannelConfig } from "./app/pages/ChannelConfig";
-import { Releases } from "./app/pages/Releases";
-import { NewRelease } from "./app/pages/NewRelease";
-import { ReleaseDetail } from "./app/pages/ReleaseDetail";
-import { FeatureFlags } from "./app/pages/FeatureFlags";
-import { NewFeatureFlag } from "./app/pages/NewFeatureFlag";
-import { FlagConfig } from "./app/pages/FlagConfig";
-import { Segments } from "./app/pages/Segments";
-import { SourceMaps } from "./app/pages/SourceMaps";
-import { Permissions } from "./app/pages/Permissions";
-import { Projects } from "./app/pages/Projects";
-import { Setup } from "./app/pages/Setup";
-import { ErrorBoundary } from "./app/ErrorBoundary";
+import { createBrowserRouter, Navigate, Outlet, RouterProvider, useParams } from "react-router-dom";
+import { RootLayout } from "./components/root-layout";
+import { NotFoundPage } from "./components/not-found";
+import IndexPage from "./routes/index";
+import NoPermissionsPage from "./routes/no-permissions";
+import RedirectingPage from "./routes/redirecting";
+import SettingsLayout from "./routes/settings";
+import SettingsPermissionsPage from "./routes/settings.permissions";
+import SettingsRetentionPage from "./routes/settings.retention";
+import NotificationsPage from "./routes/notifications";
+import ProjectPage from "./routes/projects.$projectId.index";
+import ProjectFlagsPage from "./routes/projects.$projectId.flags";
+import AppLayout from "./routes/projects.$projectId.apps.$appId";
+import AppIssuesPage from "./routes/projects.$projectId.apps.$appId.index";
+import AppAlertsPage from "./routes/projects.$projectId.apps.$appId.alerts";
+import AppEventsPage from "./routes/projects.$projectId.apps.$appId.events";
+import EventDetailPage from "./routes/projects.$projectId.apps.$appId.events.$eventId";
+import IssueDetailPage from "./routes/projects.$projectId.apps.$appId.issues.$issueId";
+import AppLogSetupPage from "./routes/projects.$projectId.apps.$appId.log-setup";
+import AppMetricsSetupPage from "./routes/projects.$projectId.apps.$appId.metrics-setup";
+import AppPerformancePage from "./routes/projects.$projectId.apps.$appId.performance";
+import AppReleasesPage from "./routes/projects.$projectId.apps.$appId.releases";
+
+function UuidParams() {
+  const { projectId, appId } = useParams();
+  const uuid = /^[0-9a-f-]{36}$/i;
+  return uuid.test(projectId!) && (!appId || uuid.test(appId)) ? <Outlet /> : <NotFoundPage />;
+}
+
+const router = createBrowserRouter([
+  {
+    element: <RootLayout />,
+    children: [
+      { path: "/", element: <IndexPage /> },
+      { path: "/overview", element: <IndexPage /> },
+      { path: "/no-permissions", element: <NoPermissionsPage /> },
+      { path: "/notifications", element: <NotificationsPage /> },
+      { path: "/redirecting", element: <RedirectingPage /> },
+      // The OIDC redirect target: bootstrapOidc() exchanges the code
+      // before the router renders, so the element stays empty.
+      { path: "/auth/callback", element: null },
+      {
+        path: "/settings",
+        element: <SettingsLayout />,
+        children: [
+          {
+            index: true,
+            element: <Navigate to="/settings/permissions" replace />,
+          },
+          { path: "permissions", element: <SettingsPermissionsPage /> },
+          { path: "retention", element: <SettingsRetentionPage /> },
+        ],
+      },
+      {
+        path: "/projects/:projectId",
+        element: <UuidParams />,
+        children: [
+          { index: true, element: <ProjectPage /> },
+          { path: "flags", element: <ProjectFlagsPage /> },
+          {
+            path: "apps/:appId",
+            element: <AppLayout />,
+            children: [
+              { index: true, element: <AppIssuesPage /> },
+              { path: "alerts", element: <AppAlertsPage /> },
+              { path: "events", element: <AppEventsPage /> },
+              { path: "events/:eventId", element: <EventDetailPage /> },
+              { path: "issues/:issueId", element: <IssueDetailPage /> },
+              { path: "log-setup", element: <AppLogSetupPage /> },
+              { path: "metrics-setup", element: <AppMetricsSetupPage /> },
+              { path: "performance", element: <AppPerformancePage /> },
+              { path: "releases", element: <AppReleasesPage /> },
+            ],
+          },
+        ],
+      },
+      { path: "*", element: <NotFoundPage /> },
+    ],
+  },
+]);
 
 export function App() {
-  return (
-    <BrowserRouter basename="/ui">
-      <ErrorBoundary>
-        <Routes>
-          <Route element={<AppChrome />}>
-            <Route path="/" element={<Navigate to="/overview" replace />} />
-            <Route path="/overview" element={<Overview />} />
-            <Route path="/issues" element={<Issues />} />
-            <Route path="/issues/:eventId" element={<EventDetail />} />
-            <Route path="/performance" element={<Performance />} />
-            <Route path="/logs" element={<Logs />} />
-            <Route path="/alerts" element={<Alerts />} />
-            <Route path="/alerts/new" element={<NewAlert />} />
-            <Route path="/alerts/:ruleId/edit" element={<EditAlert />} />
-            <Route path="/alerts/channels" element={<AlertChannels />} />
-            <Route path="/alerts/channels/:channelId" element={<ChannelConfig />} />
-            <Route path="/releases" element={<Releases />} />
-            <Route path="/releases/new" element={<NewRelease />} />
-            <Route path="/releases/:releaseId" element={<ReleaseDetail />} />
-            <Route path="/feature-flags" element={<FeatureFlags />} />
-            <Route path="/feature-flags/new" element={<NewFeatureFlag />} />
-            <Route path="/feature-flags/:flagId" element={<FlagConfig />} />
-            <Route path="/segments" element={<Segments />} />
-            <Route path="/source-maps" element={<SourceMaps />} />
-          <Route path="/permissions" element={<Permissions />} />
-            <Route path="/projects" element={<Projects />} />
-            <Route path="/setup" element={<Setup />} />
-          </Route>
-          <Route path="*" element={<Navigate to="/overview" replace />} />
-        </Routes>
-      </ErrorBoundary>
-    </BrowserRouter>
-  );
+  return <RouterProvider router={router} />;
 }

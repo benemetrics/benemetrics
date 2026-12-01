@@ -1,0 +1,201 @@
+import { Link } from "@/components/app-link";
+import { MonitorPlay } from "lucide-react";
+import type { ReactNode } from "react";
+import type { Level } from "@/lib/data";
+import { cn } from "@/lib/utils";
+
+const levelClass: Record<Level, string> = {
+  fatal: "bg-destructive/20 text-destructive border-destructive/40",
+  error: "bg-destructive/10 text-destructive border-destructive/30",
+  warning: "bg-warning/10 text-warning border-warning/30",
+  info: "bg-info/10 text-info border-info/30",
+};
+
+export function LevelBadge({ level }: { level: Level }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-sm border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider",
+        levelClass[level],
+      )}
+    >
+      {level}
+    </span>
+  );
+}
+
+export function formatReplayDuration(seconds?: number) {
+  if (!seconds) return "";
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return m > 0 ? `${m}m ${s}s` : `${s}s`;
+}
+
+export function ReplayBadge({
+  duration,
+  className,
+  onClick,
+}: {
+  duration?: number | undefined;
+  className?: string;
+  onClick?: () => void;
+}) {
+  const content = (
+    <>
+      <MonitorPlay className="h-3 w-3" aria-hidden />
+      replay{duration ? ` ${formatReplayDuration(duration)}` : ""}
+    </>
+  );
+  if (!onClick) {
+    return (
+      <span
+        title="Session replay available (rrweb)"
+        className={cn(
+          "inline-flex shrink-0 items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-primary",
+          className,
+        )}
+      >
+        {content}
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      title="Watch session replay (rrweb)"
+      aria-label={`Watch session replay${duration ? `, ${formatReplayDuration(duration)}` : ""}`}
+      onClick={onClick}
+      className={cn(
+        "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-primary hover:bg-primary/20",
+        className,
+      )}
+    >
+      {content}
+    </button>
+  );
+}
+
+export function Pill({
+  children,
+  tone = "muted",
+}: {
+  children: ReactNode;
+  tone?: "muted" | "primary" | "warning" | "destructive";
+}) {
+  const tones = {
+    muted: "bg-muted text-muted-foreground border-border",
+    primary: "bg-accent text-accent-foreground border-primary/30",
+    warning: "bg-warning/10 text-warning border-warning/30",
+    destructive: "bg-destructive/10 text-destructive border-destructive/30",
+  };
+  return (
+    <span
+      className={cn(
+        "inline-flex max-w-full flex-wrap items-center gap-1 break-all rounded-sm border px-1.5 py-0.5 font-mono text-[11px]",
+        tones[tone],
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+export function Toggle({
+  on,
+  onChange,
+  label,
+}: {
+  on: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+}) {
+  return (
+    <button
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      onClick={() => onChange(!on)}
+      className={cn(
+        "relative h-5 w-9 shrink-0 rounded-full border transition-colors",
+        on ? "border-primary bg-primary/30" : "border-border bg-muted",
+      )}
+    >
+      <span
+        className={cn(
+          "absolute top-0.5 h-3.5 w-3.5 rounded-full transition-all",
+          on ? "left-[18px] bg-primary" : "left-0.5 bg-muted-foreground",
+        )}
+      />
+    </button>
+  );
+}
+
+export function Stat({
+  label,
+  value,
+  hint,
+}: {
+  label: string;
+  value: ReactNode;
+  hint?: ReactNode;
+}) {
+  return (
+    <div className="panel p-4">
+      <div className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+        {label}
+      </div>
+      <div className="mt-1 text-2xl font-semibold">{value}</div>
+      {hint && <div className="mt-1 text-xs text-muted-foreground">{hint}</div>}
+    </div>
+  );
+}
+
+export function Crumbs({
+  items,
+}: {
+  items: { label: string; to?: string; params?: Record<string, string> }[];
+}) {
+  return (
+    <nav className="flex flex-wrap items-center gap-1 font-mono text-xs text-muted-foreground">
+      <span className="text-primary">~</span>
+      {items.map((it, i) => (
+        <span key={i} className="flex min-w-0 max-w-full items-center gap-1 break-all">
+          <span>/</span>
+          {it.to ? (
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            <Link to={it.to as any} params={it.params as any} className="hover:text-foreground">
+              {it.label}
+            </Link>
+          ) : (
+            <span className="text-foreground">{it.label}</span>
+          )}
+        </span>
+      ))}
+    </nav>
+  );
+}
+
+export function Btn({
+  children,
+  variant = "ghost",
+  className,
+  ...props
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "ghost" | "danger" }) {
+  const v = {
+    primary: "bg-primary text-primary-foreground hover:bg-primary/90 border-primary",
+    ghost: "bg-secondary text-secondary-foreground hover:bg-muted border-border",
+    danger: "bg-destructive/10 text-destructive hover:bg-destructive/20 border-destructive/30",
+  };
+  return (
+    <button
+      {...props}
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-50",
+        v[variant],
+        className,
+      )}
+    >
+      {children}
+    </button>
+  );
+}

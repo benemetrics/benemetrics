@@ -1,126 +1,54 @@
-
+import { db } from "db";
 import { issueDAO } from "db/dao/issues";
-import { extractEventItems } from "../events/utils";
-import {
-  issueDigestsFromPayloads,
-  type IssueDigest,
-} from "./grouping";
+import { nats, TOPICS } from "../nats";
+import { fireIssueTriggerRules } from "../alerting/evaluation";
+import type { IssueDigest } from "../domain/issue-digest";
+import type { TrackedIssue } from "../protocol/issues";
 
-export interface TrackedIssue {
-  id: string;
-  fingerprint: string;
-  title: string;
-  /** The occurrence's tags — the dimensions an alert rule filters on. */
-  tags: Record<string, string>;
-}
-
-export interface IssueTrackingResult {
-  newIssues: TrackedIssue[];
-  regressions: TrackedIssue[];
-}
-
-// The digests of a message: the ones the ingest handler attached, or — for
-// a message published before the digest existed — the ones extracted from
-// the envelope items.
-export function parseIssueDigests(
-  issueEvents: string | undefined,
-  envelopeItems: string,
-): IssueDigest[] {
-  if (issueEvents) {
-    try {
-      const digests = JSON.parse(issueEvents);
-      if (Array.isArray(digests)) return digests as IssueDigest[];
-    } catch {
-      // Fall through to the envelope items.
-    }
-  }
-  return issueDigestsFromPayloads(extractEventItems(envelopeItems));
-}
-
-export async function trackIssuesForEvent(
+export async function applyIngestedEvent(
   appId: string,
   digests: IssueDigest[],
   receivedAt: string,
-  latestEventId: string,
-): Promise<IssueTrackingResult> {
-  // One entry per fingerprint: the first digest plus the occurrence count.
-  const occurrences = new Map<string, { digest: IssueDigest; count: number }>();
-  for (const digest of digests) {
-    const existing = occurrences.get(digest.fingerprint);
-    if (existing) existing.count += 1;
-    else occurrences.set(digest.fingerprint, { digest, count: 1 });
+  projectId: string,
+): Promise<void> {
+  if (digests.length === 0) return;
+  const scope = { appId, projectId, receivedAt };
+  const issues = await db.transaction(async (tx) => {
+    const groups = new Map<string, IssueDigest[]>();
+    for (const digest of digests) {
+      const list = groups.get(digest.fingerprint);
+      if (list) list.push(digest);
+      else groups.set(digest.fingerprint, [digest]);
+    }
+
+    const newIssues: TrackedIssue[] = [];
+    const regressions: TrackedIssue[] = [];
+    for (const [fingerprint, list] of groups) {
+      const row = await issueDAO.insert(
+        { appId, fingerprint, firstRelease: list[0]!.release, receivedAt },
+        tx,
+      );
+      if (!row) continue;
+      const tracked = { fingerprint, title: list.at(-1)!.title };
+      if (row.created) {
+        newIssues.push({ id: row.id, ...tracked });
+      } else {
+        const regressed = await issueDAO.regress(appId, fingerprint, tx);
+        if (regressed) regressions.push({ id: regressed.id, ...tracked });
+      }
+    }
+
+    if (newIssues.length > 0)
+      await fireIssueTriggerRules(tx, scope, "new_issue", newIssues);
+    if (regressions.length > 0)
+      await fireIssueTriggerRules(tx, scope, "regression", regressions);
+    return [...newIssues, ...regressions];
+  });
+
+  if (issues.length > 0) {
+    void nats.publish(
+      `${TOPICS.ISSUES}.${projectId}.${appId}`,
+      JSON.stringify({ issues, receivedAt }),
+    );
   }
-
-  const tracked = await Promise.all(
-    [...occurrences].map(
-      async ([
-        fingerprint,
-        { digest, count },
-      ]): Promise<{
-        newIssue?: TrackedIssue;
-        regression?: TrackedIssue;
-      }> => {
-        const occurrence = {
-          receivedAt,
-          latestEventId,
-          occurrences: count,
-          title: digest.title,
-          culprit: digest.culprit,
-          level: digest.level,
-          type: digest.type,
-          release: digest.release,
-          tags: digest.tags,
-        };
-        const created = await issueDAO.createIfNew({
-          appId,
-          fingerprint,
-          title: digest.title,
-          culprit: digest.culprit,
-          level: digest.level,
-          type: digest.type,
-          firstRelease: digest.release,
-          lastRelease: digest.release,
-          tags: JSON.stringify(digest.tags ?? {}),
-          eventCount: count,
-          firstSeen: receivedAt,
-          lastSeen: receivedAt,
-          latestEventId,
-        });
-        if (created) {
-          return {
-            newIssue: {
-              id: created.id,
-              fingerprint: created.fingerprint,
-              title: created.title,
-              tags: digest.tags ?? {},
-            },
-          };
-        }
-
-        const regressed = await issueDAO.regressIfResolved(
-          appId,
-          fingerprint,
-          occurrence,
-        );
-        if (regressed) {
-          return {
-            regression: {
-              id: regressed.id,
-              fingerprint: regressed.fingerprint,
-              title: regressed.title,
-              tags: digest.tags ?? {},
-            },
-          };
-        }
-
-        await issueDAO.markSeen(appId, fingerprint, occurrence);
-        return {};
-      },
-    ),
-  );
-
-  return {
-    newIssues: tracked.flatMap((entry) => (entry.newIssue ? [entry.newIssue] : [])),
-    regressions: tracked.flatMap((entry) => (entry.regression ? [entry.regression] : [])),
-  };
 }

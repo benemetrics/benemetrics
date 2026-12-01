@@ -1,27 +1,24 @@
 /**
  * API Test: the ingest hygiene caps.
  *
- * The per-request cost is bounded: a client that spams cannot make the
- * server read an unbounded body, decompress a bomb, or push an unbounded
- * number of items. The rate limits (per source, per app) are the reverse
- * proxy's job — nothing here limits how much a client sends over time.
+ * The application bounds the number of items and spans per request.
+ * Byte-size limits are a deployment concern.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
-import { gzipSync } from "node:zlib";
-import { handleFetch as fetch, startTestApp, TEST_ORIGIN } from "./test-helpers";
-
-const uniq = () => Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
-
+import { describe, it, expect, beforeAll, afterEach } from "bun:test";
+import {
+  ADMIN_HEADERS,
+  handleFetch as fetch,
+  startTestApp,
+  TEST_ORIGIN,
+  waitFor,
+} from "./test-helpers";
 let app: Awaited<ReturnType<typeof startTestApp>>;
 
 const ENV_KEYS = [
-  "INGEST_MAX_ENVELOPE_BYTES",
-  "INGEST_MAX_DECOMPRESSED_BYTES",
-  "INGEST_MAX_LARGE_ENVELOPE_BYTES",
   "INGEST_MAX_ENVELOPE_ITEMS",
+  "INGEST_MAX_REPLAY_ITEMS",
   "INGEST_MAX_OTLP_SPANS",
-  "INGEST_MAX_OTLP_BYTES",
 ];
 
 function setEnv(key: string, value: string | undefined): void {
@@ -31,18 +28,16 @@ function setEnv(key: string, value: string | undefined): void {
 
 async function ingestEnvelope(
   body: string,
-  options: { gzip?: boolean; contentType?: string } = {},
+  options: { contentType?: string } = {},
 ): Promise<Response> {
-  const url = new URL(`${TEST_ORIGIN}/api/${app.ingestKey}/envelope/`);
+  const url = new URL(`${TEST_ORIGIN}/api/1/envelope/`);
   url.searchParams.set("sentry_key", app.publicKey);
-  const payload = options.gzip ? gzipSync(Buffer.from(body, "utf8")) : body;
   return fetch(url, {
     method: "POST",
     headers: {
       "Content-Type": options.contentType ?? "application/x-sentry-envelope",
-      ...(options.gzip ? { "Content-Encoding": "gzip" } : {}),
     },
-    body: payload,
+    body,
   });
 }
 
@@ -50,9 +45,31 @@ function envelopeWithItems(count: number, itemSize = 10): string {
   const lines: string[] = [JSON.stringify({ event_id: crypto.randomUUID() })];
   for (let index = 0; index < count; index += 1) {
     const id = crypto.randomUUID();
-    lines.push(JSON.stringify({ type: "event", content_type: "application/json" }));
     lines.push(
-      JSON.stringify({ event_id: id, message: "x".repeat(itemSize), level: "error" }),
+      JSON.stringify({ type: "event", content_type: "application/json" }),
+    );
+    lines.push(
+      JSON.stringify({
+        event_id: id,
+        message: "x".repeat(itemSize),
+        level: "error",
+      }),
+    );
+  }
+  return lines.join("\n");
+}
+
+function envelopeWithReplayItems(count: number, itemSize = 10): string {
+  const lines: string[] = [JSON.stringify({ event_id: crypto.randomUUID() })];
+  for (let index = 0; index < count; index += 1) {
+    lines.push(
+      JSON.stringify({
+        type: "replay_recording",
+        content_type: "application/json",
+      }),
+    );
+    lines.push(
+      JSON.stringify({ segment: `s-${index}`, data: "x".repeat(itemSize) }),
     );
   }
   return lines.join("\n");
@@ -62,51 +79,36 @@ beforeAll(async () => {
   app = await startTestApp();
 });
 
-afterAll(() => {
+// Each test sets only the caps it exercises.
+afterEach(() => {
   for (const key of ENV_KEYS) setEnv(key, undefined);
 });
 
 describe("Ingest hygiene caps", () => {
-  it("rejects a body over the envelope cap with 413", async () => {
-    setEnv("INGEST_MAX_ENVELOPE_BYTES", "512");
-    const response = await ingestEnvelope(envelopeWithItems(1, 2000));
-    expect(response.status).toBe(413);
-  });
-
-  it("rejects a gzip body whose decompressed size is over the cap with 413", async () => {
-    setEnv("INGEST_MAX_DECOMPRESSED_BYTES", "512");
-    const response = await ingestEnvelope(envelopeWithItems(1, 2000), { gzip: true });
-    expect(response.status).toBe(413);
-  });
-
   it("rejects an envelope with too many items with 413", async () => {
     setEnv("INGEST_MAX_ENVELOPE_ITEMS", "2");
     const response = await ingestEnvelope(envelopeWithItems(3));
     expect(response.status).toBe(413);
   });
 
-  it("accepts a large body once a replay item is declared", async () => {
-    setEnv("INGEST_MAX_ENVELOPE_BYTES", "512");
-    setEnv("INGEST_MAX_LARGE_ENVELOPE_BYTES", "1024 * 1024");
-    setEnv("INGEST_MAX_ENVELOPE_ITEMS", "10");
-    const id = crypto.randomUUID();
-    const body = [
-      JSON.stringify({ event_id: id }),
-      JSON.stringify({ type: "replay_recording" }),
-      JSON.stringify({ id: "segment", segment_id: "0", replay_id: "r1", timestamp: 1, data: { x: "y".repeat(2000) } }),
-    ].join("\n");
-    const response = await ingestEnvelope(body);
-    expect(response.status).toBe(200);
+  it("uses the replay item cap for replay envelopes", async () => {
+    setEnv("INGEST_MAX_ENVELOPE_ITEMS", "2");
+    setEnv("INGEST_MAX_REPLAY_ITEMS", "3");
+
+    const allowed = await ingestEnvelope(envelopeWithReplayItems(3));
+    expect(allowed.status).toBe(200);
+
+    const rejected = await ingestEnvelope(envelopeWithReplayItems(4));
+    expect(rejected.status).toBe(413);
   });
 
-  it("accepts a normal envelope", async () => {
-    setEnv("INGEST_MAX_ENVELOPE_BYTES", "1024 * 1024");
-    setEnv("INGEST_MAX_ENVELOPE_ITEMS", "100");
+  it("accepts an envelope at the item cap", async () => {
+    setEnv("INGEST_MAX_ENVELOPE_ITEMS", "2");
     const response = await ingestEnvelope(envelopeWithItems(2));
     expect(response.status).toBe(200);
   });
 
-  it("answers a retried event id without publishing it again", async () => {
+  it("answers a retried event with its event id", async () => {
     const id = crypto.randomUUID();
     const body = [
       JSON.stringify({ event_id: id }),
@@ -118,13 +120,48 @@ describe("Ingest hygiene caps", () => {
     expect(first.status).toBe(200);
     const second = await ingestEnvelope(body);
     expect(second.status).toBe(200);
-    // The same id comes back — the client sees one accepted event.
+    expect(await first.json()).toEqual({ id });
     expect(await second.json()).toEqual({ id });
+  });
+
+  // BUG: a retry (same event_id) is stored again. The events table keys on
+  // (projectId, receivedAt, id) and every retry gets a new receivedAt.
+  it.failing("stores a retried event id once", async () => {
+    const id = crypto.randomUUID();
+    const body = [
+      JSON.stringify({ event_id: id }),
+      JSON.stringify({ type: "event", content_type: "application/json" }),
+      JSON.stringify({
+        event_id: id,
+        message: "retried twice",
+        level: "error",
+      }),
+    ].join("\n");
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      expect((await ingestEnvelope(body)).status).toBe(200);
+    }
+
+    const stored = await waitFor(
+      async () =>
+        (
+          (await (
+            await fetch(
+              `${TEST_ORIGIN}/api/apps/${app.appId}/events?limit=50`,
+              {
+                headers: ADMIN_HEADERS,
+              },
+            )
+          ).json()) as { data: Array<{ id: string }> }
+        ).data.filter((event) => event.id === id),
+      (rows) => rows.length >= 2,
+      5000,
+    );
+    expect(stored).toHaveLength(1);
   });
 
   it("rejects an OTLP request with too many spans", async () => {
     setEnv("INGEST_MAX_OTLP_SPANS", "1");
-    const url = new URL(`${TEST_ORIGIN}/api/${app.ingestKey}/otlp/v1/traces`);
+    const url = new URL(`${TEST_ORIGIN}/api/1/otlp/v1/traces`);
     url.searchParams.set("sentry_key", app.publicKey);
     const response = await fetch(url, {
       method: "POST",
@@ -135,8 +172,40 @@ describe("Ingest hygiene caps", () => {
             scopeSpans: [
               {
                 spans: [
-                  { traceId: crypto.randomUUID().replace(/-/g, ""), spanId: "a" },
-                  { traceId: crypto.randomUUID().replace(/-/g, ""), spanId: "b" },
+                  {
+                    traceId: crypto.randomUUID().replace(/-/g, ""),
+                    spanId: "a",
+                  },
+                  {
+                    traceId: crypto.randomUUID().replace(/-/g, ""),
+                    spanId: "b",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    });
+    expect(response.status).toBe(413);
+  });
+
+  it("counts every span in one OTLP trace", async () => {
+    setEnv("INGEST_MAX_OTLP_SPANS", "1");
+    const url = new URL(`${TEST_ORIGIN}/api/1/otlp/v1/traces`);
+    url.searchParams.set("sentry_key", app.publicKey);
+    const traceId = crypto.randomUUID().replace(/-/g, "");
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        resourceSpans: [
+          {
+            scopeSpans: [
+              {
+                spans: [
+                  { traceId, spanId: "a" },
+                  { traceId, spanId: "b" },
                 ],
               },
             ],

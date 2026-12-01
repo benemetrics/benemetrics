@@ -1,31 +1,28 @@
 {
-  "name": "sentry",
+  "name": "benemetrics",
   "module": "index.ts",
   "type": "module",
   "private": true,
   "scripts": {
     "typecheck": "bun check",
-    "test": "bun test --parallel=1 backend/tests/ e2e/",
+    "test": "bun test --parallel=1 --timeout=30000 backend/tests/ e2e/",
     "dev": "bun --hot backend/index.ts",
     "start": "bun backend/index.ts",
-    "consumer": "bun backend/consumer.ts",
-    "test:error-tracking": "bun test e2e/01-error-tracking.test.ts",
-    "test:error-tracking-ui": "bun test e2e/01-error-tracking-ui.test.ts",
-    "test:release-tracking": "bun test e2e/02-release-tracking.test.ts",
-    "test:performance": "bun test e2e/03-performance-monitoring.test.ts",
-    "test:session-replay": "bun test e2e/04-session-replay.test.ts",
-    "test:breadcrumbs": "bun test e2e/05-breadcrumbs.test.ts",
-    "test:alerting": "bun test e2e/06-alerting.test.ts",
-    "test:alerting-rules": "bun test backend/tests/16-alerting-rules.test.ts",
-    "test:authentication": "bun test e2e/08-authentication.test.ts",
-    "test:feature-flags": "bun test e2e/09-feature-flags.test.ts",
-    "test:projects": "bun test backend/tests/12-projects-apps.test.ts"
+    "postinstall": "bun install --cwd frontend --silent",
+    "build": "bun -e 'import { rm } from \"node:fs/promises\"; import tailwind from \"bun-plugin-tailwind\"; import authEnv from \"./frontend/auth-env-plugin\"; await rm(\"dist\", { recursive: true, force: true }); const r = await Bun.build({ entrypoints: [\"./backend/index.ts\", \"./backend/consumer-entry.ts\"], outdir: \"dist\", target: \"bun\", minify: true, plugins: [tailwind, authEnv], external: [\"crypto\"] }); if (!r.success) { for (const l of r.logs) console.error(l); process.exit(1); }'",
+    "docker:stress": "docker compose -f docker-compose.yml -f docker-compose.stress.yml up -d",
+    "docker:stress:down": "docker compose -f docker-compose.yml -f docker-compose.stress.yml down -v"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1164.0",
     "@clickhouse/client": "^1.24.1",
     "@electric-sql/pglite": "^0.5.10",
+    "@elysia/cron": "^1.4.2",
     "@elysiajs/eden": "^1.4.9",
+    "@elysiajs/static": "^1.4.12",
+    "@jridgewell/trace-mapping": "^0.3.31",
     "@nats-io/jetstream": "^3.4.0",
+    "@nats-io/jwt": "^0.0.10-5",
     "@nats-io/transport-node": "^3.4.0",
     "@sentry/bun": "^8.0.0",
     "@types/react": "^19.3.0",
@@ -34,23 +31,26 @@
     "clsx": "^2.1.1",
     "drizzle-orm": "1.0.0-rc.4",
     "elysia": "^1.4.30",
+    "fflate": "0.8.2",
     "jose": "^6.2.12",
     "lucide-react": "^1.56.0",
-    "nats.ws": "^1.30.3",
     "nodemailer": "^10.1.7",
     "openid-client": "^6.8.8",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-router-dom": "^7.18.4",
     "rrweb-player": "^2.1.7",
-    "tailwindcss": "4",
-    "waddler": "0.1.1"
+    "tailwind-merge": "^3.7.0",
+    "tailwindcss": "4"
   },
   "devDependencies": {
+    "@sentry/cli": "3.8.2",
+    "@sentry/esbuild-plugin": "11.12.0",
     "@tailwindcss/cli": "^4.3.3",
     "@types/bun": "latest",
     "bun-plugin-tailwind": "^0.1.2",
-    "drizzle-kit": "1.0.0-rc.4"
+    "drizzle-kit": "1.0.0-rc.4",
+    "esbuild": "0.25.12"
   },
   "peerDependencies": {
     "typescript": "^7"

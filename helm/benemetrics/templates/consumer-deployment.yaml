@@ -67,7 +67,7 @@ spec:
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
-            - consumer.js
+            - consumer-entry.js
           env:
             - name: NODE_ENV
               value: production
@@ -76,10 +76,27 @@ spec:
                 secretKeyRef:
                   name: {{ include "benemetrics.secretName" . }}
                   key: database-url
+            - name: NATS_AUTH_KEY_SEED
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "benemetrics.secretName" . }}
+                  key: nats-auth-key-seed
+            - name: REDIS_URL
+              value: {{ include "benemetrics.valkeyUrl" . | quote }}
             - name: NATS_SERVERS
               value: {{ include "benemetrics.natsServers" . | quote }}
             - name: NATS_STREAM_MAX_BYTES
               value: {{ .Values.nats.streamMaxBytes | quote }}
+            - name: NATS_AUTH_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "benemetrics.secretName" . }}
+                  key: nats-auth-user
+            - name: NATS_AUTH_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "benemetrics.secretName" . }}
+                  key: nats-auth-password
             - name: CLICKHOUSE_HOST
               value: {{ include "benemetrics.clickhouseHost" . | quote }}
             - name: CLICKHOUSE_PORT
@@ -115,6 +132,14 @@ spec:
               value: {{ .Values.config.initRetryAttempts | quote }}
             - name: INIT_RETRY_DELAY_MS
               value: {{ .Values.config.initRetryDelayMs | quote }}
+            - name: OIDC_ISSUER
+              value: {{ required "oidc.issuer is required: only OIDC authentication is supported" .Values.oidc.issuer | quote }}
+            - name: OIDC_CLIENT_ID
+              value: {{ required "oidc.clientId is required: only OIDC authentication is supported" .Values.oidc.clientId | quote }}
+            - name: OIDC_ADMIN_GROUP
+              value: {{ .Values.oidc.adminGroup | quote }}
+            - name: OIDC_GROUPS_CLAIM
+              value: {{ .Values.oidc.groupsClaim | quote }}
             {{- with .Values.consumer.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

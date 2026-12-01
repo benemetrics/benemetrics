@@ -1,0 +1,1 @@
+ALTER TABLE "segments" ADD COLUMN "match" text DEFAULT 'all' NOT NULL;

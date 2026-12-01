@@ -1,0 +1,69 @@
+import { useState } from "react";
+import { toast } from "sonner";
+import { Link, useParams } from "@/components/app-link";
+import { NotFoundPage } from "@/components/not-found";
+import { IssueDetail } from "@/components/issue-detail";
+import { api } from "@/lib/api";
+import { framesFromEventPayload, occurrencesToEvents, toIssueView } from "@/lib/issue-view";
+import type { IssueStatus } from "@/lib/data";
+import { useIssueDetail } from "@/hooks/use-issues";
+
+export default function IssuePage() {
+  const params = useParams();
+  const {
+    issue,
+    occurrences,
+    event,
+    notFound: issueNotFound,
+    error: issueError,
+    loading: issueLoading,
+  } = useIssueDetail(params.appId, params.issueId);
+  const [override, setOverride] = useState<IssueStatus | undefined>(undefined);
+
+  if (issueNotFound) return <NotFoundPage />;
+  if (issueError) {
+    return (
+      <div role="alert" className="panel p-4 text-sm text-destructive">
+        {issueError}
+      </div>
+    );
+  }
+  if (issueLoading || !issue) {
+    return <div className="panel p-6 text-sm text-muted-foreground">Loading issue…</div>;
+  }
+  if (issue.appId !== params.appId) return <NotFoundPage />;
+
+  const view = toIssueView(issue, override);
+  const frames = framesFromEventPayload(event);
+  if (frames) view.frames = frames;
+
+  const updateStatus = async (status: IssueStatus) => {
+    setOverride(status);
+    try {
+      await api.patch(`/api/apps/${params.appId}/issues/${view.id}`, { status });
+    } catch (cause) {
+      setOverride(undefined);
+      toast.error(cause instanceof Error ? cause.message : "Could not update the issue");
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <Link
+        to="/projects/$projectId/apps/$appId"
+        params={{ projectId: params.projectId, appId: params.appId }}
+        className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground hover:text-foreground"
+      >
+        ← Back to issues
+      </Link>
+      <div className="panel min-w-0 w-full p-5">
+        <IssueDetail
+          events={occurrencesToEvents(view.id, occurrences)}
+          issue={view}
+          status={view.status}
+          onStatus={(status) => void updateStatus(status)}
+        />
+      </div>
+    </div>
+  );
+}

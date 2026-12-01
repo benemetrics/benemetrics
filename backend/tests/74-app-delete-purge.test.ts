@@ -7,6 +7,9 @@
  *   JetStream job deletes the stored data after APP_PURGE_DELAY_MS.
  * - A job for an app that still exists (its delete failed) purges nothing.
  * - A project delete with `purge=true` queues the purge for each of its apps.
+ *
+ * The job is queued before the row is deleted, so a delay shorter than the
+ * delete would see the app still there and skip the purge: tests use 500ms.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -147,16 +150,18 @@ describe("App delete", () => {
     // has been handled too.
     const deleted = await startTestApp();
     const deletedKey = await seed(deleted);
-    process.env.APP_PURGE_DELAY_MS = "0";
+    process.env.APP_PURGE_DELAY_MS = "500";
     try {
       await deleteApp(deleted.appId, "?purge=true");
     } finally {
       delete process.env.APP_PURGE_DELAY_MS;
     }
-    await waitFor(
-      () => stored(deleted, deletedKey),
-      (state) => !state.replay,
-    );
+    expect(
+      await waitFor(
+        () => stored(deleted, deletedKey),
+        (state) => !state.replay,
+      ),
+    ).toMatchObject({ replay: false });
     expect(await stored(kept, keptKey)).toEqual({
       counts: [1, 1, 1],
       replay: true,
@@ -167,7 +172,7 @@ describe("App delete", () => {
   it("purges every app of a project deleted with purge=true", async () => {
     const app = await startTestApp();
     const key = await seed(app);
-    process.env.APP_PURGE_DELAY_MS = "0";
+    process.env.APP_PURGE_DELAY_MS = "500";
     try {
       expect(
         (

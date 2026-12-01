@@ -32,7 +32,7 @@ async function previewRecord(): Promise<string> {
 
 describe("Log setup UI", () => {
   beforeAll(async () => {
-    testServer = await startTestServer();
+    testServer = await startTestServer("service");
     view = new Bun.WebView({ backend: "chrome", width: 1280, height: 900 });
     await primeSession(view, testServer.baseUrl, ADMIN_JWT);
     await view.navigate(

@@ -87,6 +87,7 @@ event fields: `message` (required), `level` (defaults to `error`),
   expression like `${svc}: ${body}`, optionally coerced (`level`,
   `timestamp`, `number`, `boolean`, `lowercase`).
 - **Unmapped fields:** dropped, or kept under `extra` with `preserve`.
+- **At most 100 mappings:** the UI writes one per event field.
 - **One event per line:** each line is stored as its own event, so the
   Events tab lists every line with its own level. The response is
   `{ ids: [...] }`, one id per stored line.
@@ -135,7 +136,8 @@ The scraper does **not**:
 - **Report failures:** a failed scrape is silently retried at the next
   interval.
 
-Set `prefixes` to keep only series whose names start with one of them.
+Set `prefixes` (at most 100) to keep only series whose names start with one
+of them.
 
 ## Lifecycle
 

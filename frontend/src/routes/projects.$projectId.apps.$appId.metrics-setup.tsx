@@ -48,15 +48,20 @@ export default function MetricsSetupPage() {
       toast.error("Frequency must be a whole number of seconds from 60 to 3600");
       return;
     }
+    const prefixes = form.prefixes
+      .split("\n")
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (prefixes.length > 100) {
+      toast.error("Use at most 100 prefixes");
+      return;
+    }
     setSaving(true);
     try {
       const saved = await api.put<AppService>(`/api/apps/${params.appId}/scrape-config`, {
         url,
         frequency,
-        prefixes: form.prefixes
-          .split("\n")
-          .map((p) => p.trim())
-          .filter(Boolean),
+        prefixes,
       });
       setForm(toForm(saved.scrapeConfig));
       setDirty(false);

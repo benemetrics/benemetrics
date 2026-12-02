@@ -195,3 +195,35 @@ describe("undeclared body keys", () => {
     expect(created.publicKey).not.toBe("f".repeat(32));
   });
 });
+
+describe("service setup size", () => {
+  it("rejects more than 100 log mappings or scrape prefixes", async () => {
+    const service = await startTestApp("service");
+    const put = (path: string, body: unknown) =>
+      handleFetch(`${TEST_ORIGIN}/api/apps/${service.appId}/${path}`, {
+        method: "PUT",
+        headers: ADMIN_HEADERS,
+        body: JSON.stringify(body),
+      });
+    const logConfig = (count: number) => ({
+      format: "json",
+      regex: "",
+      mappings: Array.from({ length: count }, () => ({
+        target: "message",
+        kind: "field",
+        source: "msg",
+      })),
+      unmapped: "drop",
+      version: 1,
+    });
+    const scrapeConfig = (count: number) => ({
+      url: "http://metrics.local/metrics",
+      frequency: 60,
+      prefixes: Array.from({ length: count }, (_, i) => `p${i}`),
+    });
+    expect((await put("log-config", logConfig(100))).status).toBe(200);
+    expect((await put("log-config", logConfig(101))).status).toBe(400);
+    expect((await put("scrape-config", scrapeConfig(100))).status).toBe(200);
+    expect((await put("scrape-config", scrapeConfig(101))).status).toBe(400);
+  });
+});

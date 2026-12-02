@@ -4,9 +4,9 @@ import { useOutletContext } from "react-router-dom";
 import { toast } from "sonner";
 import {
   availableSources,
-  baselineTargets,
   runBatch,
   suggestMappings,
+  targets,
   type ParserKind,
   type Pipeline,
 } from "shared/log-pipeline";
@@ -44,21 +44,15 @@ export default function LogSetupPage() {
     unknown
   >;
   const rows = mappingRows(p, sources);
-  const targets = baselineTargets();
   const required = targets.filter((t) => t.required);
   const optional = targets.filter((t) => !t.required);
   const errors = [...new Set(batch.results.flatMap((r) => r.errors))];
   const save = async () => {
     setSaving(true);
     try {
+      const { samples: _, ...config } = p;
       const version = p.version + 1;
-      await api.put(`/api/apps/${params.appId}/log-config`, {
-        format: p.format,
-        regex: p.regex,
-        mappings: p.mappings,
-        unmapped: p.unmapped,
-        version,
-      });
+      await api.put(`/api/apps/${params.appId}/log-config`, { ...config, version });
       setP({ ...p, version });
       setDirty(false);
       reload();

@@ -9,7 +9,7 @@ import { parseEnvelope, usableEventId } from "../domain/envelope";
 import { cache } from "../cache";
 import { appServiceDAO } from "db/dao/apps";
 import { extractSentryKey } from "../auth";
-import { baselineTargets, defaultRegex, mapRecord } from "shared/log-pipeline";
+import { mapRecord } from "shared/log-pipeline";
 
 export const ingestionRoutes = new Elysia()
   .post(
@@ -131,14 +131,7 @@ async function logTarget(request: Request) {
     });
   const target = {
     app: { projectId: app.projectId, id: app.id },
-    pipeline: {
-      ...logConfig,
-      id: "stored",
-      name: "log-mapping",
-      regex: logConfig.regex || defaultRegex,
-      targets: baselineTargets(),
-      samples: "",
-    },
+    pipeline: logConfig,
   };
   await entry?.write(target).catch(() => {});
   return target;

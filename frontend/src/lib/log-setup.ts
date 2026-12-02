@@ -1,19 +1,22 @@
 import {
-  baselineTargets,
   mappingFor,
   newPipeline,
+  targets,
+  type FieldType,
   type Mapping,
   type Pipeline,
-  type FieldType,
 } from "shared/log-pipeline";
 import type { LogConfig } from "shared/apps";
 
 export function pipelineFor(config: LogConfig | null): Pipeline {
-  const base = newPipeline("default", "log-mapping");
-  base.samples = base.samples.split("\n")[0] ?? "";
-  if (!config) return base;
-  const mappings = config.mappings.filter((m) => base.targets.some((t) => t.name === m.target));
-  return { ...base, ...config, mappings };
+  const base = newPipeline();
+  const samples = base.samples.split("\n")[0] ?? "";
+  if (!config) return { ...base, samples };
+  return {
+    ...config,
+    samples,
+    mappings: config.mappings.filter((m) => targets.some((t) => t.name === m.target)),
+  };
 }
 
 export function sourceType(value: unknown): FieldType {
@@ -25,7 +28,7 @@ export function sourceType(value: unknown): FieldType {
 }
 
 export function assignSource(p: Pipeline, target: string, source: string): Pipeline {
-  const field = baselineTargets().find((t) => t.name === target);
+  const field = targets.find((t) => t.name === target);
   if (!field) return p;
   const mapping: Mapping = {
     target,
@@ -39,13 +42,12 @@ export function assignSource(p: Pipeline, target: string, source: string): Pipel
   };
   return {
     ...p,
-    targets: baselineTargets(),
     mappings: [...p.mappings.filter((m) => m.target !== target), ...(source ? [mapping] : [])],
   };
 }
 
 export function mappingRows(p: Pipeline, sources: string[]) {
-  const required = baselineTargets()
+  const required = targets
     .filter((t) => t.required)
     .map((t) => ({
       target: t.name,
@@ -61,9 +63,7 @@ export function mappingRows(p: Pipeline, sources: string[]) {
         source,
         target:
           p.mappings.find(
-            (m) =>
-              m.source === source &&
-              !baselineTargets().some((t) => t.name === m.target && t.required),
+            (m) => m.source === source && !targets.some((t) => t.name === m.target && t.required),
           )?.target ?? "",
         required: false,
       })),
@@ -103,8 +103,6 @@ data:
           codec: text
         framing:
           method: newline_delimited
-        # Within the endpoint's limits (100 lines, 1 MiB): Vector drops a
-        # batch the server rejects with a 4xx instead of retrying it.
         batch:
           max_events: 100
           max_bytes: 1000000
@@ -121,7 +119,6 @@ spec:
   containers:
     - name: app
       image: YOUR_APP_IMAGE
-      # Configure your app to write one log record per line here.
       volumeMounts:
         - name: app-logs
           mountPath: /var/log/app

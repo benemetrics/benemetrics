@@ -772,7 +772,7 @@ describe("Log pipeline cache", () => {
     // …and the push caches what it read before the change.
     await racing.write({
       app: { projectId: "p", id: "a" },
-      pipeline: newPipeline("stale", "log-mapping"),
+      pipeline: newPipeline(),
     });
     expect((await cache.LOG_PIPELINE(publicKey)).value).toBeNull();
   });

@@ -219,6 +219,41 @@ live here.
   the test suite does for every file. Purging an app's replays deletes page
   after page until a listing comes back empty.
 
+### Log pipeline
+
+- A pipeline is the saved log setup itself; the target fields are one fixed
+  list (`targets`). The browser preview adds its example lines (`samples`).
+  An empty regex means the default pattern, resolved when the line is parsed.
+- Log regexes never reach JS `RegExp`, which backtracks: a pattern like
+  `(b+)+$` takes exponential time, and these run on every line of every
+  tenant. `shared/regex.ts` loads Rust's `regex` compiled to WASM (from the
+  file in Bun, by URL in the browser), so preview and ingest accept exactly
+  the same patterns.
+- Compiled patterns are cached, at most 256, oldest out; a dropped pattern's
+  WASM memory is freed by its finalizer. A pattern that fails to compile is
+  cached as its error, the last line of the engine's diagram.
+
+### Releases
+
+A release's issues are the ones it touched; it introduced those first seen
+in it, and regressed those whose first occurrence in it came after they were
+resolved.
+
+### Scraping
+
+- Due times live in Redis, so all replicas share one schedule; a per-process
+  map would let each replica scrape on its own cadence. A key expires with
+  its interval, so a missing key means due. A per-minute lock elects one
+  sweeper.
+- The sweep runs once a minute, a few milliseconds either side; due checks
+  allow 5 s of slack, or a 60 s target would be scraped every two minutes.
+- Ten targets are scraped at a time, so one slow target (up to its 5 s
+  timeout) cannot push the rest past their interval.
+- The body is streamed line by line and parsing stops at 1000 samples, which
+  cancels the rest of the download. A line over 64 KiB ends the read.
+- Every fetch and redirect is egress-checked, since the URL is writer
+  controlled; saving only checks IP literals (no DNS lookup).
+
 ### Rules and replays
 
 - An alert rule PATCH merges inside `updateMerged`, against the locked row:

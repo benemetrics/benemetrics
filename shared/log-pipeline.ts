@@ -1,42 +1,49 @@
+import type { LogConfig } from "./apps";
 import { RRegex } from "./regex";
 
-export type ParserKind = "json" | "logfmt" | "regex";
+export type Mapping = LogConfig["mappings"][number];
+export type Coerce = NonNullable<Mapping["coerce"]>;
+export type ParserKind = LogConfig["format"];
 export type FieldType =
   "text" | "number" | "boolean" | "timestamp" | "enum" | "map" | "list";
-export type Coerce =
-  "none" | "level" | "timestamp" | "number" | "boolean" | "lowercase";
-export type MappingKind = "field" | "constant" | "expression";
-
-export const RECEIPT_TIME = "$receipt";
-export const LEVELS = ["fatal", "error", "warning", "info", "debug"];
+export type Pipeline = LogConfig & { samples: string };
 
 export interface TargetField {
   name: string;
   type: FieldType;
   required: boolean;
-  default?: string | undefined;
+  default?: string;
   enumValues?: string[];
 }
 
-export interface Mapping {
-  target: string;
-  kind: MappingKind;
-  source?: string;
-  value?: string;
-  coerce?: Coerce;
-}
+const RECEIPT_TIME = "$receipt";
 
-export interface Pipeline {
-  id: string;
-  name: string;
-  format: ParserKind;
-  regex: string;
-  targets: TargetField[];
-  mappings: Mapping[];
-  unmapped: "preserve" | "drop";
-  version: number;
-  samples: string;
-}
+export const targets: TargetField[] = [
+  { name: "message", type: "text", required: true },
+  {
+    name: "level",
+    type: "enum",
+    required: true,
+    default: "error",
+    enumValues: ["fatal", "error", "warning", "info", "debug"],
+  },
+  {
+    name: "timestamp",
+    type: "timestamp",
+    required: true,
+    default: RECEIPT_TIME,
+  },
+  { name: "event_id", type: "text", required: false },
+  { name: "environment", type: "text", required: false },
+  { name: "release", type: "text", required: false },
+  { name: "user", type: "text", required: false },
+  { name: "tags.service", type: "text", required: false },
+  { name: "tags.host", type: "text", required: false },
+  { name: "culprit", type: "text", required: false },
+  { name: "logger", type: "text", required: false },
+  { name: "trace_id", type: "text", required: false },
+  { name: "span_id", type: "text", required: false },
+];
 
 export type RecordStatus = "pass" | "defaulted" | "fail";
 
@@ -68,10 +75,6 @@ export function flatten(
   return out;
 }
 
-// Compiled once per pattern: ingest runs the same pattern on every line, and
-// compiling costs far more than matching. Bounded, oldest out; a dropped
-// pattern's WASM memory is released by its finalizer. A pattern that does not
-// compile is kept as its error message.
 const compiled = new Map<string, RRegex | string>();
 
 function compile(pattern: string): RRegex | string {
@@ -80,7 +83,6 @@ function compile(pattern: string): RRegex | string {
     try {
       entry = new RRegex(pattern);
     } catch (e) {
-      // The engine reports a caret diagram; its last line is the reason.
       entry = String(e instanceof Error ? e.message : e)
         .split("\n")
         .at(-1)!
@@ -92,9 +94,6 @@ function compile(pattern: string): RRegex | string {
   return entry;
 }
 
-/** Save-time gate for user-supplied regexes. Matching is linear-time (see
- * ./regex), so only the length is capped, to bound compile cost. Returns an
- * error message, or null when the pattern is acceptable. */
 export function checkLogRegex(pattern: string): string | null {
   if (pattern.length > 256) return "regular expression exceeds 256 characters";
   const re = compile(pattern);
@@ -128,7 +127,7 @@ export function parseInput(
       ? { fields: f }
       : { error: "Not valid input: no key=value pairs found" };
   }
-  const re = compile(regex);
+  const re = compile(regex || defaultRegex);
   if (typeof re === "string") return { error: `Invalid pattern: ${re}` };
   if (!re.captureNames().some(Boolean))
     return { error: "Invalid pattern: add named groups like (?<msg>.*)" };
@@ -191,16 +190,16 @@ function setPath(rec: Record<string, unknown>, path: string, v: unknown) {
   let cur = rec;
   for (const p of parts.slice(0, -1))
     cur = (cur[p] ??= {}) as Record<string, unknown>;
-  cur[parts[parts.length - 1]!] = v;
+  cur[parts.at(-1)!] = v;
 }
 
-export function mappingFor(p: Pipeline, target: string) {
-  return p.mappings.find((m) => m.target === target);
+export function mappingFor(config: LogConfig, target: string) {
+  return config.mappings.find((m) => m.target === target);
 }
 
 export function mapRecord(
   raw: string,
-  p: Pipeline,
+  p: LogConfig,
   now = new Date().toISOString(),
 ): RecordResult {
   const res: RecordResult = {
@@ -221,7 +220,7 @@ export function mapRecord(
     return res;
   }
   res.fields = parsed.fields;
-  for (const t of p.targets) {
+  for (const t of targets) {
     const m = mappingFor(p, t.name);
     let v: unknown;
     if (m?.kind === "constant") v = m.value || undefined;
@@ -282,18 +281,20 @@ export function mapRecord(
   if (res.missing.includes("message")) res.unknownTitle = true;
   res.status = res.errors.length
     ? "fail"
-    : res.defaulted.some((d) => p.targets.find((t) => t.name === d)?.required)
+    : res.defaulted.some((d) => targets.find((t) => t.name === d)?.required)
       ? "defaulted"
       : "pass";
   return res;
 }
 
-export function runBatch(p: Pipeline, now?: string) {
-  const results = p.samples
+const sampleLines = (p: Pipeline) =>
+  p.samples
     .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => mapRecord(l, p, now));
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+export function runBatch(p: Pipeline, now?: string) {
+  const results = sampleLines(p).map((line) => mapRecord(line, p, now));
   return {
     results,
     passed: results.filter((r) => r.status === "pass").length,
@@ -321,11 +322,14 @@ const SUGGEST: Record<string, { names: string[]; coerce?: Coerce }> = {
   logger: { names: ["logger", "logger_name"] },
 };
 
-export function suggestMappings(p: Pipeline, available: string[]) {
+export function suggestMappings<P extends LogConfig>(
+  p: P,
+  available: string[],
+) {
   const kept: string[] = [];
   const suggested: string[] = [];
   const mappings = [...p.mappings];
-  for (const t of p.targets) {
+  for (const t of targets) {
     const cur = mappings.find((m) => m.target === t.name);
     if (cur && (cur.kind !== "field" || cur.source)) {
       kept.push(t.name);
@@ -348,43 +352,15 @@ export function suggestMappings(p: Pipeline, available: string[]) {
 }
 
 export function availableSources(p: Pipeline) {
-  const s = new Set<string>();
-  for (const l of p.samples
-    .split("\n")
-    .map((x) => x.trim())
-    .filter(Boolean)) {
-    const r = parseInput(l, p.format, p.regex);
-    if ("fields" in r) Object.keys(r.fields).forEach((k) => s.add(k));
-  }
-  return [...s];
+  return [
+    ...new Set(
+      sampleLines(p).flatMap((line) => {
+        const parsed = parseInput(line, p.format, p.regex);
+        return "fields" in parsed ? Object.keys(parsed.fields) : [];
+      }),
+    ),
+  ];
 }
-
-export const baselineTargets = (): TargetField[] => [
-  { name: "message", type: "text", required: true },
-  {
-    name: "level",
-    type: "enum",
-    required: true,
-    default: "error",
-    enumValues: [...LEVELS],
-  },
-  {
-    name: "timestamp",
-    type: "timestamp",
-    required: true,
-    default: RECEIPT_TIME,
-  },
-  { name: "event_id", type: "text", required: false },
-  { name: "environment", type: "text", required: false },
-  { name: "release", type: "text", required: false },
-  { name: "user", type: "text", required: false },
-  { name: "tags.service", type: "text", required: false },
-  { name: "tags.host", type: "text", required: false },
-  { name: "culprit", type: "text", required: false },
-  { name: "logger", type: "text", required: false },
-  { name: "trace_id", type: "text", required: false },
-  { name: "span_id", type: "text", required: false },
-];
 
 export const sampleLogs: Record<ParserKind, string> = {
   json: [
@@ -406,17 +382,10 @@ export const sampleLogs: Record<ParserKind, string> = {
   ].join("\n"),
 };
 
-export function newPipeline(
-  id: string,
-  name: string,
-  format: ParserKind = "json",
-): Pipeline {
+export function newPipeline(format: ParserKind = "json"): Pipeline {
   const base: Pipeline = {
-    id,
-    name,
     format,
     regex: defaultRegex,
-    targets: baselineTargets(),
     mappings: [],
     unmapped: "drop",
     version: 1,

@@ -12,12 +12,6 @@ export interface ScrapedSample {
   tags: Record<string, string>;
 }
 
-// The text exposition format: comments and blank lines are skipped,
-// `_bucket` histogram lines are skipped (cardinality), and so are series
-// named like a metric derived from events (their values would be read as
-// events). Everything else with a finite value becomes a sample. Labels become tags. Lines are
-// consumed as they arrive and parsing stops at 1000 samples; leaving the
-// loop early cancels a streamed source, so the rest is never downloaded.
 export async function parsePrometheusText(
   lines: Iterable<string> | AsyncIterable<string>,
   prefixes: string[] = [],
@@ -62,10 +56,7 @@ export async function parsePrometheusText(
   return samples;
 }
 
-// Streams the body as lines, so memory holds one line at a time whatever
-// the target sends. A line past 64 KiB (no newline in sight) ends the read.
 async function* linesOf(body: ReadableStream<Uint8Array>) {
-  // `stream: true` keeps a multi-byte character split across chunks intact.
   const decoder = new TextDecoder();
   let pending = "";
   for await (const chunk of body) {
@@ -86,9 +77,6 @@ async function scrapeTarget(target: {
 }): Promise<void> {
   let samples: ScrapedSample[];
   try {
-    // The URL is operator- or writer-controlled: every hop is egress-checked,
-    // so a target that flips to metadata/link-local mid-redirect is refused.
-    // The timeout also bounds the body read below.
     const response = await fetchEgress(target.config.url, {
       signal: AbortSignal.timeout(5000),
     });
@@ -118,21 +106,12 @@ async function scrapeTarget(target: {
   );
 }
 
-// Due tracking lives in Redis so every replica shares one schedule: with a
-// per-process map, N replicas would each scrape on their own cadence and
-// multiply the effective frequency. The key expires with the interval, so a
-// missing key simply means "due". The per-minute leader lock below still
-// elects a single sweeper; the due keys make handovers exact.
-
 export function isScrapeDue(
   lastScrapeMs: number | null,
   nowMs: number,
   frequencySeconds: number,
 ): boolean {
   if (lastScrapeMs === null || !Number.isFinite(lastScrapeMs)) return true;
-  // The sweep runs on a per-minute cron, so a tick lands a few ms either side
-  // of the interval; without slack, a tick just short of it skips a whole
-  // minute and a 60s target is scraped every 2 minutes.
   return nowMs - lastScrapeMs >= (frequencySeconds - 5) * 1000;
 }
 
@@ -159,23 +138,15 @@ export async function scrapeDueTargets(): Promise<void> {
         () => null,
       );
       if (!isScrapeDue(last, now, config.frequency)) continue;
-      try {
-        await redis.send("SET", [
-          dueKey,
-          String(now),
-          "EX",
-          String(config.frequency),
-        ]);
-      } catch {
-        // Claiming the slot is best-effort: the next tick retries.
-      }
+      await redis
+        .send("SET", [dueKey, String(now), "EX", String(config.frequency)])
+        .catch(() => {});
       due.push({ projectId: row.projectId, id: row.id, config });
     }
-    // Ten at a time: one slow target (up to its 5s timeout) must not delay
-    // the rest past their interval.
+    const queue = due.values();
     await Promise.all(
       Array.from({ length: 10 }, async () => {
-        for (let target; (target = due.shift());) {
+        for (const target of queue) {
           await scrapeTarget(target).catch((err) => {
             console.error(
               `[metrics] scrape failed for ${target.id}:`,

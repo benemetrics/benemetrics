@@ -1,5 +1,5 @@
 import { redis } from "bun";
-import type { Pipeline } from "shared/log-pipeline";
+import type { LogConfig } from "shared/apps";
 import type { permissionGrantDAO } from "db/dao/permissions/grants";
 
 const store = async <T>(seconds: number, key: string) => {
@@ -29,7 +29,7 @@ export const cache = {
   LOG_PIPELINE: async (publicKey: string) =>
     store<{
       app: { projectId: string; id: string };
-      pipeline: Pipeline;
+      pipeline: LogConfig;
     }>(
       HOUR,
       `LOG_PIPELINES:${(await redis.get(`LOG_PIPELINE_GENERATION:${publicKey}`)) ?? "0"}:${publicKey}`,

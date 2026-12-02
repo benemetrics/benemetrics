@@ -1,6 +1,6 @@
+import "./arktype-config";
 import { Elysia, ElysiaCustomStatusResponse } from "elysia";
 import { staticPlugin } from "@elysiajs/static";
-import { configure } from "arktype/config";
 import { requireAdmin, withPermissions } from "./auth";
 import {
   foreignKeyViolationConstraint,
@@ -10,14 +10,9 @@ import { initClickHouse } from "clickhouse";
 import { join } from "node:path";
 import ui from "../frontend/public/index.html";
 
-// Must run before any route module constructs an ArkType schema.
-configure({ onUndeclaredKey: "delete" });
-
-// Route modules are dynamic imports so their schemas are built after the
-// global ArkType config above. The side-effects consumers live in
-// `backend/consumer-entry.ts` and never start here: every API replica
-// importing them would duplicate each durable consumer (see the Helm
-// `consumer` Deployment, which must stay a singleton).
+// The side-effects consumers live in `backend/consumer-entry.ts` and never
+// start here: every API replica importing them would duplicate each durable
+// consumer (see the Helm `consumer` Deployment, which must stay a singleton).
 const { startAlertSweeper } = await import("./alerting/sweeper");
 const { startMetricsScraper } = await import("./domain/prometheus");
 const { permissionRoutes } = await import("./routes/permissions");

@@ -155,3 +155,43 @@ describe("writes", () => {
     expect(response.status).toBe(400);
   });
 });
+
+// The global ArkType config drops undeclared keys, so a route that spreads
+// its validated body into a row cannot carry client-chosen columns.
+describe("undeclared body keys", () => {
+  // ArkType reads its config when it first loads. The test preload sets it
+  // up front, so only the server entry's import order shows whether
+  // production gets it too.
+  it("are dropped in production: the config is the server's first import", async () => {
+    const source = await Bun.file(
+      new URL("../index.ts", import.meta.url),
+    ).text();
+    expect(source.match(/^import .*$/m)?.[0]).toBe(
+      'import "./arktype-config";',
+    );
+  });
+
+  it("cannot move a new app into another project or pick its key", async () => {
+    const other = await startTestApp();
+    const response = await handleFetch(
+      `${TEST_ORIGIN}/api/projects/${app.projectId}/apps`,
+      {
+        method: "POST",
+        headers: ADMIN_HEADERS,
+        body: JSON.stringify({
+          name: "Injected",
+          platform: "frontend",
+          projectId: other.projectId,
+          publicKey: "f".repeat(32),
+        }),
+      },
+    );
+    expect(response.status).toBe(200);
+    const created = (await response.json()) as {
+      projectId: string;
+      publicKey: string;
+    };
+    expect(created.projectId).toBe(app.projectId);
+    expect(created.publicKey).not.toBe("f".repeat(32));
+  });
+});

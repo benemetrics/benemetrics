@@ -284,6 +284,10 @@ resolved.
   fresh `Date.now()` on every render would change the query and refetch in a
   loop. A live event is newer than any closed range, so it is added only when
   the range is open-ended.
+- The event routes return stored rows as they are (`id`, `receivedAt`,
+  `envelopeItems`), the same shape the live feed carries. The browser parses
+  them with `lib/event-view.ts` for the list, the event page and an issue's
+  latest event; the server never parses a stored event to read it.
 - The Events level filter mirrors the ClickHouse `level` column: `debug`
   reads as `info`, and a missing or unknown level is `info` for a
   transaction and `error` for anything else.

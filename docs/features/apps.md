@@ -217,9 +217,9 @@ live here.
   the caller's scope (indistinguishable from a missing one) and 403 for a
   mutation on an id the caller can only read. Flag and segment routes call it
   after loading the row, because their project id is not in the path.
-- The events TTL is read from ClickHouse's table definition, cached under the
-  `retention` scope and invalidated when retention is changed, so issue
-  reads do not query `system.tables`.
+- Nothing filters by retention at read time. ClickHouse drops expired rows
+  when it merges them away, a few hours late at most, and the daily issue
+  cleanup deletes Postgres issues whose last event is older than retention.
 - Every ingest path keeps an event id only if it is a string of 1 to 64
   characters (`usableEventId`): the id keys the stored event and names its
   replay objects. SDK ids are 32 hex characters, 36 with dashes.

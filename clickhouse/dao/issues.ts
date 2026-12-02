@@ -192,7 +192,6 @@ export const issueEventsDAO = {
 
   async list(options: {
     appId: string;
-    cutoff: string;
     filter?: IssueFilter;
     sort?: IssueSort;
     cursor?: { value: string; fingerprint: string };
@@ -225,7 +224,6 @@ export const issueEventsDAO = {
                     argMax(eventId, receivedAt) AS latest_event_id
                FROM ${issueEvents.qualifiedName}
               WHERE appId = {appId:String}
-                AND receivedAt >= parseDateTime64BestEffort({cutoff:String}, 3)
                 ${options.fingerprint ? "AND fingerprint = {fingerprint:String}" : ""}
                 ${options.fingerprints?.length ? "AND fingerprint IN {fingerprints:Array(String)}" : ""}
               GROUP BY fingerprint
@@ -236,7 +234,6 @@ export const issueEventsDAO = {
           LIMIT {limit:UInt32}`,
         {
           appId: options.appId,
-          cutoff: options.cutoff,
           limit,
           ...(options.fingerprint ? { fingerprint: options.fingerprint } : {}),
           ...(options.fingerprints?.length

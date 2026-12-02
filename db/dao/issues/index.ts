@@ -99,13 +99,12 @@ export const issueDAO = {
 
   countByStatus: async (
     appId: string,
-    cutoff: string,
   ): Promise<Record<"unresolved" | "resolved" | "ignored", number>> => {
     const counts = { unresolved: 0, resolved: 0, ignored: 0 };
     for (const row of await db
       .select({ status: issues.status, count: sql<number>`count(*)` })
       .from(issues)
-      .where(and(eq(issues.appId, appId), gte(issues.lastSeen, cutoff)))
+      .where(eq(issues.appId, appId))
       .groupBy(issues.status)) {
       if (row.status === "unresolved") counts.unresolved = Number(row.count);
       else if (row.status === "resolved") counts.resolved = Number(row.count);
@@ -114,19 +113,13 @@ export const issueDAO = {
     return counts;
   },
 
-  // Same window as `countByStatus`: issues past retention are not counted,
-  // so the project page agrees with each app's issue tabs.
-  countUnresolvedByProject: (projectId: string, cutoff: string) =>
+  countUnresolvedByProject: (projectId: string) =>
     db
       .select({ appId: issues.appId, count: sql<number>`count(*)::int` })
       .from(issues)
       .innerJoin(apps, eq(apps.id, issues.appId))
       .where(
-        and(
-          eq(apps.projectId, projectId),
-          eq(issues.status, "unresolved"),
-          gte(issues.lastSeen, cutoff),
-        ),
+        and(eq(apps.projectId, projectId), eq(issues.status, "unresolved")),
       )
       .groupBy(issues.appId),
 

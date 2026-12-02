@@ -1,5 +1,5 @@
 import { issueDAO } from "db/dao/issues";
-import { issueEventsDAO, retentionCutoff, type IssueListRow } from "clickhouse";
+import { issueEventsDAO, type IssueListRow } from "clickhouse";
 import { assertAccess, permissions } from "../auth";
 import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
@@ -127,7 +127,6 @@ export const issueRoutes = new Elysia({ prefix: "/apps" })
         "/",
         async ({ params: { appId }, query }) => {
           const { sort, cursor, limit, ...filter } = query;
-          const cutoff = await retentionCutoff();
           const pageSize = Math.min(limit ?? PAGE_SIZE, 100);
           const sortValue = sort ?? "new";
           const collected: ReturnType<typeof mergeIssue>[] = [];
@@ -162,7 +161,6 @@ export const issueRoutes = new Elysia({ prefix: "/apps" })
           for (let batchIndex = 0; batchIndex < MAX_BATCHES; batchIndex += 1) {
             const batch = await issueEventsDAO.list({
               appId,
-              cutoff,
               filter,
               sort: sortValue,
               cursor: after,
@@ -215,8 +213,7 @@ export const issueRoutes = new Elysia({ prefix: "/apps" })
       )
       .get(
         "/counts",
-        async ({ params: { appId } }) =>
-          issueDAO.countByStatus(appId, await retentionCutoff()),
+        async ({ params: { appId } }) => issueDAO.countByStatus(appId),
         { params: appParams },
       )
       .get(
@@ -226,7 +223,6 @@ export const issueRoutes = new Elysia({ prefix: "/apps" })
           if (!issue) return undefined;
           const [row] = await issueEventsDAO.list({
             appId,
-            cutoff: await retentionCutoff(),
             filter: {},
             fingerprint: issue.fingerprint,
             limit: 1,

@@ -114,14 +114,14 @@ export function convertSpanToTransaction(
   };
 }
 
-export async function resolveAuthorizedApp(request: Request) {
+export async function authorizedApp({ request }: { request: Request }) {
   const key = extractSentryKey(request);
   const app =
     key && sentryKey.allows(key)
       ? await cached(`dsn:${key}`, () => appDAO.findByPublicKey(key), "apps")
       : undefined;
   if (!app) throw status(401, { error: "Unauthorized - Invalid DSN" });
-  return app;
+  return { app };
 }
 
 export async function dispatchIngestedEvent(

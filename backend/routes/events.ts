@@ -4,15 +4,17 @@ import {
   readIngestBody,
   ingestLimits,
 } from "../ingest-limits";
-import { ingest, resolveAuthorizedApp } from "../domain/ingest";
+import { authorizedApp, dispatchIngestedEvent, ingest } from "../domain/ingest";
+import { convertOtlpToEnvelopes } from "../domain/otlp-convert";
+import type { OtlpExportTraceServiceRequest } from "../protocol/otlp";
 import { parseEnvelope, usableEventId } from "../domain/envelope";
 import { mapRecord } from "shared/log-pipeline";
 
 export const ingestionRoutes = new Elysia()
+  .resolve(authorizedApp)
   .post(
     "/:projectId/envelope/",
-    async ({ request }) => {
-      const app = await resolveAuthorizedApp(request);
+    async ({ app, request }) => {
       const parsed = parseEnvelope(await readIngestBody(request));
       if (!parsed) return status(400, { error: "Invalid envelope format" });
       assertItemCount(
@@ -28,8 +30,7 @@ export const ingestionRoutes = new Elysia()
   )
   .post(
     "/:projectId/store/",
-    async ({ request }) => {
-      const app = await resolveAuthorizedApp(request);
+    async ({ app, request }) => {
       const rawBody = await readIngestBody(request);
       let event: { event_id?: unknown };
       try {
@@ -66,8 +67,7 @@ export const ingestionRoutes = new Elysia()
   )
   .post(
     "/:projectId/logs",
-    async ({ request }) => {
-      const app = await resolveAuthorizedApp(request);
+    async ({ app, request }) => {
       if (app.platform !== "service")
         return status(400, { error: "Only service apps accept logs" });
       const { logConfig } = app;
@@ -119,4 +119,63 @@ export const ingestionRoutes = new Elysia()
       return { ids: (await Promise.all(stored)).map(({ id }) => id) };
     },
     { parse: "none" },
+  )
+  .post(
+    "/:projectId/otlp/v1/traces",
+    async ({ app, request }) => {
+      const raw = await readIngestBody(request, {
+        maxBytes: ingestLimits().maxOtlpBytes,
+        growsWhenLarge: false,
+      });
+
+      let parsed: OtlpExportTraceServiceRequest;
+      try {
+        parsed = JSON.parse(raw) as OtlpExportTraceServiceRequest;
+      } catch {
+        return status(400, { error: "Invalid OTLP traces payload" });
+      }
+      if (!parsed || !Array.isArray(parsed.resourceSpans)) {
+        return status(400, { error: "Invalid OTLP traces payload" });
+      }
+
+      const maxSpans = ingestLimits().maxOtlpSpans;
+      if (
+        parsed.resourceSpans
+          .flatMap((resourceSpan) =>
+            Array.isArray(resourceSpan?.scopeSpans)
+              ? resourceSpan.scopeSpans
+              : [],
+          )
+          .reduce(
+            (sum, scope) =>
+              sum + (Array.isArray(scope?.spans) ? scope.spans.length : 0),
+            0,
+          ) > maxSpans
+      )
+        throw status(413, {
+          error: `OTLP request carries more than ${maxSpans} spans`,
+        });
+
+      const envelopes = convertOtlpToEnvelopes({
+        resourceSpans: parsed.resourceSpans,
+      });
+      const receivedAt = new Date().toISOString();
+      await Promise.all(
+        envelopes.map((envelope) =>
+          dispatchIngestedEvent(app, {
+            id: envelope.id,
+            projectId: app.projectId,
+            appId: app.id,
+            envelopeHeader: envelope.envelopeHeader,
+            envelopeItems: envelope.envelopeItems,
+            receivedAt,
+            type: "envelope",
+          }),
+        ),
+      );
+      return { ids: envelopes.map((envelope) => envelope.id) };
+    },
+    {
+      parse: "none",
+    },
   );

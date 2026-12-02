@@ -190,8 +190,11 @@ live here.
 
 - The DSN path's project id is never read: Sentry SDKs require an integer
   there, and the public key alone identifies the app.
-- Every ingest path (envelope, `/store/`, OTLP, `/logs`) and OFREP flag
-  evaluation resolve a key through one Redis read-through cache: the key's
+- The ingest routes (envelope, `/store/`, `/logs`, OTLP) live together in
+  `backend/routes/events.ts` behind one `.resolve(authorizedApp)`, so each
+  handler receives the app the way `/api/apps/:appId` routes do.
+- Every ingest path and OFREP flag evaluation resolve a key through one Redis
+  read-through cache: the key's
   app (`id`, `projectId`, `platform`) with its saved log setup, so a hit
   never touches Postgres. Unknown keys are not cached, so they always get a
   fresh 401.

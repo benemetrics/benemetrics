@@ -116,7 +116,7 @@ function buildEnvelope(
   return lines.join("\n");
 }
 
-// The DSN carries the public key as the userinfo (which resolveAuthorizedApp
+// The DSN carries the public key as the userinfo (which authorizedApp
 // reads) and a fixed `/1` path the Sentry SDKs require.
 async function sendEnvelope(envelope: string): Promise<Response> {
   const dsn = new URL(testServer.dsn);

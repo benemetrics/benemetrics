@@ -21,7 +21,6 @@ import { notificationRoutes } from "./routes/notifications";
 import { metricsRoutes } from "./routes/metrics";
 import { settingsRoutes } from "./routes/settings";
 import { ingestionRoutes } from "./routes/events";
-import { otlpRoutes } from "./routes/otlp";
 import { openFeatureRoutes, trackRoutes } from "./routes/ofrep";
 import { sourceMapUploadRoutes } from "./routes/cli";
 
@@ -33,7 +32,6 @@ const SERVER_PORT = Number(process.env.PORT) || 31337;
 
 const publicRoutes = new Elysia({ name: "public-routes" })
   .use(ingestionRoutes)
-  .use(otlpRoutes)
   .use(sourceMapUploadRoutes)
   .use(trackRoutes);
 

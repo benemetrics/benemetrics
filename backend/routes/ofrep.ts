@@ -19,7 +19,9 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
       name: "heartbeat",
       pattern: "*/20 * * * * *",
       run() {
-        nats.publish(FLAG_PING);
+        // A cron outlives a closed connection (shutdown, or a test file's
+        // teardown); publishing on it throws.
+        if (!nats.isClosed()) nats.publish(FLAG_PING);
       },
     }),
   )

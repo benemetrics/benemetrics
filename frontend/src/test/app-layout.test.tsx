@@ -12,7 +12,8 @@ const app = (id: string) => ({
   name: `app ${id}`,
   platform: "javascript",
   publicKey: "k",
-  service: null,
+  logConfig: null,
+  scrapeConfig: null,
   updatedAt: new Date().toISOString(),
 });
 

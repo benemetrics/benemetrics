@@ -12,14 +12,12 @@ export interface AppRecord {
   updatedAt: string;
 }
 
-export interface AppDetail extends AppRecord {
-  service: AppService | null;
-}
-
 export interface AppService {
   logConfig: LogConfig | null;
   scrapeConfig: ScrapeConfig | null;
 }
+
+export interface AppDetail extends AppRecord, AppService {}
 
 export interface AppOutlet {
   app: AppDetail;

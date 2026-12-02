@@ -441,7 +441,7 @@ describe("Projects & Apps Management", () => {
     );
     expect(cleared.status).toBe(200);
     const reread = await apiRequest("GET", `/api/apps/${appData.id}`);
-    expect(((await reread.json()) as { service: unknown }).service).toEqual({
+    expect(await reread.json()).toMatchObject({
       logConfig: null,
       scrapeConfig: null,
     });
@@ -460,12 +460,8 @@ describe("Projects & Apps Management", () => {
     ).json()) as { id: string; publicKey: string };
 
     expect(
-      (
-        (await (await apiRequest("GET", `/api/apps/${sdkApp.id}`)).json()) as {
-          service: unknown;
-        }
-      ).service,
-    ).toBeNull();
+      await (await apiRequest("GET", `/api/apps/${sdkApp.id}`)).json(),
+    ).toMatchObject({ logConfig: null, scrapeConfig: null });
     for (const [method, path, body] of [
       [
         "PUT",

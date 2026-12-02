@@ -28,7 +28,7 @@ function toForm(config: ScrapeConfig | null): ScrapeForm {
 export default function MetricsSetupPage() {
   const params = useParams();
   const { app, reload, canWrite } = useOutletContext<AppOutlet>();
-  const [form, setForm] = useState<ScrapeForm>(() => toForm(app.service?.scrapeConfig ?? null));
+  const [form, setForm] = useState<ScrapeForm>(() => toForm(app.scrapeConfig));
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const update = (next: ScrapeForm) => {
@@ -87,7 +87,7 @@ export default function MetricsSetupPage() {
   };
   return (
     <div className="min-w-0">
-      {!app.service?.scrapeConfig && (
+      {!app.scrapeConfig && (
         <p className="mb-4 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
           No metrics target saved yet — metrics need a target. Logs need a mapping:{" "}
           <Link
@@ -110,7 +110,7 @@ export default function MetricsSetupPage() {
               <span className="text-xs text-muted-foreground">
                 {dirty ? "Unsaved changes" : ""}
               </span>
-              {app.service?.scrapeConfig && (
+              {app.scrapeConfig && (
                 <Btn variant="danger" disabled={saving} onClick={remove}>
                   Remove
                 </Btn>

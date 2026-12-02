@@ -76,18 +76,7 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
           if (isMutation(request)) assertWritable(appId, perms.writableAppIds);
           return { app: await assertFound(appDAO.findById(appId)) };
         })
-        .get("/", async ({ params: { appId }, app }) => {
-          return {
-            ...app,
-            service:
-              app.platform === "service"
-                ? ((await appServiceDAO.find(appId)) ?? {
-                    logConfig: null,
-                    scrapeConfig: null,
-                  })
-                : null,
-          };
-        })
+        .get("/", ({ app }) => app)
         .patch(
           "/",
           ({ params: { appId }, body }) =>

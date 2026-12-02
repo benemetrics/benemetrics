@@ -29,7 +29,7 @@ const input = "w-full min-w-0 rounded-md border bg-background px-2.5 py-2 font-m
 export default function LogSetupPage() {
   const params = useParams();
   const { app, reload, canWrite } = useOutletContext<AppOutlet>();
-  const [p, setP] = useState<Pipeline>(() => pipelineFor(app.service?.logConfig ?? null));
+  const [p, setP] = useState<Pipeline>(() => pipelineFor(app.logConfig));
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [receiptTime] = useState(() => new Date().toISOString());
@@ -66,7 +66,7 @@ export default function LogSetupPage() {
   const yaml = kubernetesYaml(appDsn(app));
   return (
     <div className="min-w-0">
-      {!app.service?.logConfig && (
+      {!app.logConfig && (
         <p className="mb-4 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
           No log mapping saved yet — logs need a mapping. Metrics need a target:{" "}
           <Link

@@ -18,8 +18,9 @@ export const appDAO = {
 
   findById: (id: string) =>
     db
-      .select(appPublicFields)
+      .select({ ...appPublicFields, ...appServiceFields })
       .from(apps)
+      .leftJoin(appServices, eq(appServices.appId, apps.id))
       .where(eq(apps.id, id))
       .then(([row]) => row),
 
@@ -80,13 +81,6 @@ export const appDAO = {
 };
 
 export const appServiceDAO = {
-  find: (appId: string) =>
-    db
-      .select(appServiceFields)
-      .from(appServices)
-      .where(eq(appServices.appId, appId))
-      .then(([row]) => row),
-
   set: (
     appId: string,
     data: Omit<typeof appServices.$inferInsert, "appId" | "platform">,

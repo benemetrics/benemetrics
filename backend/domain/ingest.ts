@@ -95,8 +95,6 @@ export function convertSpanToTransaction(
   };
 }
 
-// The DSN public key alone identifies the app. The DSN path segment exists
-// only because Sentry SDKs require an integer project id there; it is ignored.
 export async function resolveAuthorizedApp(request: Request) {
   const key = extractSentryKey(request);
   const app =
@@ -120,18 +118,11 @@ export async function dispatchIngestedEvent(
     receivedAt: message.receivedAt,
   });
   metrics.push(TOPICS.METRICS, samples);
-  // An empty, project/app-scoped ping for the browser live feed: the page
-  // only refetches, and the samples' tag values must not reach browsers. The
-  // global subject is still what the ClickHouse engine consumes. Session
-  // counts change no live view, so they alone do not ping.
   if (samples.some((sample) => !sample.metric.startsWith("session_"))) {
     void nats.publish(`${TOPICS.METRICS}.${app.projectId}.${app.id}`);
   }
 }
 
-// A per-operation client: Bun's global `s3` singleton stops working in a
-// process after a server starts listening (the test suite starts a listener
-// per file), while a client created for the call keeps working.
 export function objectStore(): S3Client {
   return new S3Client({
     bucket: process.env.S3_BUCKET ?? "benemetrics-replays",
@@ -159,14 +150,12 @@ export function replayObjectPrefix(
   return `${appReplayPrefix(projectId, appId)}${sanitizeKeyPart(replayId)}/`;
 }
 
-/** Deletes every replay segment the app has stored. */
 export async function purgeAppReplays(
   projectId: string,
   appId: string,
 ): Promise<void> {
   const store = objectStore();
   const prefix = appReplayPrefix(projectId, appId);
-  // Each pass deletes the page it listed, so the next list starts over.
   for (;;) {
     const page = await store.list({ prefix, maxKeys: 1000 });
     const keys = (page.contents ?? []).map((entry) => entry.key);
@@ -181,23 +170,25 @@ function replayIdOf(payload: unknown): string | null {
 }
 
 function replayKeyFor(items: ParsedItem[], fallback: string): string {
-  for (const item of items.filter(
-    (item) => item.header.type === "replay_event",
-  )) {
-    const replayId = replayIdOf(item.payload);
-    if (replayId) return sanitizeKeyPart(replayId);
-  }
-  for (const item of items) {
-    if (item.header.type !== "event") continue;
-    const replayId = replayIdOf(
-      (
-        (item.payload as Record<string, unknown> | null)?.contexts as
-          Record<string, unknown> | null | undefined
-      )?.replay,
-    );
-    if (replayId) return sanitizeKeyPart(replayId);
-  }
-  return sanitizeKeyPart(fallback);
+  const replayId =
+    items
+      .values()
+      .filter((item) => item.header.type === "replay_event")
+      .map((item) => replayIdOf(item.payload))
+      .find(Boolean) ??
+    items
+      .values()
+      .filter((item) => item.header.type === "event")
+      .map((item) =>
+        replayIdOf(
+          (
+            (item.payload as Record<string, unknown> | null)?.contexts as
+              Record<string, unknown> | null | undefined
+          )?.replay,
+        ),
+      )
+      .find(Boolean);
+  return sanitizeKeyPart(replayId ?? fallback);
 }
 
 function segmentStartMs(payload: unknown): number {
@@ -268,7 +259,6 @@ export async function ingest(
       ? convertSpanToTransaction(item.header, item.payload)
       : item,
   );
-  // Before the digests: grouping uses the original frame positions.
   for (const item of items) {
     if (item.header.type !== "event") continue;
     if (!item.payload || typeof item.payload !== "object") continue;
@@ -290,9 +280,6 @@ export async function ingest(
         messageId: eventId,
       }),
     ),
-    // A log line is an issue only from warning up: info and debug lines are
-    // routine output, and grouped by their text each would open an issue.
-    // SDK events keep Sentry's behavior, where any level is an issue.
     issueEvents: JSON.stringify(
       extractIssueDigests(items).filter(
         (digest) =>

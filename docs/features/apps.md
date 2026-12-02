@@ -189,6 +189,36 @@ live here.
 - A purge job's NATS message id is `app-purge:<appId>`, so repeated deletes
   queue one purge.
 
+### Ingest
+
+- The DSN path's project id is never read: Sentry SDKs require an integer
+  there, and the public key alone identifies the app.
+- `/logs` caches the resolved app and its parsed pipeline per key in Redis,
+  so a hit never touches Postgres. The cache key carries a per-key
+  generation: saving the log setup, rotating the key or deleting the app
+  bumps it, so an entry built from a read that raced the change lands under
+  the old generation and is never read. The generation itself expires after
+  two hours, longer than any entry. A Redis failure falls back to Postgres.
+  Only service apps with a saved setup are cached, so a hit needs no platform
+  check, and the first save applies at once.
+- Every ingest path keeps an event id only if it is a string of 1 to 64
+  characters (`usableEventId`): the id keys the stored event and names its
+  replay objects. SDK ids are 32 hex characters, 36 with dashes.
+- Releases are bounded and stripped of characters that would break the
+  issue query language (`release:"…"`).
+- Source maps are applied before issues are grouped, and grouping uses the
+  original frame positions.
+- Each ingested event pings the browser live feed on the app's own subject.
+  The ping is empty: the page refetches, and sample tag values never reach
+  browsers. Session counts alone do not ping, since no live view shows them.
+- Some SDKs send an item with `length: 0` and put its payload on the next
+  line. The parser looks ahead: another item header there means the item was
+  an empty placeholder.
+- Replay segments go to S3 through a client created per call: Bun's global
+  `s3` client stops working once a server listens in the same process, as
+  the test suite does for every file. Purging an app's replays deletes page
+  after page until a listing comes back empty.
+
 ### Rules and replays
 
 - An alert rule PATCH merges inside `updateMerged`, against the locked row:

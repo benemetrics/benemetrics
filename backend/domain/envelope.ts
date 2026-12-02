@@ -65,10 +65,6 @@ export function parseEnvelope(raw: string): ParsedEnvelope | null {
       } catch {
         break;
       }
-      // A zero-length item is normally an empty placeholder, but some SDKs
-      // send `length: 0` and put the payload on the following line. Peek at
-      // the next line: if it is another item header, drop this item and let
-      // the loop consume the header; otherwise treat the line as the payload.
       const rawLength = itemHeader.length;
       const declared =
         typeof rawLength === "number" && rawLength > 0 ? rawLength : null;
@@ -137,8 +133,6 @@ const ID_FIELDS: Partial<Record<string, string>> = {
   check_in: "check_in_id",
 };
 
-// Bounded: the id keys the stored event and names its replay objects, and
-// SDK ids are 32 hex characters (36 as a dashed uuid).
 export const usableEventId = (id: unknown): id is string =>
   typeof id === "string" && id.length > 0 && id.length <= 64;
 
@@ -160,8 +154,6 @@ export function extractEventId(parsed: {
   return crypto.randomUUID();
 }
 
-// A release is any SDK-sent string, so it is bounded and kept free of
-// characters that would break the issue query language (`release:"…"`).
 export function validRelease(value: unknown): string | null {
   return typeof value === "string" &&
     value.length > 0 &&

@@ -26,8 +26,6 @@ export const cache = {
     store<
       Awaited<ReturnType<typeof permissionGrantDAO.getUserGrantWithPermissions>>
     >(HOUR, `${identity}:PERMISSIONS`),
-  // Keyed by the DSN key's generation: an entry built from a DB read that
-  // raced an invalidation lands under the old generation and is never read.
   LOG_PIPELINE: async (publicKey: string) =>
     store<{
       app: { projectId: string; id: string };
@@ -38,10 +36,8 @@ export const cache = {
     ),
 } as const;
 
-/** Call after the DB write that changes what a DSN key resolves to. */
 export async function invalidateLogPipeline(publicKey: string): Promise<void> {
   const key = `LOG_PIPELINE_GENERATION:${publicKey}`;
   await redis.incr(key);
-  // Outlives every entry cached under an older generation.
   await redis.expire(key, 2 * HOUR);
 }

@@ -1,7 +1,6 @@
 import { afterEach, expect, it } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
-// The DOM must exist before React Testing Library loads.
 GlobalRegistrator.register({ url: "http://localhost/" });
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react");
 const { createMemoryRouter, RouterProvider } = await import("react-router-dom");

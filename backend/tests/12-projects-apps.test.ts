@@ -1,13 +1,3 @@
-/**
- * API Test: Projects & Apps Management
- *
- * Tests the admin panel project/app endpoints:
- *   - Create / list / get / delete projects
- *   - Create apps inside a project, each app getting its own DSN
- *   - Ingest an event through a generated app DSN (full circle)
- * Runs in-process through app.handle (no listener, no port).
- */
-
 import { describe, it, expect, spyOn } from "bun:test";
 import { projectDAO } from "db/dao/projects";
 import { appServiceDAO } from "db/dao/apps";
@@ -91,10 +81,8 @@ describe("Projects & Apps Management", () => {
       await apiRequest("GET", `/api/projects?limit=2&cursor=${cursor}`)
     ).json()) as ProjectResponse[];
 
-    // The page after a cursor must not repeat rows from the previous page.
     const firstIds = new Set(first.map((project) => project.id));
     expect(second.some((project) => firstIds.has(project.id))).toBe(false);
-    // Descending order: the next page sits strictly below the cursor.
     expect(second.every((project) => project.id < cursor)).toBe(true);
   });
 
@@ -207,7 +195,6 @@ describe("Projects & Apps Management", () => {
     expect(appBody.name).toBe("New App");
     expect(appBody.platform).toBe("frontend");
 
-    // The platform is fixed at creation.
     const replatformed = await apiRequest("PATCH", `/api/apps/${appData.id}`, {
       name: "New App",
       platform: "service",
@@ -371,7 +358,6 @@ describe("Projects & Apps Management", () => {
     const appData = (await app.json()) as AppResponse;
     const oldKey = appData.publicKey;
 
-    // Old key ingests fine.
     const before = await fetch(`${baseUrl}/api/1/store/`, {
       method: "POST",
       headers: {
@@ -394,12 +380,10 @@ describe("Projects & Apps Management", () => {
     const rotatedData = (await rotated.json()) as AppResponse;
     expect(rotatedData.publicKey).not.toBe(oldKey);
 
-    // The app detail reflects the new key.
     const detail = await apiRequest("GET", `/api/apps/${appData.id}`);
     expect(detail.status).toBe(200);
     expect((await detail.json()).publicKey).toBe(rotatedData.publicKey);
 
-    // Old key is rejected; new key works.
     const withOld = await fetch(`${baseUrl}/api/1/store/`, {
       method: "POST",
       headers: {
@@ -513,7 +497,6 @@ describe("Projects & Apps Management", () => {
     );
     expect(logs.status).toBe(400);
 
-    // The database holds the same rule, whatever the route does.
     await expect(
       appServiceDAO.set(sdkApp.id, { logConfig: null }),
     ).rejects.toThrow();
@@ -652,11 +635,9 @@ describe("Projects & Apps Management", () => {
     );
     const appData = (await app.json()) as { id: string; publicKey: string };
 
-    // An uppercase project id is a non-canonical segment, cached under its own key.
     const logUrl = `${baseUrl}/api/${projectData.id.toUpperCase()}/logs?sentry_key=${appData.publicKey}`;
     const record =
       '{"ts":"2026-10-28T23:01:02Z","severity":"ERROR","body":"cache probe","service":{"name":"checkout"}}';
-    // No saved setup yet: rejected, and not cached.
     const unset = await fetch(logUrl, { method: "POST", body: record });
     expect(unset.status).toBe(400);
     expect(((await unset.json()) as { error: string }).error).toContain(
@@ -696,7 +677,6 @@ describe("Projects & Apps Management", () => {
         platform: "frontend",
       })
     ).json()) as AppResponse;
-    // The stream answers on its first ping.
     const timer = setInterval(() => nats.publish(FLAG_PING), 100);
     const stream = await fetch(
       `${baseUrl}/ofrep/v1/events?sentry_key=${app.publicKey}`,
@@ -765,11 +745,8 @@ describe("Projects & Apps Management", () => {
 describe("Log pipeline cache", () => {
   it("never serves an entry built from a read that raced an invalidation", async () => {
     const publicKey = crypto.randomUUID().replaceAll("-", "");
-    // A log push resolves its cache handle, then reads the app from Postgres…
     const racing = await cache.LOG_PIPELINE(publicKey);
-    // …a key rotation or log-config save lands in between…
     await invalidateLogPipeline(publicKey);
-    // …and the push caches what it read before the change.
     await racing.write({
       app: { projectId: "p", id: "a" },
       pipeline: newPipeline(),

@@ -1,12 +1,3 @@
-/**
- * E2E Test: log ingestion over a real HTTP listener.
- *
- * Saves parse rules via `PUT /api/apps/:appId/log-config`, posts NDJSON
- * log batches to `/api/:number/logs` with the `X-Glitchlog-Key` header,
- * then reads the results back: normal logs surface as events, error logs
- * additionally surface as an issue.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
   ADMIN_HEADERS,
@@ -143,7 +134,6 @@ describe("Log ingestion", () => {
       20000,
       testServer.appId,
     );
-    // The unparsable line was dropped: the batch stored one event item.
     expect(item.itemTypes).toEqual(["event"]);
     expect(item.event?.level).toBe("info");
     expect(item.event?.environment).toBe("production");

@@ -1,11 +1,3 @@
-/**
- * E2E Test: Prometheus pull ingestion over a real HTTP listener.
- *
- * Serves a static exposition fixture, saves it as the app's scrape target
- * via `PUT /api/apps/:appId/scrape-config`, and reads the scraped samples
- * back through the metrics series API.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
   ADMIN_HEADERS,
@@ -35,7 +27,6 @@ interface SeriesPage {
   points: Array<{ count: number; mean: number }>;
 }
 
-/** Polls an app's series for `metric` until it has points. */
 function series(appId: string, metric: string): Promise<SeriesPage> {
   return waitFor(
     async () =>
@@ -57,8 +48,6 @@ describe("Prometheus scrape ingestion", () => {
       port: 0,
       fetch: (request) => {
         const path = new URL(request.url).pathname;
-        // Streamed (no Content-Length): ~6 MB of other series, then the one
-        // the target's prefix selects.
         if (path === "/big")
           return new Response(
             new ReadableStream({
@@ -74,7 +63,6 @@ describe("Prometheus scrape ingestion", () => {
               },
             }),
           );
-        // A body that never sends a newline.
         if (path === "/endless")
           return new Response(
             new ReadableStream({
@@ -144,9 +132,6 @@ describe("Prometheus scrape ingestion", () => {
   }, 30000);
 
   it("scrapes the fixture into the metrics series", async () => {
-    // The listen callback (which starts the sweeper in production) does not
-    // run for imported apps, so trigger the sweep directly like the
-    // alerting pipeline test triggers evaluation.
     await scrapeDueTargets();
     const orders = await series(testServer.appId, "checkout_orders_total");
     expect(orders.points[0]?.mean).toBe(42);
@@ -180,7 +165,6 @@ describe("Prometheus scrape ingestion", () => {
     );
     expect(saved.status).toBe(200);
 
-    // The earlier sweep still holds the sweeper lock.
     await redis.del("metrics:scraper:lock");
     await scrapeDueTargets();
     expect((await series(appId, "checkout_orders_total")).points[0]?.mean).toBe(
@@ -193,7 +177,6 @@ describe("Prometheus scrape ingestion", () => {
     expect(((await temp.json()) as SeriesPage).points).toEqual([]);
   }, 40000);
 
-  /** A fresh service app scraping `path` on the fixture with `prefixes`. */
   async function scrapedApp(path: string, prefixes: string[]): Promise<string> {
     const created = await fetch(
       `${testServer.baseUrl}/api/projects/${testServer.projectId}/apps`,
@@ -232,7 +215,6 @@ describe("Prometheus scrape ingestion", () => {
     await redis.del("metrics:scraper:lock");
     const started = Date.now();
     await scrapeDueTargets();
-    // The 64 KiB line limit ends the read long before the 5 s timeout.
     expect(Date.now() - started).toBeLessThan(4000);
   }, 40000);
 });

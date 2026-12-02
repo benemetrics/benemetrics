@@ -1,11 +1,3 @@
-/**
- * E2E Test: the log-pipeline setup screen in the real UI.
- *
- * The screen is a client-side preview: it parses the example log with the
- * selected parser and maps the first record. This test asserts the preview
- * record follows the parser and the example.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
   ADMIN_JWT,
@@ -19,7 +11,6 @@ import { clickText, setControlValue, waitForTextInUI } from "./ui-helpers";
 let testServer: TestServer;
 let view: Bun.WebView;
 
-/** The mapped first record (the collapsed "Preview record" pane). */
 async function previewRecord(): Promise<string> {
   return String(
     (await view.evaluate(
@@ -53,13 +44,11 @@ describe("Log setup UI", () => {
 
   it("re-parses the example with the selected parser", async () => {
     expect(await clickText(view, "LOGFMT")).toBe(true);
-    // The JSON example is not logfmt: its message no longer maps.
     await waitFor(
       previewRecord,
       (text) => !text.includes("payment 4821 failed"),
     );
 
-    // Switching the parser keeps the existing body → message mapping.
     expect(
       await setControlValue(
         view,

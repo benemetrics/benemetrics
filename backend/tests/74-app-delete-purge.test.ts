@@ -1,17 +1,3 @@
-/**
- * API Test: `DELETE /api/apps/:appId` and its `purge` option.
- *
- * - Without `purge`, the app's stored events, metrics, issue events and
- *   replay segments stay until retention expires them.
- * - With `purge=true`, the app row goes at once (ingest stops) and a queued
- *   JetStream job deletes the stored data after APP_PURGE_DELAY_MS.
- * - A job for an app that still exists (its delete failed) purges nothing.
- * - A project delete with `purge=true` queues the purge for each of its apps.
- *
- * The job is queued before the row is deleted, so a delay shorter than the
- * delete would see the app still there and skip the purge: tests use 500ms.
- */
-
 import { describe, it, expect } from "bun:test";
 import { eventsDAO, issueEventsDAO, metricsDAO } from "clickhouse";
 import { chQuery } from "clickhouse/client";
@@ -118,7 +104,6 @@ describe("App delete", () => {
     } finally {
       delete process.env.APP_PURGE_DELAY_MS;
     }
-    // The app is gone at once; its data waits for the delay.
     expect(
       (
         await handleFetch(`${TEST_ORIGIN}/api/apps/${app.appId}`, {
@@ -146,8 +131,6 @@ describe("App delete", () => {
         purgeAfter: new Date().toISOString(),
       }),
     );
-    // A second, real purge queued behind it: once it is done, the first job
-    // has been handled too.
     const deleted = await startTestApp();
     const deletedKey = await seed(deleted);
     process.env.APP_PURGE_DELAY_MS = "500";

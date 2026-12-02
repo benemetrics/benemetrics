@@ -1,12 +1,3 @@
-/**
- * API Test: event detail read (`GET /api/apps/:appId/events/:eventId`).
- *
- * - The nested `:eventId` param survives the `/:appId` group schema.
- * - A transaction item gets its trace context hoisted like an event item.
- * - Event ids come from the client: two apps of one project sharing an id
- *   each read their own event.
- */
-
 import { describe, it, expect } from "bun:test";
 import {
   ADMIN_HEADERS,

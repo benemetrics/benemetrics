@@ -1,7 +1,3 @@
-/**
- * Malformed client input on the app routes is a 4xx, never a 500, and odd
- * but parseable ingest payloads are stored rather than crashing ingestion.
- */
 import { describe, it, expect, beforeAll } from "bun:test";
 import {
   ADMIN_HEADERS,
@@ -156,12 +152,7 @@ describe("writes", () => {
   });
 });
 
-// The global ArkType config drops undeclared keys, so a route that spreads
-// its validated body into a row cannot carry client-chosen columns.
 describe("undeclared body keys", () => {
-  // ArkType reads its config when it first loads. The test preload sets it
-  // up front, so only the server entry's import order shows whether
-  // production gets it too.
   it("are dropped in production: the config is the server's first import", async () => {
     const source = await Bun.file(
       new URL("../index.ts", import.meta.url),

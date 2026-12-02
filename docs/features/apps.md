@@ -113,8 +113,8 @@ default:
 ^(?<ts>\S+ \S+) \[(?<level>\w+)\] (?<svc>[\w-]+): (?<body>.*)$
 ```
 
-The parsed pipeline is cached per key for up to an hour; saving the log
-setup, rotating the key or deleting the app invalidates it at once.
+The app and its log setup are cached per key for up to an hour; saving the
+log setup, rotating the key or deleting the app invalidates it at once.
 
 ### Metrics setup (Prometheus scraping)
 
@@ -144,7 +144,7 @@ of them.
 
 - **Rotate key:** the old key stops working immediately; SDKs must be
   updated. Concurrent rotations each get back the key they retired, so each
-  clears its own cached pipeline.
+  clears its own cache entry.
 - **Delete:** removes the app with its issues, alert rules, source maps and
   source map tokens, and stops ingest at once. Stored events, metrics and replays are
   kept (unreachable) until retention expires them, unless:
@@ -185,7 +185,8 @@ live here.
 - Event-store reads pass the app's `projectId`: it is the prefix of the
   ClickHouse sort key.
 - Key rotation returns the replaced key through Postgres 18's `old.` row, so
-  concurrent rotations each invalidate the pipeline of the key they retired.
+  concurrent rotations each invalidate the cache entry of the key they
+  retired.
 - A purge job's NATS message id is `app-purge:<appId>`, so repeated deletes
   queue one purge.
 
@@ -193,14 +194,22 @@ live here.
 
 - The DSN path's project id is never read: Sentry SDKs require an integer
   there, and the public key alone identifies the app.
-- `/logs` caches the resolved app and its parsed pipeline per key in Redis,
-  so a hit never touches Postgres. The cache key carries a per-key
-  generation: saving the log setup, rotating the key or deleting the app
-  bumps it, so an entry built from a read that raced the change lands under
-  the old generation and is never read. The generation itself expires after
-  two hours, longer than any entry. A Redis failure falls back to Postgres.
-  Only service apps with a saved setup are cached, so a hit needs no platform
-  check, and the first save applies at once.
+- Every ingest path (envelope, `/store/`, OTLP, `/logs`) and OFREP flag
+  evaluation resolve a key through one Redis read-through cache: the key's
+  app (`id`, `projectId`, `platform`) with its saved log setup, so a hit
+  never touches Postgres. Unknown keys are not cached, so they always get a
+  fresh 401.
+- `backend/cache.ts` has two calls: `cached(key, load, scope)` returns the
+  cached value or runs `load` and caches what it returns, and
+  `invalidate(scope)` bumps the scope's generation. Entries are stored under
+  the generation they were read with, so a load that raced a change lands
+  under the old generation and is never read. Generations outlive entries (2
+  hours against 1). Concurrent calls for one key share one lookup, and a
+  Redis failure falls back to `load`.
+- An app key's scope is the key itself. Saving the log setup, rotating the
+  key, and deleting the app or its project invalidate it, so those changes
+  apply to the next request. Permissions share one scope, invalidated by any
+  grant, rule, project or app change.
 - Every ingest path keeps an event id only if it is a string of 1 to 64
   characters (`usableEventId`): the id keys the stored event and names its
   replay objects. SDK ids are 32 hex characters, 36 with dashes.

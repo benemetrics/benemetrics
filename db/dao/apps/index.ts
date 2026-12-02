@@ -24,8 +24,14 @@ export const appDAO = {
 
   findByPublicKey: (publicKey: string) =>
     db
-      .select(appPublicFields)
+      .select({
+        id: apps.id,
+        projectId: apps.projectId,
+        platform: apps.platform,
+        logConfig: appServices.logConfig,
+      })
       .from(apps)
+      .leftJoin(appServices, eq(appServices.appId, apps.id))
       .where(eq(apps.publicKey, publicKey))
       .then(([row]) => row),
 

@@ -23,7 +23,7 @@ import {
 } from "../domain/envelope";
 import { isDisallowedLiteral } from "../domain/egress";
 import { checkLogRegex } from "shared/log-pipeline";
-import { invalidateLogPipeline } from "../cache";
+import { appKey, invalidate } from "../cache";
 import {
   assertInScope,
   assertWritable,
@@ -199,7 +199,7 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
           const { previousPublicKey, ...rotated } = await assertFound(
             appDAO.rotatePublicKey(appId),
           );
-          await invalidateLogPipeline(previousPublicKey);
+          await invalidate(appKey(previousPublicKey));
           return rotated;
         })
         .put(
@@ -211,7 +211,7 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
               if (problem) return status(400, { error: problem });
             }
             const saved = await appServiceDAO.set(appId, { logConfig });
-            await invalidateLogPipeline(app.publicKey);
+            await invalidate(appKey(app.publicKey));
             return saved;
           },
           { body: logConfigSchema },
@@ -257,7 +257,7 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
               await queueAppPurge(projectId, appId);
             }
             const deleted = await assertFound(appDAO.delete(appId));
-            await invalidateLogPipeline(deleted.publicKey);
+            await invalidate(appKey(deleted.publicKey));
             await invalidatePermissions();
             return { success: true };
           },

@@ -5,7 +5,7 @@ import { appDAO } from "db/dao/apps";
 import { featureFlagDAO } from "db/dao/feature-flags";
 import { issueDAO } from "db/dao/issues";
 import { eventsDAO, retentionCutoff } from "clickhouse";
-import { invalidateLogPipeline } from "../cache";
+import { appKey, invalidate } from "../cache";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import { toChannelResponse } from "../alert-channels/helpers";
 import { notifiers } from "../alert-channels";
@@ -208,7 +208,7 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
             }
             await projectDAO.delete(id);
             await Promise.all(
-              apps.map(({ publicKey }) => invalidateLogPipeline(publicKey)),
+              apps.map(({ publicKey }) => invalidate(appKey(publicKey))),
             );
             await invalidatePermissions();
             return { success: true };

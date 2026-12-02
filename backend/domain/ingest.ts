@@ -16,6 +16,7 @@ import {
 import { extractIssueDigests } from "./issue-digest";
 import { symbolicateFrames } from "../source-maps";
 import { S3Client } from "bun";
+import { appKey, cached } from "../cache";
 
 interface SpanV2 {
   span_id?: string;
@@ -117,7 +118,7 @@ export async function resolveAuthorizedApp(request: Request) {
   const key = extractSentryKey(request);
   const app =
     key && sentryKey.allows(key)
-      ? await appDAO.findByPublicKey(key)
+      ? await cached(appKey(key), () => appDAO.findByPublicKey(key))
       : undefined;
   if (!app) throw status(401, { error: "Unauthorized - Invalid DSN" });
   return app;

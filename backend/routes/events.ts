@@ -6,9 +6,6 @@ import {
 } from "../ingest-limits";
 import { ingest, resolveAuthorizedApp } from "../domain/ingest";
 import { parseEnvelope, usableEventId } from "../domain/envelope";
-import { cache } from "../cache";
-import { appServiceDAO } from "db/dao/apps";
-import { extractSentryKey } from "../auth";
 import { mapRecord } from "shared/log-pipeline";
 
 export const ingestionRoutes = new Elysia()
@@ -70,7 +67,14 @@ export const ingestionRoutes = new Elysia()
   .post(
     "/:projectId/logs",
     async ({ request }) => {
-      const { app, pipeline } = await logTarget(request);
+      const app = await resolveAuthorizedApp(request);
+      if (app.platform !== "service")
+        return status(400, { error: "Only service apps accept logs" });
+      const { logConfig } = app;
+      if (!logConfig)
+        return status(400, {
+          error: "Save a log setup for this app before sending logs",
+        });
       const lines = (await readIngestBody(request, { growsWhenLarge: false }))
         .split("\n")
         .map((line) => line.trim())
@@ -79,7 +83,7 @@ export const ingestionRoutes = new Elysia()
       if (lines.length === 0) return status(400, { error: "Empty log batch" });
       const now = new Date().toISOString();
       const stored = lines.flatMap((line) => {
-        const mapped = mapRecord(line, pipeline, now);
+        const mapped = mapRecord(line, logConfig, now);
         if (mapped.status === "fail") return [];
         const { event_id, message, level, timestamp, ...rest } =
           mapped.record as Record<string, unknown>;
@@ -116,23 +120,3 @@ export const ingestionRoutes = new Elysia()
     },
     { parse: "none" },
   );
-
-async function logTarget(request: Request) {
-  const key = extractSentryKey(request);
-  const entry = key ? await cache.LOG_PIPELINE(key).catch(() => null) : null;
-  if (entry?.value) return entry.value;
-  const app = await resolveAuthorizedApp(request);
-  if (app.platform !== "service")
-    throw status(400, { error: "Only service apps accept logs" });
-  const logConfig = (await appServiceDAO.find(app.id))?.logConfig;
-  if (!logConfig)
-    throw status(400, {
-      error: "Save a log setup for this app before sending logs",
-    });
-  const target = {
-    app: { projectId: app.projectId, id: app.id },
-    pipeline: logConfig,
-  };
-  await entry?.write(target).catch(() => {});
-  return target;
-}

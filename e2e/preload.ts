@@ -11,7 +11,6 @@ import { afterAll, beforeAll, beforeEach } from "bun:test";
 import { readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { redis } from "bun";
 // The test environment comes first: the backend reads the settings at
 // import time.
 import "./test-env";
@@ -23,6 +22,7 @@ import "./oidc-provider";
 import { closeDb } from "db";
 import { closeClickHouse, initClickHouse } from "../clickhouse";
 import { oidcProvider } from "./oidc-provider";
+import { invalidate } from "../backend/cache";
 
 // Import the consumer only after `test-env` has acquired the cross-process
 // lock and purged the streams. A static import would evaluate while
@@ -70,7 +70,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   // The preload runs once per process: a scope cached by an earlier test
   // would hide grants/groups created later.
-  await redis.incr("PERMISSIONS_GENERATION");
+  await invalidate("permissions");
 });
 
 async function natsManager() {

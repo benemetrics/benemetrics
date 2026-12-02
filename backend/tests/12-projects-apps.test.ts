@@ -2,8 +2,7 @@ import { describe, it, expect, spyOn } from "bun:test";
 import { projectDAO } from "db/dao/projects";
 import { appServiceDAO } from "db/dao/apps";
 import { eventsDAO } from "clickhouse/dao/events";
-import { cache, invalidateLogPipeline } from "../cache";
-import { newPipeline } from "shared/log-pipeline";
+import { appKey, cached, invalidate } from "../cache";
 import { FLAG_PING, nats } from "../nats";
 import { STREAM_CONSUMERS } from "../stream-consumers";
 import { jetstream } from "@nats-io/jetstream";
@@ -238,7 +237,7 @@ describe("Projects & Apps Management", () => {
     expect(gone.status).toBe(404);
   });
 
-  it("clears an app's log cache that a push re-filled during the project delete", async () => {
+  it("clears an app's cached key that a push re-filled during the project delete", async () => {
     const project = (await (
       await apiRequest("POST", "/api/projects", { name: "Del" })
     ).json()) as { id: string };
@@ -252,16 +251,16 @@ describe("Projects & Apps Management", () => {
     const spy = spyOn(projectDAO, "delete").mockImplementationOnce((async (
       id: string,
     ) => {
-      await (
-        await cache.LOG_PIPELINE(app.publicKey)
-      ).write({ app, pipeline: {} } as never);
+      await cached(appKey(app.publicKey), async () => app);
       return remove(id);
     }) as never);
     expect(
       (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
     ).toBe(200);
     spy.mockRestore();
-    expect((await cache.LOG_PIPELINE(app.publicKey)).value).toBeNull();
+    expect(
+      await cached(appKey(app.publicKey), async () => undefined),
+    ).toBeUndefined();
   });
 
   it("rejects a malformed list cursor with 400", async () => {
@@ -742,15 +741,34 @@ describe("Projects & Apps Management", () => {
   });
 });
 
-describe("Log pipeline cache", () => {
+describe("App key cache", () => {
   it("never serves an entry built from a read that raced an invalidation", async () => {
-    const publicKey = crypto.randomUUID().replaceAll("-", "");
-    const racing = await cache.LOG_PIPELINE(publicKey);
-    await invalidateLogPipeline(publicKey);
-    await racing.write({
-      app: { projectId: "p", id: "a" },
-      pipeline: newPipeline(),
+    const key = appKey(crypto.randomUUID().replaceAll("-", ""));
+    await cached(key, async () => {
+      await invalidate(key);
+      return "stale";
     });
-    expect((await cache.LOG_PIPELINE(publicKey)).value).toBeNull();
+    expect(await cached(key, async () => "fresh")).toBe("fresh");
+  });
+
+  it("serves a cached entry until its scope is invalidated", async () => {
+    const key = appKey(crypto.randomUUID().replaceAll("-", ""));
+    await cached(key, async () => "first");
+    expect(await cached(key, async () => "second")).toBe("first");
+    await invalidate(key);
+    expect(await cached(key, async () => "second")).toBe("second");
+  });
+
+  it("loads once for concurrent misses and never caches a miss", async () => {
+    const key = appKey(crypto.randomUUID().replaceAll("-", ""));
+    let loads = 0;
+    const load = async () => {
+      loads += 1;
+      return undefined;
+    };
+    await Promise.all([cached(key, load), cached(key, load)]);
+    expect(loads).toBe(1);
+    await cached(key, load);
+    expect(loads).toBe(2);
   });
 });

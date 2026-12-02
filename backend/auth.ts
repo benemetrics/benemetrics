@@ -1,11 +1,11 @@
-import { env, redis } from "bun";
+import { env } from "bun";
 import { status, type Elysia } from "elysia";
 import { appDAO } from "db/dao/apps";
 import * as jose from "jose";
 import * as client from "openid-client";
 import { sentryKey } from "./domain/route-schemas";
 import { permissionGrantDAO } from "db/dao/permissions/grants";
-import { cache } from "./cache";
+import { appKey, cached, invalidate } from "./cache";
 
 const jwksURI = (
   env.OIDC_ISSUER && env.OIDC_CLIENT_ID
@@ -85,18 +85,13 @@ export function assertWritable(id: string, writableIds: string[]): void {
 export const projectsAndAppsPermissions = async (user: User) => {
   // Keyed by groups too: an IdP group change never invalidates this cache.
   const groups = [...user.groups].sort();
-  // A scope computed before an invalidation is written under the old
-  // generation, never read.
-  const { write, value } = await cache.PERMISSIONS(
-    `${(await redis.get("PERMISSIONS_GENERATION")) ?? "0"}:${user.id}:${groups.join(",")}`,
-  );
-  return (
-    value ??
-    write(
+  return cached(
+    `permissions:${user.id}:${groups.join(",")}`,
+    () =>
       user.isAdmin
         ? permissionGrantDAO.getAdminGrantWithPermissions()
         : permissionGrantDAO.getUserGrantWithPermissions(user.id, groups),
-    )
+    "permissions",
   );
 };
 
@@ -124,9 +119,7 @@ export const withPermissions = (app: Elysia) =>
     },
   );
 
-export async function invalidatePermissions(): Promise<void> {
-  await redis.incr("PERMISSIONS_GENERATION");
-}
+export const invalidatePermissions = () => invalidate("permissions");
 
 // Sentry SDK authentication: the DSN public key is sent either as the
 // `sentry_key` query parameter, inside the `X-Sentry-Auth` header,
@@ -152,7 +145,9 @@ export async function evaluationScope(
     request.headers.get("X-API-Key") ??
     request.headers.get("Authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
   if (!publicKey || !sentryKey.allows(publicKey)) throw invalid;
-  const app = await appDAO.findByPublicKey(publicKey);
+  const app = await cached(appKey(publicKey), () =>
+    appDAO.findByPublicKey(publicKey),
+  );
   if (!app) throw invalid;
   return { projectId: app.projectId, publicKey };
 }

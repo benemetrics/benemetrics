@@ -28,6 +28,10 @@ import { jetstreamManager } from "@nats-io/jetstream";
 import { issueDigest } from "../domain/issue-digest";
 import type { IssueFilter } from "../domain/issue-types";
 import { oidcProvider } from "e2e/oidc-provider";
+import {
+  mainPayload,
+  type StoredEventRecord,
+} from "frontend/src/lib/event-view";
 import { permissionRules } from "db/schema/permissions";
 
 /** Canonical origin for in-process requests; DSN hosts derive from it. */
@@ -251,6 +255,15 @@ export async function waitForApiGet<T>(
   }
   return (await response.json()) as T;
 }
+
+export const waitForEventPayload = async (appId: string, eventId: string) =>
+  mainPayload(
+    (
+      await waitForApiGet<StoredEventRecord>(
+        `/api/apps/${appId}/events/${eventId}`,
+      )
+    ).envelopeItems,
+  ) as Record<string, any>;
 
 /** The JetStream stream/consumers the suite relies on (backend/nats.ts). */
 export const TEST_STREAM = "CONSUMERS";

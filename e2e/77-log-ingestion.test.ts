@@ -16,16 +16,6 @@ const ERROR_BODY_LOGFMT = "db pool exhausted";
 const INFO_BODY_REGEX = "worker heartbeat ok";
 const ERROR_BODY_REGEX = "checkout timeout after 30000ms";
 
-interface LogEventItem {
-  id: string;
-  itemTypes: string[];
-  event?: {
-    message?: string;
-    level?: string;
-    environment?: string;
-  } | null;
-}
-
 interface IssueRow {
   title: string;
   level: string;
@@ -128,7 +118,7 @@ describe("Log ingestion", () => {
     const response = await postLogs(`${lines}\n`, withKey());
     expect(response.status).toBe(200);
 
-    const item = await waitForEventListItem<LogEventItem>(
+    const item = await waitForEventListItem(
       testServer.baseUrl,
       (entry) => entry.event?.message === INFO_BODY,
       20000,
@@ -164,7 +154,7 @@ describe("Log ingestion", () => {
     expect(((await response.json()) as { ids: string[] }).ids).toHaveLength(4);
 
     for (const severity of ["info", "debug", "warning", "error"]) {
-      const item = await waitForEventListItem<LogEventItem>(
+      const item = await waitForEventListItem(
         testServer.baseUrl,
         (entry) => entry.event?.message === `per-line ${severity} ${stamp}`,
         20000,
@@ -212,7 +202,7 @@ describe("Log ingestion", () => {
       (await postLogs(`${JSON.stringify({ body: first })}\n`, withKey()))
         .status,
     ).toBe(200);
-    const staging = await waitForEventListItem<LogEventItem>(
+    const staging = await waitForEventListItem(
       testServer.baseUrl,
       (entry) => entry.event?.message === first,
       20000,
@@ -226,7 +216,7 @@ describe("Log ingestion", () => {
       (await postLogs(`${JSON.stringify({ body: second })}\n`, withKey()))
         .status,
     ).toBe(200);
-    const production = await waitForEventListItem<LogEventItem>(
+    const production = await waitForEventListItem(
       testServer.baseUrl,
       (entry) => entry.event?.message === second,
       20000,
@@ -272,7 +262,7 @@ describe("Log ingestion", () => {
     ].join("\n");
     expect((await postLogs(`${lines}\n`, withKey())).status).toBe(200);
 
-    const info = await waitForEventListItem<LogEventItem>(
+    const info = await waitForEventListItem(
       testServer.baseUrl,
       (entry) => entry.event?.message === INFO_BODY_LOGFMT,
       20000,
@@ -322,7 +312,7 @@ describe("Log ingestion", () => {
     ].join("\n");
     expect((await postLogs(`${lines}\n`, withKey())).status).toBe(200);
 
-    const info = await waitForEventListItem<LogEventItem>(
+    const info = await waitForEventListItem(
       testServer.baseUrl,
       (entry) => entry.event?.message === INFO_BODY_REGEX,
       20000,

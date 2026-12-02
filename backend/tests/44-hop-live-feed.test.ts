@@ -21,6 +21,7 @@ import {
   startTestApp,
   waitFor,
 } from "./test-helpers";
+import { parseStoredEvent } from "e2e/stored-events";
 const NATS_WS_URL = process.env.NATS_WS_URL || "ws://localhost:9222";
 
 let nats: NatsConnection;
@@ -97,10 +98,9 @@ describe("Hop 5: live feed over the NATS WebSocket", () => {
       );
       expect(received?.projectId).toBe(app.projectId);
       expect(received?.appId).toBe(app.appId);
-      expect(received?.itemTypes).toEqual(["event"]);
-      expect(
-        (received?.event as { message?: string } | undefined)?.message,
-      ).toBe("hop five");
+      const parsed = parseStoredEvent(received!);
+      expect(parsed.itemTypes).toEqual(["event"]);
+      expect(parsed.event?.message).toBe("hop five");
     } finally {
       close();
     }

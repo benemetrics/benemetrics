@@ -23,11 +23,7 @@ const { waitForEvent } = makeEventWaiters<any>(
 /** Flushes the SDK and reads back the transaction stored under `name`. */
 async function storedTransaction(name: string): Promise<any> {
   await Sentry.flush(5000);
-  const item = await waitForEventListItem<{
-    id: string;
-    itemTypes: string[];
-    transaction?: { transaction?: string };
-  }>(
+  const item = await waitForEventListItem(
     testServer.baseUrl,
     (entry) =>
       entry.itemTypes.includes("transaction") &&

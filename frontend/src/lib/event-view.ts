@@ -3,10 +3,7 @@ import type { EventItem, Level } from "./data";
 export interface StoredEventRecord {
   id: string;
   receivedAt: string;
-  itemTypes: string[];
-  event: Record<string, unknown> | null;
-  transaction: Record<string, unknown> | null;
-  feedback: unknown;
+  envelopeItems: string;
 }
 
 export interface EventView extends EventItem {
@@ -23,8 +20,25 @@ function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-function titleOf(record: StoredEventRecord, payload: Record<string, unknown> | null): string {
-  if (record.feedback) return "User feedback";
+export function eventPayloads(envelopeItems: string) {
+  const items = JSON.parse(envelopeItems) as Array<{ header: { type: string }; payload: unknown }>;
+  const pick = (...types: string[]) =>
+    asObject(items.find((item) => types.includes(item.header.type))?.payload);
+  return {
+    event: pick("event"),
+    transaction: pick("transaction"),
+    feedback: pick("feedback", "user_feedback"),
+    first: items[0]?.payload as Record<string, unknown> | undefined,
+  };
+}
+
+export function mainPayload(envelopeItems: string): Record<string, unknown> {
+  const { event, transaction, feedback, first } = eventPayloads(envelopeItems);
+  return event ?? transaction ?? feedback ?? first ?? {};
+}
+
+function titleOf(isFeedback: boolean, payload: Record<string, unknown> | null): string {
+  if (isFeedback) return "User feedback";
   const exception = asObject(payload?.["exception"]);
   const values = exception?.["values"];
   const first = Array.isArray(values) ? asObject(values[0]) : null;
@@ -57,7 +71,8 @@ export function eventLevel(
 }
 
 export function toEventView(record: StoredEventRecord): EventView {
-  const payload = record.event ?? record.transaction ?? null;
+  const { event, transaction, feedback } = eventPayloads(record.envelopeItems);
+  const payload = event ?? transaction;
   const tags = asObject(payload?.["tags"]);
   const contexts = asObject(payload?.["contexts"]);
   const browser = asObject(contexts?.["browser"]);
@@ -75,8 +90,8 @@ export function toEventView(record: StoredEventRecord): EventView {
   return {
     id: record.id,
     issueId: "",
-    title: titleOf(record, payload),
-    level: eventLevel(payload, !!record.transaction),
+    title: titleOf(!!feedback, payload),
+    level: eventLevel(payload, !!transaction),
     timestamp: date && !Number.isNaN(date.getTime()) ? date.toISOString() : record.receivedAt,
     release: asString(payload?.["release"]) ?? asString(tags?.["release"]) ?? "",
     environment: asString(payload?.["environment"]) ?? asString(tags?.["environment"]) ?? "",

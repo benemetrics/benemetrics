@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { Level } from "@/lib/data";
 import { timeAgoReal } from "@/lib/time";
@@ -9,7 +9,6 @@ import { useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
 import { useAppEvents } from "@/hooks/use-events";
 import { useAppLiveFeed } from "@/hooks/use-live-feed";
-import { toStoredEvent } from "@/lib/live-events";
 import { toEventView, type EventView } from "@/lib/event-view";
 
 const LEVELS: Array<Level | "all"> = ["all", "fatal", "error", "warning", "info"];
@@ -59,14 +58,13 @@ export default function EventsPage() {
     projectId: params.projectId,
     appId: params.appId,
     onEvent: (item) => {
-      const record = toStoredEvent(item);
-      if (!until && (level === "all" || toEventView(record).level === level)) prepend(record);
+      if (!until && (level === "all" || toEventView(item).level === level)) prepend(item);
     },
   });
 
-  if (eventsNotFound) return <NotFoundPage />;
+  const visible = useMemo(() => events.map(toEventView), [events]);
 
-  const visible = events.map(toEventView);
+  if (eventsNotFound) return <NotFoundPage />;
 
   const openReplay = (event: EventView) => {
     if (!event.replayId) {

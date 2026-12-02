@@ -13,8 +13,10 @@ import {
   handleFetch as fetch,
   startTestApp,
   TEST_ORIGIN,
-  waitForApiGet,
+  waitForEventPayload,
 } from "./test-helpers";
+import type { StoredEventRecord } from "frontend/src/lib/event-view";
+import { parseStoredEvent } from "e2e/stored-events";
 async function seedEvent(
   app: { projectId: string; appId: string },
   eventId: string,
@@ -40,12 +42,7 @@ async function seedEvent(
 }
 
 interface ListBody {
-  data: Array<{
-    id: string;
-    receivedAt: string;
-    itemTypes: string[];
-    event: { message?: string } | null;
-  }>;
+  data: StoredEventRecord[];
 }
 
 describe("Hop 4: ClickHouse -> reads", () => {
@@ -100,7 +97,9 @@ describe("Hop 4: ClickHouse -> reads", () => {
     expect(list.data).toHaveLength(3);
     // Newest first, and only this app's events.
     expect(list.data.map((item) => item.id)).toEqual([latest, newest, oldest]);
-    const newestItem = list.data.find((item) => item.id === newest)!;
+    const newestItem = parseStoredEvent(
+      list.data.find((item) => item.id === newest)!,
+    );
     expect(newestItem.event?.message).toBe("seeded newest");
     expect(newestItem.itemTypes).toEqual(["event"]);
 
@@ -148,9 +147,7 @@ describe("Hop 4: ClickHouse -> reads", () => {
     expect(nextPage.data).toHaveLength(1);
     expect(nextPage.data[0]!.id).not.toBe(cursor);
 
-    const detail = await waitForApiGet<{ event_id: string; message?: string }>(
-      `/api/apps/${app.appId}/events/${newest}`,
-    );
+    const detail = await waitForEventPayload(app.appId, newest);
     // The detail route returns the event payload itself.
     expect(detail.event_id).toBe(newest);
     expect(detail.message).toBe("seeded newest");
@@ -169,7 +166,10 @@ describe("Hop 4: ClickHouse -> reads", () => {
     const now = Date.now();
     // Each item list maps to the level the frontend derives for it.
     const cases: Array<[string, unknown[]]> = [
-      ["warning", [{ header: { type: "event" }, payload: { level: "warning" } }]],
+      [
+        "warning",
+        [{ header: { type: "event" }, payload: { level: "warning" } }],
+      ],
       ["info", [{ header: { type: "event" }, payload: { level: "debug" } }]],
       ["error", [{ header: { type: "event" }, payload: {} }]],
       ["info", [{ header: { type: "transaction" }, payload: {} }]],

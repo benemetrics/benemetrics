@@ -12,15 +12,7 @@ import {
 import { issueDAO } from "db/dao/issues";
 import { eventsDAO, metricsDAO, releaseEventsDAO } from "clickhouse";
 import { summarizeReleases } from "../domain/releases";
-import {
-  objectStore,
-  replayObjectPrefix,
-  convertSpanToTransaction,
-} from "../domain/ingest";
-import {
-  parseStoredEnvelope,
-  normalizeTransactionPayload,
-} from "../domain/envelope";
+import { objectStore, replayObjectPrefix } from "../domain/ingest";
 import { isDisallowedLiteral } from "../domain/egress";
 import { checkLogRegex } from "shared/log-pipeline";
 import { appKey, invalidate } from "../cache";
@@ -247,44 +239,23 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
         )
         .get(
           "/events",
-          async ({ params: { appId }, app: { projectId }, query }) => {
-            return {
-              data: (
-                await eventsDAO.list({
-                  cursor: query.cursor,
-                  limit: query.limit,
-                  since: query.since,
-                  until: query.until,
-                  level: query.level,
-                  projectId,
-                  appId,
-                })
-              ).map((stored) => {
-                const items = (parseStoredEnvelope(stored)?.items ?? []).map(
-                  (item) =>
-                    item.header.type === "span"
-                      ? convertSpanToTransaction(item.header, item.payload)
-                      : item,
-                );
-                const pick = (...types: string[]) =>
-                  items.find((item) => types.includes(item.header.type));
-                const event = pick("event");
-                const transaction = pick("transaction");
-                return {
-                  id: stored.id,
-                  receivedAt: stored.receivedAt,
-                  itemTypes: items.map((item) => item.header.type),
-                  event: event
-                    ? normalizeTransactionPayload(event.payload)
-                    : null,
-                  transaction: transaction
-                    ? normalizeTransactionPayload(transaction.payload)
-                    : null,
-                  feedback: pick("feedback", "user_feedback")?.payload ?? null,
-                };
-              }),
-            };
-          },
+          async ({ params: { appId }, app: { projectId }, query }) => ({
+            data: (
+              await eventsDAO.list({
+                cursor: query.cursor,
+                limit: query.limit,
+                since: query.since,
+                until: query.until,
+                level: query.level,
+                projectId,
+                appId,
+              })
+            ).map(({ id, receivedAt, envelopeItems }) => ({
+              id,
+              receivedAt,
+              envelopeItems,
+            })),
+          }),
           {
             query: arktype({
               cursor: "string?",
@@ -298,23 +269,10 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
         .get(
           "/events/:eventId",
           async ({ params: { appId, eventId }, app: { projectId } }) => {
-            const stored = await assertFound(
+            const { id, receivedAt, envelopeItems } = await assertFound(
               eventsDAO.findById(eventId, projectId, appId),
             );
-            const parsed = await assertFound(parseStoredEnvelope(stored));
-            const eventItem = parsed.items.find(
-              (item) =>
-                item.header.type === "event" ||
-                item.header.type === "transaction",
-            );
-            const feedbackItem = parsed.items.find(
-              (item) =>
-                item.header.type === "feedback" ||
-                item.header.type === "user_feedback",
-            );
-            if (!eventItem && feedbackItem) return feedbackItem.payload;
-            const raw = eventItem?.payload || parsed.items[0]?.payload || {};
-            return eventItem?.payload ? normalizeTransactionPayload(raw) : raw;
+            return { id, receivedAt, envelopeItems };
           },
           {
             params: arktype({ appId: "string.uuid", eventId: "string" }),

@@ -1,15 +1,13 @@
 import { describe, expect, it } from "bun:test";
 import { eventLevel, toEventView, type StoredEventRecord } from "../lib/event-view";
 
-function record(overrides: Partial<StoredEventRecord> = {}): StoredEventRecord {
+function record(items: Record<string, unknown> = {}): StoredEventRecord {
   return {
     id: "event-1",
     receivedAt: "2026-11-12T10:00:00.000Z",
-    itemTypes: ["event"],
-    event: null,
-    transaction: null,
-    feedback: null,
-    ...overrides,
+    envelopeItems: JSON.stringify(
+      Object.entries(items).map(([type, payload]) => ({ header: { type }, payload })),
+    ),
   };
 }
 

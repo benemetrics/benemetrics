@@ -20,15 +20,9 @@ export interface LiveTrackedIssue {
   title: string;
 }
 
-export interface LiveEventItem {
-  id: string;
+export interface LiveEventItem extends StoredEventRecord {
   projectId: string;
   appId?: string;
-  itemTypes: string[];
-  event: Record<string, unknown> | null;
-  transaction: Record<string, unknown> | null;
-  feedback: Record<string, unknown> | null;
-  receivedAt: string;
   issueEvents: LiveIssueDigest[];
 }
 
@@ -63,20 +57,7 @@ export function parseLiveMessages(payload: string): LiveMessage[] {
   return parsed;
 }
 
-function toItem(message: LiveMessage): LiveEventItem | null {
-  let items: Array<{ header?: { type?: string }; payload?: unknown }> = [];
-  try {
-    const parsed: unknown = JSON.parse(message.envelopeItems);
-    if (!Array.isArray(parsed)) return null;
-    items = parsed as never;
-  } catch {
-    return null;
-  }
-  const type = (item: { header?: { type?: string } }) => item.header?.type ?? "";
-  const pick = (name: string) => items.find((item) => type(item) === name)?.payload;
-  const event = pick("event");
-  const transaction = pick("transaction") ?? pick("span");
-  const feedback = pick("feedback") ?? pick("user_feedback");
+function toItem(message: LiveMessage): LiveEventItem {
   let issueEvents: LiveIssueDigest[] = [];
   if (typeof message["issueEvents"] === "string")
     try {
@@ -87,14 +68,7 @@ function toItem(message: LiveMessage): LiveEventItem | null {
     id: typeof message["id"] === "string" ? message["id"] : "",
     projectId: typeof message["projectId"] === "string" ? message["projectId"] : "",
     ...(typeof message["appId"] === "string" ? { appId: message["appId"] } : {}),
-    itemTypes: items.map(type),
-    event: event && typeof event === "object" ? (event as Record<string, unknown>) : null,
-    transaction:
-      transaction && typeof transaction === "object"
-        ? (transaction as Record<string, unknown>)
-        : null,
-    feedback:
-      feedback && typeof feedback === "object" ? (feedback as Record<string, unknown>) : null,
+    envelopeItems: message.envelopeItems,
     receivedAt:
       typeof message["receivedAt"] === "string" ? message["receivedAt"] : new Date().toISOString(),
     issueEvents,
@@ -114,17 +88,6 @@ export function parseIssueUpdates(payload: string): LiveIssueUpdate | null {
   } catch {
     return null;
   }
-}
-
-export function toStoredEvent(item: LiveEventItem): StoredEventRecord {
-  return {
-    id: item.id,
-    receivedAt: item.receivedAt,
-    itemTypes: item.itemTypes,
-    event: item.event,
-    transaction: item.transaction,
-    feedback: item.feedback,
-  };
 }
 
 let nextSubscriptionId = 1;
@@ -255,11 +218,7 @@ export function subscribeLiveFeed(
     `benemetrics.events.${scope}`,
     {
       onMessage: (payload) => {
-        for (const message of parseLiveMessages(payload)) {
-          const item = toItem(message);
-          if (!item) continue;
-          handlers.onEvent?.(item);
-        }
+        for (const message of parseLiveMessages(payload)) handlers.onEvent?.(toItem(message));
       },
       ...(handlers.onStatus ? { onStatus: handlers.onStatus } : {}),
     },

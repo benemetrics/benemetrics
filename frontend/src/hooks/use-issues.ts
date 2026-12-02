@@ -5,6 +5,7 @@ import { useResource } from "./use-resource";
 import type { BackendIssue, IssueOccurrenceRecord } from "@/lib/issue-view";
 import type { LiveIssueDigest } from "@/lib/live-events";
 import type { IssueStatus } from "@/lib/data";
+import { mainPayload, type StoredEventRecord } from "@/lib/event-view";
 
 const ISSUE_PAGE_SIZE = 20;
 
@@ -196,10 +197,11 @@ export function useIssueDetail(appId: string | undefined, issueId: string | unde
         ),
         record.latestEventId
           ? api
-              .get<Record<string, unknown>>(
+              .get<StoredEventRecord>(
                 `/api/apps/${record.appId}/events/${record.latestEventId}`,
                 signal,
               )
+              .then(({ envelopeItems }) => mainPayload(envelopeItems))
               .catch(() => null)
           : Promise.resolve(null),
       ]);

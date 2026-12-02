@@ -46,11 +46,7 @@ describe("Trace linking", () => {
     const error = await waitForEvent(errorId);
     expect(error.contexts.trace.trace_id).toBe(traceId);
 
-    const transaction = await waitForEventListItem<{
-      id: string;
-      itemTypes: string[];
-      transaction?: { trace_id?: string };
-    }>(
+    const transaction = await waitForEventListItem(
       testServer.baseUrl,
       (item) =>
         item.itemTypes.includes("transaction") &&

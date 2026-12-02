@@ -21,21 +21,17 @@ import {
   TEST_ORIGIN,
   waitFor,
   waitForStoredEvent,
+  waitForEventPayload,
   type TestApp,
   uniq,
 } from "./test-helpers";
+import type { StoredEventRecord } from "frontend/src/lib/event-view";
+import { parseStoredEvent } from "e2e/stored-events";
 
 let app: TestApp;
 let secondApp: { id: string; publicKey: string };
 
-interface EventRow {
-  id: string;
-  itemTypes: string[];
-  event: Record<string, unknown> | null;
-  feedback: unknown;
-}
-
-async function listEvents(appId: string, query: string): Promise<EventRow[]> {
+async function listEvents(appId: string, query: string) {
   const response = await fetch(
     `${TEST_ORIGIN}/api/apps/${appId}/events?${query}`,
     {
@@ -43,7 +39,9 @@ async function listEvents(appId: string, query: string): Promise<EventRow[]> {
     },
   );
   expect(response.status).toBe(200);
-  return ((await response.json()) as { data: EventRow[] }).data;
+  return ((await response.json()) as { data: StoredEventRecord[] }).data.map(
+    parseStoredEvent,
+  );
 }
 
 async function seed(
@@ -120,19 +118,7 @@ describe("Event detail edge payloads", () => {
       ]),
     });
 
-    const detail = await waitFor(
-      async () => {
-        const response = await fetch(
-          `${TEST_ORIGIN}/api/apps/${app.appId}/events/${eventId}`,
-          {
-            headers: ADMIN_HEADERS,
-          },
-        );
-        return response;
-      },
-      (response) => response.status === 200,
-    );
-    expect(await detail.json()).toEqual(payload);
+    expect(await waitForEventPayload(app.appId, eventId)).toEqual(payload);
 
     const listed = await waitFor(
       () =>
@@ -145,38 +131,6 @@ describe("Event detail edge payloads", () => {
     const row = listed.find((entry) => entry.id === eventId)!;
     expect(row.itemTypes).toEqual(["feedback"]);
     expect(row.feedback).toEqual(payload);
-  });
-
-  it("404s a stored row whose envelope is corrupt", async () => {
-    const eventId = crypto.randomUUID();
-    await seed({
-      id: eventId,
-      projectId: app.projectId,
-      appId: app.appId,
-      envelopeHeader: "not-json",
-      envelopeItems: "not-json",
-    });
-
-    const detail = await fetch(
-      `${TEST_ORIGIN}/api/apps/${app.appId}/events/${eventId}`,
-      {
-        headers: ADMIN_HEADERS,
-      },
-    );
-    expect(detail.status).toBe(404);
-
-    // The list keeps the row but cannot project any item type.
-    const listed = await waitFor(
-      () =>
-        listEvents(
-          app.appId,
-          `limit=100&since=${encodeURIComponent(new Date(Date.now() - 60_000).toISOString())}`,
-        ),
-      (rows) => rows.some((row) => row.id === eventId),
-    );
-    const row = listed.find((entry) => entry.id === eventId)!;
-    expect(row.itemTypes).toEqual([]);
-    expect(row.event).toBeNull();
   });
 });
 

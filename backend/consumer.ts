@@ -279,7 +279,7 @@ function decode(
       if (!request?.authToken) continue;
       const user = await verifyWithIdP(request.authToken);
       if (!user) continue;
-      const { projectIds } = await projectsAndAppsPermissions(user);
+      const { projects } = await projectsAndAppsPermissions(user);
 
       msg.respond(
         await encodeAuthorizationResponse(
@@ -293,7 +293,7 @@ function decode(
               env.NATS_AUTH_KEY_SEED!,
               {
                 sub: {
-                  allow: projectIds.flatMap((pId) => [
+                  allow: Object.keys(projects).flatMap((pId) => [
                     `benemetrics.events.${pId}.*`,
                     `benemetrics.issues.${pId}.*`,
                     `benemetrics.metrics.${pId}.*`,

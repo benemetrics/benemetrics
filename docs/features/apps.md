@@ -205,21 +205,26 @@ live here.
   under the old generation and is never read. Generations outlive entries (2
   hours against 1). Concurrent calls for one key share one lookup, and a
   Redis failure falls back to `load`.
-- Apps share one `apps` scope: `/api/apps/:appId` reads `app:<id>` and the
-  key paths read `dsn:<publicKey>`. Any app change (rename, log or scrape
-  setup, key rotation, app or project delete) invalidates the whole scope.
-  App writes are rare admin actions, so one scope beats tracking every key an
-  app was cached under. Permissions share one scope, invalidated by any
-  grant, rule, project or app change.
-- The `/:appId` resolve loads the app without a 404 check: an id in the
-  caller's permissions always exists, because deleting an app or project
-  invalidates permissions. For the same reason `update`, `rotatePublicKey`
-  and `delete` in the app DAO assume their row exists.
+- The key paths cache `dsn:<publicKey>` under one `apps` scope. Saving the
+  log setup, rotating the key, and deleting the app or its project
+  invalidate the whole scope. App writes are rare admin actions, so one scope
+  beats tracking every key an app was cached under. Permissions share one
+  scope, invalidated by any grant, rule, project or app change.
+- The cached permissions are a tree: `projects` maps each project id to
+  `{ writable, apps }`, and `apps` maps each app id back to its project id.
+  The `/:appId` resolve reads the app's project id from it, so most app
+  routes never load the app row. Only `GET /`, the service-only setup guard
+  and the source-map token rotation read it.
+- An app id in the caller's permissions always exists, because deleting an
+  app or project invalidates permissions. So `update`, `rotatePublicKey` and
+  `delete` in the app DAO assume their row exists.
 - Routes resolve the caller with `.resolve(permissions)` in each route file,
-  so it runs once per request. `assertAccess` answers 404 for an id outside
-  the caller's scope (indistinguishable from a missing one) and 403 for a
-  mutation on an id the caller can only read. Flag and segment routes call it
-  after loading the row, because their project id is not in the path.
+  so it runs once per request. `assertAccess(request, perms, projectId)`
+  answers 404 for a project outside the caller's scope (indistinguishable
+  from a missing one) and 403 for a mutation on a project the caller can only
+  read. App access is the access of its project, so app routes pass
+  `perms.apps[appId]`. Flag and segment routes call it after loading the
+  row, because their project id is not in the path.
 - Nothing filters by retention at read time. ClickHouse drops expired rows
   when it merges them away, a few hours late at most, and the daily issue
   cleanup deletes Postgres issues whose last event is older than retention.

@@ -10,6 +10,7 @@ import { describe, it, expect, beforeAll, spyOn } from "bun:test";
 import { permissionGrantDAO } from "db/dao/permissions/grants";
 import { permissionRuleDAO } from "db/dao/permissions/rules";
 import { invalidatePermissions, projectsAndAppsPermissions } from "../auth";
+import type { Permissions } from "db/dao/permissions/grants";
 import { db } from "db";
 import { permissionRules } from "db/schema/permissions";
 import { projectDAO } from "db/dao/projects";
@@ -30,6 +31,9 @@ async function createGroupRule(group: string): Promise<string> {
     .returning({ id: permissionRules.id });
   return rule!.id;
 }
+
+const writable = (scope: Permissions) =>
+  Object.keys(scope.projects).filter((id) => scope.projects[id]!.writable);
 
 describe("Permission scope engine", () => {
   beforeAll(async () => {
@@ -64,14 +68,14 @@ describe("Permission scope engine", () => {
       "group-user",
       [teamA, teamB],
     );
-    expect(new Set(both.projectIds)).toEqual(
+    expect(new Set(Object.keys(both.projects))).toEqual(
       new Set([projectId, otherProjectId]),
     );
     const one = await permissionGrantDAO.getUserGrantWithPermissions(
       "group-user",
       [teamA],
     );
-    expect(one.projectIds).toEqual([projectId]);
+    expect(Object.keys(one.projects)).toEqual([projectId]);
   });
 
   it("returns empty when nothing matches", async () => {
@@ -79,10 +83,8 @@ describe("Permission scope engine", () => {
       "nobody",
       ["unknown"],
     );
-    expect(scope.projectIds).toEqual([]);
-    expect(scope.appIds).toEqual([]);
-    expect(scope.writableProjectIds).toEqual([]);
-    expect(scope.writableAppIds).toEqual([]);
+    expect(scope.projects).toEqual({});
+    expect(scope.apps).toEqual({});
     expect(scope.canWrite).toBe(false);
   });
 
@@ -103,7 +105,7 @@ describe("Permission scope engine", () => {
       disabledGrant.identityId,
       ["disabled-team"],
     );
-    expect(scope.projectIds).toEqual([]);
+    expect(scope.projects).toEqual({});
 
     // Enabling both brings their scopes back.
     await permissionRuleDAO.update(disabledRule.id, {
@@ -116,11 +118,11 @@ describe("Permission scope engine", () => {
       disabledGrant.identityId,
       ["disabled-team"],
     );
-    expect(new Set(enabled.projectIds)).toEqual(
+    expect(new Set(Object.keys(enabled.projects))).toEqual(
       new Set([projectId, otherProjectId]),
     );
     // Neither link grants write, so nothing is writable.
-    expect(enabled.writableProjectIds).toEqual([]);
+    expect(writable(enabled)).toEqual([]);
     expect(enabled.canWrite).toBe(false);
   });
 
@@ -145,7 +147,7 @@ describe("Permission scope engine", () => {
       ["writers"],
     );
     expect(scope.canWrite).toBe(true);
-    expect(new Set(scope.writableProjectIds)).toEqual(
+    expect(new Set(writable(scope))).toEqual(
       new Set([projectId, otherProjectId]),
     );
 
@@ -156,10 +158,9 @@ describe("Permission scope engine", () => {
       ["writers"],
     );
     expect(readOnly.canWrite).toBe(false);
-    expect(readOnly.writableProjectIds).toEqual([]);
-    expect(readOnly.writableAppIds).toEqual([]);
+    expect(writable(readOnly)).toEqual([]);
     // Read scope survives the write removal.
-    expect(new Set(readOnly.projectIds)).toEqual(
+    expect(new Set(Object.keys(readOnly.projects))).toEqual(
       new Set([projectId, otherProjectId]),
     );
   });
@@ -186,10 +187,10 @@ describe("Permission scope engine", () => {
       [group],
     );
     // Readable everywhere linked, writable only where a write link exists.
-    expect(new Set(scope.projectIds)).toEqual(
+    expect(new Set(Object.keys(scope.projects))).toEqual(
       new Set([projectId, otherProjectId]),
     );
-    expect(scope.writableProjectIds).toEqual([otherProjectId]);
+    expect(writable(scope)).toEqual([otherProjectId]);
     expect(scope.canWrite).toBe(true);
   });
 
@@ -316,15 +317,16 @@ describe("Permission scope engine", () => {
       `apps-${uniq()}`,
       [group],
     );
-    expect(scope.appIds).toContain(app.id);
-    expect(scope.writableAppIds).toContain(app.id);
+    expect(scope.apps[app.id]).toBe(projectId);
+    expect(scope.projects[projectId]).toMatchObject({ writable: true });
+    expect(scope.projects[projectId]!.apps).toContain(app.id);
   });
 
   it("gives an administrator every project and app", async () => {
     const scope = await permissionGrantDAO.getAdminGrantWithPermissions();
-    expect(scope.projectIds).toContain(projectId);
-    expect(scope.projectIds).toContain(otherProjectId);
-    expect(scope.writableProjectIds).toEqual(scope.projectIds);
+    expect(Object.keys(scope.projects)).toContain(projectId);
+    expect(Object.keys(scope.projects)).toContain(otherProjectId);
+    expect(writable(scope)).toEqual(Object.keys(scope.projects));
     expect(scope.canWrite).toBe(true);
   });
 });
@@ -336,14 +338,7 @@ describe("Permission cache invalidation race", () => {
       groups: new Set(["admin"]),
       isAdmin: true,
     };
-    const empty = {
-      projectIds: [],
-      appIds: [],
-      writableProjectIds: [],
-      writableAppIds: [],
-      canWrite: true,
-      admitted: true,
-    };
+    const empty = { canWrite: true, admitted: true, projects: {}, apps: {} };
     let release!: () => void;
     const spy = spyOn(
       permissionGrantDAO,
@@ -359,6 +354,6 @@ describe("Permission cache invalidation race", () => {
     await slow;
     spy.mockRestore();
     const perms = await projectsAndAppsPermissions(user);
-    expect(perms.projectIds.length).toBeGreaterThan(0);
+    expect(Object.keys(perms.projects).length).toBeGreaterThan(0);
   });
 });

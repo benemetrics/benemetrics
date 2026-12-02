@@ -118,7 +118,7 @@ export const issueRoutes = new Elysia({ prefix: "/apps" })
   .group("/:appId/issues", (app) =>
     app
       .onBeforeHandle(({ params: { appId }, perms, request }) => {
-        assertAccess(request, appId, perms.appIds, perms.writableAppIds);
+        assertAccess(request, perms, perms.apps[appId]);
       })
       .onAfterHandle(({ response, set }) => {
         if (response === undefined) set.status = 404;

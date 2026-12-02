@@ -4,7 +4,10 @@ import { appDAO } from "db/dao/apps";
 import * as jose from "jose";
 import * as client from "openid-client";
 import { sentryKey } from "./domain/route-schemas";
-import { permissionGrantDAO } from "db/dao/permissions/grants";
+import {
+  permissionGrantDAO,
+  type Permissions,
+} from "db/dao/permissions/grants";
 import { cached, invalidate } from "./cache";
 
 const jwksURI = (
@@ -71,18 +74,14 @@ function isMutation(request: Request): boolean {
   return !["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase());
 }
 
-export function assertInScope(id: string, ids: string[]): void {
-  if (!ids.includes(id)) throw status(404, "");
-}
-
 export function assertAccess(
   request: Request,
-  id: string,
-  ids: string[],
-  writableIds: string[],
-): void {
-  assertInScope(id, ids);
-  if (isMutation(request) && !writableIds.includes(id))
+  perms: Permissions,
+  projectId: string | undefined,
+): asserts projectId is string {
+  const project = projectId && perms.projects[projectId];
+  if (!project) throw status(404, "");
+  if (isMutation(request) && !project.writable)
     throw status(403, { error: "Write access required" });
 }
 
@@ -90,7 +89,7 @@ export const projectsAndAppsPermissions = async (user: User) => {
   // Keyed by groups too: an IdP group change never invalidates this cache.
   const groups = [...user.groups].sort();
   return cached(
-    `permissions:${user.id}:${groups.join(",")}`,
+    `permission-tree:${user.id}:${groups.join(",")}`,
     () =>
       user.isAdmin
         ? permissionGrantDAO.getAdminGrantWithPermissions()

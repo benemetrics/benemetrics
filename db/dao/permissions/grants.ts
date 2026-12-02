@@ -13,6 +13,34 @@ import { and, desc, eq, inArray, lt } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
 
+export interface Permissions {
+  admitted: boolean;
+  canWrite: boolean;
+  projects: Record<string, { writable: boolean; apps: string[] }>;
+  apps: Record<string, string>;
+}
+
+function permissionTree(
+  admitted: boolean,
+  canWrite: boolean,
+  links: { projectId: string; canWrite: boolean }[],
+  appRows: { id: string; projectId: string }[],
+): Permissions {
+  const tree: Permissions = { admitted, canWrite, projects: {}, apps: {} };
+  for (const { projectId, canWrite } of links) {
+    const project = (tree.projects[projectId] ??= {
+      writable: false,
+      apps: [],
+    });
+    project.writable ||= canWrite;
+  }
+  for (const { id, projectId } of appRows) {
+    tree.projects[projectId]!.apps.push(id);
+    tree.apps[id] = projectId;
+  }
+  return tree;
+}
+
 async function projectsByGrant(
   grantIds: string[],
   conn: DbConn = db,
@@ -106,34 +134,23 @@ export const permissionGrantDAO = {
       );
     }),
 
-  getAdminGrantWithPermissions: async () => {
-    const [uniqueProjectIds, appIds] = await Promise.all([
-      db
-        .select({ id: projects.id })
-        .from(projects)
-        .then((rows) => rows.map(({ id }) => id)),
-      db
-        .select({ id: apps.id })
-        .from(apps)
-        .then((rows) => rows.map(({ id }) => id)),
+  getAdminGrantWithPermissions: async (): Promise<Permissions> => {
+    const [projectRows, appRows] = await Promise.all([
+      db.select({ id: projects.id }).from(projects),
+      db.select({ id: apps.id, projectId: apps.projectId }).from(apps),
     ]);
-    return {
-      appIds,
-      projectIds: uniqueProjectIds,
-      writableProjectIds: uniqueProjectIds,
-      writableAppIds: appIds,
-      canWrite: true,
-      admitted: true,
-    };
+    return permissionTree(
+      true,
+      true,
+      projectRows.map(({ id }) => ({ projectId: id, canWrite: true })),
+      appRows,
+    );
   },
 
   getUserGrantWithPermissions: async (
     identityId: string,
     userGroups: string[],
-  ) => {
-    // Project links carry their own write flag, so readable and writable
-    // scope come out of the same rows: no separate canWrite fan-out. Left
-    // joins keep a grant or rule with no projects: it still admits its holder.
+  ): Promise<Permissions> => {
     const [grantLinks, ruleLinks] = await Promise.all([
       db
         .select({
@@ -175,34 +192,18 @@ export const permissionGrantDAO = {
       (link): link is { projectId: string; canWrite: boolean } =>
         link.projectId !== null,
     );
-    const uniqueProjectIds = [
-      ...new Set(links.map(({ projectId }) => projectId)),
-    ];
-    const writableProjectIds = [
-      ...new Set(
-        links
-          .filter(({ canWrite }) => canWrite)
-          .map(({ projectId }) => projectId),
-      ),
-    ];
-    const appRows =
-      uniqueProjectIds.length > 0
+    const projectIds = [...new Set(links.map(({ projectId }) => projectId))];
+    return permissionTree(
+      grantLinks.length > 0 || ruleLinks.length > 0,
+      links.some(({ canWrite }) => canWrite),
+      links,
+      projectIds.length > 0
         ? await db
-            .select({ appId: apps.id, projectId: apps.projectId })
+            .select({ id: apps.id, projectId: apps.projectId })
             .from(apps)
-            .where(inArray(apps.projectId, uniqueProjectIds))
-        : [];
-    const writableProjects = new Set(writableProjectIds);
-    return {
-      appIds: appRows.map(({ appId }) => appId),
-      projectIds: uniqueProjectIds,
-      writableProjectIds,
-      writableAppIds: appRows
-        .filter(({ projectId }) => writableProjects.has(projectId))
-        .map(({ appId }) => appId),
-      canWrite: writableProjectIds.length > 0,
-      admitted: grantLinks.length > 0 || ruleLinks.length > 0,
-    };
+            .where(inArray(apps.projectId, projectIds))
+        : [],
+    );
   },
 
   delete: async (id: string) =>

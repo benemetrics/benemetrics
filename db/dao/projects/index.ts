@@ -78,7 +78,4 @@ export const projectDAO = {
       .limit(cursorLimit(page.limit)),
 
   delete: (id: string) => db.delete(projects).where(eq(projects.id, id)),
-
-  appIds: (id: string) =>
-    db.select({ id: apps.id }).from(apps).where(eq(apps.projectId, id)),
 };

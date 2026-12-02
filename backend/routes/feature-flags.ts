@@ -8,7 +8,7 @@ import {
   targetingRuleSchema,
 } from "shared/feature-flags";
 import { featureFlagDAO } from "db/dao/feature-flags";
-import { assertAccess, assertInScope, permissions } from "../auth";
+import { assertAccess, permissions } from "../auth";
 import {
   assertTargetingRules,
   assertValue,
@@ -27,12 +27,7 @@ export const segmentRoutes = new Elysia({
   .post(
     "/",
     async ({ body, perms, request }) => {
-      assertAccess(
-        request,
-        body.projectId,
-        perms.projectIds,
-        perms.writableProjectIds,
-      );
+      assertAccess(request, perms, body.projectId);
       assertTargetingRules(body.rules);
       return await segmentDAO.create(body);
     },
@@ -48,9 +43,10 @@ export const segmentRoutes = new Elysia({
   )
   .get(
     "/",
-    async ({ query, perms: { projectIds } }) => {
+    async ({ query, perms, request }) => {
       const projectId = query.projectId ?? null;
-      if (projectId) assertInScope(projectId, projectIds);
+      if (projectId) assertAccess(request, perms, projectId);
+      const projectIds = Object.keys(perms.projects);
       return await segmentDAO.list({
         projectId,
         projectIds,
@@ -70,12 +66,7 @@ export const segmentRoutes = new Elysia({
     group
       .resolve(async ({ params: { id }, perms, request }) => {
         const segment = await assertFound(segmentDAO.findById(id));
-        assertAccess(
-          request,
-          segment.projectId,
-          perms.projectIds,
-          perms.writableProjectIds,
-        );
+        assertAccess(request, perms, segment.projectId);
         return { segment };
       })
       .patch(
@@ -104,14 +95,9 @@ export const segmentRoutes = new Elysia({
     async ({ params: { id }, perms, request }) => {
       const current = await segmentDAO.findById(id);
       if (current) {
-        assertAccess(
-          request,
-          current.projectId,
-          perms.projectIds,
-          perms.writableProjectIds,
-        );
+        assertAccess(request, perms, current.projectId);
+        await segmentDAO.delete(id, [current.projectId]);
       }
-      await segmentDAO.delete(id, perms.writableProjectIds);
       await nats.publish(FLAG_CHANGE_SUBJECT);
       return { success: true };
     },
@@ -136,12 +122,7 @@ export const featureFlagRoutes = new Elysia({
   .post(
     "/",
     async ({ body, perms, request }) => {
-      assertAccess(
-        request,
-        body.projectId,
-        perms.projectIds,
-        perms.writableProjectIds,
-      );
+      assertAccess(request, perms, body.projectId);
       const variants = body.variants ?? [];
       assertVariants(variants, body.type);
       assertValue(body.type, body.value);
@@ -170,9 +151,10 @@ export const featureFlagRoutes = new Elysia({
   )
   .get(
     "/",
-    async ({ query, perms: { projectIds } }) => {
+    async ({ query, perms, request }) => {
       const projectId = query.projectId ?? null;
-      if (projectId) assertInScope(projectId, projectIds);
+      if (projectId) assertAccess(request, perms, projectId);
+      const projectIds = Object.keys(perms.projects);
       return await featureFlagDAO.list({
         cursor: query.cursor,
         limit: query.limit,
@@ -196,8 +178,8 @@ export const featureFlagRoutes = new Elysia({
   )
   .get(
     "/results",
-    async ({ query, perms: { projectIds } }) => {
-      assertInScope(query.projectId, projectIds);
+    async ({ query, perms, request }) => {
+      assertAccess(request, perms, query.projectId);
       return await computeResults(
         await featureFlagDAO.listForScope(query.projectId),
       );
@@ -212,12 +194,7 @@ export const featureFlagRoutes = new Elysia({
     group
       .resolve(async ({ params: { id }, perms, request }) => {
         const flag = await assertFound(featureFlagDAO.findById(id));
-        assertAccess(
-          request,
-          flag.projectId,
-          perms.projectIds,
-          perms.writableProjectIds,
-        );
+        assertAccess(request, perms, flag.projectId);
         return { flag };
       })
       .patch(
@@ -356,18 +333,13 @@ export const featureFlagRoutes = new Elysia({
     async ({ params: { id }, perms, request }) => {
       const current = await featureFlagDAO.findById(id);
       if (current) {
-        assertAccess(
-          request,
-          current.projectId,
-          perms.projectIds,
-          perms.writableProjectIds,
-        );
+        assertAccess(request, perms, current.projectId);
         // Removing a served flag would make SDKs get FLAG_NOT_FOUND; live
         // flags are retired by archiving.
         if (current.status !== "draft")
           throw status(400, { error: "Only draft flags can be deleted" });
+        await featureFlagDAO.delete(id, [current.projectId]);
       }
-      await featureFlagDAO.delete(id, perms.writableProjectIds);
       await nats.publish(FLAG_CHANGE_SUBJECT);
       return { success: true };
     },

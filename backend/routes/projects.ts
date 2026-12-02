@@ -47,7 +47,7 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
   )
   .get(
     "/",
-    ({ query, perms: { projectIds } }) => projectDAO.list(query, projectIds),
+    ({ query, perms }) => projectDAO.list(query, Object.keys(perms.projects)),
     {
       query: idCursorQuery,
     },
@@ -58,7 +58,7 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
     (project) =>
       project
         .onBeforeHandle(({ params: { id }, perms, request }) => {
-          assertAccess(request, id, perms.projectIds, perms.writableProjectIds);
+          assertAccess(request, perms, id);
         })
         .get(
           "/apps",
@@ -165,7 +165,7 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
         )
         .get("/", async ({ params: { id }, perms }) => ({
           ...(await assertFound(projectDAO.findById(id))),
-          canWrite: perms.writableProjectIds.includes(id),
+          canWrite: perms.projects[id]!.writable,
         }))
         .get("/stats", async ({ params: { id } }) => {
           const [flags, openIssues, events] = await Promise.all([
@@ -188,11 +188,11 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
         )
         .delete(
           "/",
-          async ({ params: { id }, user, query }) => {
+          async ({ params: { id }, user, perms, query }) => {
             requireAdmin(user);
             if (query.purge === "true")
-              for (const app of await projectDAO.appIds(id))
-                await queueAppPurge(id, app.id);
+              for (const appId of perms.projects[id]!.apps)
+                await queueAppPurge(id, appId);
             await projectDAO.delete(id);
             await invalidate("apps");
             await invalidatePermissions();

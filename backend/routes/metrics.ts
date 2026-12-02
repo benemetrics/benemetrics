@@ -1,7 +1,8 @@
 import { Elysia, status, ElysiaCustomStatusResponse } from "elysia";
 import { type as arktype } from "arktype";
 import { metricsDAO } from "clickhouse";
-import { assertInScope, permissions } from "../auth";
+import { assertAccess, permissions } from "../auth";
+import type { Permissions } from "db/dao/permissions/grants";
 
 const METRIC_UNITS: Record<string, "millisecond" | "ratio" | "count"> = {
   lcp: "millisecond",
@@ -72,21 +73,22 @@ const readQuery = {
 } as const;
 
 function resolveMetricScope(
+  request: Request,
   query: { projectId?: string; appId?: string },
-  perms: { projectIds: string[]; appIds: string[] },
+  perms: Permissions,
 ): { projectId?: string; appIds?: string[] } {
-  if (query.appId) assertInScope(query.appId, perms.appIds);
-  if (query.projectId) assertInScope(query.projectId, perms.projectIds);
+  if (query.appId) assertAccess(request, perms, perms.apps[query.appId]);
+  if (query.projectId) assertAccess(request, perms, query.projectId);
   if (query.appId) return { projectId: query.projectId, appIds: [query.appId] };
   if (query.projectId) return { projectId: query.projectId };
-  return { appIds: perms.appIds };
+  return { appIds: Object.keys(perms.apps) };
 }
 
 export const metricsRoutes = new Elysia({ prefix: "/metrics" })
   .resolve(permissions)
   .get(
     "/series",
-    async ({ query, perms }) => {
+    async ({ query, perms, request }) => {
       const range = resolveRange(query);
       if (range instanceof ElysiaCustomStatusResponse) return range;
       const { from, to, windowMs } = range;
@@ -109,7 +111,7 @@ export const metricsRoutes = new Elysia({ prefix: "/metrics" })
         unit: METRIC_UNITS[query.metric] ?? "none",
         points: await metricsDAO.series({
           metric: query.metric,
-          ...resolveMetricScope(query, perms),
+          ...resolveMetricScope(request, query, perms),
           ...(query.dimension ? { dimension: query.dimension } : {}),
           from,
           to,
@@ -128,7 +130,7 @@ export const metricsRoutes = new Elysia({ prefix: "/metrics" })
   )
   .get(
     "/breakdown",
-    async ({ query, perms }) => {
+    async ({ query, perms, request }) => {
       const range = resolveRange(query);
       if (range instanceof ElysiaCustomStatusResponse) return range;
       const { from, to } = range;
@@ -139,7 +141,7 @@ export const metricsRoutes = new Elysia({ prefix: "/metrics" })
         });
       const data = await metricsDAO.breakdown({
         metric: query.metric,
-        ...resolveMetricScope(query, perms),
+        ...resolveMetricScope(request, query, perms),
         ...(query.dimension ? { dimension: query.dimension } : {}),
         from,
         to,

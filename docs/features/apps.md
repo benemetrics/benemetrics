@@ -141,8 +141,8 @@ Set `prefixes` to keep only series whose names start with one of them.
 
 - **Rotate key:** the old key stops working immediately; SDKs must be
   updated.
-- **Delete:** removes the app with its issues, alert rules and source map
-  tokens, and stops ingest at once. Stored events, metrics and replays are
+- **Delete:** removes the app with its issues, alert rules, source maps and
+  source map tokens, and stops ingest at once. Stored events, metrics and replays are
   kept (unreachable) until retention expires them, unless:
 - **Delete with `purge=true`:** a background job deletes the app's events,
   metrics, issue events and replays after `APP_PURGE_DELAY_MS`

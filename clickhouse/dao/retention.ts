@@ -1,3 +1,4 @@
+import { cached, invalidate } from "backend/cache";
 import { chCommand, chQuery } from "../client";
 import { clickhouseConfig } from "../config";
 import { raw } from "../params";
@@ -69,6 +70,7 @@ export const retentionDAO = {
         ),
       );
     }
+    await invalidate("retention");
     return readTtl();
   },
 
@@ -94,7 +96,7 @@ const UNIT_MS: Record<TtlUnit, number> = {
 };
 
 export async function retentionCutoff(): Promise<string> {
-  const { interval } = await readTtl();
+  const { interval } = await cached("retention", readTtl);
   if (!interval) return new Date(0).toISOString();
   return new Date(
     Date.now() - UNIT_MS[interval.unit] * interval.amount,

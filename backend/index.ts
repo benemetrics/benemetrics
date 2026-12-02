@@ -6,30 +6,28 @@ import {
   foreignKeyViolationConstraint,
   uniqueViolationConstraint,
 } from "db/pg-errors";
-import { initClickHouse } from "clickhouse";
+import { initClickHouse, retentionCutoff } from "clickhouse";
 import { join } from "node:path";
 import ui from "../frontend/public/index.html";
+import { startAlertSweeper } from "./alerting/sweeper";
+import { startMetricsScraper } from "./domain/prometheus";
+import { permissionRoutes } from "./routes/permissions";
+import { appsRoutes } from "./routes/apps";
+import { issueRoutes } from "./routes/issues";
+import { issueDAO } from "db/dao/issues";
+import { projectRoutes } from "./routes/projects";
+import { featureFlagRoutes, segmentRoutes } from "./routes/feature-flags";
+import { notificationRoutes } from "./routes/notifications";
+import { metricsRoutes } from "./routes/metrics";
+import { settingsRoutes } from "./routes/settings";
+import { ingestionRoutes } from "./routes/events";
+import { otlpRoutes } from "./routes/otlp";
+import { openFeatureRoutes, trackRoutes } from "./routes/ofrep";
+import { sourceMapUploadRoutes } from "./routes/cli";
 
 // The side-effects consumers live in `backend/consumer-entry.ts` and never
 // start here: every API replica importing them would duplicate each durable
 // consumer (see the Helm `consumer` Deployment, which must stay a singleton).
-const { startAlertSweeper } = await import("./alerting/sweeper");
-const { startMetricsScraper } = await import("./domain/prometheus");
-const { permissionRoutes } = await import("./routes/permissions");
-const { appsRoutes } = await import("./routes/apps");
-const { issueRoutes } = await import("./routes/issues");
-const { issueDAO } = await import("db/dao/issues");
-const { retentionCutoff } = await import("clickhouse");
-const { projectRoutes } = await import("./routes/projects");
-const { featureFlagRoutes, segmentRoutes } =
-  await import("./routes/feature-flags");
-const { notificationRoutes } = await import("./routes/notifications");
-const { metricsRoutes } = await import("./routes/metrics");
-const { settingsRoutes } = await import("./routes/settings");
-const { ingestionRoutes } = await import("./routes/events");
-const { otlpRoutes } = await import("./routes/otlp");
-const { openFeatureRoutes, trackRoutes } = await import("./routes/ofrep");
-const { sourceMapUploadRoutes } = await import("./routes/cli");
 
 const SERVER_PORT = Number(process.env.PORT) || 31337;
 

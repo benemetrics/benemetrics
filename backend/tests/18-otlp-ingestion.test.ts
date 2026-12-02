@@ -169,6 +169,17 @@ describe("OTLP/JSON ingestion", () => {
     }
   });
 
+  it("stores a span whose id is not a usable event id under a random one", async () => {
+    const appRecord = await startTestApp();
+    for (const spanId of [12345, "x".repeat(65)]) {
+      const response = await postOtlp(appRecord, otlpBatch(span({ spanId })));
+      expect(response.status).toBe(200);
+      const [id] = (await json<{ ids: unknown[] }>(response)).ids;
+      expect(id).toMatch(/^[0-9a-f]{16}$/);
+      await waitForApiGet(`/api/apps/${appRecord.id}/events/${id}`);
+    }
+  });
+
   it("rejects a request without a DSN key (401)", async () => {
     const response = await fetch(`${baseUrl}/api/1/otlp/v1/traces`, {
       method: "POST",

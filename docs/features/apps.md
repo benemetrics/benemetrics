@@ -70,8 +70,9 @@ Defaults for the size limits are listed below. Each can be overridden with an
 
 Every SDK `event` item becomes an issue occurrence whatever its level, as in
 Sentry, grouped by fingerprint into an issue. Fingerprints are capped at 500
-characters. Log lines differ, see below. An event id longer than 64
-characters is replaced with a random uuid.
+characters. Log lines differ, see below. An event id that is not a string
+of 1 to 64 characters is replaced with a random one, in envelopes and OTLP
+span ids alike.
 
 ### Log setup
 

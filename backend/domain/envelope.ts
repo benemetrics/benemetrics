@@ -137,23 +137,24 @@ const ID_FIELDS: Partial<Record<string, string>> = {
   check_in: "check_in_id",
 };
 
+// Bounded: the id keys the stored event and names its replay objects, and
+// SDK ids are 32 hex characters (36 as a dashed uuid).
+export const usableEventId = (id: unknown): id is string =>
+  typeof id === "string" && id.length > 0 && id.length <= 64;
+
 export function extractEventId(parsed: {
   header: EnvelopeHeader;
   items: ParsedItem[];
 }): string {
-  // Bounded: the id keys the stored event and names its replay objects, and
-  // SDK ids are 32 hex characters (36 as a dashed uuid).
-  const usable = (id: unknown): id is string =>
-    typeof id === "string" && id.length > 0 && id.length <= 64;
   const headerId = parsed.header.event_id;
-  if (usable(headerId)) return headerId;
+  if (usableEventId(headerId)) return headerId;
   for (const type of ["event", "transaction", "span", "check_in"]) {
     for (const item of parsed.items) {
       if (item.header.type !== type) continue;
       const id = (item.payload as Record<string, unknown> | null)?.[
         ID_FIELDS[type]!
       ];
-      if (usable(id)) return id;
+      if (usableEventId(id)) return id;
     }
   }
   return crypto.randomUUID();

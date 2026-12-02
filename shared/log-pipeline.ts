@@ -2,13 +2,13 @@ import type { LogConfig } from "./apps";
 import { RRegex } from "./regex";
 
 export type Mapping = LogConfig["mappings"][number];
-export type Coerce = NonNullable<Mapping["coerce"]>;
+type Coerce = NonNullable<Mapping["coerce"]>;
 export type ParserKind = LogConfig["format"];
 export type FieldType =
   "text" | "number" | "boolean" | "timestamp" | "enum" | "map" | "list";
 export type Pipeline = LogConfig & { samples: string };
 
-export interface TargetField {
+interface TargetField {
   name: string;
   type: FieldType;
   required: boolean;
@@ -45,9 +45,9 @@ export const targets: TargetField[] = [
   { name: "span_id", type: "text", required: false },
 ];
 
-export type RecordStatus = "pass" | "defaulted" | "fail";
+type RecordStatus = "pass" | "defaulted" | "fail";
 
-export interface RecordResult {
+interface RecordResult {
   raw: string;
   status: RecordStatus;
   fields: Record<string, unknown>;
@@ -59,9 +59,9 @@ export interface RecordResult {
   unknownTitle: boolean;
 }
 
-export const defaultRegex = String.raw`^(?<ts>\S+ \S+) \[(?<level>\w+)\] (?<svc>[\w-]+): (?<body>.*)$`;
+const defaultRegex = String.raw`^(?<ts>\S+ \S+) \[(?<level>\w+)\] (?<svc>[\w-]+): (?<body>.*)$`;
 
-export function flatten(
+function flatten(
   obj: Record<string, unknown>,
   prefix = "",
   out: Record<string, unknown> = {},
@@ -140,7 +140,7 @@ export function parseInput(
   };
 }
 
-export function coerceValue(
+function coerceValue(
   v: unknown,
   c: Coerce = "none",
 ): { value: unknown } | { error: string } {
@@ -362,7 +362,7 @@ export function availableSources(p: Pipeline) {
   ];
 }
 
-export const sampleLogs: Record<ParserKind, string> = {
+const sampleLogs: Record<ParserKind, string> = {
   json: [
     `{"ts":"2026-10-28T23:01:02Z","severity":"ERROR","body":"payment 4821 failed: card_declined","service":{"name":"checkout"},"host":"web-1","context":{"request":{"id":"req_81f"}}}`,
     `{"ts":"2026-10-28T23:01:09Z","severity":"warn","body":"slow query 1840ms","service":{"name":"orders"},"host":"db-2"}`,

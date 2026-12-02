@@ -250,10 +250,11 @@ resolved.
 
 ### Scraping
 
-- Due times live in Redis, so all replicas share one schedule; a per-process
-  map would let each replica scrape on its own cadence. A key expires with
-  its interval, so a missing key means due. A per-minute lock elects one
-  sweeper.
+- The schedule is the `scraped_at` column of `app_services`. Each sweep runs
+  one `UPDATE … RETURNING` that claims the due targets and stamps them, so
+  replicas share one schedule without a lock: Postgres row locks hand each
+  target to exactly one sweeper. Saving a scrape setup clears `scraped_at`,
+  so a changed URL is scraped on the next sweep.
 - The sweep runs once a minute, a few milliseconds either side; due checks
   allow 5 s of slack, or a 60 s target would be scraped every two minutes.
 - Ten targets are scraped at a time, so one slow target (up to its 5 s

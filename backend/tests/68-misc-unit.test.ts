@@ -22,7 +22,7 @@ import {
   isDisallowedLiteral,
 } from "../domain/egress";
 import { checkLogRegex, parseInput } from "shared/log-pipeline";
-import { isScrapeDue, parsePrometheusText } from "../domain/prometheus";
+import { parsePrometheusText } from "../domain/prometheus";
 
 describe("flag validation", () => {
   it("checks variant uniqueness and weight totals", () => {
@@ -603,22 +603,5 @@ describe("log regex gate", () => {
     expect(parseInput("x", "regex", "x")).toEqual({
       error: "Invalid pattern: add named groups like (?<msg>.*)",
     });
-  });
-});
-
-describe("scrape due decision", () => {
-  it("is due when never scraped or unparseable", async () => {
-    expect(isScrapeDue(null, 1_000_000, 60)).toBe(true);
-    expect(isScrapeDue(Number.NaN, 1_000_000, 60)).toBe(true);
-  });
-
-  it("compares elapsed time against the frequency", async () => {
-    expect(isScrapeDue(1_000_000, 1_054_999, 60)).toBe(false);
-    expect(isScrapeDue(1_000_000, 1_060_000, 60)).toBe(true);
-  });
-
-  it("is due on a cron tick that lands a few ms early", async () => {
-    expect(isScrapeDue(1_000_000, 1_059_990, 60)).toBe(true);
-    expect(isScrapeDue(1_000_000, 2_000_000, 60)).toBe(true);
   });
 });

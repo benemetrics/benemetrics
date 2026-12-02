@@ -1,4 +1,3 @@
-import { redis } from "bun";
 import { appServiceDAO } from "db/dao/apps";
 import { metrics, TOPICS } from "../nats";
 import type { MetricSample } from "clickhouse";
@@ -106,44 +105,9 @@ async function scrapeTarget(target: {
   );
 }
 
-export function isScrapeDue(
-  lastScrapeMs: number | null,
-  nowMs: number,
-  frequencySeconds: number,
-): boolean {
-  if (lastScrapeMs === null || !Number.isFinite(lastScrapeMs)) return true;
-  return nowMs - lastScrapeMs >= (frequencySeconds - 5) * 1000;
-}
-
 export async function scrapeDueTargets(): Promise<void> {
   try {
-    if (
-      (await redis.send("SET", [
-        "metrics:scraper:lock",
-        crypto.randomUUID(),
-        "PX",
-        "55000",
-        "NX",
-      ])) !== "OK"
-    )
-      return;
-    const now = Date.now();
-    const due: { projectId: string; id: string; config: ScrapeConfig }[] = [];
-    for (const row of await appServiceDAO.listScrapeTargets()) {
-      const config = row.scrapeConfig;
-      if (!config) continue;
-      const dueKey = `metrics:scraper:due:${row.id}`;
-      const last = await redis.get(dueKey).then(
-        (raw) => (raw === null ? null : Number(raw)),
-        () => null,
-      );
-      if (!isScrapeDue(last, now, config.frequency)) continue;
-      await redis
-        .send("SET", [dueKey, String(now), "EX", String(config.frequency)])
-        .catch(() => {});
-      due.push({ projectId: row.projectId, id: row.id, config });
-    }
-    const queue = due.values();
+    const queue = (await appServiceDAO.claimDueScrapes()).values();
     await Promise.all(
       Array.from({ length: 10 }, async () => {
         for (const target of queue) {

@@ -43,6 +43,7 @@ export const appServices = pgTable(
     platform: text("platform").notNull().default("service"),
     logConfig: jsonb("log_config").$type<LogConfig>(),
     scrapeConfig: jsonb("scrape_config").$type<ScrapeConfig>(),
+    scrapedAt: isoTimestamp("scraped_at"),
   },
   (t) => [
     foreignKey({

@@ -5,7 +5,6 @@ import {
   waitFor,
   type TestServer,
 } from "./test-helpers";
-import { redis } from "bun";
 import { scrapeDueTargets } from "../backend/domain/prometheus";
 
 let testServer: TestServer;
@@ -165,7 +164,6 @@ describe("Prometheus scrape ingestion", () => {
     );
     expect(saved.status).toBe(200);
 
-    await redis.del("metrics:scraper:lock");
     await scrapeDueTargets();
     expect((await series(appId, "checkout_orders_total")).points[0]?.mean).toBe(
       42,
@@ -205,14 +203,12 @@ describe("Prometheus scrape ingestion", () => {
 
   it("streams an exporter larger than any byte cap and keeps the selected series", async () => {
     const appId = await scrapedApp("/big", ["checkout_big"]);
-    await redis.del("metrics:scraper:lock");
     await scrapeDueTargets();
     expect((await series(appId, "checkout_big_total")).points[0]?.mean).toBe(7);
   }, 40000);
 
   it("abandons a body with no line breaks instead of buffering it", async () => {
     await scrapedApp("/endless", []);
-    await redis.del("metrics:scraper:lock");
     const started = Date.now();
     await scrapeDueTargets();
     expect(Date.now() - started).toBeLessThan(4000);

@@ -218,7 +218,10 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
                   return status(400, {
                     error: "Scrape URLs must not target disallowed addresses",
                   });
-                return appServiceDAO.set(appId, { scrapeConfig });
+                return appServiceDAO.set(appId, {
+                  scrapeConfig,
+                  scrapedAt: null,
+                });
               },
               { body: scrapeConfigSchema },
             )

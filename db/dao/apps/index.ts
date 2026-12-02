@@ -7,6 +7,7 @@ import {
   hexKey,
   type AppInsert,
 } from "db/schema/apps";
+import type { ScrapeConfig } from "shared/apps";
 import { eq, and, asc, gt, isNotNull, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
@@ -88,9 +89,7 @@ export const appServiceDAO = {
 
   set: (
     appId: string,
-    data:
-      | Pick<typeof appServices.$inferInsert, "logConfig">
-      | Pick<typeof appServices.$inferInsert, "scrapeConfig">,
+    data: Omit<typeof appServices.$inferInsert, "appId" | "platform">,
   ) =>
     db
       .insert(appServices)
@@ -99,14 +98,21 @@ export const appServiceDAO = {
       .returning(appServiceFields)
       .then(one),
 
-  listScrapeTargets: () =>
+  claimDueScrapes: () =>
     db
-      .select({
+      .update(appServices)
+      .set({ scrapedAt: sql`now()` })
+      .from(apps)
+      .where(
+        and(
+          eq(apps.id, appServices.appId),
+          isNotNull(appServices.scrapeConfig),
+          sql`(${appServices.scrapedAt} is null or ${appServices.scrapedAt} <= now() - make_interval(secs => (${appServices.scrapeConfig}->>'frequency')::int - 5))`,
+        ),
+      )
+      .returning({
         id: apps.id,
         projectId: apps.projectId,
-        scrapeConfig: appServices.scrapeConfig,
-      })
-      .from(appServices)
-      .innerJoin(apps, eq(apps.id, appServices.appId))
-      .where(isNotNull(appServices.scrapeConfig)),
+        config: sql<ScrapeConfig>`${appServices.scrapeConfig}`,
+      }),
 };

@@ -1,11 +1,6 @@
 import { issueDAO } from "db/dao/issues";
 import { issueEventsDAO, retentionCutoff, type IssueListRow } from "clickhouse";
-import {
-  assertInScope,
-  assertWritable,
-  isMutation,
-  withPermissions,
-} from "../auth";
+import { assertAccess, permissions } from "../auth";
 import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
 import { cursorQuery, stringArray } from "../domain/route-schemas";
@@ -119,12 +114,11 @@ function mergeIssue(
 }
 
 export const issueRoutes = new Elysia({ prefix: "/apps" })
-  .use(withPermissions)
+  .resolve(permissions)
   .group("/:appId/issues", (app) =>
     app
       .onBeforeHandle(({ params: { appId }, perms, request }) => {
-        assertInScope(appId, perms.appIds);
-        if (isMutation(request)) assertWritable(appId, perms.writableAppIds);
+        assertAccess(request, appId, perms.appIds, perms.writableAppIds);
       })
       .onAfterHandle(({ response, set }) => {
         if (response === undefined) set.status = 404;

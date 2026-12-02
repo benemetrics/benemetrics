@@ -113,8 +113,8 @@ default:
 ^(?<ts>\S+ \S+) \[(?<level>\w+)\] (?<svc>[\w-]+): (?<body>.*)$
 ```
 
-The app and its log setup are cached per key for up to an hour; saving the
-log setup, rotating the key or deleting the app invalidates it at once.
+The app and its log setup are cached for up to an hour; any change to an app
+invalidates it at once.
 
 ### Metrics setup (Prometheus scraping)
 
@@ -143,8 +143,7 @@ of them.
 ## Lifecycle
 
 - **Rotate key:** the old key stops working immediately; SDKs must be
-  updated. Concurrent rotations each get back the key they retired, so each
-  clears its own cache entry.
+  updated.
 - **Delete:** removes the app with its issues, alert rules, source maps and
   source map tokens, and stops ingest at once. Stored events, metrics and replays are
   kept (unreachable) until retention expires them, unless:
@@ -184,9 +183,6 @@ live here.
   `service` by a check, so the database itself refuses setup for other apps.
 - Event-store reads pass the app's `projectId`: it is the prefix of the
   ClickHouse sort key.
-- Key rotation returns the replaced key through Postgres 18's `old.` row, so
-  concurrent rotations each invalidate the cache entry of the key they
-  retired.
 - A purge job's NATS message id is `app-purge:<appId>`, so repeated deletes
   queue one purge.
 
@@ -206,10 +202,24 @@ live here.
   under the old generation and is never read. Generations outlive entries (2
   hours against 1). Concurrent calls for one key share one lookup, and a
   Redis failure falls back to `load`.
-- An app key's scope is the key itself. Saving the log setup, rotating the
-  key, and deleting the app or its project invalidate it, so those changes
-  apply to the next request. Permissions share one scope, invalidated by any
+- Apps share one `apps` scope: `/api/apps/:appId` reads `app:<id>` and the
+  key paths read `dsn:<publicKey>`. Any app change (rename, log or scrape
+  setup, key rotation, app or project delete) invalidates the whole scope.
+  App writes are rare admin actions, so one scope beats tracking every key an
+  app was cached under. Permissions share one scope, invalidated by any
   grant, rule, project or app change.
+- The `/:appId` resolve loads the app without a 404 check: an id in the
+  caller's permissions always exists, because deleting an app or project
+  invalidates permissions. For the same reason `update`, `rotatePublicKey`
+  and `delete` in the app DAO assume their row exists.
+- Routes resolve the caller with `.resolve(permissions)` in each route file,
+  so it runs once per request. `assertAccess` answers 404 for an id outside
+  the caller's scope (indistinguishable from a missing one) and 403 for a
+  mutation on an id the caller can only read. Flag and segment routes call it
+  after loading the row, because their project id is not in the path.
+- The events TTL is read from ClickHouse's table definition, cached under the
+  `retention` scope and invalidated when retention is changed, so issue
+  reads do not query `system.tables`.
 - Every ingest path keeps an event id only if it is a string of 1 to 64
   characters (`usableEventId`): the id keys the stored event and names its
   replay objects. SDK ids are 32 hex characters, 36 with dashes.

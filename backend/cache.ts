@@ -2,8 +2,6 @@ import { redis } from "bun";
 
 const loading = new Map<string, Promise<unknown>>();
 
-export const appKey = (publicKey: string) => `app:${publicKey}`;
-
 export function cached<T>(
   key: string,
   load: () => Promise<T>,

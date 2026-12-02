@@ -5,17 +5,15 @@ import { appDAO } from "db/dao/apps";
 import { featureFlagDAO } from "db/dao/feature-flags";
 import { issueDAO } from "db/dao/issues";
 import { eventsDAO, retentionCutoff } from "clickhouse";
-import { appKey, invalidate } from "../cache";
+import { invalidate } from "../cache";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import { toChannelResponse } from "../alert-channels/helpers";
 import { notifiers } from "../alert-channels";
 import { buildChannelTestNotification } from "../domain/alerting/notifications";
 import {
-  assertInScope,
-  assertWritable,
+  assertAccess,
   invalidatePermissions,
-  isMutation,
-  withPermissions,
+  permissions,
   requireAdmin,
 } from "../auth";
 import {
@@ -30,11 +28,8 @@ const channelType =
   "'email' | 'webhook' | 'slack' | 'rocketchat' | 'pagerduty' | 'opsgenie' | 'msteams' | 'victorops'";
 const channelParams = arktype({ id: "string.uuid", channelId: "string.uuid" });
 
-// The guard is declared here (not only on the group in index.ts) so the
-// module typechecks standalone; application stays single thanks to the
-// guard's idempotence.
 export const projectRoutes = new Elysia({ prefix: "/projects" })
-  .use(withPermissions)
+  .resolve(permissions)
   .post(
     "/",
     async ({ body, user }) => {
@@ -63,8 +58,7 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
     (project) =>
       project
         .onBeforeHandle(({ params: { id }, perms, request }) => {
-          assertInScope(id, perms.projectIds);
-          if (isMutation(request)) assertWritable(id, perms.writableProjectIds);
+          assertAccess(request, id, perms.projectIds, perms.writableProjectIds);
         })
         .get(
           "/apps",
@@ -198,18 +192,11 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
           "/",
           async ({ params: { id }, user, query }) => {
             requireAdmin(user);
-            // Keys are read before the delete but invalidated after it, so a
-            // log push landing in between cannot re-cache a deleted app.
-            const apps = await projectDAO.appKeys(id);
-            // Without `purge`, the apps' stored data stays (unreachable)
-            // until retention expires it.
-            if (query.purge === "true") {
-              for (const app of apps) await queueAppPurge(id, app.id);
-            }
+            if (query.purge === "true")
+              for (const app of await projectDAO.appIds(id))
+                await queueAppPurge(id, app.id);
             await projectDAO.delete(id);
-            await Promise.all(
-              apps.map(({ publicKey }) => invalidate(appKey(publicKey))),
-            );
+            await invalidate("apps");
             await invalidatePermissions();
             return { success: true };
           },

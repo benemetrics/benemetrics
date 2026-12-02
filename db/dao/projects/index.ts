@@ -4,7 +4,7 @@ import {
   type ProjectInsert,
   projectPublicFields,
 } from "db/schema/project";
-import { apps, appPublicFields } from "db/schema/apps";
+import { apps } from "db/schema/apps";
 import { eq, and, desc, inArray, lt, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
@@ -79,10 +79,6 @@ export const projectDAO = {
 
   delete: (id: string) => db.delete(projects).where(eq(projects.id, id)),
 
-  // Unpaginated on purpose: only the key column, to clear per-app caches.
-  appKeys: (id: string) =>
-    db
-      .select({ id: apps.id, publicKey: appPublicFields.publicKey })
-      .from(apps)
-      .where(eq(apps.projectId, id)),
+  appIds: (id: string) =>
+    db.select({ id: apps.id }).from(apps).where(eq(apps.projectId, id)),
 };

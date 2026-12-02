@@ -1,7 +1,7 @@
 import "./arktype-config";
 import { Elysia, ElysiaCustomStatusResponse } from "elysia";
 import { staticPlugin } from "@elysiajs/static";
-import { requireAdmin, withPermissions } from "./auth";
+import { permissions, requireAdmin } from "./auth";
 import {
   foreignKeyViolationConstraint,
   uniqueViolationConstraint,
@@ -38,7 +38,6 @@ const publicRoutes = new Elysia({ name: "public-routes" })
   .use(trackRoutes);
 
 const tokenRoutes = new Elysia({ name: "token-routes" })
-  .use(withPermissions)
   .use(projectRoutes)
   .use(appsRoutes)
   .use(issueRoutes)
@@ -47,7 +46,7 @@ const tokenRoutes = new Elysia({ name: "token-routes" })
   .use(segmentRoutes);
 
 const adminRoutes = new Elysia({ name: "admin-routes" })
-  .use(withPermissions)
+  .resolve(permissions)
   .resolve(({ user }) => {
     requireAdmin(user);
     return {};

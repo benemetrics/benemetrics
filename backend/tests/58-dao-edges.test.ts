@@ -117,33 +117,11 @@ describe("rotatePublicKey", () => {
     const other = await makeApp(project.id);
 
     const rotated = await appDAO.rotatePublicKey(target.id);
-    if (!rotated) throw new Error("Expected a rotated key");
     expect(rotated.publicKey).not.toBe(target.publicKey);
-    expect(rotated.previousPublicKey).toBe(target.publicKey);
     expect(rotated.publicKey).not.toBe(other.publicKey);
     expect(rotated.publicKey).toMatch(/^[0-9a-f]{32}$/);
     const lookup = await appDAO.findByPublicKey(rotated.publicKey);
     expect(lookup?.id).toBe(target.id);
-  });
-
-  it("gives each concurrent rotation the key it replaced", async () => {
-    const project = await makeProject();
-    const target = await makeApp(project.id);
-
-    const [a, b] = await Promise.all([
-      appDAO.rotatePublicKey(target.id),
-      appDAO.rotatePublicKey(target.id),
-    ]);
-    if (!a || !b) throw new Error("Expected rotated keys");
-    // The two rotations chain: one retired the original key, the other the
-    // key the first one minted.
-    const keys = new Set([a.previousPublicKey, b.previousPublicKey]);
-    expect(keys.has(target.publicKey)).toBe(true);
-    expect(keys.has(a.publicKey) || keys.has(b.publicKey)).toBe(true);
-  });
-
-  it("returns undefined for an unknown app", async () => {
-    expect(await appDAO.rotatePublicKey(crypto.randomUUID())).toBeUndefined();
   });
 });
 

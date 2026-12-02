@@ -1,11 +1,11 @@
 import { env } from "bun";
-import { status, type Elysia } from "elysia";
+import { status } from "elysia";
 import { appDAO } from "db/dao/apps";
 import * as jose from "jose";
 import * as client from "openid-client";
 import { sentryKey } from "./domain/route-schemas";
 import { permissionGrantDAO } from "db/dao/permissions/grants";
-import { appKey, cached, invalidate } from "./cache";
+import { cached, invalidate } from "./cache";
 
 const jwksURI = (
   env.OIDC_ISSUER && env.OIDC_CLIENT_ID
@@ -67,18 +67,22 @@ export function requireAdmin(user: { isAdmin: boolean }): void {
   if (!user.isAdmin) throw status(403, { error: "Admin access required" });
 }
 
-export function isMutation(request: Request): boolean {
+function isMutation(request: Request): boolean {
   return !["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase());
 }
 
-/** Out of scope is a 404, so an id outside the scope is indistinguishable from one that does not exist. */
 export function assertInScope(id: string, ids: string[]): void {
   if (!ids.includes(id)) throw status(404, "");
 }
 
-/** Not writable is a 403: the id exists in scope, but this identity may not change it. */
-export function assertWritable(id: string, writableIds: string[]): void {
-  if (!writableIds.includes(id))
+export function assertAccess(
+  request: Request,
+  id: string,
+  ids: string[],
+  writableIds: string[],
+): void {
+  assertInScope(id, ids);
+  if (isMutation(request) && !writableIds.includes(id))
     throw status(403, { error: "Write access required" });
 }
 
@@ -95,29 +99,18 @@ export const projectsAndAppsPermissions = async (user: User) => {
   );
 };
 
-export const withPermissions = (app: Elysia) =>
-  app.resolve(
-    async (
-      ctx: any,
-    ): Promise<{
-      user: User;
-      perms: Awaited<ReturnType<typeof projectsAndAppsPermissions>>;
-    }> => {
-      if (ctx.perms) return { user: ctx.user, perms: ctx.perms };
-      const [type, token] =
-        ctx.request.headers.get("authorization")?.split(" ") ?? [];
-      const user =
-        type === "Bearer" && token ? await verifyWithIdP(token) : null;
-      const perms = user && (await projectsAndAppsPermissions(user));
-      if (!user || !perms?.admitted)
-        throw status(401, {
-          error: "Unauthorized - Admin authentication required",
-        });
-      if (isMutation(ctx.request) && !perms.canWrite)
-        throw status(403, { error: "Write access required" });
-      return { user, perms };
-    },
-  );
+export async function permissions({ request }: { request: Request }) {
+  const [type, token] = request.headers.get("authorization")?.split(" ") ?? [];
+  const user = type === "Bearer" && token ? await verifyWithIdP(token) : null;
+  const perms = user && (await projectsAndAppsPermissions(user));
+  if (!user || !perms?.admitted)
+    throw status(401, {
+      error: "Unauthorized - Admin authentication required",
+    });
+  if (isMutation(request) && !perms.canWrite)
+    throw status(403, { error: "Write access required" });
+  return { user, perms };
+}
 
 export const invalidatePermissions = () => invalidate("permissions");
 
@@ -145,8 +138,10 @@ export async function evaluationScope(
     request.headers.get("X-API-Key") ??
     request.headers.get("Authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
   if (!publicKey || !sentryKey.allows(publicKey)) throw invalid;
-  const app = await cached(appKey(publicKey), () =>
-    appDAO.findByPublicKey(publicKey),
+  const app = await cached(
+    `dsn:${publicKey}`,
+    () => appDAO.findByPublicKey(publicKey),
+    "apps",
   );
   if (!app) throw invalid;
   return { projectId: app.projectId, publicKey };

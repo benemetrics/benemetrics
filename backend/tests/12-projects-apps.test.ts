@@ -2,7 +2,7 @@ import { describe, it, expect, spyOn } from "bun:test";
 import { projectDAO } from "db/dao/projects";
 import { appServiceDAO } from "db/dao/apps";
 import { eventsDAO } from "clickhouse/dao/events";
-import { appKey, cached, invalidate } from "../cache";
+import { cached, invalidate } from "../cache";
 import { FLAG_PING, nats } from "../nats";
 import { STREAM_CONSUMERS } from "../stream-consumers";
 import { jetstream } from "@nats-io/jetstream";
@@ -251,7 +251,7 @@ describe("Projects & Apps Management", () => {
     const spy = spyOn(projectDAO, "delete").mockImplementationOnce((async (
       id: string,
     ) => {
-      await cached(appKey(app.publicKey), async () => app);
+      await cached(`dsn:${app.publicKey}`, async () => app, "apps");
       return remove(id);
     }) as never);
     expect(
@@ -259,7 +259,7 @@ describe("Projects & Apps Management", () => {
     ).toBe(200);
     spy.mockRestore();
     expect(
-      await cached(appKey(app.publicKey), async () => undefined),
+      await cached(`dsn:${app.publicKey}`, async () => undefined, "apps"),
     ).toBeUndefined();
   });
 
@@ -737,9 +737,9 @@ describe("Projects & Apps Management", () => {
   });
 });
 
-describe("App key cache", () => {
+describe("Read-through cache", () => {
   it("never serves an entry built from a read that raced an invalidation", async () => {
-    const key = appKey(crypto.randomUUID().replaceAll("-", ""));
+    const key = `test:${crypto.randomUUID()}`;
     await cached(key, async () => {
       await invalidate(key);
       return "stale";
@@ -748,7 +748,7 @@ describe("App key cache", () => {
   });
 
   it("serves a cached entry until its scope is invalidated", async () => {
-    const key = appKey(crypto.randomUUID().replaceAll("-", ""));
+    const key = `test:${crypto.randomUUID()}`;
     await cached(key, async () => "first");
     expect(await cached(key, async () => "second")).toBe("first");
     await invalidate(key);
@@ -756,7 +756,7 @@ describe("App key cache", () => {
   });
 
   it("loads once for concurrent misses and never caches a miss", async () => {
-    const key = appKey(crypto.randomUUID().replaceAll("-", ""));
+    const key = `test:${crypto.randomUUID()}`;
     let loads = 0;
     const load = async () => {
       loads += 1;

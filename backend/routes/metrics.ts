@@ -1,7 +1,7 @@
 import { Elysia, status, ElysiaCustomStatusResponse } from "elysia";
 import { type as arktype } from "arktype";
 import { metricsDAO } from "clickhouse";
-import { assertInScope, withPermissions } from "../auth";
+import { assertInScope, permissions } from "../auth";
 
 const METRIC_UNITS: Record<string, "millisecond" | "ratio" | "count"> = {
   lcp: "millisecond",
@@ -82,11 +82,8 @@ function resolveMetricScope(
   return { appIds: perms.appIds };
 }
 
-// The guard is declared here (not only on the group in index.ts) so the
-// module typechecks standalone; application stays single thanks to the
-// guard's idempotence.
 export const metricsRoutes = new Elysia({ prefix: "/metrics" })
-  .use(withPermissions)
+  .resolve(permissions)
   .get(
     "/series",
     async ({ query, perms }) => {

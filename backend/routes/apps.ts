@@ -15,13 +15,11 @@ import { summarizeReleases } from "../domain/releases";
 import { objectStore, replayObjectPrefix } from "../domain/ingest";
 import { isDisallowedLiteral } from "../domain/egress";
 import { checkLogRegex } from "shared/log-pipeline";
-import { appKey, invalidate } from "../cache";
+import { cached, invalidate } from "../cache";
 import {
-  assertInScope,
-  assertWritable,
+  assertAccess,
   invalidatePermissions,
-  isMutation,
-  withPermissions,
+  permissions,
   requireAdmin,
 } from "../auth";
 import {
@@ -55,7 +53,7 @@ async function assertChannelsInProject(
 }
 
 export const appsRoutes = new Elysia({ prefix: "/apps" })
-  .use(withPermissions)
+  .resolve(permissions)
   .group(
     "/:appId",
     {
@@ -64,15 +62,23 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
     (group) =>
       group
         .resolve(async ({ params: { appId }, perms, request }) => {
-          assertInScope(appId, perms.appIds);
-          if (isMutation(request)) assertWritable(appId, perms.writableAppIds);
-          return { app: await assertFound(appDAO.findById(appId)) };
+          assertAccess(request, appId, perms.appIds, perms.writableAppIds);
+          return {
+            app: (await cached(
+              `app:${appId}`,
+              () => appDAO.findById(appId),
+              "apps",
+            ))!,
+          };
         })
         .get("/", ({ app }) => app)
         .patch(
           "/",
-          ({ params: { appId }, body }) =>
-            assertFound(appDAO.update(appId, body)),
+          async ({ params: { appId }, body }) => {
+            const updated = await appDAO.update(appId, body);
+            await invalidate("apps");
+            return updated;
+          },
           { body: arktype({ name: displayName }).onUndeclaredKey("reject") },
         )
         .get(
@@ -165,10 +171,8 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
           );
         })
         .post("/rotate-key", async ({ params: { appId } }) => {
-          const { previousPublicKey, ...rotated } = await assertFound(
-            appDAO.rotatePublicKey(appId),
-          );
-          await invalidate(appKey(previousPublicKey));
+          const rotated = await appDAO.rotatePublicKey(appId);
+          await invalidate("apps");
           return rotated;
         })
         .guard({}, (service) =>
@@ -181,13 +185,13 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
             })
             .put(
               "/log-config",
-              async ({ params: { appId }, app, body: logConfig }) => {
+              async ({ params: { appId }, body: logConfig }) => {
                 if (logConfig.format === "regex" && logConfig.regex !== "") {
                   const problem = checkLogRegex(logConfig.regex);
                   if (problem) return status(400, { error: problem });
                 }
                 const saved = await appServiceDAO.set(appId, { logConfig });
-                await invalidate(appKey(app.publicKey));
+                await invalidate("apps");
                 return saved;
               },
               { body: logConfigSchema },
@@ -199,16 +203,22 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
                   return status(400, {
                     error: "Scrape URLs must not target disallowed addresses",
                   });
-                return appServiceDAO.set(appId, {
+                const saved = await appServiceDAO.set(appId, {
                   scrapeConfig,
                   scrapedAt: null,
                 });
+                await invalidate("apps");
+                return saved;
               },
               { body: scrapeConfigSchema },
             )
-            .delete("/scrape-config", ({ params: { appId } }) =>
-              appServiceDAO.set(appId, { scrapeConfig: null }),
-            ),
+            .delete("/scrape-config", async ({ params: { appId } }) => {
+              const saved = await appServiceDAO.set(appId, {
+                scrapeConfig: null,
+              });
+              await invalidate("apps");
+              return saved;
+            }),
         )
         .group("/source-map-token", (token) =>
           token
@@ -230,8 +240,8 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
           "/",
           async ({ params: { appId }, app: { projectId }, query }) => {
             if (query.purge === "true") await queueAppPurge(projectId, appId);
-            const deleted = await assertFound(appDAO.delete(appId));
-            await invalidate(appKey(deleted.publicKey));
+            await appDAO.delete(appId);
+            await invalidate("apps");
             await invalidatePermissions();
             return { success: true };
           },

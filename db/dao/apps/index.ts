@@ -4,7 +4,6 @@ import {
   appPublicFields,
   appServices,
   appServiceFields,
-  hexKey,
   type AppInsert,
 } from "db/schema/apps";
 import type { ScrapeConfig } from "shared/apps";
@@ -43,7 +42,7 @@ export const appDAO = {
       .set(data)
       .where(eq(apps.id, id))
       .returning(appPublicFields)
-      .then(([row]) => row),
+      .then(one),
 
   listByProject: (
     projectId: string,
@@ -66,18 +65,10 @@ export const appDAO = {
       .update(apps)
       .set({ publicKey: sql`gen_random_uuid()` })
       .where(eq(apps.id, id))
-      .returning({
-        ...appPublicFields,
-        previousPublicKey: hexKey(sql`old.public_key`),
-      })
-      .then(([row]) => row),
-
-  delete: (id: string) =>
-    db
-      .delete(apps)
-      .where(eq(apps.id, id))
       .returning(appPublicFields)
-      .then(([row]) => row),
+      .then(one),
+
+  delete: (id: string) => db.delete(apps).where(eq(apps.id, id)),
 };
 
 export const appServiceDAO = {

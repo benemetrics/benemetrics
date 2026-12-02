@@ -54,7 +54,7 @@ describe("Performance Monitoring", () => {
       },
     );
     const transaction = await storedTransaction("GET /api/users/:id");
-    expect(transaction.trace_id).toBe(traceId);
+    expect(transaction.contexts.trace.trace_id).toBe(traceId);
   });
 
   it("stores the child spans", async () => {
@@ -119,7 +119,7 @@ describe("Performance Monitoring", () => {
       },
     );
     const transaction = await storedTransaction("GET /api/failing");
-    expect(transaction.status).toBe("internal_error");
+    expect(transaction.contexts.trace.status).toBe("internal_error");
   });
 
   it("continues the trace from incoming headers", async () => {
@@ -135,6 +135,8 @@ describe("Performance Monitoring", () => {
         ),
     );
     const transaction = await storedTransaction("GET /api/continued");
-    expect(transaction.trace_id).toBe("0af7651916cd43dd8448eb211c80319c");
+    expect(transaction.contexts.trace.trace_id).toBe(
+      "0af7651916cd43dd8448eb211c80319c",
+    );
   });
 });

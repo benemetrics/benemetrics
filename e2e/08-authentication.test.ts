@@ -8,6 +8,10 @@
 
 import { describe, it, expect, beforeAll } from "bun:test";
 import { app, ADMIN_HEADERS, waitFor } from "./test-helpers";
+import {
+  mainPayload,
+  type StoredEventRecord,
+} from "frontend/src/lib/event-view";
 const ORIGIN = "http://localhost:31337";
 let projectId = "";
 let appId = "";
@@ -74,9 +78,10 @@ describe("Ingestion authentication (DSN key)", () => {
         }),
       (result) => result.status === 200,
     );
-    expect(((await stored.json()) as { message: string }).message).toBe(
-      "DSN-only auth test",
-    );
+    expect(
+      mainPayload(((await stored.json()) as StoredEventRecord).envelopeItems)
+        .message,
+    ).toBe("DSN-only auth test");
   });
 
   it("rejects an envelope without a DSN key", async () => {

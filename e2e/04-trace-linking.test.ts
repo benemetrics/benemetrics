@@ -50,10 +50,13 @@ describe("Trace linking", () => {
       testServer.baseUrl,
       (item) =>
         item.itemTypes.includes("transaction") &&
-        item.transaction?.trace_id === traceId,
+        (item.transaction?.contexts as { trace?: { trace_id?: string } })?.trace
+          ?.trace_id === traceId,
       10000,
       testServer.appId,
     );
-    expect((await waitForEvent(transaction.id)).trace_id).toBe(traceId);
+    expect((await waitForEvent(transaction.id)).contexts.trace.trace_id).toBe(
+      traceId,
+    );
   });
 });

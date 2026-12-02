@@ -18,6 +18,10 @@ import {
   waitForEventListItem,
   type TestServer,
 } from "./test-helpers";
+import {
+  mainPayload,
+  type StoredEventRecord,
+} from "frontend/src/lib/event-view";
 // The later segment's message id sorts before the earlier one; only the
 // start-time prefix in the object key keeps playback order correct.
 const REPLAY_ID = "e2e-replay-0000-4000-8000-000000000001";
@@ -278,15 +282,18 @@ describe("Session replay on the issue details page", () => {
   });
 
   it("links the error event to its replay", async () => {
-    const linked = await apiGet<{
-      contexts?: { replay?: { replay_id?: string } };
-    }>(`/api/apps/${testServer.appId}/events/${errorEventId}`);
-    expect(linked.contexts?.replay?.replay_id).toBe(REPLAY_ID);
-
-    const plain = await apiGet<{ contexts?: { replay?: unknown } }>(
-      `/api/apps/${testServer.appId}/events/${plainEventId}`,
+    const payload = async (eventId: string) =>
+      mainPayload(
+        (
+          await apiGet<StoredEventRecord>(
+            `/api/apps/${testServer.appId}/events/${eventId}`,
+          )
+        ).envelopeItems,
+      ) as { contexts?: { replay?: { replay_id?: string } } };
+    expect((await payload(errorEventId)).contexts?.replay?.replay_id).toBe(
+      REPLAY_ID,
     );
-    expect(plain.contexts?.replay).toBeUndefined();
+    expect((await payload(plainEventId)).contexts?.replay).toBeUndefined();
   }, 60000);
 
   it("returns presigned segment URLs in playback order", async () => {

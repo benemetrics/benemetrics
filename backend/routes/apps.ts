@@ -166,44 +166,35 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
           await invalidate("apps");
           return rotated;
         })
-        .guard({}, (service) =>
-          service
-            .onBeforeHandle(async ({ params: { appId } }) => {
-              if ((await appDAO.findById(appId))?.platform !== "service")
-                return status(400, {
-                  error: "Only service apps have log and scrape setup",
-                });
-            })
-            .put(
-              "/log-config",
-              async ({ params: { appId }, body: logConfig }) => {
-                if (logConfig.format === "regex" && logConfig.regex !== "") {
-                  const problem = checkLogRegex(logConfig.regex);
-                  if (problem) return status(400, { error: problem });
-                }
-                const saved = await appServiceDAO.set(appId, { logConfig });
-                await invalidate("apps");
-                return saved;
-              },
-              { body: logConfigSchema },
-            )
-            .put(
-              "/scrape-config",
-              async ({ params: { appId }, body: scrapeConfig }) => {
-                if (isDisallowedLiteral(scrapeConfig.url))
-                  return status(400, {
-                    error: "Scrape URLs must not target disallowed addresses",
-                  });
-                return appServiceDAO.set(appId, {
-                  scrapeConfig,
-                  scrapedAt: null,
-                });
-              },
-              { body: scrapeConfigSchema },
-            )
-            .delete("/scrape-config", ({ params: { appId } }) =>
-              appServiceDAO.set(appId, { scrapeConfig: null }),
-            ),
+        .put(
+          "/log-config",
+          async ({ params: { appId }, body: logConfig }) => {
+            if (logConfig.format === "regex" && logConfig.regex !== "") {
+              const problem = checkLogRegex(logConfig.regex);
+              if (problem) return status(400, { error: problem });
+            }
+            const saved = await appServiceDAO.set(appId, { logConfig });
+            await invalidate("apps");
+            return saved;
+          },
+          { body: logConfigSchema },
+        )
+        .put(
+          "/scrape-config",
+          async ({ params: { appId }, body: scrapeConfig }) => {
+            if (isDisallowedLiteral(scrapeConfig.url))
+              return status(400, {
+                error: "Scrape URLs must not target disallowed addresses",
+              });
+            return appServiceDAO.set(appId, {
+              scrapeConfig,
+              scrapedAt: null,
+            });
+          },
+          { body: scrapeConfigSchema },
+        )
+        .delete("/scrape-config", ({ params: { appId } }) =>
+          appServiceDAO.set(appId, { scrapeConfig: null }),
         )
         .group("/source-map-token", (token) =>
           token

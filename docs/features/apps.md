@@ -181,6 +181,8 @@ live here.
 - `apps` has a unique `(id, platform)`, the target of each platform table's
   foreign key. `app_services` carries the platform in its key, pinned to
   `service` by a check, so the database itself refuses setup for other apps.
+  The setup routes have no platform check of their own: the foreign key
+  violation is their 400.
 - Event-store reads pass the app's `projectId`: it is the prefix of the
   ClickHouse sort key.
 - A purge job's NATS message id is `app-purge:<appId>`, so repeated deletes

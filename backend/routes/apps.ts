@@ -51,21 +51,18 @@ async function assertChannelsInProject(
 ): Promise<void> {
   if (channelIds.length === 0) return;
   const { projectId } = await assertFound(appDAO.findById(appId));
-  const unique = [...new Set(channelIds)];
-  const found = new Set(
-    (await alertChannelDAO.findExistingIds(projectId, unique)).map(
-      (channel) => channel.id,
-    ),
-  );
-  const unknown = unique.filter((id) => !found.has(id));
-  if (unknown.length > 0) {
+  const requested = new Set(channelIds);
+  const found = await alertChannelDAO.findExistingIds(projectId, [
+    ...requested,
+  ]);
+  const unknown = requested.difference(new Set(found.map(({ id }) => id)));
+  if (unknown.size > 0) {
     throw status(400, {
-      error: `unknown alert channel ids for this project: ${unknown.join(", ")}`,
+      error: `unknown alert channel ids for this project: ${[...unknown].join(", ")}`,
     });
   }
 }
 
-// Log and scrape setup exist only for service apps (see `appServices`).
 async function serviceApp(appId: string) {
   const app = await assertFound(appDAO.findById(appId));
   if (app.platform !== "service")
@@ -78,8 +75,6 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
   .group(
     "/:appId",
     {
-      // Nested routes add their own path params; "+": "ignore" keeps them, since
-      // ArkType cannot delete keys from Bun's non-configurable router params.
       params: arktype({ "+": "ignore", appId: "string.uuid" }),
     },
     (app) =>
@@ -88,8 +83,6 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
           assertInScope(appId, perms.appIds);
           if (isMutation(request)) assertWritable(appId, perms.writableAppIds);
         })
-        // Each platform's own state sits under its key: `service` holds the
-        // log and scrape setup of a service app, and is null for the others.
         .get("/", async ({ params: { appId } }) => {
           const app = await assertFound(appDAO.findById(appId));
           return {
@@ -107,8 +100,6 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
           "/",
           ({ params: { appId }, body }) =>
             assertFound(appDAO.update(appId, body)),
-          // The platform is fixed at creation: it decides which tabs, configs
-          // and ingest paths the app has, so a change is rejected, not stripped.
           { body: arktype({ name: displayName }).onUndeclaredKey("reject") },
         )
         .get(
@@ -150,9 +141,6 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
             await assertFound(alertRuleDAO.findInApp(appId, ruleId));
             const { channelIds, ...patch } = body;
             if (channelIds) await assertChannelsInProject(channelIds, appId);
-            // The merge runs against the locked row inside `updateMerged`, so
-            // concurrent PATCHes merge onto the latest state instead of
-            // clobbering each other.
             return assertFound(
               alertRuleDAO.updateMerged(
                 ruleId,
@@ -193,7 +181,6 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
             query: cursorQuery,
           },
         )
-        // The projectId lets the event-store reads use its primary key.
         .get("/releases", async ({ params: { appId } }) => {
           const { projectId } = await assertFound(appDAO.findById(appId));
           const releases = await releaseEventsDAO.list(projectId, appId);
@@ -219,8 +206,6 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
           "/log-config",
           async ({ params: { appId }, body: logConfig }) => {
             const app = await serviceApp(appId);
-            // Reject a pattern the ingest engine cannot compile at save time,
-            // not on every line. An empty one means the default pattern.
             if (logConfig.format === "regex" && logConfig.regex !== "") {
               const problem = checkLogRegex(logConfig.regex);
               if (problem) return status(400, { error: problem });
@@ -235,9 +220,6 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
           "/scrape-config",
           async ({ params: { appId }, body: scrapeConfig }) => {
             await serviceApp(appId);
-            // Sync literal check only (no DNS at save time): deny-listed IP
-            // literals fail fast here; hostnames get the full resolving check
-            // on every scrape.
             if (isDisallowedLiteral(scrapeConfig.url))
               return status(400, {
                 error: "Scrape URLs must not target disallowed addresses",
@@ -260,7 +242,6 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
             )
             .post("/rotate", async ({ params: { appId }, user }) => {
               const app = await assertFound(appDAO.findById(appId));
-              // Service apps send logs and metrics, never minified code.
               if (app.platform === "service")
                 return status(400, {
                   error: "Service apps have no source maps",
@@ -271,8 +252,6 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
         .delete(
           "/",
           async ({ params: { appId }, query }) => {
-            // Without `purge`, the stored events, metrics and replays stay
-            // (unreachable) until retention expires them.
             if (query.purge === "true") {
               const { projectId } = await assertFound(appDAO.findById(appId));
               await queueAppPurge(projectId, appId);
@@ -364,8 +343,6 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
         .get(
           "/replays/:replayId",
           async ({ params: { appId, replayId }, query }) => {
-            // The prefix comes from the scope-checked app row, never from the
-            // request, so a replay id can only address this app's segments.
             const { projectId } = await assertFound(appDAO.findById(appId));
             const prefix = replayObjectPrefix(projectId, appId, replayId);
             const cursor = query.cursor;

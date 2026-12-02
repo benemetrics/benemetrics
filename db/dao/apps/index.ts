@@ -4,9 +4,9 @@ import {
   appPublicFields,
   appServices,
   appServiceFields,
+  hexKey,
   type AppInsert,
 } from "db/schema/apps";
-
 import { eq, and, asc, gt, isNotNull, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
@@ -20,7 +20,6 @@ export const appDAO = {
       .select(appPublicFields)
       .from(apps)
       .where(eq(apps.id, id))
-      .limit(1)
       .then(([row]) => row),
 
   findByPublicKey: (publicKey: string) =>
@@ -28,7 +27,6 @@ export const appDAO = {
       .select(appPublicFields)
       .from(apps)
       .where(eq(apps.publicKey, publicKey))
-      .limit(1)
       .then(([row]) => row),
 
   update: (id: string, data: Partial<Pick<AppInsert, "name">>) =>
@@ -60,11 +58,9 @@ export const appDAO = {
       .update(apps)
       .set({ publicKey: sql`gen_random_uuid()` })
       .where(eq(apps.id, id))
-      // `old.` (Postgres 18) reads the row this very update replaced, so
-      // concurrent rotations each get the key they retired.
       .returning({
         ...appPublicFields,
-        previousPublicKey: sql<string>`replace(old.public_key::text, '-', '')`,
+        previousPublicKey: hexKey(sql`old.public_key`),
       })
       .then(([row]) => row),
 
@@ -82,10 +78,8 @@ export const appServiceDAO = {
       .select(appServiceFields)
       .from(appServices)
       .where(eq(appServices.appId, appId))
-      .limit(1)
       .then(([row]) => row),
 
-  // Upsert: the row is created by the first save.
   set: (
     appId: string,
     data:

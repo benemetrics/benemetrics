@@ -15,7 +15,6 @@ import { redis } from "bun";
 // The test environment comes first: the backend reads the settings at
 // import time.
 import "./test-env";
-// Before anything loads ArkType, as in backend/index.ts.
 import "../backend/arktype-config";
 // The identity provider stub configures OIDC_* at import time: the backend
 // discovers the provider when it boots, so it must come before any backend

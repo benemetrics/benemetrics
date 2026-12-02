@@ -8,7 +8,7 @@ import {
   unique,
   uuid,
 } from "drizzle-orm/pg-core";
-import { sql } from "drizzle-orm/sql";
+import { sql, type SQL } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
 import { projects } from "./project";
 import type { LogConfig, ScrapeConfig } from "shared/apps";
@@ -33,14 +33,9 @@ export const apps = pgTable(
       .default(sql`now()`)
       .$onUpdate(() => sql`now()`),
   },
-  // (id, platform) is the target of each platform table's foreign key.
   (t) => [index().on(t.projectId), unique().on(t.id, t.platform)],
 );
 
-// Service apps' own state, kept out of `apps` so each platform's tables grow
-// independently. The foreign key carries the platform, pinned to 'service' by
-// the check, so only a service app can have a row; the platform never changes
-// after creation. A service app without a row has neither setup yet.
 export const appServices = pgTable(
   "app_services",
   {
@@ -58,14 +53,15 @@ export const appServices = pgTable(
   ],
 );
 
+export const hexKey = (key: SQL | typeof apps.publicKey) =>
+  sql<string>`replace(${key}::text, '-', '')`;
+
 export const appPublicFields = {
   id: apps.id,
   name: apps.name,
   projectId: apps.projectId,
   platform: apps.platform,
-  // Stored as native uuid; the DSN, lookups and API all use the dashless
-  // hex form, so format on the way out (`to_char` has no uuid support).
-  publicKey: sql<string>`replace(${apps.publicKey}::text, '-', '')`,
+  publicKey: hexKey(apps.publicKey),
   updatedAt: apps.updatedAt,
 };
 

@@ -11,7 +11,7 @@ to it.
 | ----------- | -------------------------------------------------------------------------------------- |
 | `name`      | Free text, trimmed, 1–200 characters. The only field `PATCH /api/apps/:id` changes.    |
 | `platform`  | `frontend`, `backend`, `mobile` or `service`. Fixed at creation; a change is rejected. |
-| `publicKey` | The DSN key (32 hex characters). Rotatable.                                            |
+| `publicKey` | The DSN key: a uuid, shown as 32 hex characters without dashes. Rotatable.             |
 | `service`   | A service app's own state (below); `null` for the other platforms.                     |
 
 The platform decides what the UI shows: `service` apps get **Log setup** and
@@ -143,7 +143,8 @@ of them.
 ## Lifecycle
 
 - **Rotate key:** the old key stops working immediately; SDKs must be
-  updated.
+  updated. Concurrent rotations each get back the key they retired, so each
+  clears its own cached pipeline.
 - **Delete:** removes the app with its issues, alert rules, source maps and
   source map tokens, and stops ingest at once. Stored events, metrics and replays are
   kept (unreachable) until retention expires them, unless:
@@ -157,3 +158,40 @@ of them.
 - **Duplicate project:** copies app names and platforms only. New keys are
   generated, and log setup, metrics setup, rules and data are not copied.
   This is by design: a duplicate starts unconfigured.
+
+## Implementation notes
+
+The code carries no comments; the reasons behind its less obvious choices
+live here.
+
+### Request input
+
+- `backend/arktype-config.ts` must be the first import of every entry point
+  (the server and the test preload). ArkType reads its config only when the
+  `arktype` module first loads, and the config makes every schema drop
+  undeclared keys. Routes spread validated bodies into rows, so without it a
+  new app's body could carry its own `projectId` or `publicKey`.
+- The `/:appId` group's params schema uses `"+": "ignore"`: nested routes add
+  their own path params, and ArkType cannot delete keys from Bun's router
+  params object.
+- `PATCH /api/apps/:id` rejects undeclared keys outright, so a platform change
+  is an error instead of being silently dropped.
+
+### Storage
+
+- `apps` has a unique `(id, platform)`, the target of each platform table's
+  foreign key. `app_services` carries the platform in its key, pinned to
+  `service` by a check, so the database itself refuses setup for other apps.
+- Event-store reads pass the app's `projectId`: it is the prefix of the
+  ClickHouse sort key.
+- Key rotation returns the replaced key through Postgres 18's `old.` row, so
+  concurrent rotations each invalidate the pipeline of the key they retired.
+- A purge job's NATS message id is `app-purge:<appId>`, so repeated deletes
+  queue one purge.
+
+### Rules and replays
+
+- An alert rule PATCH merges inside `updateMerged`, against the locked row:
+  concurrent PATCHes merge onto the latest state instead of overwriting it.
+- A replay's object prefix is built from the scope-checked app row, never
+  from the request, so a replay id can only address that app's segments.

@@ -16,8 +16,6 @@ export const logConfigSchema = arktype({
       "'none' | 'level' | 'timestamp' | 'number' | 'boolean' | 'lowercase'",
   })
     .array()
-    // The UI writes one mapping per event field; the cap only stops a
-    // runaway request from becoming every log line's pipeline.
     .atMostLength(100),
   unmapped: "'preserve' | 'drop'",
   version: "number.integer > 0",
@@ -26,7 +24,6 @@ export const logConfigSchema = arktype({
 export const scrapeConfigSchema = arktype({
   url: /^https?:\/\/[^/?#\s]+/,
   frequency: "60 <= number.integer <= 3600",
-  // Every scraped sample is checked against each prefix.
   prefixes: arktype("string[]").atMostLength(100),
 });
 

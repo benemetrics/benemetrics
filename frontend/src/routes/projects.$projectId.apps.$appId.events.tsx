@@ -24,8 +24,6 @@ export default function EventsPage() {
   const [time, setTime] = useState("all");
   const [sinceInput, setSinceInput] = useState("");
   const [untilInput, setUntilInput] = useState("");
-  // Taken when the preset is picked, not per render: a fresh `Date.now()` on
-  // every render would change the query and refetch in a loop.
   const [presetSince, setPresetSince] = useState<string>();
   const [replay, setReplay] = useState<OpenReplay | null>(null);
 
@@ -60,7 +58,6 @@ export default function EventsPage() {
   const live = useAppLiveFeed({
     projectId: params.projectId,
     appId: params.appId,
-    // A live event is newer than any closed range's end.
     onEvent: (item) => {
       const record = toStoredEvent(item);
       if (!until && (level === "all" || toEventView(record).level === level)) prepend(record);

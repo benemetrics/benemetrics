@@ -1,8 +1,8 @@
 import { type as arktype } from "arktype";
 
-export const appPlatform = arktype(
-  "'frontend' | 'backend' | 'mobile' | 'service'",
-);
+export const platforms = ["frontend", "backend", "mobile", "service"] as const;
+export type Platform = (typeof platforms)[number];
+export const appPlatform = arktype.enumerated(...platforms);
 
 export const logConfigSchema = arktype({
   format: "'json' | 'logfmt' | 'regex'",

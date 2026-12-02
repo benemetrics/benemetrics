@@ -5,7 +5,6 @@ import { Btn, Pill, Stat } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
 import { useAppPerformance, useLiveMetrics } from "@/hooks/use-performance";
 
-// A null value is an hour without samples: the line bridges it.
 function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | null)[] }) {
   const [hover, setHover] = useState<number | null>(null);
   const peak = Math.max(...p95.filter((v) => v !== null), 1) * 1.05;
@@ -143,7 +142,6 @@ export default function PerformancePage() {
     );
   }
 
-  // Selected by name: a live reload re-sorts the rows.
   const tx = transactions.find((t) => t.name === selected) ?? transactions[0];
   if (!tx) {
     return (

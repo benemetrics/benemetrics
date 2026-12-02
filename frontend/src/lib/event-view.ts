@@ -45,9 +45,6 @@ function titleOf(record: StoredEventRecord, payload: Record<string, unknown> | n
   return "Event";
 }
 
-// Mirrored by the ClickHouse `level` column the Events tab filters on
-// (clickhouse/schema/events.ts): debug reads as info, and a missing or unknown
-// level is info for a transaction and error for anything else.
 export function eventLevel(
   payload: Record<string, unknown> | null | undefined,
   isTransaction: boolean,

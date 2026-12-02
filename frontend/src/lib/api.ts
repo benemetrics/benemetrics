@@ -177,10 +177,6 @@ export const api = {
   delete: <T>(path: string) => apiFetch<T>(path, { method: "DELETE" }),
 };
 
-// App DSNs are composed, never stored: the caller builds the SDK url for the
-// origin it reached. The key identifies the app; the trailing `/1` is only
-// there because Sentry SDKs require an integer project id in the path.
 export function appDsn(app: { publicKey: string }): string {
-  // Same scheme as the UI: an https deployment must not hand out http DSNs.
   return `${window.location.protocol}//${app.publicKey}@${window.location.host}/1`;
 }

@@ -2,16 +2,15 @@ import type { ProjectRecord } from "@/hooks/use-projects";
 import { useState, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import {
-  platforms,
   slugify,
   validateFlagVariants,
   type ChannelType,
   type CreateFlagInput,
   type FlagType,
   type FlagValue,
-  type Platform,
   type Segment,
 } from "@/lib/data";
+import { platforms, type Platform } from "shared/apps";
 import type { FlagView } from "@/lib/flag-view";
 import { remainder } from "@/lib/flag-view";
 import { SplitSlider, WeightInput, armColors } from "@/components/traffic-split";
@@ -170,14 +169,14 @@ export function AppForm({
   submit,
 }: {
   projectName: string;
-  app?: { name: string; platform: string };
+  app?: { name: string; platform: Platform };
   onDone: (a: AppFormResult) => void;
   onCancel: () => void;
   submit: (input: AppFormInput) => Promise<AppFormResult>;
 }) {
   const [f, setF] = useState<{ name: string; platform: Platform }>({
     name: app?.name ?? "",
-    platform: (app?.platform as Platform | undefined) ?? "frontend",
+    platform: app?.platform ?? "frontend",
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -211,12 +210,11 @@ export function AppForm({
           className={inputCls}
         />
       </Field>
-      {/* The platform is fixed at creation: it decides the app's tabs and ingest paths. */}
       {!app && (
         <div className="space-y-1 text-xs text-muted-foreground">
           Platform
           <div className="flex flex-wrap gap-2" role="group" aria-label="Platform">
-            {(Object.keys(platforms) as Platform[]).map((p) => (
+            {platforms.map((p) => (
               <Btn
                 type="button"
                 key={p}

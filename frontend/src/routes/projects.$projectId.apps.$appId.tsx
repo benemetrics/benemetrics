@@ -7,7 +7,6 @@ import { toast } from "sonner";
 import { copyToClipboard } from "@/lib/clipboard";
 import { api, appDsn } from "@/lib/api";
 import { appTabs, dsnLabel, visibleAppTabs } from "@/lib/app-tabs";
-import { isServiceApp } from "@/lib/data";
 import { timeAgoReal } from "@/lib/time";
 import {
   useAppDetail,
@@ -27,7 +26,6 @@ export default function AppLayout() {
   const [action, setAction] = useState<"rotate" | "delete" | "token" | null>(null);
   const [editing, setEditing] = useState(false);
   const [purge, setPurge] = useState(false);
-  // Keyed by app: the layout stays mounted when switching apps.
   const [revealed, setRevealed] = useState<{ appId: string; token: string } | null>(null);
 
   if (notFound) return <NotFoundPage />;
@@ -39,16 +37,12 @@ export default function AppLayout() {
       </div>
     );
   }
-  // A reload keeps the current app on screen (and the tab mounted); only the
-  // first load, or a switch to another app, shows the placeholder.
   if (!detail || detail.app.id !== params.appId) {
     return <div className="panel p-6 text-sm text-muted-foreground">Loading app…</div>;
   }
 
   const { project, app, sourceMapToken, tokenError } = detail;
   const canWrite = project.canWrite ?? false;
-  // A tab the platform does not have (e.g. Log setup on a frontend app),
-  // reached by URL, sends the user to the app's issues instead.
   const tabs = visibleAppTabs(app);
   if (
     appTabs.some(
@@ -150,7 +144,7 @@ export default function AppLayout() {
         />
       )}
 
-      {!isServiceApp(app) && (
+      {app.platform !== "service" && (
         <div className="panel flex flex-wrap items-center gap-3 p-3 text-xs">
           <div className="min-w-0 flex-1">
             <div className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test";
+import type { Platform } from "shared/apps";
 import { dsnLabel, visibleAppTabs } from "@/lib/app-tabs";
 
-const labels = (app: { platform: string }) => visibleAppTabs(app).map((t) => t.label);
+const labels = (app: { platform: Platform }) => visibleAppTabs(app).map((t) => t.label);
 
 describe("App tab bar by platform", () => {
   it("hides releases for service apps", () => {
@@ -9,7 +10,7 @@ describe("App tab bar by platform", () => {
   });
 
   it("shows releases for SDK apps", () => {
-    for (const platform of ["frontend", "backend", "mobile"]) {
+    for (const platform of ["frontend", "backend", "mobile"] as const) {
       expect(labels({ platform })).toContain("Releases");
     }
   });
@@ -23,7 +24,7 @@ describe("App tab bar by platform", () => {
   });
 
   it("always shows issues, events, performance and alerts", () => {
-    for (const platform of ["service", "frontend"]) {
+    for (const platform of ["service", "frontend"] as const) {
       expect(labels({ platform })).toEqual(
         expect.arrayContaining(["Issues", "Events", "Performance", "Alerts"]),
       );
@@ -32,7 +33,7 @@ describe("App tab bar by platform", () => {
 
   it("calls the ingest address a log ingest URL only for service apps", () => {
     expect(dsnLabel({ platform: "service" })).toBe("Log ingest URL");
-    for (const platform of ["frontend", "backend", "mobile"]) {
+    for (const platform of ["frontend", "backend", "mobile"] as const) {
       expect(dsnLabel({ platform })).toBe("DSN");
     }
   });

@@ -1,5 +1,5 @@
 import { api, ApiError } from "@/lib/api";
-import type { LogConfig, ScrapeConfig } from "shared/apps";
+import type { LogConfig, Platform, ScrapeConfig } from "shared/apps";
 import type { ProjectRecord } from "./use-projects";
 import { NotFoundError, useResource } from "./use-resource";
 
@@ -7,14 +7,12 @@ export interface AppRecord {
   id: string;
   projectId: string;
   name: string;
-  platform: string;
+  platform: Platform;
   publicKey: string;
   updatedAt: string;
 }
 
-/** `GET /api/apps/:id` also carries each platform's own state. */
 export interface AppDetail extends AppRecord {
-  /** A service app's own state; null for the other platforms. */
   service: AppService | null;
 }
 
@@ -26,7 +24,6 @@ export interface AppService {
 export interface AppOutlet {
   app: AppDetail;
   reload: () => void;
-  /** Whether the user may write to the app's project (and so the app). */
   canWrite: boolean;
 }
 

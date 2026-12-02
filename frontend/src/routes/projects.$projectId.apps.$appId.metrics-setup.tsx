@@ -36,8 +36,6 @@ export default function MetricsSetupPage() {
     setDirty(true);
   };
   const save = async () => {
-    // The server's rules (shared/apps scrapeConfigSchema), checked here so
-    // the user gets the reason instead of a bare "Invalid request".
     const url = form.url.trim();
     const frequency = Number(form.frequency);
     if (!/^https?:\/\/[^/?#\s]+/.test(url)) {

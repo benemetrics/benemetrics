@@ -135,12 +135,6 @@ export const targetingAttributes = [
   "context.device",
 ];
 
-export const platforms = { frontend: "js", backend: "node", mobile: "swift", service: "logs" } as const;
-
-export const isServiceApp = (app: { platform: string }) => app.platform === "service";
-
-export type Platform = keyof typeof platforms;
-
 export function slugify(s: string) {
   return (
     s

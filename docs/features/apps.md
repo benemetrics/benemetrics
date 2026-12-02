@@ -260,3 +260,24 @@ resolved.
   concurrent PATCHes merge onto the latest state instead of overwriting it.
 - A replay's object prefix is built from the scope-checked app row, never
   from the request, so a replay id can only address that app's segments.
+
+### UI
+
+- The platform list lives once, in `shared/apps.ts`: the server's schema and
+  the UI's platform picker and types all read it.
+- DSNs are composed in the browser, never stored, from the origin the UI was
+  reached on, so an https deployment never hands out http DSNs.
+- The app layout stays mounted when switching apps: a reload keeps the
+  current app on screen, and only a first load or a switch to another app
+  shows the placeholder.
+- The Events tab takes a preset's start time when the preset is picked: a
+  fresh `Date.now()` on every render would change the query and refetch in a
+  loop. A live event is newer than any closed range, so it is added only when
+  the range is open-ended.
+- The Events level filter mirrors the ClickHouse `level` column: `debug`
+  reads as `info`, and a missing or unknown level is `info` for a
+  transaction and `error` for anything else.
+- Performance charts bridge an hour without samples (a null point), and rows
+  are selected by name, since a live reload re-sorts them.
+- The metrics setup form checks the server's rules (`scrapeConfigSchema`)
+  before saving, so the user sees the reason, not a bare "Invalid request".

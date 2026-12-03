@@ -7,7 +7,7 @@
  *
  * Registered from bunfig.toml [test].preload; runs once per test file.
  */
-import { afterAll, beforeAll, beforeEach } from "bun:test";
+import { afterAll, beforeAll } from "bun:test";
 import { readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,7 +22,7 @@ import "./oidc-provider";
 import { closeDb } from "db";
 import { closeClickHouse, initClickHouse } from "../clickhouse";
 import { oidcProvider } from "./oidc-provider";
-import { invalidatePermissions } from "../backend/auth";
+import { redis } from "bun";
 
 // Import the consumer only after `test-env` has acquired the cross-process
 // lock and purged the streams. A static import would evaluate while
@@ -65,12 +65,7 @@ beforeAll(async () => {
   // leftover backlog so this file starts clean. (Purge only — the file's
   // own consumer loops are already attached to the test durables.)
   await purgeNatsStreams();
-});
-
-beforeEach(async () => {
-  // The preload runs once per process: a scope cached by an earlier test
-  // would hide grants/groups created later.
-  await invalidatePermissions();
+  await redis.flushdb();
 });
 
 async function natsManager() {

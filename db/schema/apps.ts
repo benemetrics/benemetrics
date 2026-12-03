@@ -96,6 +96,7 @@ export const appPublicFields = {
 };
 
 export const appKeyFields = {
+  id: apps.id,
   publicKey: hexKey(apps.publicKey),
   tokenHash: sql<
     string | null

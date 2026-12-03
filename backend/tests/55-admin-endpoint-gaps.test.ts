@@ -80,12 +80,13 @@ describe("Project apps listing", () => {
     expect(page.length).toBe(1);
   });
 
-  it("answers 404 for an unknown project", async () => {
+  it("lists no apps for an unknown project", async () => {
     const listed = await admin(
       "GET",
       `/api/projects/${crypto.randomUUID()}/apps`,
     );
-    expect(listed.status).toBe(404);
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toEqual([]);
   });
 });
 

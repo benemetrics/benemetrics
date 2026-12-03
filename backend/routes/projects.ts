@@ -9,13 +9,7 @@ import { alertChannelDAO } from "db/dao/alerts/channels";
 import { toChannelResponse } from "../alert-channels/helpers";
 import { notifiers } from "../alert-channels";
 import { buildChannelTestNotification } from "../domain/alerting/notifications";
-import {
-  assertAccess,
-  forgetApps,
-  invalidatePermissions,
-  permissions,
-  requireAdmin,
-} from "../auth";
+import { assertAccess, forgetApps, permissions, requireAdmin } from "../auth";
 import {
   displayName,
   assertFound,
@@ -34,9 +28,7 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
     "/",
     async ({ body, user }) => {
       requireAdmin(user);
-      const project = await projectDAO.create(body);
-      await invalidatePermissions();
-      return project;
+      return projectDAO.create(body);
     },
     {
       body: arktype({
@@ -47,7 +39,8 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
   )
   .get(
     "/",
-    ({ query, perms }) => projectDAO.list(query, Object.keys(perms.projects)),
+    ({ query, perms }) =>
+      projectDAO.list(query, perms ? Object.keys(perms) : undefined),
     {
       query: idCursorQuery,
     },
@@ -57,9 +50,9 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
     { params: arktype({ "+": "ignore", id: "string.uuid" }) },
     (project) =>
       project
-        .onBeforeHandle(({ params: { id }, perms, request }) => {
-          assertAccess(request, perms, id);
-        })
+        .onBeforeHandle(({ params: { id }, perms, request }) =>
+          assertAccess({ request, perms, projectId: id }),
+        )
         .get(
           "/apps",
           ({ params: { id }, query }) => appDAO.listByProject(id, query),
@@ -165,7 +158,7 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
         )
         .get("/", async ({ params: { id }, perms }) => ({
           ...(await assertFound(projectDAO.findById(id))),
-          canWrite: perms.projects[id]!.writable,
+          canWrite: perms?.[id] ?? true,
         }))
         .get("/stats", async ({ params: { id } }) => {
           const [flags, openIssues, events] = await Promise.all([
@@ -188,24 +181,21 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
         )
         .delete(
           "/",
-          async ({ params: { id }, user, perms, query }) => {
+          async ({ params: { id }, user, query }) => {
             requireAdmin(user);
+            const gone = await projectDAO.delete(id);
             if (query.purge === "true")
-              for (const appId of perms.projects[id]!.apps)
-                await queueAppPurge(id, appId);
-            await forgetApps(await projectDAO.delete(id));
-            await invalidatePermissions();
+              for (const app of gone) await queueAppPurge(id, app.id);
+            await forgetApps(gone);
             return { success: true };
           },
           { query: arktype({ purge: "'true' | 'false'?" }) },
         )
         .post(
           "/duplicate",
-          async ({ params: { id }, body, user }) => {
+          ({ params: { id }, body, user }) => {
             requireAdmin(user);
-            const project = await assertFound(projectDAO.duplicate(id, body));
-            await invalidatePermissions();
-            return project;
+            return assertFound(projectDAO.duplicate(id, body));
           },
           {
             body: arktype({
@@ -216,11 +206,8 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
         )
         .post(
           "/apps",
-          async ({ params: { id }, body }) => {
-            const app = await appDAO.create({ projectId: id, ...body });
-            await invalidatePermissions();
-            return app;
-          },
+          ({ params: { id }, body }) =>
+            appDAO.create({ projectId: id, ...body }),
           {
             body: arktype({
               name: displayName,

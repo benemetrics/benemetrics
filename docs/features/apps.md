@@ -255,26 +255,44 @@ live here.
   earlier one's value cached for up to an hour: a log setup save that read
   the row before a concurrent key rotation can store it back under the old
   key.
-- Permissions are one scope: entries are keyed by a `generation:permissions`
-  counter that any grant, rule, project or app change bumps, because a
-  grant change affects users nobody can list. Reading the counter is a
-  second Redis round trip on permission lookups.
-- The cached permissions are a tree: `projects` maps each project id to
-  `{ writable, apps }`, and `apps` maps each app id back to its project id.
-  `appAccess` reads the app's project id from it, so app routes never load
-  the app row just to authorize. Only `GET /` reads it.
-- An app id in the caller's permissions always exists, because deleting an
-  app or project invalidates permissions. So `update`, `rotatePublicKey`,
-  `findIngestById` and `delete` in the app DAO assume their row exists.
+- Admins (the `OIDC_ADMIN_GROUP` claim) skip every access check:
+  `permissions` returns `perms: null` for them without touching Redis.
+- For everyone else, access lives in Redis keys that only writers set and
+  that never expire: `access:user:<identityId>` from the identity's enabled
+  grant and `access:group:<group>` from the group's enabled rules, each
+  `{ [projectId]: writable }`. `permissions` reads the user's key and one per
+  token group in one `MGET` and merges them. No key at all is a 401; a write
+  by someone with no writable project is a 403.
+- The grant and rule DAOs refresh the keys of the identities and groups a
+  write touches, the old and the new one when an update renames them
+  (`RETURNING old.*`). Deleting a project refreshes the identities and groups
+  linked to it. Creating projects or apps changes nobody's access. Two
+  concurrent edits of one grant or rule can leave the earlier value stored
+  until the next write to it.
+- `app-projects` is a Redis hash from app id to project id. Apps never move,
+  so the app DAO sets it on create (and project duplicate) and removes it on
+  delete, and readers never write it. `appProject` resolves `projectId` from
+  it and answers 404 for an unknown app, for admins too.
+- `assertAccess({ request, perms, projectId })` passes for admins and
+  otherwise answers 404 when the project is not in the caller's access or is
+  read-only for a mutation: never 403, so nothing reveals that a project or
+  app exists. `/:appId` groups (apps, issues) run `.resolve(appProject)` then
+  `.onBeforeHandle(assertAccess)`; project routes pass the path id; flag and
+  segment routes pass the loaded row's project id. Admin requests on an
+  unknown project id reach the handlers, which answer with their own 404 or
+  an empty list.
+- `permissions:ready` and the `ready` field of `app-projects` mark a complete
+  rebuild. When either is missing (Redis restarted without persistence), the
+  next read rebuilds every key from Postgres once per process, then answers.
+  The keys have no TTL, so Redis must not evict them.
+- An app id in `app-projects` always exists, because deleting the app
+  removes it. So `update`, `rotatePublicKey`, `findIngestById` and `delete`
+  in the app DAO assume their row exists.
 - Routes resolve the caller with `.resolve(permissions)` in each route file,
-  so it runs once per request. `assertAccess(request, perms, projectId)`
-  answers 404 for a project outside the caller's scope (indistinguishable
-  from a missing one) and 403 for a mutation on a project the caller can only
-  read. App access is the access of its project: the `/:appId` group in
-  `routes/apps.ts` and the `/:appId/issues` group in `routes/issues.ts` both
-  use `.resolve(appAccess)`, which passes `perms.apps[appId]` and hands
-  `projectId` to the handlers. Flag and segment routes call it after loading the
-  row, because their project id is not in the path.
+  so it runs once per request.
+- Metrics without an app or project read the caller's projects
+  (`projectId IN …`), or everything for admins. The NATS live feed allows an
+  admin every project's subjects.
 - Nothing filters by retention at read time. ClickHouse drops expired rows
   when it merges them away, a few hours late at most, and the daily issue
   cleanup deletes Postgres issues whose last event is older than retention.

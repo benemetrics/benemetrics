@@ -1,8 +1,8 @@
 import { Elysia, status, ElysiaCustomStatusResponse } from "elysia";
 import { type as arktype } from "arktype";
 import { metricsDAO } from "clickhouse";
-import { assertAccess, permissions } from "../auth";
-import type { Permissions } from "db/dao/permissions/grants";
+import { appProject, assertAccess, permissions } from "../auth";
+import type { Access } from "db/dao/permissions/access";
 
 const METRIC_UNITS: Record<string, "millisecond" | "ratio" | "count"> = {
   lcp: "millisecond",
@@ -72,16 +72,21 @@ const readQuery = {
   to: "string.date.iso?",
 } as const;
 
-function resolveMetricScope(
+async function resolveMetricScope(
   request: Request,
   query: { projectId?: string; appId?: string },
-  perms: Permissions,
-): { projectId?: string; appIds?: string[] } {
-  if (query.appId) assertAccess(request, perms, perms.apps[query.appId]);
-  if (query.projectId) assertAccess(request, perms, query.projectId);
-  if (query.appId) return { projectId: query.projectId, appIds: [query.appId] };
-  if (query.projectId) return { projectId: query.projectId };
-  return { appIds: Object.keys(perms.apps) };
+  perms: Access | null,
+): Promise<{ projectIds?: string[]; appIds?: string[] }> {
+  if (query.appId) {
+    const { projectId } = await appProject({ params: { appId: query.appId } });
+    assertAccess({ request, perms, projectId });
+    return { projectIds: [projectId], appIds: [query.appId] };
+  }
+  if (query.projectId) {
+    assertAccess({ request, perms, projectId: query.projectId });
+    return { projectIds: [query.projectId] };
+  }
+  return perms ? { projectIds: Object.keys(perms) } : {};
 }
 
 export const metricsRoutes = new Elysia({ prefix: "/metrics" })
@@ -111,7 +116,7 @@ export const metricsRoutes = new Elysia({ prefix: "/metrics" })
         unit: METRIC_UNITS[query.metric] ?? "none",
         points: await metricsDAO.series({
           metric: query.metric,
-          ...resolveMetricScope(request, query, perms),
+          ...(await resolveMetricScope(request, query, perms)),
           ...(query.dimension ? { dimension: query.dimension } : {}),
           from,
           to,
@@ -141,7 +146,7 @@ export const metricsRoutes = new Elysia({ prefix: "/metrics" })
         });
       const data = await metricsDAO.breakdown({
         metric: query.metric,
-        ...resolveMetricScope(request, query, perms),
+        ...(await resolveMetricScope(request, query, perms)),
         ...(query.dimension ? { dimension: query.dimension } : {}),
         from,
         to,

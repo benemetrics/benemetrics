@@ -22,8 +22,6 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { connect, type NatsConnection } from "@nats-io/transport-node";
-import { db } from "db";
-import { permissionRules } from "db/schema/permissions";
 import { oidcProvider } from "./oidc-provider";
 import {
   mainPayload,
@@ -40,19 +38,6 @@ import app from "../backend";
 const adminJwt = await oidcProvider.sign({
   claims: { sub: "e2e-admin", groups: ["admin"] },
 });
-
-// Seed the `admin` group into permission_rules so the allowed-groups gate in
-// `resolveIdentity` admits the admin JWT. The database is fresh per test file
-// (in-memory PGlite), so this runs once per file at helper import time.
-await db
-  .insert(permissionRules)
-  .values({
-    name: "admin",
-    group: "admin",
-    isEnabled: true,
-    canWrite: true,
-  })
-  .onConflictDoNothing();
 
 export { app };
 

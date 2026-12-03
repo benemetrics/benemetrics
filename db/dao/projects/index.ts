@@ -8,16 +8,23 @@ import { apps, appKeyFields } from "db/schema/apps";
 import { eq, and, desc, inArray, lt, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
+import { accessDAO } from "../permissions/access";
+import {
+  permissionGrants,
+  permissionRules,
+  permissionsGrantsProjects,
+  permissionsRulesProjects,
+} from "db/schema/permissions";
 
 export const projectDAO = {
   create: (data: ProjectInsert, conn: DbConn = db) =>
     conn.insert(projects).values(data).returning(projectPublicFields).then(one),
 
-  duplicate: (
+  duplicate: async (
     sourceId: string,
     overrides: { name?: string; description?: string },
-  ) =>
-    db.transaction(async (tx) => {
+  ) => {
+    const duplicated = await db.transaction(async (tx) => {
       const [source] = await tx
         .select(projectPublicFields)
         .from(projects)
@@ -32,18 +39,25 @@ export const projectDAO = {
       );
       // Only names and platforms: by design a duplicate's apps start
       // unconfigured (no log or scrape setup) with new keys.
-      await tx.insert(apps).select(
-        tx
-          .select({
-            projectId: sql`${project.id}::uuid`.as("project_id"),
-            name: apps.name,
-            platform: apps.platform,
-          })
-          .from(apps)
-          .where(eq(apps.projectId, sourceId)),
-      );
-      return project;
-    }),
+      const copies = await tx
+        .insert(apps)
+        .select(
+          tx
+            .select({
+              projectId: sql`${project.id}::uuid`.as("project_id"),
+              name: apps.name,
+              platform: apps.platform,
+            })
+            .from(apps)
+            .where(eq(apps.projectId, sourceId)),
+        )
+        .returning({ id: apps.id, projectId: apps.projectId });
+      return { project, copies };
+    });
+    if (!duplicated) return;
+    await accessDAO.addApps(duplicated.copies);
+    return duplicated.project;
+  },
 
   findById: (id: string) =>
     db
@@ -64,26 +78,51 @@ export const projectDAO = {
       .returning(projectPublicFields)
       .then(([row]) => row),
 
-  list: (page: { cursor?: string; limit?: number }, projectIds: string[]) =>
+  list: (page: { cursor?: string; limit?: number }, projectIds?: string[]) =>
     db
       .select(projectPublicFields)
       .from(projects)
       .where(
         and(
-          inArray(projects.id, projectIds),
+          projectIds && inArray(projects.id, projectIds),
           whereNotNull(lt, projects.id, page.cursor),
         ),
       )
       .orderBy(desc(projects.id))
       .limit(cursorLimit(page.limit)),
 
-  delete: (id: string) =>
-    db.transaction(async (tx) => {
+  delete: async (id: string) => {
+    const { gone, identities, groups } = await db.transaction(async (tx) => {
+      const identities = await tx
+        .select({ identityId: permissionGrants.identityId })
+        .from(permissionsGrantsProjects)
+        .innerJoin(
+          permissionGrants,
+          eq(permissionGrants.id, permissionsGrantsProjects.permissionGrantId),
+        )
+        .where(eq(permissionsGrantsProjects.projectId, id));
+      const groups = await tx
+        .selectDistinct({ group: permissionRules.group })
+        .from(permissionsRulesProjects)
+        .innerJoin(
+          permissionRules,
+          eq(permissionRules.id, permissionsRulesProjects.permissionRuleId),
+        )
+        .where(eq(permissionsRulesProjects.projectId, id));
       const gone = await tx
         .delete(apps)
         .where(eq(apps.projectId, id))
         .returning(appKeyFields);
       await tx.delete(projects).where(eq(projects.id, id));
-      return gone;
-    }),
+      return { gone, identities, groups };
+    });
+    await Promise.all([
+      accessDAO.removeApps(gone.map(({ id }) => id)),
+      accessDAO.refresh({
+        identities: identities.map(({ identityId }) => identityId),
+        groups: groups.map(({ group }) => group),
+      }),
+    ]);
+    return gone;
+  },
 };

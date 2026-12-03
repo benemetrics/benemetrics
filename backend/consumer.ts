@@ -11,7 +11,8 @@ import { STREAM_CONSUMERS } from "./stream-consumers";
 import type { BenemetricsEventMessage } from "./protocol/events";
 import { env } from "bun";
 import { notifiers } from "./alert-channels";
-import { projectsAndAppsPermissions, verifyWithIdP } from "./auth";
+import { verifyWithIdP } from "./auth";
+import { accessDAO } from "db/dao/permissions/access";
 import type { NotificationDelivery } from "./protocol/notifications";
 import type { ConsumerMessages } from "@nats-io/jetstream";
 import type { AppPurge } from "./protocol/app-purge";
@@ -279,7 +280,9 @@ function decode(
       if (!request?.authToken) continue;
       const user = await verifyWithIdP(request.authToken);
       if (!user) continue;
-      const { projects } = await projectsAndAppsPermissions(user);
+      const projectIds = user.isAdmin
+        ? ["*"]
+        : Object.keys((await accessDAO.read(user.id, [...user.groups])) ?? {});
 
       msg.respond(
         await encodeAuthorizationResponse(
@@ -293,7 +296,7 @@ function decode(
               env.NATS_AUTH_KEY_SEED!,
               {
                 sub: {
-                  allow: Object.keys(projects).flatMap((pId) => [
+                  allow: projectIds.flatMap((pId) => [
                     `benemetrics.events.${pId}.*`,
                     `benemetrics.issues.${pId}.*`,
                     `benemetrics.metrics.${pId}.*`,

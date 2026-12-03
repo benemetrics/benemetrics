@@ -1,12 +1,9 @@
-import { env, redis } from "bun";
+import { env } from "bun";
 import { status } from "elysia";
 import { appDAO } from "db/dao/apps";
 import * as jose from "jose";
 import * as client from "openid-client";
-import {
-  permissionGrantDAO,
-  type Permissions,
-} from "db/dao/permissions/grants";
+import { accessDAO, type Access } from "db/dao/permissions/access";
 import { cached, store } from "./cache";
 
 const jwksURI = (
@@ -63,8 +60,6 @@ export const verifyWithIdP = async (token: string) => {
   }
 };
 
-type User = NonNullable<Awaited<ReturnType<typeof verifyWithIdP>>>;
-
 export function requireAdmin(user: { isAdmin: boolean }): void {
   if (!user.isAdmin) throw status(403, { error: "Admin access required" });
 }
@@ -73,65 +68,46 @@ function isMutation(request: Request): boolean {
   return !["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase());
 }
 
-export function assertAccess(
-  request: Request,
-  perms: Permissions,
-  projectId: string | undefined,
-): asserts projectId is string {
-  const project = projectId && perms.projects[projectId];
-  if (!project) throw status(404, "");
-  if (isMutation(request) && !project.writable)
-    throw status(403, { error: "Write access required" });
+export function assertAccess({
+  request,
+  perms,
+  projectId,
+}: {
+  request: Request;
+  perms: Access | null;
+  projectId: string;
+}) {
+  const writable = perms?.[projectId];
+  if (perms && (writable === undefined || (!writable && isMutation(request))))
+    throw status(404, "");
 }
 
-export function appAccess({
+export async function appProject({
   params: { appId },
-  perms,
-  request,
 }: {
   params: { appId: string };
-  perms: Permissions;
-  request: Request;
 }) {
-  const projectId = perms.apps[appId];
-  assertAccess(request, perms, projectId);
+  const projectId = await accessDAO.projectOf(appId);
+  if (!projectId) throw status(404, "");
   return { projectId };
 }
-
-export const projectsAndAppsPermissions = async (user: User) => {
-  // Keyed by groups too: an IdP group change never invalidates this cache.
-  const groups = [...user.groups].sort();
-  const load = () =>
-    user.isAdmin
-      ? permissionGrantDAO.getAdminGrantWithPermissions()
-      : permissionGrantDAO.getUserGrantWithPermissions(user.id, groups);
-  const generation = await redis
-    .get("generation:permissions")
-    .catch(() => undefined);
-  return generation === undefined
-    ? load()
-    : cached(
-        `permission-tree:${user.id}:${groups.join(",")}@${generation ?? 0}`,
-        load,
-      );
-};
 
 export async function permissions({ request }: { request: Request }) {
   const [type, token] = request.headers.get("authorization")?.split(" ") ?? [];
   const user = type === "Bearer" && token ? await verifyWithIdP(token) : null;
-  const perms = user && (await projectsAndAppsPermissions(user));
-  if (!user || !perms?.admitted)
+  if (!user)
     throw status(401, {
       error: "Unauthorized - Admin authentication required",
     });
-  if (isMutation(request) && !perms.canWrite)
+  if (user.isAdmin) return { user, perms: null };
+  const perms = await accessDAO.read(user.id, [...user.groups]);
+  if (!perms)
+    throw status(401, {
+      error: "Unauthorized - Admin authentication required",
+    });
+  if (isMutation(request) && !Object.values(perms).includes(true))
     throw status(403, { error: "Write access required" });
   return { user, perms };
-}
-
-export async function invalidatePermissions() {
-  await redis.incr("generation:permissions");
-  await redis.expire("generation:permissions", 7200);
 }
 
 export async function forgetApps(

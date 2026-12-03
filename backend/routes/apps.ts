@@ -16,9 +16,9 @@ import { isDisallowedLiteral } from "../domain/egress";
 import { checkLogRegex } from "shared/log-pipeline";
 import { store } from "../cache";
 import {
-  appAccess,
+  appProject,
+  assertAccess,
   forgetApps,
-  invalidatePermissions,
   permissions,
   requireAdmin,
 } from "../auth";
@@ -61,7 +61,8 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
     },
     (group) =>
       group
-        .resolve(appAccess)
+        .resolve(appProject)
+        .onBeforeHandle(assertAccess)
         .get(
           "/",
           async ({ params: { appId } }) =>
@@ -222,7 +223,6 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
           async ({ params: { appId }, projectId, query }) => {
             if (query.purge === "true") await queueAppPurge(projectId, appId);
             await forgetApps(await appDAO.delete(appId));
-            await invalidatePermissions();
             return { success: true };
           },
           { query: arktype({ purge: "'true' | 'false'?" }) },

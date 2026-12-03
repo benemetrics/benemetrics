@@ -17,7 +17,6 @@
  * OIDC admin token, and `ADMIN_JWT` is the raw token.
  */
 
-import { db } from "db";
 import { eventsDAO } from "clickhouse";
 import { chQuery } from "clickhouse/client";
 import { raw } from "clickhouse/params";
@@ -32,7 +31,6 @@ import {
   mainPayload,
   type StoredEventRecord,
 } from "frontend/src/lib/event-view";
-import { permissionRules } from "db/schema/permissions";
 
 /** Canonical origin for in-process requests; DSN hosts derive from it. */
 export const TEST_ORIGIN = "http://test.local";
@@ -43,19 +41,6 @@ export const TEST_ORIGIN = "http://test.local";
 export const ADMIN_JWT = await oidcProvider.sign({
   claims: { sub: "backend-admin", groups: ["admin"] },
 });
-
-// Seed the `admin` group into permission_rules so the allowed-groups gate in
-// `resolveIdentity` admits the admin JWT. The database is fresh per test file
-// (in-memory PGlite), so this runs once per file at helper import time.
-await db
-  .insert(permissionRules)
-  .values({
-    name: "admin",
-    group: "admin",
-    isEnabled: true,
-    canWrite: true,
-  })
-  .onConflictDoNothing();
 
 const { default: app } = await import("../index");
 

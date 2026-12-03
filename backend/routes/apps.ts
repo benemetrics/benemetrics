@@ -14,9 +14,10 @@ import { summarizeReleases } from "../domain/releases";
 import { objectStore, replayObjectPrefix } from "../domain/ingest";
 import { isDisallowedLiteral } from "../domain/egress";
 import { checkLogRegex } from "shared/log-pipeline";
-import { invalidate } from "../cache";
+import { store } from "../cache";
 import {
   appAccess,
+  forgetApps,
   invalidatePermissions,
   permissions,
   requireAdmin,
@@ -161,8 +162,9 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
           );
         })
         .post("/rotate-key", async ({ params: { appId } }) => {
-          const rotated = await appDAO.rotatePublicKey(appId);
-          await invalidate("apps");
+          const { oldPublicKey, ...rotated } =
+            await appDAO.rotatePublicKey(appId);
+          await store(`dsn:${oldPublicKey}`, null);
           return rotated;
         })
         .put(
@@ -173,7 +175,8 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
               if (problem) return status(400, { error: problem });
             }
             const saved = await appServiceDAO.set(appId, { logConfig });
-            await invalidate("apps");
+            const app = await appDAO.findIngestById(appId);
+            await store(`dsn:${app.publicKey}`, app);
             return saved;
           },
           { body: logConfigSchema },
@@ -209,16 +212,16 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
                 return status(400, {
                   error: "Service apps have no source maps",
                 });
-              await invalidate("apps");
-              return rotated;
+              const { oldTokenHash, ...token } = rotated;
+              if (oldTokenHash) await store(`upload:${oldTokenHash}`, null);
+              return token;
             }),
         )
         .delete(
           "/",
           async ({ params: { appId }, projectId, query }) => {
             if (query.purge === "true") await queueAppPurge(projectId, appId);
-            await appDAO.delete(appId);
-            await invalidate("apps");
+            await forgetApps(await appDAO.delete(appId));
             await invalidatePermissions();
             return { success: true };
           },

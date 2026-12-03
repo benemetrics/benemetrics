@@ -22,7 +22,7 @@ import "./oidc-provider";
 import { closeDb } from "db";
 import { closeClickHouse, initClickHouse } from "../clickhouse";
 import { oidcProvider } from "./oidc-provider";
-import { invalidate } from "../backend/cache";
+import { invalidatePermissions } from "../backend/auth";
 
 // Import the consumer only after `test-env` has acquired the cross-process
 // lock and purged the streams. A static import would evaluate while
@@ -70,7 +70,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   // The preload runs once per process: a scope cached by an earlier test
   // would hide grants/groups created later.
-  await invalidate("permissions");
+  await invalidatePermissions();
 });
 
 async function natsManager() {

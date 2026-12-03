@@ -95,6 +95,13 @@ export const appPublicFields = {
   updatedAt: apps.updatedAt,
 };
 
+export const appKeyFields = {
+  publicKey: hexKey(apps.publicKey),
+  tokenHash: sql<
+    string | null
+  >`(select ${appSdks.tokenHash} from ${appSdks} where ${appSdks.appId} = ${apps.id})`,
+};
+
 export const appServiceFields = {
   logConfig: appServices.logConfig,
   scrapeConfig: appServices.scrapeConfig,

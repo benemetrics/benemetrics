@@ -134,8 +134,8 @@ default:
 ^(?<ts>\S+ \S+) \[(?<level>\w+)\] (?<svc>[\w-]+): (?<body>.*)$
 ```
 
-The app and its log setup are cached for up to an hour; any change to an app
-invalidates it at once.
+The app and its log setup are cached for up to an hour; saving the log setup,
+rotating the key or deleting the app takes effect at once.
 
 ### Metrics setup (Prometheus scraping)
 
@@ -210,8 +210,9 @@ live here.
   rotation's 400. `source_maps` and `source_map_chunks` reference
   `app_sdks`, so source maps cannot exist without an SDK row and are deleted
   with it.
-- Upload requests resolve their token through the `apps` cache under
-  `upload:<tokenHash>`, and a rotation invalidates it. `lastUsedAt` is
+- Upload requests resolve their token through the cache under
+  `upload:<tokenHash>`, and a rotation stores `null` for the old hash.
+  `lastUsedAt` is
   written in the background, at most once a minute, so no upload request
   waits on it.
 - Event-store reads pass the app's `projectId`: it is the prefix of the
@@ -231,29 +232,40 @@ live here.
   before the lookup: anything else can never match, and reaching the uuid
   column with it would throw instead of answering 401.
 - Every ingest path and OFREP flag evaluation resolve a key through one Redis
-  read-through cache: the key's app (`id`, `projectId`, `platform`,
-  `publicKey`) with its saved log setup, so a hit
-  never touches Postgres. Unknown keys are not cached, so they always get a
-  fresh 401.
-- `backend/cache.ts` has two calls: `cached(key, load, scope)` returns the
-  cached value or runs `load` and caches what it returns, and
-  `invalidate(scope)` bumps the scope's generation. Entries are stored under
-  the generation they were read with, so a load that raced a change lands
-  under the old generation and is never read. Generations outlive entries (2
-  hours against 1). Concurrent calls for one key share one lookup, and a
-  Redis failure falls back to `load`.
-- The key paths cache `dsn:<publicKey>` under one `apps` scope. Saving the
-  log setup, rotating the key, and deleting the app or its project
-  invalidate the whole scope. App writes are rare admin actions, so one scope
-  beats tracking every key an app was cached under. Permissions share one
-  scope, invalidated by any grant, rule, project or app change.
+  read-through cache under `dsn:<publicKey>`: the key's app (`id`,
+  `projectId`, `platform`, `publicKey`) with its saved log setup, so a hit is
+  one Redis `GET` and never touches Postgres. Unknown keys are not cached, so
+  they always reach Postgres.
+- `backend/cache.ts` has two calls. `cached(key, load)` is for readers: it
+  returns the cached value, or runs `load` and stores a non-empty result with
+  `SET NX`, so it only fills an empty slot. `store(key, value)` is for
+  writers, after their database write: a plain `SET` of the new truth, the
+  fresh row or `null` for a key that is gone. A reader that loaded the old
+  row either lands before the writer and is overwritten, or after it and is
+  refused by `NX`. A stored `null` answers the dead key from Redis for an
+  hour. Entries live an hour. Concurrent calls for one key share one lookup,
+  so a request arriving during a write can get the value read just before
+  it. A Redis failure falls back to `load`.
+- The writers know which keys they change from the write itself: rotating
+  the key returns `old.public_key`, rotating the upload token returns
+  `old.token_hash`, and deleting an app or project returns each app's public
+  key and token hash (`appKeyFields`), which `forgetApps` stores as `null`.
+  Saving the log setup reloads the ingest row and stores it under its key.
+- Two admin writes on the same app within milliseconds can leave the
+  earlier one's value cached for up to an hour: a log setup save that read
+  the row before a concurrent key rotation can store it back under the old
+  key.
+- Permissions are one scope: entries are keyed by a `generation:permissions`
+  counter that any grant, rule, project or app change bumps, because a
+  grant change affects users nobody can list. Reading the counter is a
+  second Redis round trip on permission lookups.
 - The cached permissions are a tree: `projects` maps each project id to
   `{ writable, apps }`, and `apps` maps each app id back to its project id.
   `appAccess` reads the app's project id from it, so app routes never load
   the app row just to authorize. Only `GET /` reads it.
 - An app id in the caller's permissions always exists, because deleting an
-  app or project invalidates permissions. So `update`, `rotatePublicKey` and
-  `delete` in the app DAO assume their row exists.
+  app or project invalidates permissions. So `update`, `rotatePublicKey`,
+  `findIngestById` and `delete` in the app DAO assume their row exists.
 - Routes resolve the caller with `.resolve(permissions)` in each route file,
   so it runs once per request. `assertAccess(request, perms, projectId)`
   answers 404 for a project outside the caller's scope (indistinguishable

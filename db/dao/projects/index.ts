@@ -4,7 +4,7 @@ import {
   type ProjectInsert,
   projectPublicFields,
 } from "db/schema/project";
-import { apps } from "db/schema/apps";
+import { apps, appKeyFields } from "db/schema/apps";
 import { eq, and, desc, inArray, lt, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
@@ -77,5 +77,13 @@ export const projectDAO = {
       .orderBy(desc(projects.id))
       .limit(cursorLimit(page.limit)),
 
-  delete: (id: string) => db.delete(projects).where(eq(projects.id, id)),
+  delete: (id: string) =>
+    db.transaction(async (tx) => {
+      const gone = await tx
+        .delete(apps)
+        .where(eq(apps.projectId, id))
+        .returning(appKeyFields);
+      await tx.delete(projects).where(eq(projects.id, id));
+      return gone;
+    }),
 };

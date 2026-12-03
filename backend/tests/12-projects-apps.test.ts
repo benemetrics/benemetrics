@@ -2,7 +2,7 @@ import { describe, it, expect, spyOn } from "bun:test";
 import { projectDAO } from "db/dao/projects";
 import { appServiceDAO } from "db/dao/apps";
 import { eventsDAO } from "clickhouse/dao/events";
-import { cached, invalidate } from "../cache";
+import { cached, store } from "../cache";
 import { FLAG_PING, nats } from "../nats";
 import { STREAM_CONSUMERS } from "../stream-consumers";
 import { jetstream } from "@nats-io/jetstream";
@@ -251,16 +251,14 @@ describe("Projects & Apps Management", () => {
     const spy = spyOn(projectDAO, "delete").mockImplementationOnce((async (
       id: string,
     ) => {
-      await cached(`dsn:${app.publicKey}`, async () => app, "apps");
+      await cached(`dsn:${app.publicKey}`, async () => app);
       return remove(id);
     }) as never);
     expect(
       (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
     ).toBe(200);
     spy.mockRestore();
-    expect(
-      await cached(`dsn:${app.publicKey}`, async () => undefined, "apps"),
-    ).toBeUndefined();
+    expect(await cached(`dsn:${app.publicKey}`, async () => app)).toBeNull();
   });
 
   it("rejects a malformed list cursor with 400", async () => {
@@ -738,21 +736,34 @@ describe("Projects & Apps Management", () => {
 });
 
 describe("Read-through cache", () => {
-  it("never serves an entry built from a read that raced an invalidation", async () => {
+  it("never overwrites a value a writer stored during the load", async () => {
     const key = `test:${crypto.randomUUID()}`;
     await cached(key, async () => {
-      await invalidate(key);
+      await store(key, "fresh");
       return "stale";
     });
-    expect(await cached(key, async () => "fresh")).toBe("fresh");
+    expect(await cached(key, async () => "other")).toBe("fresh");
   });
 
-  it("serves a cached entry until its scope is invalidated", async () => {
+  it("serves a cached entry until a writer stores a new one", async () => {
     const key = `test:${crypto.randomUUID()}`;
     await cached(key, async () => "first");
     expect(await cached(key, async () => "second")).toBe("first");
-    await invalidate(key);
-    expect(await cached(key, async () => "second")).toBe("second");
+    await store(key, "third");
+    expect(await cached(key, async () => "second")).toBe("third");
+  });
+
+  it("answers a forgotten key from the cache without loading", async () => {
+    const key = `test:${crypto.randomUUID()}`;
+    await store(key, null);
+    let loads = 0;
+    expect(
+      await cached(key, async () => {
+        loads += 1;
+        return "revived";
+      }),
+    ).toBeNull();
+    expect(loads).toBe(0);
   });
 
   it("loads once for concurrent misses and never caches a miss", async () => {

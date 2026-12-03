@@ -5,13 +5,13 @@ import { appDAO } from "db/dao/apps";
 import { featureFlagDAO } from "db/dao/feature-flags";
 import { issueDAO } from "db/dao/issues";
 import { eventsDAO } from "clickhouse";
-import { invalidate } from "../cache";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import { toChannelResponse } from "../alert-channels/helpers";
 import { notifiers } from "../alert-channels";
 import { buildChannelTestNotification } from "../domain/alerting/notifications";
 import {
   assertAccess,
+  forgetApps,
   invalidatePermissions,
   permissions,
   requireAdmin,
@@ -193,8 +193,7 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
             if (query.purge === "true")
               for (const appId of perms.projects[id]!.apps)
                 await queueAppPurge(id, appId);
-            await projectDAO.delete(id);
-            await invalidate("apps");
+            await forgetApps(await projectDAO.delete(id));
             await invalidatePermissions();
             return { success: true };
           },

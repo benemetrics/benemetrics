@@ -55,10 +55,8 @@ export const sourceMapUploadRoutes = new Elysia({
     const tokenHash = raw && Bun.SHA256.hash(raw, "hex");
     const sdk =
       tokenHash &&
-      (await cached(
-        `upload:${tokenHash}`,
-        () => appSdkDAO.findByTokenHash(tokenHash),
-        "apps",
+      (await cached(`upload:${tokenHash}`, () =>
+        appSdkDAO.findByTokenHash(tokenHash),
       ));
     if (!sdk)
       return status(401, { error: "Unauthorized - Invalid upload token" });

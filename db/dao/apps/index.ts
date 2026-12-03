@@ -1,6 +1,8 @@
 import { db } from "db";
 import {
   apps,
+  appKeyFields,
+  hexKey,
   appPublicFields,
   appSdks,
   appServices,
@@ -8,9 +10,22 @@ import {
   type AppInsert,
 } from "db/schema/apps";
 import type { ScrapeConfig } from "shared/apps";
-import { eq, and, asc, gt, isNotNull, ne, sql } from "drizzle-orm";
+import { eq, and, asc, gt, isNotNull, ne, sql, type SQL } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
+
+const ingestApp = (where: SQL) =>
+  db
+    .select({
+      id: apps.id,
+      projectId: apps.projectId,
+      platform: apps.platform,
+      publicKey: appPublicFields.publicKey,
+      logConfig: appServices.logConfig,
+    })
+    .from(apps)
+    .leftJoin(appServices, eq(appServices.appId, apps.id))
+    .where(where);
 
 export const appDAO = {
   create: (data: AppInsert) =>
@@ -25,18 +40,9 @@ export const appDAO = {
       .then(([row]) => row),
 
   findByPublicKey: (publicKey: string) =>
-    db
-      .select({
-        id: apps.id,
-        projectId: apps.projectId,
-        platform: apps.platform,
-        publicKey: appPublicFields.publicKey,
-        logConfig: appServices.logConfig,
-      })
-      .from(apps)
-      .leftJoin(appServices, eq(appServices.appId, apps.id))
-      .where(eq(apps.publicKey, publicKey))
-      .then(([row]) => row),
+    ingestApp(eq(apps.publicKey, publicKey)).then(([row]) => row),
+
+  findIngestById: (id: string) => ingestApp(eq(apps.id, id)).then(one),
 
   update: (id: string, data: Partial<Pick<AppInsert, "name">>) =>
     db
@@ -67,10 +73,14 @@ export const appDAO = {
       .update(apps)
       .set({ publicKey: sql`gen_random_uuid()` })
       .where(eq(apps.id, id))
-      .returning(appPublicFields)
+      .returning({
+        ...appPublicFields,
+        oldPublicKey: hexKey(sql`old.public_key`),
+      })
       .then(one),
 
-  delete: (id: string) => db.delete(apps).where(eq(apps.id, id)),
+  delete: (id: string) =>
+    db.delete(apps).where(eq(apps.id, id)).returning(appKeyFields),
 };
 
 export const appServiceDAO = {
@@ -146,7 +156,10 @@ export const appSdkDAO = {
         target: appSdks.appId,
         set: { tokenHash, tokenPrefix, createdBy, lastUsedAt: null },
       })
-      .returning(tokenFields);
+      .returning({
+        ...tokenFields,
+        oldTokenHash: sql<string | null>`old.token_hash`,
+      });
     return row && { ...row, token };
   },
 

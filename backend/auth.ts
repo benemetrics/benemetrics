@@ -1,4 +1,4 @@
-import { env } from "bun";
+import { env, redis } from "bun";
 import { status } from "elysia";
 import { appDAO } from "db/dao/apps";
 import * as jose from "jose";
@@ -7,7 +7,7 @@ import {
   permissionGrantDAO,
   type Permissions,
 } from "db/dao/permissions/grants";
-import { cached, invalidate } from "./cache";
+import { cached, store } from "./cache";
 
 const jwksURI = (
   env.OIDC_ISSUER && env.OIDC_CLIENT_ID
@@ -101,14 +101,19 @@ export function appAccess({
 export const projectsAndAppsPermissions = async (user: User) => {
   // Keyed by groups too: an IdP group change never invalidates this cache.
   const groups = [...user.groups].sort();
-  return cached(
-    `permission-tree:${user.id}:${groups.join(",")}`,
-    () =>
-      user.isAdmin
-        ? permissionGrantDAO.getAdminGrantWithPermissions()
-        : permissionGrantDAO.getUserGrantWithPermissions(user.id, groups),
-    "permissions",
-  );
+  const load = () =>
+    user.isAdmin
+      ? permissionGrantDAO.getAdminGrantWithPermissions()
+      : permissionGrantDAO.getUserGrantWithPermissions(user.id, groups);
+  const generation = await redis
+    .get("generation:permissions")
+    .catch(() => undefined);
+  return generation === undefined
+    ? load()
+    : cached(
+        `permission-tree:${user.id}:${groups.join(",")}@${generation ?? 0}`,
+        load,
+      );
 };
 
 export async function permissions({ request }: { request: Request }) {
@@ -124,7 +129,21 @@ export async function permissions({ request }: { request: Request }) {
   return { user, perms };
 }
 
-export const invalidatePermissions = () => invalidate("permissions");
+export async function invalidatePermissions() {
+  await redis.incr("generation:permissions");
+  await redis.expire("generation:permissions", 7200);
+}
+
+export async function forgetApps(
+  gone: { publicKey: string; tokenHash: string | null }[],
+) {
+  await Promise.all(
+    gone.flatMap(({ publicKey, tokenHash }) => [
+      store(`dsn:${publicKey}`, null),
+      tokenHash && store(`upload:${tokenHash}`, null),
+    ]),
+  );
+}
 
 export async function authorizedApp({ request }: { request: Request }) {
   const key = (
@@ -134,7 +153,7 @@ export async function authorizedApp({ request }: { request: Request }) {
   )?.toLowerCase();
   const app =
     key && /^[0-9a-f]{32}$/.test(key)
-      ? await cached(`dsn:${key}`, () => appDAO.findByPublicKey(key), "apps")
+      ? await cached(`dsn:${key}`, () => appDAO.findByPublicKey(key))
       : undefined;
   if (!app) throw status(401, { error: "Unauthorized - Invalid DSN" });
   return { app };

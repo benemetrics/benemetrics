@@ -16,7 +16,7 @@ import { isDisallowedLiteral } from "../domain/egress";
 import { checkLogRegex } from "shared/log-pipeline";
 import { invalidate } from "../cache";
 import {
-  assertAccess,
+  appAccess,
   invalidatePermissions,
   permissions,
   requireAdmin,
@@ -60,11 +60,7 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
     },
     (group) =>
       group
-        .resolve(({ params: { appId }, perms, request }) => {
-          const projectId = perms.apps[appId];
-          assertAccess(request, perms, projectId);
-          return { projectId };
-        })
+        .resolve(appAccess)
         .get(
           "/",
           async ({ params: { appId } }) =>

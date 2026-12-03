@@ -483,13 +483,13 @@ describe("OFREP auth", () => {
 
   it("rejects the key in X-API-Key or Bearer", async () => {
     const app = await testApp();
-    for (const header of [
-      { "X-API-Key": app.publicKey },
-      { Authorization: `Bearer ${app.publicKey}` },
+    for (const [name, value] of [
+      ["X-API-Key", app.publicKey],
+      ["Authorization", `Bearer ${app.publicKey}`],
     ]) {
       const response = await fetch(`${TEST_ORIGIN}/ofrep/v1/evaluate/flags`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...header },
+        headers: { "Content-Type": "application/json", [name!]: value! },
         body: JSON.stringify({ context: { targetingKey: "auth-user" } }),
       });
       expect(response.status).toBe(401);

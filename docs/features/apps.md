@@ -249,9 +249,8 @@ live here.
   scope, invalidated by any grant, rule, project or app change.
 - The cached permissions are a tree: `projects` maps each project id to
   `{ writable, apps }`, and `apps` maps each app id back to its project id.
-  The `/:appId` resolve reads the app's project id from it, so most app
-  routes never load the app row. Only `GET /`, the service-only setup guard
-  and the source-map token rotation read it.
+  `appAccess` reads the app's project id from it, so app routes never load
+  the app row just to authorize. Only `GET /` reads it.
 - An app id in the caller's permissions always exists, because deleting an
   app or project invalidates permissions. So `update`, `rotatePublicKey` and
   `delete` in the app DAO assume their row exists.
@@ -259,8 +258,10 @@ live here.
   so it runs once per request. `assertAccess(request, perms, projectId)`
   answers 404 for a project outside the caller's scope (indistinguishable
   from a missing one) and 403 for a mutation on a project the caller can only
-  read. App access is the access of its project, so app routes pass
-  `perms.apps[appId]`. Flag and segment routes call it after loading the
+  read. App access is the access of its project: the `/:appId` group in
+  `routes/apps.ts` and the `/:appId/issues` group in `routes/issues.ts` both
+  use `.resolve(appAccess)`, which passes `perms.apps[appId]` and hands
+  `projectId` to the handlers. Flag and segment routes call it after loading the
   row, because their project id is not in the path.
 - Nothing filters by retention at read time. ClickHouse drops expired rows
   when it merges them away, a few hours late at most, and the daily issue

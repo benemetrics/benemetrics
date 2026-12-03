@@ -84,6 +84,20 @@ export function assertAccess(
     throw status(403, { error: "Write access required" });
 }
 
+export function appAccess({
+  params: { appId },
+  perms,
+  request,
+}: {
+  params: { appId: string };
+  perms: Permissions;
+  request: Request;
+}) {
+  const projectId = perms.apps[appId];
+  assertAccess(request, perms, projectId);
+  return { projectId };
+}
+
 export const projectsAndAppsPermissions = async (user: User) => {
   // Keyed by groups too: an IdP group change never invalidates this cache.
   const groups = [...user.groups].sort();

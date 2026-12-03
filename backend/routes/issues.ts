@@ -1,6 +1,6 @@
 import { issueDAO } from "db/dao/issues";
 import { issueEventsDAO, type IssueListRow } from "clickhouse";
-import { assertAccess, permissions } from "../auth";
+import { appAccess, permissions } from "../auth";
 import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
 import { cursorQuery, stringArray } from "../domain/route-schemas";
@@ -117,9 +117,7 @@ export const issueRoutes = new Elysia({ prefix: "/apps" })
   .resolve(permissions)
   .group("/:appId/issues", (app) =>
     app
-      .onBeforeHandle(({ params: { appId }, perms, request }) => {
-        assertAccess(request, perms, perms.apps[appId]);
-      })
+      .resolve(appAccess)
       .onAfterHandle(({ response, set }) => {
         if (response === undefined) set.status = 404;
       })

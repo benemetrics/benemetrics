@@ -258,8 +258,8 @@ live here.
   key.
 - Admins (the `OIDC_ADMIN_GROUP` claim) skip every access check:
   `permissions` returns `perms: null` for them without touching Redis.
-- For everyone else, access lives in Redis keys that only writers set and
-  that never expire: `access:user:<identityId>` from the identity's enabled
+- For everyone else, access lives in Redis keys that only writers and the
+  rebuild set: `access:user:<identityId>` from the identity's enabled
   grant and `access:group:<group>` from the group's enabled rules, each
   `{ [projectId]: writable }`. `permissions` reads the user's key and one per
   token group in one `MGET` and merges them. No key at all is a 401; a write
@@ -267,9 +267,7 @@ live here.
 - The grant and rule DAOs refresh the keys of the identities and groups a
   write touches, the old and the new one when an update renames them
   (`RETURNING old.*`). Deleting a project refreshes the identities and groups
-  linked to it. Creating projects or apps changes nobody's access. Two
-  concurrent edits of one grant or rule can leave the earlier value stored
-  until the next write to it.
+  linked to it. Creating projects or apps changes nobody's access.
 - `app-projects` is a Redis hash from app id to project id, kept by the
   apps code in `routes/apps.ts`, not by the access data. Apps never move, so
   the app create and project duplicate routes add their apps (`addApps`),
@@ -289,10 +287,20 @@ live here.
   unknown project id reach the handlers, which answer with their own 404 or
   an empty list.
 - `permissions:ready` marks a complete rebuild of the access keys, and the
-  `ready` field of `app-projects` one of the hash. When either is missing
-  (Redis restarted without persistence), the next read rebuilds that set
-  from Postgres once per process, then answers.
-  The keys have no TTL, so Redis must not evict them.
+  `ready` field of `app-projects` one of the hash. Both expire after 5
+  minutes, and the next read after that (or after Redis lost its data)
+  rebuilds the set from Postgres, once per process, then answers. So
+  anything a write could not reach is corrected within 5 minutes: a Redis
+  write that failed after the database commit, a rebuild that read the rows
+  just before a write and stored them just after it, or two concurrent edits
+  of one grant or rule.
+- The rebuild overwrites every access key and gives each a 10 minute TTL,
+  longer than the marker's, so a key never lapses while its marker stands;
+  writers set the same TTL. A key no rebuild rewrites (a grant or rule that
+  is gone) expires on its own. `app-projects` is rebuilt into a fresh key
+  and swapped in with `RENAME`, which drops the fields of deleted apps; the
+  hash carries the marker's 5 minute TTL, and `addApps` on a missing hash
+  only leaves a partial one without `ready`, which the next read replaces.
 - An app id in `app-projects` always exists, because deleting the app
   removes it. So `update`, `rotatePublicKey`, `findIngestById` and `delete`
   in the app DAO assume their row exists.

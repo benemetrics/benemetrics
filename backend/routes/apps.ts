@@ -42,17 +42,18 @@ const URL_TTL_SECONDS = 900;
 let rebuilding: Promise<unknown> | undefined;
 
 function rebuildAppProjects() {
-  return (rebuilding ??= appDAO
-    .listProjectLinks()
-    .then((links) =>
-      redis.send("HSET", [
-        "app-projects",
-        ...links.flatMap(({ id, projectId }) => [id, projectId]),
-        "ready",
-        "1",
-      ]),
-    )
-    .finally(() => (rebuilding = undefined)));
+  return (rebuilding ??= (async () => {
+    const links = await appDAO.listProjectLinks();
+    const next = `app-projects:${crypto.randomUUID()}`;
+    await redis.send("HSET", [
+      next,
+      ...links.flatMap(({ id, projectId }) => [id, projectId]),
+      "ready",
+      "1",
+    ]);
+    await redis.expire(next, 300);
+    await redis.send("RENAME", [next, "app-projects"]);
+  })().finally(() => (rebuilding = undefined)));
 }
 
 export async function addApps(links: { id: string; projectId: string }[]) {

@@ -53,7 +53,12 @@ function byKey(
 function write(prefix: string, keys: string[], access: Map<string, Access>) {
   return keys.map((key) =>
     access.has(key)
-      ? redis.set(`${prefix}${key}`, JSON.stringify(access.get(key)))
+      ? redis.send("SET", [
+          `${prefix}${key}`,
+          JSON.stringify(access.get(key)),
+          "EX",
+          "600",
+        ])
       : redis.del(`${prefix}${key}`),
   );
 }
@@ -70,7 +75,7 @@ function rebuild() {
       ...write("access:user:", [...grants.keys()], grants),
       ...write("access:group:", [...rules.keys()], rules),
     ]);
-    await redis.set("permissions:ready", "1");
+    await redis.send("SET", ["permissions:ready", "1", "EX", "300"]);
   })().finally(() => (rebuilding = undefined)));
 }
 

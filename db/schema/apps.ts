@@ -108,3 +108,8 @@ export const appServiceFields = {
 };
 
 export type AppInsert = typeof apps.$inferInsert;
+export type AppKeys = {
+  id: string;
+  publicKey: string;
+  tokenHash: string | null;
+};

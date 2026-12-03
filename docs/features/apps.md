@@ -173,10 +173,12 @@ of them.
 - **Delete with `purge=true`:** a background job deletes the app's events,
   metrics, issue events and replays after `APP_PURGE_DELAY_MS`
   (default 1 hour). The delay lets events already in flight land first.
-  The job is queued before the row is deleted and purges nothing if the
-  app still exists, so a failed delete loses no data. The delay must
-  therefore outlast the delete itself. Deleting a project with
-  `purge=true` queues this for each of its apps.
+  The job is published inside the delete's transaction, before the commit
+  (`beforeCommit` of `appDAO.delete` and `projectDAO.delete`): a publish
+  that fails rolls the delete back, and a commit that fails after the
+  publish leaves a job that purges nothing, since it skips an app that
+  still exists. The delay must therefore outlast the commit. Deleting a
+  project with `purge=true` queues this for each of its apps.
 - **Duplicate project:** copies app names and platforms only. New keys are
   generated, and log setup, metrics setup, rules and data are not copied.
   This is by design: a duplicate starts unconfigured.

@@ -4,7 +4,7 @@ import { projectDAO } from "db/dao/projects";
 import { appDAO, appServiceDAO } from "db/dao/apps";
 import { eventsDAO } from "clickhouse/dao/events";
 import { cached, keys, store } from "../cache";
-import { FLAG_PING, nats } from "../nats";
+import { FLAG_PING, nats, natsStream } from "../nats";
 import { STREAM_CONSUMERS } from "../stream-consumers";
 import { jetstream } from "@nats-io/jetstream";
 import {
@@ -250,10 +250,10 @@ describe("Projects & Apps Management", () => {
     ).json()) as AppResponse;
     const remove = projectDAO.delete;
     const spy = spyOn(projectDAO, "delete").mockImplementationOnce((async (
-      id: string,
+      ...args: Parameters<typeof remove>
     ) => {
       await cached(keys.apps.byPublicKey(app.publicKey).row, async () => app);
-      return remove(id);
+      return remove(...args);
     }) as never);
     expect(
       (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
@@ -617,6 +617,29 @@ describe("Projects & Apps Management", () => {
       },
     );
     expect(denied.status).toBe(400);
+  });
+
+  it("keeps an app and its project when the purge cannot be queued", async () => {
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "Unpurged" })
+    ).json()) as { id: string };
+    const app = (await (
+      await apiRequest("POST", `/api/projects/${project.id}/apps`, {
+        name: "kept",
+        platform: "backend",
+      })
+    ).json()) as AppResponse;
+    for (const path of [
+      `/api/apps/${app.id}?purge=true`,
+      `/api/projects/${project.id}?purge=true`,
+    ]) {
+      const spy = spyOn(natsStream, "publish").mockRejectedValueOnce(
+        new Error("NATS down"),
+      );
+      expect((await apiRequest("DELETE", path)).status).toBe(500);
+      spy.mockRestore();
+      expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(200);
+    }
   });
 
   it("finds an app the app-projects hash has not seen yet", async () => {

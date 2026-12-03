@@ -1,6 +1,7 @@
 import { env } from "bun";
 import { status } from "elysia";
 import { appDAO, appServiceDAO } from "db/dao/apps";
+import type { AppKeys } from "db/schema/apps";
 import * as jose from "jose";
 import * as client from "openid-client";
 import { accessDAO, type Access } from "db/dao/permissions/access";
@@ -94,9 +95,7 @@ export async function permissions({ request }: { request: Request }) {
   return { user, perms };
 }
 
-export async function forgetApps(
-  gone: { publicKey: string; tokenHash: string | null }[],
-) {
+export async function forgetApps(gone: AppKeys[]) {
   await Promise.all(
     gone.flatMap(({ publicKey, tokenHash }) => [
       forget(keys.apps.byPublicKey(publicKey)),

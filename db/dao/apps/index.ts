@@ -8,6 +8,7 @@ import {
   appServices,
   appServiceFields,
   type AppInsert,
+  type AppKeys,
 } from "db/schema/apps";
 import type { ScrapeConfig } from "shared/apps";
 import { eq, and, asc, gt, isNotNull, ne, sql, type SQL } from "drizzle-orm";
@@ -84,8 +85,15 @@ export const appDAO = {
       })
       .then(([row]) => row),
 
-  delete: (id: string) =>
-    db.delete(apps).where(eq(apps.id, id)).returning(appKeyFields),
+  delete: (id: string, beforeCommit: (gone: AppKeys[]) => unknown = () => {}) =>
+    db.transaction(async (tx) => {
+      const gone = await tx
+        .delete(apps)
+        .where(eq(apps.id, id))
+        .returning(appKeyFields);
+      await beforeCommit(gone);
+      return gone;
+    }),
 };
 
 export const appServiceDAO = {

@@ -184,9 +184,12 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
           "/",
           async ({ params: { id }, user, query }) => {
             requireAdmin(user);
-            const gone = await projectDAO.delete(id);
-            if (query.purge === "true")
-              for (const app of gone) await queueAppPurge(id, app.id);
+            const gone = await projectDAO.delete(
+              id,
+              (gone) =>
+                query.purge === "true" &&
+                Promise.all(gone.map((app) => queueAppPurge(id, app.id))),
+            );
             await Promise.all([
               forgetApps(gone),
               removeApps(gone.map(({ id }) => id)),

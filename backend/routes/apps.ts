@@ -276,8 +276,10 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
         .delete(
           "/",
           async ({ params: { appId }, projectId, query }) => {
-            if (query.purge === "true") await queueAppPurge(projectId, appId);
-            const gone = await appDAO.delete(appId);
+            const gone = await appDAO.delete(
+              appId,
+              () => query.purge === "true" && queueAppPurge(projectId, appId),
+            );
             await Promise.all([forgetApps(gone), removeApps([appId])]);
             return { success: true };
           },

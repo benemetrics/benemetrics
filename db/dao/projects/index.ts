@@ -4,7 +4,7 @@ import {
   type ProjectInsert,
   projectPublicFields,
 } from "db/schema/project";
-import { apps, appKeyFields } from "db/schema/apps";
+import { apps, appKeyFields, type AppKeys } from "db/schema/apps";
 import { eq, and, desc, inArray, lt, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
@@ -84,7 +84,10 @@ export const projectDAO = {
       .orderBy(desc(projects.id))
       .limit(cursorLimit(page.limit)),
 
-  delete: async (id: string) => {
+  delete: async (
+    id: string,
+    beforeCommit: (gone: AppKeys[]) => unknown = () => {},
+  ) => {
     const { gone, identities, groups } = await db.transaction(async (tx) => {
       const identities = await tx
         .select({ identityId: permissionGrants.identityId })
@@ -107,6 +110,7 @@ export const projectDAO = {
         .where(eq(apps.projectId, id))
         .returning(appKeyFields);
       await tx.delete(projects).where(eq(projects.id, id));
+      await beforeCommit(gone);
       return { gone, identities, groups };
     });
     await accessDAO.refresh({

@@ -5,10 +5,9 @@
  */
 import { describe, it, expect } from "bun:test";
 import { projectDAO } from "db/dao/projects";
-import { appDAO } from "db/dao/apps";
+import { appDAO, appSdkDAO } from "db/dao/apps";
 import { featureFlagDAO } from "db/dao/feature-flags";
 import { segmentDAO } from "db/dao/feature-flags/segments";
-import { sourceMapTokenDAO } from "db/dao/source-maps/tokens";
 import { uniq } from "./test-helpers";
 
 async function makeProject() {
@@ -19,7 +18,7 @@ async function makeApp(projectId: string) {
   return appDAO.create({
     projectId,
     name: `Cov App ${uniq()}`,
-    platform: "javascript",
+    platform: "frontend",
   });
 }
 
@@ -140,23 +139,18 @@ describe("source-map token branches", () => {
   it("finds by hash and records use at most once a minute", async () => {
     const project = await makeProject();
     const app = await makeApp(project.id);
-    // The app is created with a token; rotating mints the raw value.
-    const created = await sourceMapTokenDAO.rotateForApp(app.id, "admin");
-    const hash = new Bun.CryptoHasher("sha256")
-      .update(created.token)
-      .digest("hex");
-    const found = await sourceMapTokenDAO.findByHash(hash);
-    expect(found?.appId).toBe(app.id);
-    expect(found?.lastUsedAt).toBeNull();
+    const created = await appSdkDAO.rotateToken(app.id, "admin");
+    const hash = Bun.SHA256.hash(created!.token, "hex");
+    expect(await appSdkDAO.findByTokenHash(hash)).toEqual({ appId: app.id });
+    expect((await appSdkDAO.findToken(app.id))?.lastUsedAt).toBeNull();
 
-    await sourceMapTokenDAO.touchLastUsed(created.id);
-    const used = (await sourceMapTokenDAO.findByHash(hash))?.lastUsedAt;
+    await appSdkDAO.touchLastUsed(app.id);
+    const used = (await appSdkDAO.findToken(app.id))?.lastUsedAt;
     expect(used).toBeString();
-    await sourceMapTokenDAO.touchLastUsed(created.id);
-    expect((await sourceMapTokenDAO.findByHash(hash))?.lastUsedAt).toBe(used);
+    await appSdkDAO.touchLastUsed(app.id);
+    expect((await appSdkDAO.findToken(app.id))?.lastUsedAt).toBe(used);
 
-    // Rotation resets the use.
-    await sourceMapTokenDAO.rotateForApp(app.id, "admin");
-    expect((await sourceMapTokenDAO.findByApp(app.id))?.lastUsedAt).toBeNull();
+    await appSdkDAO.rotateToken(app.id, "admin");
+    expect((await appSdkDAO.findToken(app.id))?.lastUsedAt).toBeNull();
   });
 });

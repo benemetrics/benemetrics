@@ -9,7 +9,7 @@
 
 import { describe, it, expect } from "bun:test";
 import { uniqueViolationConstraint } from "db/pg-errors";
-import { appDAO } from "db/dao/apps";
+import { appSdkDAO, appDAO } from "db/dao/apps";
 import { projectDAO } from "db/dao/projects";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import { alertChannelDAO } from "db/dao/alerts/channels";
@@ -17,7 +17,8 @@ import { issueDAO } from "db/dao/issues";
 import { featureFlagDAO } from "db/dao/feature-flags";
 import { segmentDAO } from "db/dao/feature-flags/segments";
 import { sourceMapDAO } from "db/dao/source-maps";
-import { sourceMapTokenDAO } from "db/dao/source-maps/tokens";
+import { db } from "db";
+import { appSdks } from "db/schema/apps";
 
 import { uniq } from "./test-helpers";
 
@@ -29,7 +30,7 @@ async function makeApp(projectId: string) {
   return appDAO.create({
     projectId,
     name: `App-${uniq()}`,
-    platform: "javascript",
+    platform: "frontend",
   });
 }
 
@@ -221,11 +222,37 @@ describe("DAO scoping and bookkeeping", () => {
     const project = await makeProject();
     const app = await makeApp(project.id);
 
-    const first = await sourceMapTokenDAO.rotateForApp(app.id, "admin");
-    const second = await sourceMapTokenDAO.rotateForApp(app.id, "admin");
+    const first = await appSdkDAO.rotateToken(app.id, "admin");
+    const second = await appSdkDAO.rotateToken(app.id, "admin");
 
-    expect(second.id).toBe(first.id);
-    expect(second.token).not.toBe(first.token);
+    expect(second?.token).not.toBe(first?.token);
+    expect(
+      await appSdkDAO.findByTokenHash(Bun.SHA256.hash(first!.token, "hex")),
+    ).toBeUndefined();
+  });
+
+  it("mints no token for a service app", async () => {
+    const project = await makeProject();
+    const app = await appDAO.create({
+      projectId: project.id,
+      name: `Svc-${uniq()}`,
+      platform: "service",
+    });
+
+    expect(await appSdkDAO.rotateToken(app.id, "admin")).toBeUndefined();
+    expect(await appSdkDAO.findToken(app.id)).toBeUndefined();
+    await expect(
+      db
+        .insert(appSdks)
+        .values({
+          appId: app.id,
+          platform: "service",
+          tokenHash: uniq(),
+          tokenPrefix: "smt_",
+          createdBy: "admin",
+        })
+        .execute(),
+    ).rejects.toThrow();
   });
 });
 
@@ -307,6 +334,7 @@ describe("source-map symbolication lookup", () => {
   it("returns the artifacts for an app + release", async () => {
     const project = await makeProject();
     const app = await makeApp(project.id);
+    await appSdkDAO.rotateToken(app.id, "admin");
 
     await sourceMapDAO.create({
       appId: app.id,

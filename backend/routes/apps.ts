@@ -1,7 +1,6 @@
 import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
-import { appDAO, appServiceDAO } from "db/dao/apps";
-import { sourceMapTokenDAO } from "db/dao/source-maps/tokens";
+import { appDAO, appSdkDAO, appServiceDAO } from "db/dao/apps";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import {
@@ -202,14 +201,16 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
             .get(
               "",
               async ({ params: { appId } }) =>
-                (await sourceMapTokenDAO.findByApp(appId)) ?? status(404, ""),
+                (await appSdkDAO.findToken(appId)) ?? status(404, ""),
             )
             .post("/rotate", async ({ params: { appId }, user }) => {
-              if ((await appDAO.findById(appId))?.platform === "service")
+              const rotated = await appSdkDAO.rotateToken(appId, user.id);
+              if (!rotated)
                 return status(400, {
                   error: "Service apps have no source maps",
                 });
-              return sourceMapTokenDAO.rotateForApp(appId, user.id);
+              await invalidate("apps");
+              return rotated;
             }),
         )
         .delete(

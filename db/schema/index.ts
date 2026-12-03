@@ -1,5 +1,5 @@
 export { projects } from "./project";
-export { apps, appServices } from "./apps";
+export { apps, appSdks, appServices } from "./apps";
 export { issues, issuePublicFields } from "./issues";
 export {
   featureFlags,
@@ -24,4 +24,4 @@ export {
   permissionRulePublicFields,
   permissionGrantPublicFields,
 } from "./permissions";
-export { sourceMapChunks, sourceMaps, sourceMapTokens } from "./source-maps";
+export { sourceMapChunks, sourceMaps } from "./source-maps";

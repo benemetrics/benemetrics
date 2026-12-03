@@ -22,8 +22,8 @@ The platform decides what the UI shows: `service` apps get **Log setup** and
 ### Platform state
 
 `apps` holds only what every platform shares. Each platform's own state lives
-in its own table, so platforms grow independently. Today only `service` has
-one, `app_services`:
+in its own table, so platforms grow independently. Service apps have
+`app_services`:
 
 | Field          | Notes                                                                                          |
 | -------------- | ---------------------------------------------------------------------------------------------- |
@@ -33,8 +33,21 @@ one, `app_services`:
 The row is created by the first save. Its foreign key carries the platform,
 and a check pins it to `service`, so the database itself refuses log or scrape
 setup for any other app. The API answers such a save with a 400, and
-`POST /api/:id/logs` rejects the keys of non-service apps with a 400. The
-reverse holds for source maps: creating a source map token for a service app
+`POST /api/:id/logs` rejects the keys of non-service apps with a 400.
+
+SDK apps (`frontend`, `backend`, `mobile`) have `app_sdks`, which holds the
+source map upload token:
+
+| Field         | Notes                                                                    |
+| ------------- | ------------------------------------------------------------------------ |
+| `tokenHash`   | SHA-256 of the token; the raw token is shown once, when it is rotated.   |
+| `tokenPrefix` | The first 8 characters, shown in the UI to tell tokens apart.            |
+| `createdBy`   | Who rotated it.                                                          |
+| `lastUsedAt`  | The last upload that used it, at minute resolution. Reset by a rotation. |
+
+The row is created by the first rotation, and the app's uploaded source maps
+hang off it. A check pins its platform to the SDK platforms, so the database
+itself refuses source maps for a service app; rotating a service app's token
 is a 400.
 
 ## Access
@@ -145,7 +158,7 @@ of them.
 - **Rotate key:** the old key stops working immediately; SDKs must be
   updated.
 - **Delete:** removes the app with its issues, alert rules, source maps and
-  source map tokens, and stops ingest at once. Stored events, metrics and replays are
+  source map upload token, and stops ingest at once. Stored events, metrics and replays are
   kept (unreachable) until retention expires them, unless:
 - **Delete with `purge=true`:** a background job deletes the app's events,
   metrics, issue events and replays after `APP_PURGE_DELAY_MS`
@@ -183,6 +196,16 @@ live here.
   `service` by a check, so the database itself refuses setup for other apps.
   The setup routes have no platform check of their own: the foreign key
   violation is their 400.
+- `app_sdks` does the same for the SDK platforms. Its row has no single
+  platform to default to, so the rotation copies it from `apps` in one
+  `insert … select` that skips service apps; an empty result is the
+  rotation's 400. `source_maps` and `source_map_chunks` reference
+  `app_sdks`, so source maps cannot exist without an SDK row and are deleted
+  with it.
+- Upload requests resolve their token through the `apps` cache under
+  `upload:<tokenHash>`, and a rotation invalidates it. `lastUsedAt` is
+  written in the background, at most once a minute, so no upload request
+  waits on it.
 - Event-store reads pass the app's `projectId`: it is the prefix of the
   ClickHouse sort key.
 - A purge job's NATS message id is `app-purge:<appId>`, so repeated deletes

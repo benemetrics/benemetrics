@@ -54,6 +54,28 @@ export const appServices = pgTable(
   ],
 );
 
+export const appSdks = pgTable(
+  "app_sdks",
+  {
+    appId: uuid("app_id").primaryKey(),
+    platform: text("platform").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    tokenPrefix: text("token_prefix").notNull(),
+    createdBy: text("created_by").notNull(),
+    lastUsedAt: isoTimestamp("last_used_at"),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.appId, t.platform],
+      foreignColumns: [apps.id, apps.platform],
+    }).onDelete("cascade"),
+    check(
+      "app_sdks_platform",
+      sql`${t.platform} in ('frontend', 'backend', 'mobile')`,
+    ),
+  ],
+);
+
 export const hexKey = (key: SQL | typeof apps.publicKey) =>
   sql<string>`replace(${key}::text, '-', '')`;
 

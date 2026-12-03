@@ -14,7 +14,8 @@ import { type as arktype } from "arktype";
 import { unzipSync } from "fflate";
 import { sourceMapDAO } from "db/dao/source-maps";
 import { sourceMapChunkDAO } from "db/dao/source-maps/chunks";
-import { sourceMapTokenDAO } from "db/dao/source-maps/tokens";
+import { appSdkDAO } from "db/dao/apps";
+import { cached } from "../cache";
 import { mapsFromBundle } from "../source-maps";
 import {
   ingestLimits,
@@ -47,26 +48,26 @@ const assembleError = (detail: string) => ({
 export const sourceMapUploadRoutes = new Elysia({
   prefix: "/0/organizations/:org",
 })
-  // The token is scoped to one app, so the organization in the path (and
-  // the projects in the assemble body) carry no authority.
-  // Tokens are stored hashed; only the bearer (SENTRY_AUTH_TOKEN) or
-  // X-Upload-Token header is accepted.
   .resolve(async ({ request }) => {
     const raw =
       request.headers.get("Authorization")?.match(/^Bearer\s+(.+)$/i)?.[1] ??
       request.headers.get("X-Upload-Token");
-    const token =
-      raw && (await sourceMapTokenDAO.findByHash(Bun.SHA256.hash(raw, "hex")));
-    if (!token)
+    const tokenHash = raw && Bun.SHA256.hash(raw, "hex");
+    const sdk =
+      tokenHash &&
+      (await cached(
+        `upload:${tokenHash}`,
+        () => appSdkDAO.findByTokenHash(tokenHash),
+        "apps",
+      ));
+    if (!sdk)
       return status(401, { error: "Unauthorized - Invalid upload token" });
-    // Bookkeeping for the token widget; never fail an upload because the
-    // usage timestamp could not be written.
-    await sourceMapTokenDAO
-      .touchLastUsed(token.id)
+    appSdkDAO
+      .touchLastUsed(sdk.appId)
       .catch((error) =>
         console.warn("[Auth] Failed to record upload token use:", error),
       );
-    return { appId: token.appId };
+    return { appId: sdk.appId };
   })
   .post(
     "/releases/",

@@ -2,12 +2,13 @@ import { db } from "db";
 import {
   apps,
   appPublicFields,
+  appSdks,
   appServices,
   appServiceFields,
   type AppInsert,
 } from "db/schema/apps";
 import type { ScrapeConfig } from "shared/apps";
-import { eq, and, asc, gt, isNotNull, sql } from "drizzle-orm";
+import { eq, and, asc, gt, isNotNull, ne, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
 
@@ -100,4 +101,62 @@ export const appServiceDAO = {
         projectId: apps.projectId,
         config: sql<ScrapeConfig>`${appServices.scrapeConfig}`,
       }),
+};
+
+const tokenFields = {
+  tokenPrefix: appSdks.tokenPrefix,
+  lastUsedAt: appSdks.lastUsedAt,
+};
+
+export const appSdkDAO = {
+  findToken: (appId: string) =>
+    db
+      .select(tokenFields)
+      .from(appSdks)
+      .where(eq(appSdks.appId, appId))
+      .then(([row]) => row),
+
+  findByTokenHash: (tokenHash: string) =>
+    db
+      .select({ appId: appSdks.appId })
+      .from(appSdks)
+      .where(eq(appSdks.tokenHash, tokenHash))
+      .then(([row]) => row),
+
+  rotateToken: async (appId: string, createdBy: string) => {
+    const token = `smt_${crypto.randomUUID().replaceAll("-", "")}`;
+    const tokenHash = Bun.SHA256.hash(token, "hex");
+    const tokenPrefix = token.slice(0, 8);
+    const [row] = await db
+      .insert(appSdks)
+      .select(
+        db
+          .select({
+            appId: apps.id,
+            platform: apps.platform,
+            tokenHash: sql`${tokenHash}`.as("token_hash"),
+            tokenPrefix: sql`${tokenPrefix}`.as("token_prefix"),
+            createdBy: sql`${createdBy}`.as("created_by"),
+          })
+          .from(apps)
+          .where(and(eq(apps.id, appId), ne(apps.platform, "service"))),
+      )
+      .onConflictDoUpdate({
+        target: appSdks.appId,
+        set: { tokenHash, tokenPrefix, createdBy, lastUsedAt: null },
+      })
+      .returning(tokenFields);
+    return row && { ...row, token };
+  },
+
+  touchLastUsed: (appId: string) =>
+    db
+      .update(appSdks)
+      .set({ lastUsedAt: sql`now()` })
+      .where(
+        and(
+          eq(appSdks.appId, appId),
+          sql`coalesce(${appSdks.lastUsedAt}, '-infinity') < now() - interval '1 minute'`,
+        ),
+      ),
 };

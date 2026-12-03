@@ -26,8 +26,6 @@ export interface AppOutlet {
 }
 
 export interface SourceMapTokenRecord {
-  id: string;
-  appId: string;
   tokenPrefix: string;
   lastUsedAt: string | null;
 }

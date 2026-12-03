@@ -253,6 +253,36 @@ async function offloadReplayItems(
   );
 }
 
+export async function sdkItems(
+  app: { projectId: string; id: string; platform: string },
+  parsed: ParsedEnvelope,
+): Promise<ParsedEnvelope> {
+  if (app.platform === "service")
+    return {
+      header: parsed.header,
+      items: parsed.items.filter(
+        (item) =>
+          !["replay_event", "replay_recording"].includes(item.header.type),
+      ),
+    };
+  for (const item of parsed.items) {
+    if (item.header.type !== "event") continue;
+    if (!item.payload || typeof item.payload !== "object") continue;
+    await symbolicateFrames(
+      app.id,
+      item.payload as Record<string, unknown>,
+    ).catch((e) => console.error("[source-maps] symbolication failed:", e));
+  }
+  return {
+    header: parsed.header,
+    items: await offloadReplayItems(parsed.items, {
+      projectId: app.projectId,
+      appId: app.id,
+      messageId: extractEventId(parsed),
+    }),
+  };
+}
+
 export async function ingest(
   app: { projectId: string; id: string },
   parsed: ParsedEnvelope,
@@ -263,27 +293,13 @@ export async function ingest(
       ? convertSpanToTransaction(item.header, item.payload)
       : item,
   );
-  for (const item of items) {
-    if (item.header.type !== "event") continue;
-    if (!item.payload || typeof item.payload !== "object") continue;
-    await symbolicateFrames(
-      app.id,
-      item.payload as Record<string, unknown>,
-    ).catch((e) => console.error("[source-maps] symbolication failed:", e));
-  }
   const eventId = extractEventId({ header: parsed.header, items });
   await dispatchIngestedEvent(app, {
     id: eventId,
     projectId: app.projectId,
     appId: app.id,
     envelopeHeader: JSON.stringify(parsed.header),
-    envelopeItems: JSON.stringify(
-      await offloadReplayItems(items, {
-        projectId: app.projectId,
-        appId: app.id,
-        messageId: eventId,
-      }),
-    ),
+    envelopeItems: JSON.stringify(items),
     issueEvents: JSON.stringify(
       extractIssueDigests(items).filter(
         (digest) =>

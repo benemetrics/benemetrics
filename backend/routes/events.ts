@@ -5,7 +5,7 @@ import {
   ingestLimits,
 } from "../ingest-limits";
 import { authorizedApp } from "../auth";
-import { dispatchIngestedEvent, ingest } from "../domain/ingest";
+import { dispatchIngestedEvent, ingest, sdkItems } from "../domain/ingest";
 import { convertOtlpToEnvelopes } from "../domain/otlp-convert";
 import type { OtlpExportTraceServiceRequest } from "../protocol/otlp";
 import { parseEnvelope, usableEventId } from "../domain/envelope";
@@ -25,7 +25,7 @@ export const ingestionRoutes = new Elysia()
           ? ingestLimits().maxReplayItems
           : undefined,
       );
-      return ingest(app, parsed, "envelope");
+      return ingest(app, await sdkItems(app, parsed), "envelope");
     },
     { parse: "none" },
   )
@@ -43,7 +43,7 @@ export const ingestionRoutes = new Elysia()
         return status(400, { error: "The event must be a JSON object" });
       return ingest(
         app,
-        {
+        await sdkItems(app, {
           header: {
             event_id: usableEventId(event.event_id)
               ? event.event_id
@@ -60,7 +60,7 @@ export const ingestionRoutes = new Elysia()
               payload: event,
             },
           ],
-        },
+        }),
         "store",
       );
     },

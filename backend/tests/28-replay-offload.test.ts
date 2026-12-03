@@ -118,9 +118,12 @@ function buildEnvelope(
 
 // The DSN carries the public key as the userinfo (which authorizedApp
 // reads) and a fixed `/1` path the Sentry SDKs require.
-async function sendEnvelope(envelope: string): Promise<Response> {
-  const dsn = new URL(testServer.dsn);
-  return await appFetch(`${testServer.baseUrl}/api${dsn.pathname}/envelope/`, {
+async function sendEnvelope(
+  envelope: string,
+  app: TestApp = testServer,
+): Promise<Response> {
+  const dsn = new URL(app.dsn);
+  return await appFetch(`${app.baseUrl}/api${dsn.pathname}/envelope/`, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-sentry-envelope",
@@ -166,6 +169,43 @@ beforeAll(async () => {
 });
 
 describe("Replay segment offload to the S3-compatible object store", () => {
+  it("drops a service app's replay items and keeps the rest", async () => {
+    const service = await startTestApp("service");
+    const eventId = crypto.randomUUID();
+    const replayId = crypto.randomUUID();
+    const response = await sendEnvelope(
+      buildEnvelope({ event_id: eventId, sent_at: new Date().toISOString() }, [
+        {
+          header: { type: "event", content_type: "application/json" },
+          payload: { event_id: eventId, message: "kept" },
+        },
+        {
+          header: { type: "replay_event", content_type: "application/json" },
+          payload: replayEventPayload(replayId),
+        },
+        {
+          header: {
+            type: "replay_recording",
+            content_type: "application/json",
+          },
+          payload: replayRecording(),
+        },
+      ]),
+      service,
+    );
+    expect(response.status).toBe(200);
+    const stored = await waitForStoredEvent(eventId);
+    expect(
+      (
+        JSON.parse(stored.envelopeItems) as Array<{ header: { type: string } }>
+      ).map((item) => item.header.type),
+    ).toEqual(["event"]);
+    const listed = await objectStore().list({
+      prefix: `replays/${service.projectId}/${service.appId}/`,
+    });
+    expect(listed.contents ?? []).toEqual([]);
+  }, 30000);
+
   it("uploads recording segments, stores a pointer row and presigns the read path", async () => {
     const eventId = crypto.randomUUID();
     const replayId = crypto.randomUUID();

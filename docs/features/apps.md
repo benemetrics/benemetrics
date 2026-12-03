@@ -306,6 +306,13 @@ live here.
   `receivedAt`, and nothing deduplicates by id. Retries are sometimes stored
   once and sometimes twice, so the test "stores a retried event id once" is a
   `todo` until ingest deduplicates.
+- `ingest` holds only what every app needs: span conversion, issue digests
+  and the NATS dispatch. The SDK-only steps live in `sdkItems`, which the
+  envelope and `/store/` routes run first: symbolication and replay offload
+  for SDK apps. For a service app it only drops `replay_event` and
+  `replay_recording` items, since a service app has no source maps and
+  never shows replays; the rest of the envelope is stored. `/logs` (service
+  only) and OTLP skip it.
 - Every ingest path keeps an event id only if it is a string of 1 to 64
   characters (`usableEventId`): the id keys the stored event and names its
   replay objects. SDK ids are 32 hex characters, 36 with dashes.

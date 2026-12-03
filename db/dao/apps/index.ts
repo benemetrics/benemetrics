@@ -13,7 +13,6 @@ import type { ScrapeConfig } from "shared/apps";
 import { eq, and, asc, gt, isNotNull, ne, sql, type SQL } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
-import { accessDAO } from "../permissions/access";
 
 const ingestApp = (where: SQL) =>
   db
@@ -29,13 +28,11 @@ const ingestApp = (where: SQL) =>
     .where(where);
 
 export const appDAO = {
-  create: async (data: AppInsert) => {
-    const app = one(
-      await db.insert(apps).values(data).returning(appPublicFields),
-    );
-    await accessDAO.addApps([app]);
-    return app;
-  },
+  create: (data: AppInsert) =>
+    db.insert(apps).values(data).returning(appPublicFields).then(one),
+
+  listProjectLinks: () =>
+    db.select({ id: apps.id, projectId: apps.projectId }).from(apps),
 
   findById: (id: string) =>
     db
@@ -85,14 +82,8 @@ export const appDAO = {
       })
       .then(one),
 
-  delete: async (id: string) => {
-    const gone = await db
-      .delete(apps)
-      .where(eq(apps.id, id))
-      .returning(appKeyFields);
-    await accessDAO.removeApps(gone.map(({ id }) => id));
-    return gone;
-  },
+  delete: (id: string) =>
+    db.delete(apps).where(eq(apps.id, id)).returning(appKeyFields),
 };
 
 export const appServiceDAO = {

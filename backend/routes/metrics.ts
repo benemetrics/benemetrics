@@ -1,7 +1,8 @@
 import { Elysia, status, ElysiaCustomStatusResponse } from "elysia";
 import { type as arktype } from "arktype";
 import { metricsDAO } from "clickhouse";
-import { appProject, assertAccess, permissions } from "../auth";
+import { assertAccess, permissions } from "../auth";
+import { appProject } from "./apps";
 import type { Access } from "db/dao/permissions/access";
 
 const METRIC_UNITS: Record<string, "millisecond" | "ratio" | "count"> = {

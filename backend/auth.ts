@@ -82,16 +82,6 @@ export function assertAccess({
     throw status(404, "");
 }
 
-export async function appProject({
-  params: { appId },
-}: {
-  params: { appId: string };
-}) {
-  const projectId = await accessDAO.projectOf(appId);
-  if (!projectId) throw status(404, "");
-  return { projectId };
-}
-
 export async function permissions({ request }: { request: Request }) {
   const [type, token] = request.headers.get("authorization")?.split(" ") ?? [];
   const user = type === "Bearer" && token ? await verifyWithIdP(token) : null;

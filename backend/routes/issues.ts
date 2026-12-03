@@ -1,6 +1,7 @@
 import { issueDAO } from "db/dao/issues";
 import { issueEventsDAO, type IssueListRow } from "clickhouse";
-import { appProject, assertAccess, permissions } from "../auth";
+import { assertAccess, permissions } from "../auth";
+import { appProject } from "./apps";
 import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
 import { cursorQuery, stringArray } from "../domain/route-schemas";

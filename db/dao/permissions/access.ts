@@ -1,6 +1,5 @@
 import { redis } from "bun";
 import { db } from "db";
-import { apps } from "db/schema/apps";
 import {
   permissionGrants,
   permissionRules,
@@ -63,20 +62,13 @@ let rebuilding: Promise<void> | undefined;
 
 function rebuild() {
   return (rebuilding ??= (async () => {
-    const [grants, rules, appRows] = await Promise.all([
+    const [grants, rules] = await Promise.all([
       grantRows().then(byKey),
       ruleRows().then(byKey),
-      db.select({ id: apps.id, projectId: apps.projectId }).from(apps),
     ]);
     await Promise.all([
       ...write("access:user:", [...grants.keys()], grants),
       ...write("access:group:", [...rules.keys()], rules),
-      redis.send("HSET", [
-        "app-projects",
-        ...appRows.flatMap(({ id, projectId }) => [id, projectId]),
-        "ready",
-        "1",
-      ]),
     ]);
     await redis.set("permissions:ready", "1");
   })().finally(() => (rebuilding = undefined)));
@@ -129,28 +121,5 @@ export const accessDAO = {
       ...write("access:user:", identities, grants),
       ...write("access:group:", groups, rules),
     ]);
-  },
-
-  projectOf: async (appId: string): Promise<string | null> => {
-    const [projectId, ready] = (await redis.send("HMGET", [
-      "app-projects",
-      appId,
-      "ready",
-    ])) as (string | null)[];
-    if (ready) return projectId ?? null;
-    await rebuild();
-    return accessDAO.projectOf(appId);
-  },
-
-  addApps: async (rows: { id: string; projectId: string }[]) => {
-    if (rows.length > 0)
-      await redis.send("HSET", [
-        "app-projects",
-        ...rows.flatMap(({ id, projectId }) => [id, projectId]),
-      ]);
-  },
-
-  removeApps: async (ids: string[]) => {
-    if (ids.length > 0) await redis.send("HDEL", ["app-projects", ...ids]);
   },
 };

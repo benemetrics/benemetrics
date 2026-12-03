@@ -17,6 +17,7 @@ import {
 } from "../domain/route-schemas";
 import { appPlatform } from "shared/apps";
 import { queueAppPurge } from "../domain/app-purge";
+import { addApps, removeApps } from "./apps";
 
 const channelType =
   "'email' | 'webhook' | 'slack' | 'rocketchat' | 'pagerduty' | 'opsgenie' | 'msteams' | 'victorops'";
@@ -186,16 +187,23 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
             const gone = await projectDAO.delete(id);
             if (query.purge === "true")
               for (const app of gone) await queueAppPurge(id, app.id);
-            await forgetApps(gone);
+            await Promise.all([
+              forgetApps(gone),
+              removeApps(gone.map(({ id }) => id)),
+            ]);
             return { success: true };
           },
           { query: arktype({ purge: "'true' | 'false'?" }) },
         )
         .post(
           "/duplicate",
-          ({ params: { id }, body, user }) => {
+          async ({ params: { id }, body, user }) => {
             requireAdmin(user);
-            return assertFound(projectDAO.duplicate(id, body));
+            const { project, copies } = await assertFound(
+              projectDAO.duplicate(id, body),
+            );
+            await addApps(copies);
+            return project;
           },
           {
             body: arktype({
@@ -206,8 +214,11 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
         )
         .post(
           "/apps",
-          ({ params: { id }, body }) =>
-            appDAO.create({ projectId: id, ...body }),
+          async ({ params: { id }, body }) => {
+            const app = await appDAO.create({ projectId: id, ...body });
+            await addApps([app]);
+            return app;
+          },
           {
             body: arktype({
               name: displayName,

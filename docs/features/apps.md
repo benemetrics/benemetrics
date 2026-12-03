@@ -269,10 +269,13 @@ live here.
   linked to it. Creating projects or apps changes nobody's access. Two
   concurrent edits of one grant or rule can leave the earlier value stored
   until the next write to it.
-- `app-projects` is a Redis hash from app id to project id. Apps never move,
-  so the app DAO sets it on create (and project duplicate) and removes it on
-  delete, and readers never write it. `appProject` resolves `projectId` from
-  it and answers 404 for an unknown app, for admins too.
+- `app-projects` is a Redis hash from app id to project id, kept by the
+  apps code in `routes/apps.ts`, not by the access data. Apps never move, so
+  the app create and project duplicate routes add their apps (`addApps`),
+  the app and project delete routes remove them (`removeApps`), and readers
+  never write it. Apps created straight through `appDAO.create` are not in
+  it, so tests create apps through the route. `appProject` resolves
+  `projectId` from it and answers 404 for an unknown app, for admins too.
 - `assertAccess({ request, perms, projectId })` passes for admins and
   otherwise answers 404 when the project is not in the caller's access or is
   read-only for a mutation: never 403, so nothing reveals that a project or
@@ -281,9 +284,10 @@ live here.
   segment routes pass the loaded row's project id. Admin requests on an
   unknown project id reach the handlers, which answer with their own 404 or
   an empty list.
-- `permissions:ready` and the `ready` field of `app-projects` mark a complete
-  rebuild. When either is missing (Redis restarted without persistence), the
-  next read rebuilds every key from Postgres once per process, then answers.
+- `permissions:ready` marks a complete rebuild of the access keys, and the
+  `ready` field of `app-projects` one of the hash. When either is missing
+  (Redis restarted without persistence), the next read rebuilds that set
+  from Postgres once per process, then answers.
   The keys have no TTL, so Redis must not evict them.
 - An app id in `app-projects` always exists, because deleting the app
   removes it. So `update`, `rotatePublicKey`, `findIngestById` and `delete`

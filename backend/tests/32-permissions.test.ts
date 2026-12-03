@@ -13,7 +13,6 @@ import { accessDAO, type Access } from "db/dao/permissions/access";
 import { db } from "db";
 import { permissionRules } from "db/schema/permissions";
 import { projectDAO } from "db/dao/projects";
-import { appDAO } from "db/dao/apps";
 import { oidcProvider } from "e2e/oidc-provider";
 import { redis } from "bun";
 
@@ -263,17 +262,6 @@ describe("Permission scope engine", () => {
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual([]);
     }
-  });
-
-  it("maps an app to its project from the moment it is created", async () => {
-    const app = await appDAO.create({
-      projectId,
-      name: `PermApp-${uniq()}`,
-      platform: "frontend",
-    });
-    expect(await accessDAO.projectOf(app.id)).toBe(projectId);
-    await appDAO.delete(app.id);
-    expect(await accessDAO.projectOf(app.id)).toBeNull();
   });
 
   it("rebuilds every key from the database when Redis lost them", async () => {

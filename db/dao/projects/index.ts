@@ -20,11 +20,11 @@ export const projectDAO = {
   create: (data: ProjectInsert, conn: DbConn = db) =>
     conn.insert(projects).values(data).returning(projectPublicFields).then(one),
 
-  duplicate: async (
+  duplicate: (
     sourceId: string,
     overrides: { name?: string; description?: string },
-  ) => {
-    const duplicated = await db.transaction(async (tx) => {
+  ) =>
+    db.transaction(async (tx) => {
       const [source] = await tx
         .select(projectPublicFields)
         .from(projects)
@@ -53,11 +53,7 @@ export const projectDAO = {
         )
         .returning({ id: apps.id, projectId: apps.projectId });
       return { project, copies };
-    });
-    if (!duplicated) return;
-    await accessDAO.addApps(duplicated.copies);
-    return duplicated.project;
-  },
+    }),
 
   findById: (id: string) =>
     db
@@ -116,13 +112,10 @@ export const projectDAO = {
       await tx.delete(projects).where(eq(projects.id, id));
       return { gone, identities, groups };
     });
-    await Promise.all([
-      accessDAO.removeApps(gone.map(({ id }) => id)),
-      accessDAO.refresh({
-        identities: identities.map(({ identityId }) => identityId),
-        groups: groups.map(({ group }) => group),
-      }),
-    ]);
+    await accessDAO.refresh({
+      identities: identities.map(({ identityId }) => identityId),
+      groups: groups.map(({ group }) => group),
+    });
     return gone;
   },
 };

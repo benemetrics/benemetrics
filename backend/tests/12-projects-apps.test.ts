@@ -616,6 +616,27 @@ describe("Projects & Apps Management", () => {
     expect(denied.status).toBe(400);
   });
 
+  it("finds an app the app-projects hash has not seen yet", async () => {
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "Unseen" })
+    ).json()) as { id: string };
+    const seen = (await (
+      await apiRequest("POST", `/api/projects/${project.id}/apps`, {
+        name: "seen",
+        platform: "service",
+      })
+    ).json()) as AppResponse;
+    expect((await apiRequest("GET", `/api/apps/${seen.id}`)).status).toBe(200);
+    const unseen = await appDAO.create({
+      projectId: project.id,
+      name: "unseen",
+      platform: "service",
+    });
+    expect((await apiRequest("GET", `/api/apps/${unseen.id}`)).status).toBe(
+      200,
+    );
+  });
+
   it("answers 404 when the app is gone after the access check", async () => {
     const project = (await (
       await apiRequest("POST", "/api/projects", { name: "Gone" })

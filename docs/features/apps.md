@@ -271,11 +271,11 @@ live here.
   linked to it. Creating projects or apps changes nobody's access.
 - `app-projects` is a Redis hash from app id to project id, kept by the
   apps code in `routes/apps.ts`, not by the access data. Apps never move, so
-  the app create and project duplicate routes add their apps (`addApps`),
-  the app and project delete routes remove them (`removeApps`), and readers
-  never write it. Apps created straight through `appDAO.create` are not in
-  it, so tests create apps through the route. `appProject` resolves
-  `projectId` from it and answers 404 for an unknown app, for admins too.
+  `appProject` fills it on a miss: it reads the app's project from Postgres,
+  stores it with `HSET` and answers 404 for an unknown app, for admins too.
+  No create route writes it, and an app created a moment before a rebuild
+  swaps the hash is found again on its next miss. The app and project
+  delete routes remove their apps (`removeApps`).
 - `assertAccess({ request, perms, projectId })` passes for admins and
   otherwise answers 404 when the project is not in the caller's access or is
   read-only for a mutation: never 403, so nothing reveals that a project or
@@ -300,8 +300,9 @@ live here.
   writers set the same TTL. A key no rebuild rewrites (a grant or rule that
   is gone) expires on its own. `app-projects` is rebuilt into a fresh key
   and swapped in with `RENAME`, which drops the fields of deleted apps; the
-  hash carries the marker's 5 minute TTL, and `addApps` on a missing hash
-  only leaves a partial one without `ready`, which the next read replaces.
+  hash carries the marker's 5 minute TTL, and a miss written to a missing
+  hash only leaves a partial one without `ready`, which the next read
+  replaces.
 - An app id in `app-projects` can outlive its app for a moment: a delete
   that lands between the access check and the handler, or up to 5 minutes
   after a rebuild that raced the delete. So `update`, `rotatePublicKey` and

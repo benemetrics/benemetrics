@@ -39,20 +39,17 @@ export const projectDAO = {
       );
       // Only names and platforms: by design a duplicate's apps start
       // unconfigured (no log or scrape setup) with new keys.
-      const copies = await tx
-        .insert(apps)
-        .select(
-          tx
-            .select({
-              projectId: sql`${project.id}::uuid`.as("project_id"),
-              name: apps.name,
-              platform: apps.platform,
-            })
-            .from(apps)
-            .where(eq(apps.projectId, sourceId)),
-        )
-        .returning({ id: apps.id, projectId: apps.projectId });
-      return { project, copies };
+      await tx.insert(apps).select(
+        tx
+          .select({
+            projectId: sql`${project.id}::uuid`.as("project_id"),
+            name: apps.name,
+            platform: apps.platform,
+          })
+          .from(apps)
+          .where(eq(apps.projectId, sourceId)),
+      );
+      return { project };
     }),
 
   findById: (id: string) =>

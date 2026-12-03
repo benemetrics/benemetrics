@@ -56,14 +56,6 @@ function rebuildAppProjects() {
   })().finally(() => (rebuilding = undefined)));
 }
 
-export async function addApps(links: { id: string; projectId: string }[]) {
-  if (links.length > 0)
-    await redis.send("HSET", [
-      "app-projects",
-      ...links.flatMap(({ id, projectId }) => [id, projectId]),
-    ]);
-}
-
 export async function removeApps(ids: string[]) {
   if (ids.length > 0) await redis.send("HDEL", ["app-projects", ...ids]);
 }
@@ -82,8 +74,11 @@ export async function appProject({
     await rebuildAppProjects();
     return appProject({ params: { appId } });
   }
-  if (!projectId) throw status(404, "");
-  return { projectId };
+  if (projectId) return { projectId };
+  const [link] = await appDAO.listProjectLinks(appId);
+  if (!link) throw status(404, "");
+  await redis.send("HSET", ["app-projects", appId, link.projectId]);
+  return { projectId: link.projectId };
 }
 
 const ruleParams = arktype({ appId: "string.uuid", ruleId: "string.uuid" });

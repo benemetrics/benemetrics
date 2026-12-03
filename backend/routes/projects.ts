@@ -17,7 +17,7 @@ import {
 } from "../domain/route-schemas";
 import { appPlatform } from "shared/apps";
 import { queueAppPurge } from "../domain/app-purge";
-import { addApps, removeApps } from "./apps";
+import { removeApps } from "./apps";
 
 const channelType =
   "'email' | 'webhook' | 'slack' | 'rocketchat' | 'pagerduty' | 'opsgenie' | 'msteams' | 'victorops'";
@@ -199,10 +199,9 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
           "/duplicate",
           async ({ params: { id }, body, user }) => {
             requireAdmin(user);
-            const { project, copies } = await assertFound(
+            const { project } = await assertFound(
               projectDAO.duplicate(id, body),
             );
-            await addApps(copies);
             return project;
           },
           {
@@ -214,11 +213,8 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
         )
         .post(
           "/apps",
-          async ({ params: { id }, body }) => {
-            const app = await appDAO.create({ projectId: id, ...body });
-            await addApps([app]);
-            return app;
-          },
+          ({ params: { id }, body }) =>
+            appDAO.create({ projectId: id, ...body }),
           {
             body: arktype({
               name: displayName,

@@ -273,12 +273,13 @@ export async function sdkItems(
       item.payload as Record<string, unknown>,
     ).catch((e) => console.error("[source-maps] symbolication failed:", e));
   }
+  const eventId = extractEventId(parsed);
   return {
-    header: parsed.header,
+    header: { ...parsed.header, event_id: eventId },
     items: await offloadReplayItems(parsed.items, {
       projectId: app.projectId,
       appId: app.id,
-      messageId: extractEventId(parsed),
+      messageId: eventId,
     }),
   };
 }

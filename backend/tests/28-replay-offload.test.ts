@@ -169,6 +169,31 @@ beforeAll(async () => {
 });
 
 describe("Replay segment offload to the S3-compatible object store", () => {
+  it("names a segment after the stored event when the header has no id", async () => {
+    const replayId = crypto.randomUUID();
+    const response = await sendEnvelope(
+      buildEnvelope({ sent_at: new Date().toISOString() }, [
+        {
+          header: { type: "replay_event", content_type: "application/json" },
+          payload: replayEventPayload(replayId),
+        },
+        {
+          header: {
+            type: "replay_recording",
+            content_type: "application/json",
+          },
+          payload: replayRecording(),
+        },
+      ]),
+    );
+    expect(response.status).toBe(200);
+    const { id } = (await response.json()) as { id: string };
+    const page = await readReplay(replayId);
+    expect(page.segments.map((segment) => segment.key)).toEqual([
+      objectKeyFor({ replayKey: replayId, eventId: id, index: 1 }),
+    ]);
+  }, 30000);
+
   it("drops a service app's replay items and keeps the rest", async () => {
     const service = await startTestApp("service");
     const eventId = crypto.randomUUID();

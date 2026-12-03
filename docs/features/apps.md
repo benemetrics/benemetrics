@@ -323,7 +323,9 @@ live here.
   for SDK apps. For a service app it only drops `replay_event` and
   `replay_recording` items, since a service app has no source maps and
   never shows replays; the rest of the envelope is stored. `/logs` (service
-  only) and OTLP skip it.
+  only) and OTLP skip it. `sdkItems` writes the event id it computes into
+  the envelope header, so the replay object keys and the stored event share
+  one id even when the SDK sent none.
 - Every ingest path keeps an event id only if it is a string of 1 to 64
   characters (`usableEventId`): the id keys the stored event and names its
   replay objects. SDK ids are 32 hex characters, 36 with dashes.

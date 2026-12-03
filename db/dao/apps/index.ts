@@ -30,6 +30,7 @@ export const appDAO = {
         id: apps.id,
         projectId: apps.projectId,
         platform: apps.platform,
+        publicKey: appPublicFields.publicKey,
         logConfig: appServices.logConfig,
       })
       .from(apps)

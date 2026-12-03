@@ -468,22 +468,31 @@ describe("Segments", () => {
 });
 
 describe("OFREP auth", () => {
-  it("accepts X-API-Key and Bearer with the app public key", async () => {
+  it("accepts the key in X-Sentry-Auth", async () => {
     const app = await testApp();
-    const url = `${TEST_ORIGIN}/ofrep/v1/evaluate/flags`;
-    const body = JSON.stringify({
-      context: { targetingKey: "auth-user" },
-    });
-    const headerSets: Array<Record<string, string>> = [
-      { "Content-Type": "application/json", "X-API-Key": app.publicKey },
-      {
+    const response = await fetch(`${TEST_ORIGIN}/ofrep/v1/evaluate/flags`, {
+      method: "POST",
+      headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${app.publicKey}`,
+        "X-Sentry-Auth": `Sentry sentry_key=${app.publicKey}`,
       },
-    ];
-    for (const headers of headerSets) {
-      const response = await fetch(url, { method: "POST", headers, body });
-      expect(response.status).toBe(200);
+      body: JSON.stringify({ context: { targetingKey: "auth-user" } }),
+    });
+    expect(response.status).toBe(200);
+  });
+
+  it("rejects the key in X-API-Key or Bearer", async () => {
+    const app = await testApp();
+    for (const header of [
+      { "X-API-Key": app.publicKey },
+      { Authorization: `Bearer ${app.publicKey}` },
+    ]) {
+      const response = await fetch(`${TEST_ORIGIN}/ofrep/v1/evaluate/flags`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...header },
+        body: JSON.stringify({ context: { targetingKey: "auth-user" } }),
+      });
+      expect(response.status).toBe(401);
     }
   });
 });

@@ -3,7 +3,6 @@ import { status } from "elysia";
 import { appDAO } from "db/dao/apps";
 import * as jose from "jose";
 import * as client from "openid-client";
-import { sentryKey } from "./domain/route-schemas";
 import {
   permissionGrantDAO,
   type Permissions,
@@ -113,35 +112,16 @@ export async function permissions({ request }: { request: Request }) {
 
 export const invalidatePermissions = () => invalidate("permissions");
 
-// Sentry SDK authentication: the DSN public key is sent either as the
-// `sentry_key` query parameter, inside the `X-Sentry-Auth` header,
-// or (Vector log sink) as `X-Glitchlog-Key`.
-export function extractSentryKey(request: Request): string | undefined {
-  // Lowercased: stored keys are emitted lowercase and compared exactly.
-  return (
+export async function authorizedApp({ request }: { request: Request }) {
+  const key = (
     new URL(request.url).searchParams.get("sentry_key") ??
     request.headers.get("X-Sentry-Auth")?.match(/sentry_key=([^,]+)/)?.[1] ??
-    request.headers.get("X-Glitchlog-Key") ??
-    undefined
+    request.headers.get("X-Glitchlog-Key")
   )?.toLowerCase();
-}
-
-export async function evaluationScope(
-  request: Request,
-): Promise<{ projectId: string; publicKey: string }> {
-  const invalid = status(401, {
-    error: "A valid DSN key is required for flag evaluation",
-  });
-  const publicKey =
-    extractSentryKey(request) ??
-    request.headers.get("X-API-Key") ??
-    request.headers.get("Authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
-  if (!publicKey || !sentryKey.allows(publicKey)) throw invalid;
-  const app = await cached(
-    `dsn:${publicKey}`,
-    () => appDAO.findByPublicKey(publicKey),
-    "apps",
-  );
-  if (!app) throw invalid;
-  return { projectId: app.projectId, publicKey };
+  const app =
+    key && /^[0-9a-f]{32}$/.test(key)
+      ? await cached(`dsn:${key}`, () => appDAO.findByPublicKey(key), "apps")
+      : undefined;
+  if (!app) throw status(401, { error: "Unauthorized - Invalid DSN" });
+  return { app };
 }

@@ -4,7 +4,8 @@ import {
   readIngestBody,
   ingestLimits,
 } from "../ingest-limits";
-import { authorizedApp, dispatchIngestedEvent, ingest } from "../domain/ingest";
+import { authorizedApp } from "../auth";
+import { dispatchIngestedEvent, ingest } from "../domain/ingest";
 import { convertOtlpToEnvelopes } from "../domain/otlp-convert";
 import type { OtlpExportTraceServiceRequest } from "../protocol/otlp";
 import { parseEnvelope, usableEventId } from "../domain/envelope";

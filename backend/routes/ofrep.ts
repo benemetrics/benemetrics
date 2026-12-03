@@ -6,7 +6,7 @@ import { assertFound } from "../domain/route-schemas";
 import { featureFlagDAO } from "db/dao/feature-flags";
 import { flagExposureDAO } from "clickhouse/dao/flag-exposures";
 import { flagMetricDAO } from "clickhouse/dao/flag-metrics";
-import { evaluationScope } from "../auth";
+import { authorizedApp } from "../auth";
 import {
   evaluateFlag,
   evaluateMany,
@@ -25,10 +25,10 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
       },
     }),
   )
+  .resolve(authorizedApp)
   .post(
     "/evaluate/flags/:key",
-    async ({ params: { key }, body, request }) => {
-      const { projectId } = await evaluationScope(request);
+    async ({ params: { key }, body, app: { projectId } }) => {
       const row = await featureFlagDAO.findByKeyForScope(key, projectId);
       if (!row) {
         return Response.json(
@@ -57,8 +57,7 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
   )
   .post(
     "/evaluate/flags",
-    async ({ body, request, set, query }) => {
-      const { projectId, publicKey } = await evaluationScope(request);
+    async ({ body, request, set, query, app: { projectId, publicKey } }) => {
       const context = body.context;
       const targetingKey =
         typeof context?.targetingKey === "string" ? context.targetingKey : "";
@@ -101,8 +100,7 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
   )
   .get(
     "/events",
-    async function* ({ request }) {
-      const { projectId } = await evaluationScope(request);
+    async function* ({ request, app: { projectId } }) {
       const pingSub = nats.subscribe(FLAG_PING);
       const changeSub = nats.subscribe(FLAG_CHANGE_SUBJECT);
       // Both subscriptions run concurrently: PING is the keepalive (every
@@ -122,7 +120,7 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
           ]);
           if (winner.kind === "ping") {
             if (winner.result.done) break;
-            if (!(await evaluationScope(request).catch(() => null))) break;
+            if (!(await authorizedApp({ request }).catch(() => null))) break;
             pingNext = pings.next();
             yield sse({ event: "message", data: { type: "ping" } });
           } else {
@@ -145,62 +143,63 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
     {},
   );
 
-export const trackRoutes = new Elysia({ prefix: "/benemetrics/flags" }).post(
-  "/track",
-  async ({ body, request }) => {
-    const { projectId } = await evaluationScope(request);
-    const flag = await assertFound(
-      featureFlagDAO.findByKeyForScope(body.flagKey, projectId),
-    );
-    if (flag.status !== "active") {
-      return status(400, {
-        error: `Flag '${body.flagKey}' is not active.`,
-      });
-    }
-    // Stateless attribution: recompute the current bucket for this user. The
-    // client never sends the variant key, and the server keeps no sticky
-    // state — the conversion lands on whatever the user would be served now.
-    // The evaluation is logged as an exposure so a convert-without-evaluate
-    // still counts a denominator.
-    const result = evaluateFlag(
-      flag,
-      body.userId,
-      await matchedSegmentIds(projectId, body.userId, body.context),
-    );
-    const recordedAt = new Date().toISOString();
-    await Promise.all([
-      flagExposureDAO.record([
-        {
+export const trackRoutes = new Elysia({ prefix: "/benemetrics/flags" })
+  .resolve(authorizedApp)
+  .post(
+    "/track",
+    async ({ body, app: { projectId } }) => {
+      const flag = await assertFound(
+        featureFlagDAO.findByKeyForScope(body.flagKey, projectId),
+      );
+      if (flag.status !== "active") {
+        return status(400, {
+          error: `Flag '${body.flagKey}' is not active.`,
+        });
+      }
+      // Stateless attribution: recompute the current bucket for this user. The
+      // client never sends the variant key, and the server keeps no sticky
+      // state — the conversion lands on whatever the user would be served now.
+      // The evaluation is logged as an exposure so a convert-without-evaluate
+      // still counts a denominator.
+      const result = evaluateFlag(
+        flag,
+        body.userId,
+        await matchedSegmentIds(projectId, body.userId, body.context),
+      );
+      const recordedAt = new Date().toISOString();
+      await Promise.all([
+        flagExposureDAO.record([
+          {
+            projectId,
+            flagId: flag.id,
+            variantKey: result.variantKey,
+            userId: body.userId,
+            recordedAt,
+          },
+        ]),
+        flagMetricDAO.record({
           projectId,
           flagId: flag.id,
           variantKey: result.variantKey,
           userId: body.userId,
+          metricName: body.metric,
+          value: body.value ?? 1,
           recordedAt,
-        },
-      ]),
-      flagMetricDAO.record({
-        projectId,
-        flagId: flag.id,
+        }),
+      ]);
+      return {
+        success: true,
+        flagKey: body.flagKey,
         variantKey: result.variantKey,
-        userId: body.userId,
-        metricName: body.metric,
-        value: body.value ?? 1,
-        recordedAt,
+      };
+    },
+    {
+      body: arktype({
+        flagKey: "string",
+        userId: "string",
+        metric: "string",
+        value: "number?",
+        context: "Record<string, unknown>?",
       }),
-    ]);
-    return {
-      success: true,
-      flagKey: body.flagKey,
-      variantKey: result.variantKey,
-    };
-  },
-  {
-    body: arktype({
-      flagKey: "string",
-      userId: "string",
-      metric: "string",
-      value: "number?",
-      context: "Record<string, unknown>?",
-    }),
-  },
-);
+    },
+  );

@@ -65,6 +65,14 @@ The DSN public key alone identifies the app; the numeric project id in the DSN
 path exists only because Sentry SDKs require one and is ignored. Keys are
 matched case-insensitively. An unknown or malformed key gets a 401.
 
+The key is accepted in three places, the same for ingest and flag
+evaluation:
+
+- `X-Sentry-Auth: Sentry sentry_key=<key>`, the Sentry SDK header.
+- The `sentry_key` query parameter, which browser SDKs and the flag event
+  stream use (`EventSource` cannot set headers).
+- `X-Glitchlog-Key: <key>`, which the Vector log sink sends.
+
 | Endpoint                       | What it takes                                                                  |
 | ------------------------------ | ------------------------------------------------------------------------------ |
 | `POST /api/:id/envelope/`      | Sentry SDK envelopes: events, transactions, spans, sessions, replays, feedback |
@@ -217,10 +225,14 @@ live here.
   there, and the public key alone identifies the app.
 - The ingest routes (envelope, `/store/`, `/logs`, OTLP) live together in
   `backend/routes/events.ts` behind one `.resolve(authorizedApp)`, so each
-  handler receives the app the way `/api/apps/:appId` routes do.
+  handler receives the app the way `/api/apps/:appId` routes do. The OFREP
+  and flag tracking routes use the same resolve.
+- `authorizedApp` (`backend/auth.ts`) checks the key is 32 hex characters
+  before the lookup: anything else can never match, and reaching the uuid
+  column with it would throw instead of answering 401.
 - Every ingest path and OFREP flag evaluation resolve a key through one Redis
-  read-through cache: the key's
-  app (`id`, `projectId`, `platform`) with its saved log setup, so a hit
+  read-through cache: the key's app (`id`, `projectId`, `platform`,
+  `publicKey`) with its saved log setup, so a hit
   never touches Postgres. Unknown keys are not cached, so they always get a
   fresh 401.
 - `backend/cache.ts` has two calls: `cached(key, load, scope)` returns the

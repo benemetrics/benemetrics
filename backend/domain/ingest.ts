@@ -1,7 +1,3 @@
-import { appDAO } from "db/dao/apps";
-import { status } from "elysia";
-import { extractSentryKey } from "../auth";
-import { sentryKey } from "./route-schemas";
 import { events, metrics, nats, TOPICS } from "../nats";
 import { extractMetricSamples } from "./metrics-samples";
 import type { BenemetricsEventMessage } from "../protocol/events";
@@ -16,7 +12,6 @@ import {
 import { extractIssueDigests } from "./issue-digest";
 import { symbolicateFrames } from "../source-maps";
 import { S3Client } from "bun";
-import { cached } from "../cache";
 
 interface SpanV2 {
   span_id?: string;
@@ -112,16 +107,6 @@ export function convertSpanToTransaction(
         }),
     },
   };
-}
-
-export async function authorizedApp({ request }: { request: Request }) {
-  const key = extractSentryKey(request);
-  const app =
-    key && sentryKey.allows(key)
-      ? await cached(`dsn:${key}`, () => appDAO.findByPublicKey(key), "apps")
-      : undefined;
-  if (!app) throw status(401, { error: "Unauthorized - Invalid DSN" });
-  return { app };
 }
 
 export async function dispatchIngestedEvent(

@@ -34,7 +34,7 @@ async function makeArtifact(
     name: `SM App ${uniq()}`,
     platform: "frontend",
   });
-  await appSdkDAO.rotateToken(app.id, "admin");
+  await appSdkDAO.rotateToken(app.id);
   await sourceMapDAO.create({
     appId: app.id,
     release,

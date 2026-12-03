@@ -222,8 +222,8 @@ describe("DAO scoping and bookkeeping", () => {
     const project = await makeProject();
     const app = await makeApp(project.id);
 
-    const first = await appSdkDAO.rotateToken(app.id, "admin");
-    const second = await appSdkDAO.rotateToken(app.id, "admin");
+    const first = await appSdkDAO.rotateToken(app.id);
+    const second = await appSdkDAO.rotateToken(app.id);
 
     expect(second?.token).not.toBe(first?.token);
     expect(
@@ -239,7 +239,7 @@ describe("DAO scoping and bookkeeping", () => {
       platform: "service",
     });
 
-    expect(await appSdkDAO.rotateToken(app.id, "admin")).toBeUndefined();
+    expect(await appSdkDAO.rotateToken(app.id)).toBeUndefined();
     expect(await appSdkDAO.findToken(app.id)).toBeUndefined();
     await expect(
       db
@@ -249,7 +249,6 @@ describe("DAO scoping and bookkeeping", () => {
           platform: "service",
           tokenHash: uniq(),
           tokenPrefix: "smt_",
-          createdBy: "admin",
         })
         .execute(),
     ).rejects.toThrow();
@@ -334,7 +333,7 @@ describe("source-map symbolication lookup", () => {
   it("returns the artifacts for an app + release", async () => {
     const project = await makeProject();
     const app = await makeApp(project.id);
-    await appSdkDAO.rotateToken(app.id, "admin");
+    await appSdkDAO.rotateToken(app.id);
 
     await sourceMapDAO.create({
       appId: app.id,

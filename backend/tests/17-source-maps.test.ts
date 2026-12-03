@@ -65,7 +65,6 @@ describe("Source Maps (sentry-cli compatible upload + symbolication)", () => {
     expect(token.tokenPrefix).toBe(uploadToken.slice(0, 8));
     expect(token.token).toBeUndefined();
     expect(token.tokenHash).toBeUndefined();
-    expect(token.createdBy).toBeUndefined();
     expect(token.lastUsedAt).toBeNull();
   });
 

@@ -68,7 +68,6 @@ export const appSdks = pgTable(
     platform: text("platform").notNull(),
     tokenHash: text("token_hash").notNull().unique(),
     tokenPrefix: text("token_prefix").notNull(),
-    createdBy: text("created_by").notNull(),
     lastUsedAt: isoTimestamp("last_used_at"),
   },
   (t) => [

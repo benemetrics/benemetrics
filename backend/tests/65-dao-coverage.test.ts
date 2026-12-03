@@ -139,7 +139,7 @@ describe("source-map token branches", () => {
   it("finds by hash and records use at most once a minute", async () => {
     const project = await makeProject();
     const app = await makeApp(project.id);
-    const created = await appSdkDAO.rotateToken(app.id, "admin");
+    const created = await appSdkDAO.rotateToken(app.id);
     const hash = Bun.SHA256.hash(created!.token, "hex");
     expect(await appSdkDAO.findByTokenHash(hash)).toEqual({ appId: app.id });
     expect((await appSdkDAO.findToken(app.id))?.lastUsedAt).toBeNull();
@@ -150,7 +150,7 @@ describe("source-map token branches", () => {
     await appSdkDAO.touchLastUsed(app.id);
     expect((await appSdkDAO.findToken(app.id))?.lastUsedAt).toBe(used);
 
-    await appSdkDAO.rotateToken(app.id, "admin");
+    await appSdkDAO.rotateToken(app.id);
     expect((await appSdkDAO.findToken(app.id))?.lastUsedAt).toBeNull();
   });
 });

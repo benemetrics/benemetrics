@@ -137,7 +137,7 @@ export const appSdkDAO = {
       .where(eq(appSdks.tokenHash, tokenHash))
       .then(([row]) => row),
 
-  rotateToken: async (appId: string, createdBy: string) => {
+  rotateToken: async (appId: string) => {
     const token = `smt_${crypto.randomUUID().replaceAll("-", "")}`;
     const tokenHash = Bun.SHA256.hash(token, "hex");
     const tokenPrefix = token.slice(0, 8);
@@ -150,14 +150,13 @@ export const appSdkDAO = {
             platform: apps.platform,
             tokenHash: sql`${tokenHash}`.as("token_hash"),
             tokenPrefix: sql`${tokenPrefix}`.as("token_prefix"),
-            createdBy: sql`${createdBy}`.as("created_by"),
           })
           .from(apps)
           .where(and(eq(apps.id, appId), ne(apps.platform, "service"))),
       )
       .onConflictDoUpdate({
         target: appSdks.appId,
-        set: { tokenHash, tokenPrefix, createdBy, lastUsedAt: null },
+        set: { tokenHash, tokenPrefix, lastUsedAt: null },
       })
       .returning({
         ...tokenFields,

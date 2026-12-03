@@ -42,7 +42,6 @@ source map upload token:
 | ------------- | ------------------------------------------------------------------------ |
 | `tokenHash`   | SHA-256 of the token; the raw token is shown once, when it is rotated.   |
 | `tokenPrefix` | The first 8 characters, shown in the UI to tell tokens apart.            |
-| `createdBy`   | Who rotated it.                                                          |
 | `lastUsedAt`  | The last upload that used it, at minute resolution. Reset by a rotation. |
 
 The row is created by the first rotation, and the app's uploaded source maps

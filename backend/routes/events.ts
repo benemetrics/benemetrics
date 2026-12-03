@@ -69,12 +69,10 @@ export const ingestionRoutes = new Elysia()
   .post(
     "/:projectId/logs",
     async ({ app, request }) => {
-      if (app.platform !== "service")
-        return status(400, { error: "Only service apps accept logs" });
       const { logConfig } = app;
       if (!logConfig)
         return status(400, {
-          error: "Save a log setup for this app before sending logs",
+          error: "Logs need a service app with a saved log setup",
         });
       const lines = (await readIngestBody(request, { growsWhenLarge: false }))
         .split("\n")

@@ -634,7 +634,7 @@ describe("Projects & Apps Management", () => {
     const unset = await fetch(logUrl, { method: "POST", body: record });
     expect(unset.status).toBe(400);
     expect(((await unset.json()) as { error: string }).error).toContain(
-      "Save a log setup",
+      "Logs need a service app with a saved log setup",
     );
     expect(
       (

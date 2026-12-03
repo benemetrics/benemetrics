@@ -33,7 +33,8 @@ in its own table, so platforms grow independently. Service apps have
 The row is created by the first save. Its foreign key carries the platform,
 and a check pins it to `service`, so the database itself refuses log or scrape
 setup for any other app. The API answers such a save with a 400, and
-`POST /api/:id/logs` rejects the keys of non-service apps with a 400.
+`POST /api/:id/logs` rejects the keys of non-service apps with a 400: only
+a service app can have a log setup, so the missing setup is the one check.
 
 SDK apps (`frontend`, `backend`, `mobile`) have `app_sdks`, which holds the
 source map upload token:
@@ -117,7 +118,8 @@ event fields: `message` (required), `level` (defaults to `error`),
   level mapped defaults to `error`. Without an exception, a line groups by
   its message text, so lines whose text varies (ids, durations) open separate
   issues unless a fingerprint is mapped.
-- **No saved setup:** `POST /logs` answers 400 ("Save a log setup…") until
+- **No saved setup:** `POST /logs` answers 400 ("Logs need a service app
+  with a saved log setup") until
   one is saved; the field names of a log are the app's own, so there is no
   mapping to fall back on. Saving takes effect on the next push.
 - **Bad lines:** a line that fails to parse or map is skipped. The batch is

@@ -181,7 +181,7 @@ function eventPayload(
     event_id: eventId,
     level: "error",
     message,
-    platform: "javascript",
+    platform: "frontend",
     timestamp: 1700000000.5,
     ...(contexts ? { contexts } : {}),
     exception: {

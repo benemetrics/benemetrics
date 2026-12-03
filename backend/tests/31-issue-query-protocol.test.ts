@@ -130,7 +130,7 @@ beforeAll(async () => {
     id: crypto.randomUUID(),
     projectId: project.id,
     name: "Query App",
-    platform: "javascript",
+    platform: "frontend",
   });
   appId = app.id;
 
@@ -138,7 +138,7 @@ beforeAll(async () => {
     id: crypto.randomUUID(),
     projectId: project.id,
     name: "Other Query App",
-    platform: "javascript",
+    platform: "frontend",
   });
   otherAppId = other.id;
 
@@ -303,7 +303,7 @@ describe("Issue query protocol", () => {
       id: crypto.randomUUID(),
       projectId: project.id,
       name: "Cursor App",
-      platform: "javascript",
+      platform: "frontend",
     });
     const base = Date.now();
     for (let index = 0; index < 3; index += 1) {
@@ -349,7 +349,7 @@ describe("Issue query protocol", () => {
       id: crypto.randomUUID(),
       projectId: project.id,
       name: "Count App",
-      platform: "javascript",
+      platform: "frontend",
     });
     const now = new Date().toISOString();
     const ids: string[] = [];
@@ -444,7 +444,7 @@ describe("Issue query protocol", () => {
       id: crypto.randomUUID(),
       projectId: proj.id,
       name: "Scan App",
-      platform: "javascript",
+      platform: "frontend",
     });
     const at = new Date().toISOString();
     const noise: Array<{ id: string; fingerprint: string }> = [];
@@ -510,7 +510,7 @@ describe("Issue query protocol", () => {
       id: crypto.randomUUID(),
       projectId: proj.id,
       name: "Cap App",
-      platform: "javascript",
+      platform: "frontend",
     });
     const at = new Date().toISOString();
     const fingerprints = Array.from(

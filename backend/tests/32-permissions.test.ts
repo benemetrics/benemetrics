@@ -302,7 +302,7 @@ describe("Permission scope engine", () => {
     const app = await appDAO.create({
       projectId,
       name: `PermApp-${uniq()}`,
-      platform: "javascript",
+      platform: "frontend",
     });
     const group = `apps-${uniq()}`;
     await permissionRuleDAO.create({

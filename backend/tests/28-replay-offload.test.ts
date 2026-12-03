@@ -311,7 +311,7 @@ describe("Replay segment offload to the S3-compatible object store", () => {
       level: "error",
       message: `s3 passthrough ${eventId}`,
       timestamp: 1700000000.5,
-      platform: "javascript",
+      platform: "frontend",
     };
 
     const response = await sendEnvelope(

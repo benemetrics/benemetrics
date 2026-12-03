@@ -10,7 +10,7 @@ const app = (id: string) => ({
   id,
   projectId: "p",
   name: `app ${id}`,
-  platform: "javascript",
+  platform: "frontend",
   publicKey: "k",
   logConfig: null,
   scrapeConfig: null,

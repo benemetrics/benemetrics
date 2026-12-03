@@ -33,7 +33,14 @@ export const apps = pgTable(
       .default(sql`now()`)
       .$onUpdate(() => sql`now()`),
   },
-  (t) => [index().on(t.projectId), unique().on(t.id, t.platform)],
+  (t) => [
+    index().on(t.projectId),
+    unique().on(t.id, t.platform),
+    check(
+      "apps_platform",
+      sql`${t.platform} in ('frontend', 'backend', 'mobile', 'service')`,
+    ),
+  ],
 );
 
 export const appServices = pgTable(

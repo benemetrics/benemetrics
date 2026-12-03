@@ -28,7 +28,7 @@ import { queueAppPurge } from "../domain/app-purge";
 
 const URL_TTL_SECONDS = 900;
 
-let rebuilding: Promise<void> | undefined;
+let rebuilding: Promise<unknown> | undefined;
 
 function rebuildAppProjects() {
   return (rebuilding ??= appDAO
@@ -41,7 +41,6 @@ function rebuildAppProjects() {
         "1",
       ]),
     )
-    .then(() => {})
     .finally(() => (rebuilding = undefined)));
 }
 

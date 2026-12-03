@@ -47,7 +47,7 @@ export const appDAO = {
 
   findIngestById: (id: string) => ingestApp(eq(apps.id, id)).then(one),
 
-  update: (id: string, data: Partial<Pick<AppInsert, "name">>) =>
+  update: (id: string, data: Pick<AppInsert, "name">) =>
     db
       .update(apps)
       .set(data)

@@ -1,4 +1,5 @@
 import { api, ApiError } from "@/lib/api";
+import { currentUser } from "@/lib/oidc";
 import type { LogConfig, Platform, ScrapeConfig } from "shared/apps";
 import type { ProjectRecord } from "./use-projects";
 import { NotFoundError, useResource } from "./use-resource";
@@ -33,21 +34,20 @@ export interface SourceMapTokenRecord {
 export function useAppDetail(projectId: string | undefined, appId: string | undefined) {
   return useResource(
     async (signal) => {
-      let tokenError: string | null = null;
       const [project, app, sourceMapToken] = await Promise.all([
         api.get<ProjectRecord>(`/api/projects/${projectId}`, signal),
         api.get<AppDetail>(`/api/apps/${appId}`, signal),
-        api
-          .get<SourceMapTokenRecord>(`/api/apps/${appId}/source-map-token`, signal)
-          .catch((cause: unknown) => {
-            if (!(cause instanceof ApiError) || ![403, 404].includes(cause.status)) throw cause;
-            if (cause.status === 403)
-              tokenError = "Admin access required to manage source-map tokens.";
-            return null;
-          }),
+        currentUser().isAdmin
+          ? api
+              .get<SourceMapTokenRecord>(`/api/apps/${appId}/source-map-token`, signal)
+              .catch((cause: unknown) => {
+                if (!(cause instanceof ApiError) || cause.status !== 404) throw cause;
+                return null;
+              })
+          : null,
       ]);
       if (app.projectId !== projectId) throw new NotFoundError();
-      return { project, app, sourceMapToken, tokenError };
+      return { project, app, sourceMapToken };
     },
     [projectId, appId],
     { enabled: !!projectId && !!appId, fallbackError: "Failed to load the app." },

@@ -5,6 +5,9 @@ GlobalRegistrator.register({ url: "http://localhost/" });
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react");
 const { createMemoryRouter, RouterProvider } = await import("react-router-dom");
 const { default: AppLayout } = await import("@/routes/projects.$projectId.apps.$appId");
+const { setSessionTokens } = await import("@/lib/api");
+const signIn = (groups: string[]) =>
+  setSessionTokens({ idToken: `h.${btoa(JSON.stringify({ groups }))}.s` });
 
 const app = (id: string) => ({
   id,
@@ -36,12 +39,16 @@ const routes: Record<string, unknown> = {
   "POST /api/apps/a1/source-map-token/rotate": { token: "smt_secret_of_a1" },
 };
 
-globalThis.fetch = (async (path: string, init?: RequestInit) =>
-  Response.json(routes[`${init?.method ?? "GET"} ${path}`])) as typeof fetch;
+const requested: string[] = [];
+globalThis.fetch = (async (path: string, init?: RequestInit) => {
+  requested.push(path);
+  return Response.json(routes[`${init?.method ?? "GET"} ${path}`]);
+}) as typeof fetch;
 
 afterEach(cleanup);
 
 it("does not show an app's freshly rotated token on another app", async () => {
+  signIn(["admin"]);
   const router = createMemoryRouter(
     [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
     { initialEntries: ["/projects/p/apps/a1"] },
@@ -110,4 +117,17 @@ it("shows the app's write actions only with write access to its project", async 
   await act(() => router.navigate("/projects/w/apps/w1"));
   await screen.findByRole("heading", { name: "app w1" });
   expect(writeButtons()).toEqual([true, true, true]);
+});
+
+it("skips the source map token for non-admins", async () => {
+  signIn(["dev"]);
+  requested.length = 0;
+  const router = createMemoryRouter(
+    [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
+    { initialEntries: ["/projects/p/apps/a1"] },
+  );
+  render(<RouterProvider router={router} />);
+  await screen.findByRole("heading", { name: "app a1" });
+  expect(screen.queryByText("Source map token")).toBeNull();
+  expect(requested).not.toContain("/api/apps/a1/source-map-token");
 });

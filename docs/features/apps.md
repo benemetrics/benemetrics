@@ -16,7 +16,8 @@ to it.
 
 The platform decides what the UI shows: `service` apps get **Log setup** and
 **Metrics setup** tabs and a "Log ingest URL"; the others get **Releases**, a
-"DSN" and a source map token. A tab the platform lacks, opened by URL (say
+"DSN" and, for admins only, a source map token (non-admins never request it).
+A tab the platform lacks, opened by URL (say
 `/log-setup` on a frontend app), redirects to the app's issues.
 
 ### Platform state

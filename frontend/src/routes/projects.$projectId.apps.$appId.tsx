@@ -5,6 +5,7 @@ import { Copy, Pencil, RotateCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { copyToClipboard } from "@/lib/clipboard";
+import { currentUser } from "@/lib/oidc";
 import { api, appDsn } from "@/lib/api";
 import { appTabs, dsnLabel, visibleAppTabs } from "@/lib/app-tabs";
 import { timeAgoReal } from "@/lib/time";
@@ -47,7 +48,7 @@ export default function AppLayout() {
     return <div className="panel p-6 text-sm text-muted-foreground">Loading app…</div>;
   }
 
-  const { project, app, sourceMapToken, tokenError } = detail;
+  const { project, app, sourceMapToken } = detail;
   const canWrite = project.canWrite ?? false;
   const tabs = visibleAppTabs(app);
   if (
@@ -153,7 +154,7 @@ export default function AppLayout() {
         />
       )}
 
-      {app.platform !== "service" && (
+      {app.platform !== "service" && currentUser().isAdmin && (
         <div className="panel flex flex-wrap items-center gap-3 p-3 text-xs">
           <div className="min-w-0 flex-1">
             <div className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
@@ -163,9 +164,7 @@ export default function AppLayout() {
               Used by build scripts to upload source maps.
             </div>
           </div>
-          {tokenError ? (
-            <span className="text-muted-foreground">{tokenError}</span>
-          ) : sourceMapToken ? (
+          {sourceMapToken ? (
             <>
               <code className="rounded-sm border bg-code px-2 py-1 font-mono">
                 {sourceMapToken.tokenPrefix}…

@@ -411,6 +411,17 @@ describe("Issue query protocol", () => {
     ).toBe(400);
   });
 
+  it("serves at least one issue for a limit below 1", async () => {
+    for (const limit of ["0", "-5"]) {
+      const response = await apiRequest(
+        "GET",
+        `/api/apps/${appId}/issues?limit=${limit}`,
+      );
+      expect(response.status).toBe(200);
+      expect(((await response.json()) as ListResponse).data).toHaveLength(1);
+    }
+  });
+
   it("returns 404 for an unknown app id", async () => {
     const unknownApp = await apiRequest(
       "GET",

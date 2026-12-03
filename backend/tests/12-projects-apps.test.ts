@@ -631,6 +631,7 @@ describe("Projects & Apps Management", () => {
     for (const [method, path, body] of [
       ["PATCH", "", { name: "renamed" }],
       ["POST", "/rotate-key", undefined],
+      ["POST", "/source-map-token/rotate", undefined],
     ] as const)
       expect(
         (await apiRequest(method, `/api/apps/${app.id}${path}`, body)).status,

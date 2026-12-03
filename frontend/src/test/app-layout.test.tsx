@@ -131,3 +131,30 @@ it("skips the source map token for non-admins", async () => {
   expect(screen.queryByText("Source map token")).toBeNull();
   expect(requested).not.toContain("/api/apps/a1/source-map-token");
 });
+
+it("keeps a late rotate-key response off the app navigated to", async () => {
+  routes["GET /api/projects/w"] = { id: "w", name: "writable", canWrite: true };
+  routes["GET /api/apps/w1"] = { ...app("w1"), projectId: "w" };
+  routes["GET /api/apps/w2"] = { ...app("w2"), projectId: "w" };
+  let respond = (_: Response) => {};
+  const served = globalThis.fetch;
+  globalThis.fetch = ((path: string, init?: RequestInit) =>
+    path === "/api/apps/w1/rotate-key"
+      ? new Promise<Response>((resolve) => (respond = resolve))
+      : served(path, init)) as typeof fetch;
+  try {
+    const router = createMemoryRouter(
+      [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
+      { initialEntries: ["/projects/w/apps/w1"] },
+    );
+    render(<RouterProvider router={router} />);
+    fireEvent.click(await screen.findByLabelText(/^Rotate .* public key$/));
+    fireEvent.click(await screen.findByRole("button", { name: "Rotate key" }));
+    await act(() => router.navigate("/projects/w/apps/w2"));
+    await screen.findByRole("heading", { name: "app w2" });
+    await act(async () => respond(Response.json({ ...app("w1"), publicKey: "new" })));
+    expect(screen.getByRole("heading", { name: "app w2" })).toBeTruthy();
+  } finally {
+    globalThis.fetch = served;
+  }
+});

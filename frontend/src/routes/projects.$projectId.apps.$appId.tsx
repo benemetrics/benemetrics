@@ -49,6 +49,7 @@ export default function AppLayout() {
   }
 
   const { project, app, sourceMapToken } = detail;
+  const mutateApp: typeof mutate = (update) => mutate((d) => (d.app.id === app.id ? update(d) : d));
   const canWrite = project.canWrite ?? false;
   const tabs = visibleAppTabs(app);
   if (
@@ -69,7 +70,7 @@ export default function AppLayout() {
         `/api/apps/${app.id}/source-map-token/rotate`,
       );
       setRevealed({ appId: app.id, token: rotated.token });
-      mutate((d) => ({
+      mutateApp((d) => ({
         ...d,
         sourceMapToken: { tokenPrefix: rotated.tokenPrefix, lastUsedAt: rotated.lastUsedAt },
       }));
@@ -148,7 +149,7 @@ export default function AppLayout() {
           submit={(input) => api.patch<AppRecord>(`/api/apps/${app.id}`, { name: input.name })}
           onDone={(saved) => {
             setEditing(false);
-            mutate((d) => ({ ...d, app: { ...d.app, name: saved.name } }));
+            mutateApp((d) => ({ ...d, app: { ...d.app, name: saved.name } }));
             toast.success("App saved");
           }}
         />
@@ -225,7 +226,7 @@ export default function AppLayout() {
         context={
           {
             app,
-            updateApp: (patch) => mutate((d) => ({ ...d, app: { ...d.app, ...patch } })),
+            updateApp: (patch) => mutateApp((d) => ({ ...d, app: { ...d.app, ...patch } })),
             canWrite,
           } satisfies AppOutlet
         }
@@ -251,7 +252,7 @@ export default function AppLayout() {
           setAction(null);
           try {
             const rotated = await api.post<AppRecord>(`/api/apps/${app.id}/rotate-key`);
-            mutate((d) => ({ ...d, app: { ...d.app, ...rotated } }));
+            mutateApp((d) => ({ ...d, app: { ...d.app, ...rotated } }));
             toast.success(`${ingestLabel} public key rotated`);
           } catch (cause) {
             toast.error(cause instanceof Error ? cause.message : "Could not rotate the key");

@@ -267,9 +267,9 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
             .post("/rotate", async ({ params: { appId } }) => {
               const rotated = await appSdkDAO.rotateToken(appId);
               if (!rotated)
-                return status(400, {
-                  error: "Service apps have no source maps",
-                });
+                return (await appDAO.findById(appId))
+                  ? status(400, { error: "Service apps have no source maps" })
+                  : status(404, "");
               const { oldTokenHash, ...token } = rotated;
               if (oldTokenHash) await store(`upload:${oldTokenHash}`, null);
               return token;

@@ -114,7 +114,7 @@ export async function listIssues(
   query: typeof issueFiltersSchema.infer,
 ) {
   const { sort, cursor, limit, ...filter } = query;
-  const pageSize = Math.min(limit ?? PAGE_SIZE, 100);
+  const pageSize = Math.min(Math.max(limit ?? PAGE_SIZE, 1), 100);
   const sortValue = sort ?? "new";
   const collected: ReturnType<typeof mergeIssue>[] = [];
   const includedStatuses = new Set(filter.statuses ?? []);

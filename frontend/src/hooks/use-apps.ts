@@ -21,7 +21,7 @@ export interface AppDetail extends AppRecord, AppService {}
 
 export interface AppOutlet {
   app: AppDetail;
-  reload: () => void;
+  updateApp: (patch: Partial<AppDetail>) => void;
   canWrite: boolean;
 }
 

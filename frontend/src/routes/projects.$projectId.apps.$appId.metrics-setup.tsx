@@ -27,7 +27,7 @@ function toForm(config: ScrapeConfig | null): ScrapeForm {
 
 export default function MetricsSetupPage() {
   const params = useParams();
-  const { app, reload, canWrite } = useOutletContext<AppOutlet>();
+  const { app, updateApp, canWrite } = useOutletContext<AppOutlet>();
   const [form, setForm] = useState<ScrapeForm>(() => toForm(app.scrapeConfig));
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -63,7 +63,7 @@ export default function MetricsSetupPage() {
       });
       setForm(toForm(saved.scrapeConfig));
       setDirty(false);
-      reload();
+      updateApp(saved);
       toast.success("Scrape target saved");
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not save scrape target");
@@ -74,10 +74,9 @@ export default function MetricsSetupPage() {
   const remove = async () => {
     setSaving(true);
     try {
-      await api.delete(`/api/apps/${params.appId}/scrape-config`);
+      updateApp(await api.delete<AppService>(`/api/apps/${params.appId}/scrape-config`));
       setForm(toForm(null));
       setDirty(false);
-      reload();
       toast.success("Scrape target removed");
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not remove scrape target");

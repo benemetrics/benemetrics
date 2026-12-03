@@ -19,7 +19,7 @@ import {
 } from "@/lib/log-setup";
 import { copyToClipboard } from "@/lib/clipboard";
 import { api, appDsn } from "@/lib/api";
-import type { AppOutlet } from "@/hooks/use-apps";
+import type { AppOutlet, AppService } from "@/hooks/use-apps";
 import { Btn } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
 import { Link, useParams } from "@/components/app-link";
@@ -28,7 +28,7 @@ const input = "w-full min-w-0 rounded-md border bg-background px-2.5 py-2 font-m
 
 export default function LogSetupPage() {
   const params = useParams();
-  const { app, reload, canWrite } = useOutletContext<AppOutlet>();
+  const { app, updateApp, canWrite } = useOutletContext<AppOutlet>();
   const [p, setP] = useState<Pipeline>(() => pipelineFor(app.logConfig));
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -52,10 +52,11 @@ export default function LogSetupPage() {
     try {
       const { samples: _, ...config } = p;
       const version = p.version + 1;
-      await api.put(`/api/apps/${params.appId}/log-config`, { ...config, version });
+      updateApp(
+        await api.put<AppService>(`/api/apps/${params.appId}/log-config`, { ...config, version }),
+      );
       setP({ ...p, version });
       setDirty(false);
-      reload();
       toast.success("Log mapping saved");
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not save log mapping");

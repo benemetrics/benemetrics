@@ -221,7 +221,16 @@ export default function AppLayout() {
           </Link>
         ))}
       </nav>
-      <Outlet key={app.id} context={{ app, reload, canWrite } satisfies AppOutlet} />
+      <Outlet
+        key={app.id}
+        context={
+          {
+            app,
+            updateApp: (patch) => mutate((d) => ({ ...d, app: { ...d.app, ...patch } })),
+            canWrite,
+          } satisfies AppOutlet
+        }
+      />
       <ConfirmAction
         open={action === "token"}
         onClose={() => setAction(null)}

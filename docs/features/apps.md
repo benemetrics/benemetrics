@@ -253,6 +253,11 @@ live here.
 - Nothing filters by retention at read time. ClickHouse drops expired rows
   when it merges them away, a few hours late at most, and the daily issue
   cleanup deletes Postgres issues whose last event is older than retention.
+- A retried event (same event id) is not reliably stored once: the events
+  table keys on `(projectId, receivedAt, id)`, every retry gets a new
+  `receivedAt`, and nothing deduplicates by id. Retries are sometimes stored
+  once and sometimes twice, so the test "stores a retried event id once" is a
+  `todo` until ingest deduplicates.
 - Every ingest path keeps an event id only if it is a string of 1 to 64
   characters (`usableEventId`): the id keys the stored event and names its
   replay objects. SDK ids are 32 hex characters, 36 with dashes.

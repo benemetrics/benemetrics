@@ -280,8 +280,11 @@ live here.
 - `assertAccess({ request, perms, projectId })` passes for admins and
   otherwise answers 404 when the project is not in the caller's access or is
   read-only for a mutation: never 403, so nothing reveals that a project or
-  app exists. `/:appId` groups (apps, issues) run `.resolve(appProject)` then
-  `.onBeforeHandle(assertAccess)`; project routes pass the path id; flag and
+  app exists. Every route under `/apps/:appId`, issues included, lives in
+  the one `/:appId` group of `routes/apps.ts`, which runs
+  `.resolve(appProject)` then `.onBeforeHandle(assertAccess)` once for all of
+  them; the issue list and detail logic lives in `domain/issues.ts`. Project
+  routes pass the path id; flag and
   segment routes pass the loaded row's project id. Admin requests on an
   unknown project id reach the handlers, which answer with their own 404 or
   an empty list.

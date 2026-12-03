@@ -13,7 +13,6 @@ import { startAlertSweeper } from "./alerting/sweeper";
 import { startMetricsScraper } from "./domain/prometheus";
 import { permissionRoutes } from "./routes/permissions";
 import { appsRoutes } from "./routes/apps";
-import { issueRoutes } from "./routes/issues";
 import { issueDAO } from "db/dao/issues";
 import { projectRoutes } from "./routes/projects";
 import { featureFlagRoutes, segmentRoutes } from "./routes/feature-flags";
@@ -38,7 +37,6 @@ const publicRoutes = new Elysia({ name: "public-routes" })
 const tokenRoutes = new Elysia({ name: "token-routes" })
   .use(projectRoutes)
   .use(appsRoutes)
-  .use(issueRoutes)
   .use(metricsRoutes)
   .use(featureFlagRoutes)
   .use(segmentRoutes);

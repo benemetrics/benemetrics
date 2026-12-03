@@ -9,7 +9,12 @@ import {
   ruleFields,
 } from "../domain/alerting/rules";
 import { issueDAO } from "db/dao/issues";
-import { eventsDAO, metricsDAO, releaseEventsDAO } from "clickhouse";
+import {
+  eventsDAO,
+  issueEventsDAO,
+  metricsDAO,
+  releaseEventsDAO,
+} from "clickhouse";
 import { summarizeReleases } from "../domain/releases";
 import { objectStore, replayObjectPrefix } from "../domain/ingest";
 import { isDisallowedLiteral } from "../domain/egress";
@@ -25,6 +30,12 @@ import {
 } from "../domain/route-schemas";
 import { logConfigSchema, scrapeConfigSchema } from "shared/apps";
 import { queueAppPurge } from "../domain/app-purge";
+import {
+  findIssue,
+  issueFiltersSchema,
+  listIssues,
+  PAGE_SIZE,
+} from "../domain/issues";
 
 const URL_TTL_SECONDS = 900;
 
@@ -75,6 +86,7 @@ export async function appProject({
 }
 
 const ruleParams = arktype({ appId: "string.uuid", ruleId: "string.uuid" });
+const issueParams = arktype({ appId: "string.uuid", id: "string.uuid" });
 
 async function assertChannelsInProject(
   channelIds: string[],
@@ -358,5 +370,58 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
             params: arktype({ appId: "string.uuid", replayId: "string" }),
             query: cursorQuery,
           },
+        )
+        .group("/issues", (issues) =>
+          issues
+            .get(
+              "/",
+              ({ params: { appId }, query }) => listIssues(appId, query),
+              { query: issueFiltersSchema },
+            )
+            .get("/counts", ({ params: { appId } }) =>
+              issueDAO.countByStatus(appId),
+            )
+            .get(
+              "/:id",
+              async ({ params: { appId, id } }) =>
+                (await findIssue(appId, id)) ?? status(404, ""),
+              { params: issueParams },
+            )
+            .get(
+              "/:id/events",
+              async ({ params: { appId, id }, query }) => {
+                const issue = await issueDAO.findById(id, appId);
+                if (!issue) return status(404, "");
+                return {
+                  data: await issueEventsDAO.timeline({
+                    appId,
+                    fingerprint: issue.fingerprint,
+                    cursor: query.cursor,
+                    limit: query.limit ?? PAGE_SIZE,
+                  }),
+                };
+              },
+              { params: issueParams, query: cursorQuery },
+            )
+            .patch(
+              "/:id",
+              async ({ params: { appId, id }, body }) => {
+                if (!(await issueDAO.findById(id, appId)))
+                  return status(404, "");
+                return issueDAO.update(id, appId, {
+                  status: body.status,
+                  resolvedAt:
+                    body.status === "resolved"
+                      ? new Date().toISOString()
+                      : null,
+                });
+              },
+              {
+                params: issueParams,
+                body: arktype({
+                  status: "'unresolved' | 'resolved' | 'ignored'",
+                }),
+              },
+            ),
         ),
   );

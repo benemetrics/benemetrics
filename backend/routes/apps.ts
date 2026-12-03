@@ -65,7 +65,11 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
           assertAccess(request, perms, projectId);
           return { projectId };
         })
-        .get("/", ({ params: { appId } }) => appDAO.findById(appId))
+        .get(
+          "/",
+          async ({ params: { appId } }) =>
+            (await appDAO.findById(appId)) ?? status(404, ""),
+        )
         .patch(
           "/",
           ({ params: { appId }, body }) => appDAO.update(appId, body),

@@ -124,7 +124,8 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
         )
         .patch(
           "/",
-          ({ params: { appId }, body }) => appDAO.update(appId, body),
+          async ({ params: { appId }, body }) =>
+            (await appDAO.update(appId, body)) ?? status(404, ""),
           { body: arktype({ name: displayName }).onUndeclaredKey("reject") },
         )
         .get(
@@ -217,10 +218,11 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
           );
         })
         .post("/rotate-key", async ({ params: { appId } }) => {
-          const { oldPublicKey, ...rotated } =
-            await appDAO.rotatePublicKey(appId);
+          const rotated = await appDAO.rotatePublicKey(appId);
+          if (!rotated) return status(404, "");
+          const { oldPublicKey, ...app } = rotated;
           await store(`dsn:${oldPublicKey}`, null);
-          return rotated;
+          return app;
         })
         .put(
           "/log-config",
@@ -231,6 +233,7 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
             }
             const saved = await appServiceDAO.set(appId, { logConfig });
             const app = await appDAO.findIngestById(appId);
+            if (!app) return status(404, "");
             await store(`dsn:${app.publicKey}`, app);
             return saved;
           },

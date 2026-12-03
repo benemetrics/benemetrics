@@ -1,6 +1,6 @@
 import { describe, it, expect, spyOn } from "bun:test";
 import { projectDAO } from "db/dao/projects";
-import { appServiceDAO } from "db/dao/apps";
+import { appDAO, appServiceDAO } from "db/dao/apps";
 import { eventsDAO } from "clickhouse/dao/events";
 import { cached, store } from "../cache";
 import { FLAG_PING, nats } from "../nats";
@@ -614,6 +614,38 @@ describe("Projects & Apps Management", () => {
       },
     );
     expect(denied.status).toBe(400);
+  });
+
+  it("answers 404 when the app is gone after the access check", async () => {
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "Gone" })
+    ).json()) as { id: string };
+    const app = (await (
+      await apiRequest("POST", `/api/projects/${project.id}/apps`, {
+        name: "gone",
+        platform: "service",
+      })
+    ).json()) as AppResponse;
+    expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(200);
+    await appDAO.delete(app.id);
+    for (const [method, path, body] of [
+      ["PATCH", "", { name: "renamed" }],
+      ["POST", "/rotate-key", undefined],
+    ] as const)
+      expect(
+        (await apiRequest(method, `/api/apps/${app.id}${path}`, body)).status,
+      ).toBe(404);
+    expect(
+      (
+        await apiRequest("PUT", `/api/apps/${app.id}/log-config`, {
+          format: "json",
+          regex: "",
+          unmapped: "drop",
+          version: 1,
+          mappings: [],
+        })
+      ).status,
+    ).toBe(400);
   });
 
   it("stops accepting a rotated key for cached log pipelines", async () => {

@@ -301,9 +301,12 @@ live here.
   and swapped in with `RENAME`, which drops the fields of deleted apps; the
   hash carries the marker's 5 minute TTL, and `addApps` on a missing hash
   only leaves a partial one without `ready`, which the next read replaces.
-- An app id in `app-projects` always exists, because deleting the app
-  removes it. So `update`, `rotatePublicKey`, `findIngestById` and `delete`
-  in the app DAO assume their row exists.
+- An app id in `app-projects` can outlive its app for a moment: a delete
+  that lands between the access check and the handler, or up to 5 minutes
+  after a rebuild that raced the delete. So `update`, `rotatePublicKey` and
+  `findIngestById` return `undefined` for a missing row and the routes
+  answer 404. Saving the log setup of a missing app fails earlier, on the
+  `app_services` foreign key, with the same 400 an SDK app gets.
 - Routes resolve the caller with `.resolve(permissions)` in each route file,
   so it runs once per request.
 - Metrics without an app or project read the caller's projects

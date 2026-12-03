@@ -117,7 +117,7 @@ describe("rotatePublicKey", () => {
     const target = await makeApp(project.id);
     const other = await makeApp(project.id);
 
-    const rotated = await appDAO.rotatePublicKey(target.id);
+    const rotated = (await appDAO.rotatePublicKey(target.id))!;
     expect(rotated.publicKey).not.toBe(target.publicKey);
     expect(rotated.publicKey).not.toBe(other.publicKey);
     expect(rotated.publicKey).toMatch(/^[0-9a-f]{32}$/);

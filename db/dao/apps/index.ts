@@ -45,7 +45,8 @@ export const appDAO = {
   findByPublicKey: (publicKey: string) =>
     ingestApp(eq(apps.publicKey, publicKey)).then(([row]) => row),
 
-  findIngestById: (id: string) => ingestApp(eq(apps.id, id)).then(one),
+  findIngestById: (id: string) =>
+    ingestApp(eq(apps.id, id)).then(([row]) => row),
 
   update: (id: string, data: Pick<AppInsert, "name">) =>
     db
@@ -53,7 +54,7 @@ export const appDAO = {
       .set(data)
       .where(eq(apps.id, id))
       .returning(appPublicFields)
-      .then(one),
+      .then(([row]) => row),
 
   listByProject: (
     projectId: string,
@@ -80,7 +81,7 @@ export const appDAO = {
         ...appPublicFields,
         oldPublicKey: hexKey(sql`old.public_key`),
       })
-      .then(one),
+      .then(([row]) => row),
 
   delete: (id: string) =>
     db.delete(apps).where(eq(apps.id, id)).returning(appKeyFields),

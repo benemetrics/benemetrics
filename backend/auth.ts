@@ -1,10 +1,10 @@
 import { env } from "bun";
 import { status } from "elysia";
-import { appDAO } from "db/dao/apps";
+import { appDAO, appServiceDAO } from "db/dao/apps";
 import * as jose from "jose";
 import * as client from "openid-client";
 import { accessDAO, type Access } from "db/dao/permissions/access";
-import { cached, store } from "./cache";
+import { cached, cachedMany, forget, keys } from "./cache";
 
 const jwksURI = (
   env.OIDC_ISSUER && env.OIDC_CLIENT_ID
@@ -99,22 +99,39 @@ export async function forgetApps(
 ) {
   await Promise.all(
     gone.flatMap(({ publicKey, tokenHash }) => [
-      store(`dsn:${publicKey}`, null),
-      tokenHash && store(`upload:${tokenHash}`, null),
+      forget(keys.apps.byPublicKey(publicKey)),
+      tokenHash && forget(keys.apps.byToken(tokenHash)),
     ]),
   );
 }
 
-export async function authorizedApp({ request }: { request: Request }) {
+function publicKey(request: Request) {
   const key = (
     new URL(request.url).searchParams.get("sentry_key") ??
     request.headers.get("X-Sentry-Auth")?.match(/sentry_key=([^,]+)/)?.[1] ??
     request.headers.get("X-Glitchlog-Key")
   )?.toLowerCase();
-  const app =
-    key && /^[0-9a-f]{32}$/.test(key)
-      ? await cached(`dsn:${key}`, () => appDAO.findByPublicKey(key))
-      : undefined;
+  if (!key || !/^[0-9a-f]{32}$/.test(key))
+    throw status(401, { error: "Unauthorized - Invalid DSN" });
+  return key;
+}
+
+export async function authorizedApp({ request }: { request: Request }) {
+  const key = publicKey(request);
+  const app = await cached(keys.apps.byPublicKey(key).row, () =>
+    appDAO.findByPublicKey(key),
+  );
   if (!app) throw status(401, { error: "Unauthorized - Invalid DSN" });
   return { app };
+}
+
+export async function authorizedLogApp({ request }: { request: Request }) {
+  const key = publicKey(request);
+  const node = keys.apps.byPublicKey(key);
+  const [app, logConfig] = await cachedMany([
+    [node.row, () => appDAO.findByPublicKey(key)],
+    [node.logConfig, () => appServiceDAO.findLogConfig(key)],
+  ]);
+  if (!app) throw status(401, { error: "Unauthorized - Invalid DSN" });
+  return { app, logConfig };
 }

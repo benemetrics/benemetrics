@@ -1,4 +1,5 @@
 import { redis } from "bun";
+import { keys } from "backend/cache";
 import { db } from "db";
 import {
   permissionGrants,
@@ -50,16 +51,20 @@ function byKey(
   return access;
 }
 
-function write(prefix: string, keys: string[], access: Map<string, Access>) {
-  return keys.map((key) =>
-    access.has(key)
+function write(
+  redisKey: (key: string) => string,
+  ids: string[],
+  access: Map<string, Access>,
+) {
+  return ids.map((id) =>
+    access.has(id)
       ? redis.send("SET", [
-          `${prefix}${key}`,
-          JSON.stringify(access.get(key)),
+          redisKey(id),
+          JSON.stringify(access.get(id)),
           "EX",
           "600",
         ])
-      : redis.del(`${prefix}${key}`),
+      : redis.del(redisKey(id)),
   );
 }
 
@@ -72,10 +77,10 @@ function rebuild() {
       ruleRows().then(byKey),
     ]);
     await Promise.all([
-      ...write("access:user:", [...grants.keys()], grants),
-      ...write("access:group:", [...rules.keys()], rules),
+      ...write(keys.access.user, [...grants.keys()], grants),
+      ...write(keys.access.group, [...rules.keys()], rules),
     ]);
-    await redis.send("SET", ["permissions:ready", "1", "EX", "300"]);
+    await redis.send("SET", [keys.access.ready, "1", "EX", "300"]);
   })().finally(() => (rebuilding = undefined)));
 }
 
@@ -85,9 +90,9 @@ export const accessDAO = {
     groups: string[],
   ): Promise<Access | undefined> => {
     const [ready, ...entries] = (await redis.send("MGET", [
-      "permissions:ready",
-      `access:user:${identityId}`,
-      ...groups.map((group) => `access:group:${group}`),
+      keys.access.ready,
+      keys.access.user(identityId),
+      ...groups.map(keys.access.group),
     ])) as (string | null)[];
     if (!ready) {
       await rebuild();
@@ -123,8 +128,8 @@ export const accessDAO = {
         : new Map<string, Access>(),
     ]);
     await Promise.all([
-      ...write("access:user:", identities, grants),
-      ...write("access:group:", groups, rules),
+      ...write(keys.access.user, identities, grants),
+      ...write(keys.access.group, groups, rules),
     ]);
   },
 };

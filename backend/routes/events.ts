@@ -4,14 +4,66 @@ import {
   readIngestBody,
   ingestLimits,
 } from "../ingest-limits";
-import { authorizedApp } from "../auth";
+import { authorizedApp, authorizedLogApp } from "../auth";
 import { dispatchIngestedEvent, ingest, sdkItems } from "../domain/ingest";
 import { convertOtlpToEnvelopes } from "../domain/otlp-convert";
 import type { OtlpExportTraceServiceRequest } from "../protocol/otlp";
 import { parseEnvelope, usableEventId } from "../domain/envelope";
 import { mapRecord } from "shared/log-pipeline";
 
+const logRoutes = new Elysia().resolve(authorizedLogApp).post(
+  "/:projectId/logs",
+  async ({ app, logConfig, request }) => {
+    if (!logConfig)
+      return status(400, {
+        error: "Logs need a service app with a saved log setup",
+      });
+    const lines = (await readIngestBody(request, { growsWhenLarge: false }))
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+    assertItemCount(lines.length, "Logs");
+    if (lines.length === 0) return status(400, { error: "Empty log batch" });
+    const now = new Date().toISOString();
+    const stored = lines.flatMap((line) => {
+      const mapped = mapRecord(line, logConfig, now);
+      if (mapped.status === "fail") return [];
+      const { event_id, message, level, timestamp, ...rest } =
+        mapped.record as Record<string, unknown>;
+      const eventId = usableEventId(event_id) ? event_id : crypto.randomUUID();
+      return ingest(
+        app,
+        {
+          header: { event_id: eventId, sent_at: now },
+          items: [
+            {
+              header: {
+                type: "event",
+                content_type: "application/json",
+                length: line.length,
+              },
+              payload: {
+                event_id: eventId,
+                message,
+                level,
+                timestamp,
+                ...rest,
+              },
+            },
+          ],
+        },
+        "log",
+      );
+    });
+    if (stored.length === 0)
+      return status(400, { error: "No log message found" });
+    return { ids: (await Promise.all(stored)).map(({ id }) => id) };
+  },
+  { parse: "none" },
+);
+
 export const ingestionRoutes = new Elysia()
+  .use(logRoutes)
   .resolve(authorizedApp)
   .post(
     "/:projectId/envelope/",
@@ -63,59 +115,6 @@ export const ingestionRoutes = new Elysia()
         }),
         "store",
       );
-    },
-    { parse: "none" },
-  )
-  .post(
-    "/:projectId/logs",
-    async ({ app, request }) => {
-      const { logConfig } = app;
-      if (!logConfig)
-        return status(400, {
-          error: "Logs need a service app with a saved log setup",
-        });
-      const lines = (await readIngestBody(request, { growsWhenLarge: false }))
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean);
-      assertItemCount(lines.length, "Logs");
-      if (lines.length === 0) return status(400, { error: "Empty log batch" });
-      const now = new Date().toISOString();
-      const stored = lines.flatMap((line) => {
-        const mapped = mapRecord(line, logConfig, now);
-        if (mapped.status === "fail") return [];
-        const { event_id, message, level, timestamp, ...rest } =
-          mapped.record as Record<string, unknown>;
-        const eventId = usableEventId(event_id)
-          ? event_id
-          : crypto.randomUUID();
-        return ingest(
-          app,
-          {
-            header: { event_id: eventId, sent_at: now },
-            items: [
-              {
-                header: {
-                  type: "event",
-                  content_type: "application/json",
-                  length: line.length,
-                },
-                payload: {
-                  event_id: eventId,
-                  message,
-                  level,
-                  timestamp,
-                  ...rest,
-                },
-              },
-            ],
-          },
-          "log",
-        );
-      });
-      if (stored.length === 0)
-        return status(400, { error: "No log message found" });
-      return { ids: (await Promise.all(stored)).map(({ id }) => id) };
     },
     { parse: "none" },
   )

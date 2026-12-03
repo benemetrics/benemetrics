@@ -213,7 +213,7 @@ live here.
   `app_sdks`, so source maps cannot exist without an SDK row and are deleted
   with it.
 - Upload requests resolve their token through the cache under
-  `upload:<tokenHash>`, and a rotation stores `null` for the old hash.
+  `keys.apps.byToken(tokenHash)`, and a rotation forgets the old hash's node.
   `lastUsedAt` is
   written in the background, at most once a minute, so no upload request
   waits on it.
@@ -227,18 +227,28 @@ live here.
 - The DSN path's project id is never read: Sentry SDKs require an integer
   there, and the public key alone identifies the app.
 - The ingest routes (envelope, `/store/`, `/logs`, OTLP) live together in
-  `backend/routes/events.ts` behind one `.resolve(authorizedApp)`, so each
-  handler receives the app the way `/api/apps/:appId` routes do. The OFREP
-  and flag tracking routes use the same resolve.
+  `backend/routes/events.ts`. Envelope, `/store/` and OTLP sit behind
+  `.resolve(authorizedApp)`; `/logs` sits behind `authorizedLogApp`, which
+  also returns the log setup. Each handler receives the app the way
+  `/api/apps/:appId` routes do. The OFREP and flag tracking routes use
+  `authorizedApp`.
 - `authorizedApp` (`backend/auth.ts`) checks the key is 32 hex characters
   before the lookup: anything else can never match, and reaching the uuid
   column with it would throw instead of answering 401.
-- Every ingest path and OFREP flag evaluation resolve a key through one Redis
-  read-through cache under `dsn:<publicKey>`: the key's app (`id`,
-  `projectId`, `platform`, `publicKey`) with its saved log setup, so a hit is
-  one Redis `GET` and never touches Postgres. Unknown keys are not cached, so
-  they always reach Postgres.
-- `backend/cache.ts` has two calls. `cached(key, load)` is for readers: it
+- Every Redis key lives in one tree, `keys` in `backend/cache.ts`. A node
+  groups the keys of one credential under one prefix: `byPublicKey(pk)` is
+  `row` (`apps:<pk>`) and `logConfig` (`apps:<pk>:log-config`), `byToken`
+  is `row` (`apps:upload:<hash>`). `forget(node)` deletes every leaf of the
+  node and stores the `null` tombstone on its `row`, in one round trip, with
+  no `SCAN`. A new cached value under a credential is a new leaf, and every
+  delete of that node picks it up.
+- Every ingest path and OFREP flag evaluation resolve a key through the
+  read-through cache on `byPublicKey(pk).row`: the key's app (`id`,
+  `projectId`, `platform`, `publicKey`), so a hit is one Redis `GET` and
+  never touches Postgres. `/logs` reads `row` and `logConfig` in one `MGET`
+  (`cachedMany`), so it is one round trip as well. Unknown keys and apps
+  without a log setup are not cached, so they always reach Postgres.
+- `backend/cache.ts` has these calls. `cached(key, load)` is for readers: it
   returns the cached value, or runs `load` and stores a non-empty result with
   `SET NX`, so it only fills an empty slot. `store(key, value)` is for
   writers, after their database write: a plain `SET` of the new truth, the
@@ -248,20 +258,21 @@ live here.
   hour. Entries live an hour. Concurrent calls for one key share one lookup,
   so a request arriving during a write can get the value read just before
   it. A Redis failure falls back to `load`.
+- `cachedMany(entries)` reads several keys in one `MGET` and runs `cached`
+  for each miss, so a full hit is one round trip.
 - The writers know which keys they change from the write itself: rotating
   the key returns `old.public_key`, rotating the upload token returns
   `old.token_hash`, and deleting an app or project returns each app's public
-  key and token hash (`appKeyFields`), which `forgetApps` stores as `null`.
-  Saving the log setup reloads the ingest row and stores it under its key.
-- Two admin writes on the same app within milliseconds can leave the
-  earlier one's value cached for up to an hour: a log setup save that read
-  the row before a concurrent key rotation can store it back under the old
-  key.
+  key and token hash (`appKeyFields`), which `forgetApps` forgets.
+  Saving the log setup reads the app's public key and stores only the
+  `logConfig` leaf; it never writes the app's `row`. A save that read the
+  key just before a rotation writes the old key's leaf, which nothing reads
+  again, since the old key's `row` is a tombstone.
 - Admins (the `OIDC_ADMIN_GROUP` claim) skip every access check:
   `permissions` returns `perms: null` for them without touching Redis.
 - For everyone else, access lives in Redis keys that only writers and the
-  rebuild set: `access:user:<identityId>` from the identity's enabled
-  grant and `access:group:<group>` from the group's enabled rules, each
+  rebuild set: `keys.access.user(identityId)` (`access:user:<id>`) from the identity's enabled
+  grant and `keys.access.group(group)` from the group's enabled rules, each
   `{ [projectId]: writable }`. `permissions` reads the user's key and one per
   token group in one `MGET` and merges them. No key at all is a 401; a write
   by someone with no writable project is a 403.
@@ -269,7 +280,7 @@ live here.
   write touches, the old and the new one when an update renames them
   (`RETURNING old.*`). Deleting a project refreshes the identities and groups
   linked to it. Creating projects or apps changes nobody's access.
-- `app-projects` is a Redis hash from app id to project id, kept by the
+- `keys.apps.projects` (`apps:projects`) is a Redis hash from app id to project id, kept by the
   apps code in `routes/apps.ts`, not by the access data. Apps never move, so
   `appProject` fills it on a miss: it reads the app's project from Postgres,
   stores it with `HSET` and answers 404 for an unknown app, for admins too.
@@ -287,8 +298,8 @@ live here.
   segment routes pass the loaded row's project id. Admin requests on an
   unknown project id reach the handlers, which answer with their own 404 or
   an empty list.
-- `permissions:ready` marks a complete rebuild of the access keys, and the
-  `ready` field of `app-projects` one of the hash. Both expire after 5
+- `keys.access.ready` (`access:ready`) marks a complete rebuild of the access keys, and the
+  `ready` field of `apps:projects` one of the hash. Both expire after 5
   minutes, and the next read after that (or after Redis lost its data)
   rebuilds the set from Postgres, once per process, then answers. So
   anything a write could not reach is corrected within 5 minutes: a Redis
@@ -298,12 +309,12 @@ live here.
 - The rebuild overwrites every access key and gives each a 10 minute TTL,
   longer than the marker's, so a key never lapses while its marker stands;
   writers set the same TTL. A key no rebuild rewrites (a grant or rule that
-  is gone) expires on its own. `app-projects` is rebuilt into a fresh key
+  is gone) expires on its own. `apps:projects` is rebuilt into a fresh key
   and swapped in with `RENAME`, which drops the fields of deleted apps; the
   hash carries the marker's 5 minute TTL, and a miss written to a missing
   hash only leaves a partial one without `ready`, which the next read
   replaces.
-- An app id in `app-projects` can outlive its app for a moment: a delete
+- An app id in `apps:projects` can outlive its app for a moment: a delete
   that lands between the access check and the handler, or up to 5 minutes
   after a rebuild that raced the delete. So `update`, `rotatePublicKey` and
   `findIngestById` return `undefined` for a missing row and the routes

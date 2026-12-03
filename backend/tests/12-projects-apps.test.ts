@@ -1,8 +1,9 @@
 import { describe, it, expect, spyOn } from "bun:test";
+import { redis } from "bun";
 import { projectDAO } from "db/dao/projects";
 import { appDAO, appServiceDAO } from "db/dao/apps";
 import { eventsDAO } from "clickhouse/dao/events";
-import { cached, store } from "../cache";
+import { cached, keys, store } from "../cache";
 import { FLAG_PING, nats } from "../nats";
 import { STREAM_CONSUMERS } from "../stream-consumers";
 import { jetstream } from "@nats-io/jetstream";
@@ -251,14 +252,16 @@ describe("Projects & Apps Management", () => {
     const spy = spyOn(projectDAO, "delete").mockImplementationOnce((async (
       id: string,
     ) => {
-      await cached(`dsn:${app.publicKey}`, async () => app);
+      await cached(keys.apps.byPublicKey(app.publicKey).row, async () => app);
       return remove(id);
     }) as never);
     expect(
       (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
     ).toBe(200);
     spy.mockRestore();
-    expect(await cached(`dsn:${app.publicKey}`, async () => app)).toBeNull();
+    expect(
+      await cached(keys.apps.byPublicKey(app.publicKey).row, async () => app),
+    ).toBeNull();
   });
 
   it("rejects a malformed list cursor with 400", async () => {
@@ -703,12 +706,16 @@ describe("Projects & Apps Management", () => {
     ).toBe(200);
     const warm = await fetch(logUrl, { method: "POST", body: record });
     expect(warm.status).toBe(200);
+    const node = keys.apps.byPublicKey(appData.publicKey);
+    expect(await redis.get(node.logConfig)).not.toBeNull();
 
     const rotated = await apiRequest(
       "POST",
       `/api/apps/${appData.id}/rotate-key`,
     );
     expect(rotated.status).toBe(200);
+    expect(await redis.get(node.logConfig)).toBeNull();
+    expect(await redis.get(node.row)).toBe("null");
 
     const stale = await fetch(logUrl, { method: "POST", body: record });
     expect(stale.status).toBe(401);

@@ -20,7 +20,7 @@ import { objectStore, replayObjectPrefix } from "../domain/ingest";
 import { isDisallowedLiteral } from "../domain/egress";
 import { checkLogRegex } from "shared/log-pipeline";
 import { redis } from "bun";
-import { store } from "../cache";
+import { forget, keys, store } from "../cache";
 import { assertAccess, forgetApps, permissions, requireAdmin } from "../auth";
 import {
   displayName,
@@ -44,7 +44,7 @@ let rebuilding: Promise<unknown> | undefined;
 function rebuildAppProjects() {
   return (rebuilding ??= (async () => {
     const links = await appDAO.listProjectLinks();
-    const next = `app-projects:${crypto.randomUUID()}`;
+    const next = `${keys.apps.projects}:${crypto.randomUUID()}`;
     await redis.send("HSET", [
       next,
       ...links.flatMap(({ id, projectId }) => [id, projectId]),
@@ -52,12 +52,12 @@ function rebuildAppProjects() {
       "1",
     ]);
     await redis.expire(next, 300);
-    await redis.send("RENAME", [next, "app-projects"]);
+    await redis.send("RENAME", [next, keys.apps.projects]);
   })().finally(() => (rebuilding = undefined)));
 }
 
 export async function removeApps(ids: string[]) {
-  if (ids.length > 0) await redis.send("HDEL", ["app-projects", ...ids]);
+  if (ids.length > 0) await redis.send("HDEL", [keys.apps.projects, ...ids]);
 }
 
 export async function appProject({
@@ -66,7 +66,7 @@ export async function appProject({
   params: { appId: string };
 }): Promise<{ projectId: string }> {
   const [projectId, ready] = (await redis.send("HMGET", [
-    "app-projects",
+    keys.apps.projects,
     appId,
     "ready",
   ])) as (string | null)[];
@@ -77,7 +77,7 @@ export async function appProject({
   if (projectId) return { projectId };
   const [link] = await appDAO.listProjectLinks(appId);
   if (!link) throw status(404, "");
-  await redis.send("HSET", ["app-projects", appId, link.projectId]);
+  await redis.send("HSET", [keys.apps.projects, appId, link.projectId]);
   return { projectId: link.projectId };
 }
 
@@ -216,7 +216,7 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
           const rotated = await appDAO.rotatePublicKey(appId);
           if (!rotated) return status(404, "");
           const { oldPublicKey, ...app } = rotated;
-          await store(`dsn:${oldPublicKey}`, null);
+          await forget(keys.apps.byPublicKey(oldPublicKey));
           return app;
         })
         .put(
@@ -229,7 +229,10 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
             const saved = await appServiceDAO.set(appId, { logConfig });
             const app = await appDAO.findIngestById(appId);
             if (!app) return status(404, "");
-            await store(`dsn:${app.publicKey}`, app);
+            await store(
+              keys.apps.byPublicKey(app.publicKey).logConfig,
+              saved.logConfig,
+            );
             return saved;
           },
           { body: logConfigSchema },
@@ -266,7 +269,7 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
                   ? status(400, { error: "Service apps have no source maps" })
                   : status(404, "");
               const { oldTokenHash, ...token } = rotated;
-              if (oldTokenHash) await store(`upload:${oldTokenHash}`, null);
+              if (oldTokenHash) await forget(keys.apps.byToken(oldTokenHash));
               return token;
             }),
         )

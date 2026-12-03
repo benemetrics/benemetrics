@@ -21,10 +21,8 @@ const ingestApp = (where: SQL) =>
       projectId: apps.projectId,
       platform: apps.platform,
       publicKey: appPublicFields.publicKey,
-      logConfig: appServices.logConfig,
     })
     .from(apps)
-    .leftJoin(appServices, eq(appServices.appId, apps.id))
     .where(where);
 
 export const appDAO = {
@@ -101,6 +99,14 @@ export const appServiceDAO = {
       .onConflictDoUpdate({ target: appServices.appId, set: data })
       .returning(appServiceFields)
       .then(one),
+
+  findLogConfig: (publicKey: string) =>
+    db
+      .select({ logConfig: appServices.logConfig })
+      .from(appServices)
+      .innerJoin(apps, eq(apps.id, appServices.appId))
+      .where(eq(apps.publicKey, publicKey))
+      .then(([row]) => row?.logConfig ?? null),
 
   claimDueScrapes: () =>
     db

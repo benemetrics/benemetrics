@@ -15,7 +15,7 @@ import { unzipSync } from "fflate";
 import { sourceMapDAO } from "db/dao/source-maps";
 import { sourceMapChunkDAO } from "db/dao/source-maps/chunks";
 import { appSdkDAO } from "db/dao/apps";
-import { cached } from "../cache";
+import { cached, keys } from "../cache";
 import { mapsFromBundle } from "../source-maps";
 import {
   ingestLimits,
@@ -55,7 +55,7 @@ export const sourceMapUploadRoutes = new Elysia({
     const tokenHash = raw && Bun.SHA256.hash(raw, "hex");
     const sdk =
       tokenHash &&
-      (await cached(`upload:${tokenHash}`, () =>
+      (await cached(keys.apps.byToken(tokenHash).row, () =>
         appSdkDAO.findByTokenHash(tokenHash),
       ));
     if (!sdk)

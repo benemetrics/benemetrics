@@ -4,6 +4,7 @@
 // replicas from repeating the same ClickHouse queries in the same tick.
 
 import { redis } from "bun";
+import { keys } from "../cache";
 import { isClickHouseCircuitOpen } from "clickhouse";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import { evaluateThresholdRules } from "./evaluation";
@@ -15,7 +16,7 @@ export function startAlertSweeper() {
       try {
         if (
           (await redis.send("SET", [
-            "alerts:sweeper:lock",
+            keys.alerts.sweeperLock,
             crypto.randomUUID(),
             "PX",
             "55000",

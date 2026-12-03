@@ -54,9 +54,7 @@ describe("auth guards", () => {
       headers: { authorization: "Basic abc" },
     });
     expect(basic.status).toBe(401);
-    expect(await basic.json()).toEqual({
-      error: "Unauthorized - Admin authentication required",
-    });
+    expect(await basic.json()).toEqual({ error: "Unauthorized" });
   });
 });
 

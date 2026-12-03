@@ -85,16 +85,10 @@ export function assertAccess({
 export async function permissions({ request }: { request: Request }) {
   const [type, token] = request.headers.get("authorization")?.split(" ") ?? [];
   const user = type === "Bearer" && token ? await verifyWithIdP(token) : null;
-  if (!user)
-    throw status(401, {
-      error: "Unauthorized - Admin authentication required",
-    });
+  if (!user) throw status(401, { error: "Unauthorized" });
   if (user.isAdmin) return { user, perms: null };
   const perms = await accessDAO.read(user.id, [...user.groups]);
-  if (!perms)
-    throw status(401, {
-      error: "Unauthorized - Admin authentication required",
-    });
+  if (!perms) throw status(401, { error: "Unauthorized" });
   if (isMutation(request) && !Object.values(perms).includes(true))
     throw status(403, { error: "Write access required" });
   return { user, perms };

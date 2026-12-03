@@ -22,7 +22,13 @@ export default function AppLayout() {
   const params = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const { data: detail, notFound, error, reload } = useAppDetail(params.projectId, params.appId);
+  const {
+    data: detail,
+    notFound,
+    error,
+    reload,
+    mutate,
+  } = useAppDetail(params.projectId, params.appId);
   const [action, setAction] = useState<"rotate" | "delete" | "token" | null>(null);
   const [editing, setEditing] = useState(false);
   const [purge, setPurge] = useState(false);
@@ -62,7 +68,10 @@ export default function AppLayout() {
         `/api/apps/${app.id}/source-map-token/rotate`,
       );
       setRevealed({ appId: app.id, token: rotated.token });
-      reload();
+      mutate((d) => ({
+        ...d,
+        sourceMapToken: { tokenPrefix: rotated.tokenPrefix, lastUsedAt: rotated.lastUsedAt },
+      }));
       toast.success("Source map token rotated");
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not rotate token");
@@ -136,9 +145,9 @@ export default function AppLayout() {
           app={app}
           onCancel={() => setEditing(false)}
           submit={(input) => api.patch<AppRecord>(`/api/apps/${app.id}`, { name: input.name })}
-          onDone={() => {
+          onDone={(saved) => {
             setEditing(false);
-            reload();
+            mutate((d) => ({ ...d, app: { ...d.app, name: saved.name } }));
             toast.success("App saved");
           }}
         />
@@ -233,8 +242,8 @@ export default function AppLayout() {
         onConfirm={async () => {
           setAction(null);
           try {
-            await api.post<AppRecord>(`/api/apps/${app.id}/rotate-key`);
-            reload();
+            const rotated = await api.post<AppRecord>(`/api/apps/${app.id}/rotate-key`);
+            mutate((d) => ({ ...d, app: { ...d.app, ...rotated } }));
             toast.success(`${ingestLabel} public key rotated`);
           } catch (cause) {
             toast.error(cause instanceof Error ? cause.message : "Could not rotate the key");

@@ -9,6 +9,7 @@ export interface Resource<T> {
   notFound: boolean;
   loading: boolean;
   reload: () => void;
+  mutate: (update: (data: T) => T) => void;
 }
 
 interface ResourceOptions {
@@ -33,6 +34,10 @@ export function useResource<T>(
   loadRef.current = load;
 
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
+  const mutate = useCallback(
+    (update: (data: T) => T) => setData((data) => data && update(data)),
+    [],
+  );
 
   useEffect(() => {
     if (!enabled) {
@@ -70,5 +75,5 @@ export function useResource<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, enabled, reloadKey]);
 
-  return { data, error, notFound, loading, reload };
+  return { data, error, notFound, loading, reload, mutate };
 }

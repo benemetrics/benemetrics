@@ -19,8 +19,7 @@ import { summarizeReleases } from "../domain/releases";
 import { objectStore, replayObjectPrefix } from "../domain/ingest";
 import { isDisallowedLiteral } from "../domain/egress";
 import { checkLogRegex } from "shared/log-pipeline";
-import { redis } from "bun";
-import { forget, keys, store } from "../cache";
+import { cached, forget, keys, store } from "../cache";
 import { assertAccess, forgetApps, permissions, requireAdmin } from "../auth";
 import {
   displayName,
@@ -39,46 +38,16 @@ import {
 
 const URL_TTL_SECONDS = 900;
 
-let rebuilding: Promise<unknown> | undefined;
-
-function rebuildAppProjects() {
-  return (rebuilding ??= (async () => {
-    const links = await appDAO.listProjectLinks();
-    const next = `${keys.apps.projects}:${crypto.randomUUID()}`;
-    await redis.send("HSET", [
-      next,
-      ...links.flatMap(({ id, projectId }) => [id, projectId]),
-      "ready",
-      "1",
-    ]);
-    await redis.expire(next, 300);
-    await redis.send("RENAME", [next, keys.apps.projects]);
-  })().finally(() => (rebuilding = undefined)));
-}
-
-export async function removeApps(ids: string[]) {
-  if (ids.length > 0) await redis.send("HDEL", [keys.apps.projects, ...ids]);
-}
-
 export async function appProject({
   params: { appId },
 }: {
   params: { appId: string };
 }): Promise<{ projectId: string }> {
-  const [projectId, ready] = (await redis.send("HMGET", [
-    keys.apps.projects,
-    appId,
-    "ready",
-  ])) as (string | null)[];
-  if (!ready) {
-    await rebuildAppProjects();
-    return appProject({ params: { appId } });
-  }
-  if (projectId) return { projectId };
-  const [link] = await appDAO.listProjectLinks(appId);
-  if (!link) throw status(404, "");
-  await redis.send("HSET", [keys.apps.projects, appId, link.projectId]);
-  return { projectId: link.projectId };
+  const projectId = await cached(keys.apps.byId(appId).project, () =>
+    appDAO.findProjectId(appId),
+  );
+  if (!projectId) throw status(404, "");
+  return { projectId };
 }
 
 const ruleParams = arktype({ appId: "string.uuid", ruleId: "string.uuid" });
@@ -275,7 +244,7 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
               appId,
               () => query.purge === "true" && queueAppPurge(projectId, appId),
             );
-            await Promise.all([forgetApps(gone), removeApps([appId])]);
+            await forgetApps(gone);
             return { success: true };
           },
           { query: arktype({ purge: "'true' | 'false'?" }) },

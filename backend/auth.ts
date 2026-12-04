@@ -97,7 +97,8 @@ export async function permissions({ request }: { request: Request }) {
 
 export async function forgetApps(gone: AppKeys[]) {
   await Promise.all(
-    gone.flatMap(({ publicKey, tokenHash }) => [
+    gone.flatMap(({ id, publicKey, tokenHash }) => [
+      forget(keys.apps.byId(id)),
       forget(keys.apps.byPublicKey(publicKey)),
       tokenHash && forget(keys.apps.byToken(tokenHash)),
     ]),

@@ -15,7 +15,6 @@ import { permissionRules } from "db/schema/permissions";
 import { projectDAO } from "db/dao/projects";
 import { oidcProvider } from "e2e/oidc-provider";
 import { redis } from "bun";
-import { appProject } from "../routes/apps";
 import { keys } from "../cache";
 
 import { handleFetch, TEST_ORIGIN, uniq } from "./test-helpers";
@@ -278,12 +277,8 @@ describe("Permission scope engine", () => {
     const group = `expiring-${uniq()}`;
     await createGroupRule(group);
     await accessDAO.read(`expiring-${uniq()}`, [group]);
-    await expect(
-      appProject({ params: { appId: crypto.randomUUID() } }),
-    ).rejects.toMatchObject({ code: 404 });
     const ttl = (key: string) => redis.send("TTL", [key]) as Promise<number>;
     expect(await ttl(keys.access.ready)).toBeWithin(1, 301);
     expect(await ttl(keys.access.group(group))).toBeGreaterThan(300);
-    expect(await ttl(keys.apps.projects)).toBeWithin(1, 301);
   });
 });

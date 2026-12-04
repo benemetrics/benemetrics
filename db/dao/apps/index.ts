@@ -19,11 +19,12 @@ export const appDAO = {
   create: (data: AppInsert) =>
     db.insert(apps).values(data).returning(appPublicFields).then(one),
 
-  listProjectLinks: (id?: string) =>
+  findProjectId: (id: string) =>
     db
-      .select({ id: apps.id, projectId: apps.projectId })
+      .select({ projectId: apps.projectId })
       .from(apps)
-      .where(id ? eq(apps.id, id) : undefined),
+      .where(eq(apps.id, id))
+      .then(([row]) => row?.projectId),
 
   findById: (id: string) =>
     db

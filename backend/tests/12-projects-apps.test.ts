@@ -3,7 +3,7 @@ import { redis } from "bun";
 import { projectDAO } from "db/dao/projects";
 import { appDAO, appServiceDAO } from "db/dao/apps";
 import { eventsDAO } from "clickhouse/dao/events";
-import { cached, keys, store } from "../cache";
+import { cached, forget, keys, store } from "../cache";
 import { FLAG_PING, nats, natsStream } from "../nats";
 import { STREAM_CONSUMERS } from "../stream-consumers";
 import { jetstream } from "@nats-io/jetstream";
@@ -260,7 +260,7 @@ describe("Projects & Apps Management", () => {
     ).toBe(200);
     spy.mockRestore();
     expect(
-      await cached(keys.apps.byPublicKey(app.publicKey).row, async () => app),
+      await redis.get(keys.apps.byPublicKey(app.publicKey).row),
     ).toBeNull();
   });
 
@@ -642,7 +642,25 @@ describe("Projects & Apps Management", () => {
     }
   });
 
-  it("finds an app the app-projects hash has not seen yet", async () => {
+  it("forgets a deleted app's project", async () => {
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "Forget" })
+    ).json()) as { id: string };
+    const app = (await (
+      await apiRequest("POST", `/api/projects/${project.id}/apps`, {
+        name: "forget",
+        platform: "service",
+      })
+    ).json()) as AppResponse;
+    expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(200);
+    const key = keys.apps.byId(app.id).project;
+    expect(await redis.get(key)).toBe(JSON.stringify(project.id));
+    await apiRequest("DELETE", `/api/apps/${app.id}`);
+    expect(await redis.get(key)).toBeNull();
+    expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(404);
+  });
+
+  it("finds an app created outside the API", async () => {
     const project = (await (
       await apiRequest("POST", "/api/projects", { name: "Unseen" })
     ).json()) as { id: string };
@@ -738,7 +756,7 @@ describe("Projects & Apps Management", () => {
     );
     expect(rotated.status).toBe(200);
     expect(await redis.get(node.logConfig)).toBeNull();
-    expect(await redis.get(node.row)).toBe("null");
+    expect(await redis.get(node.row)).toBeNull();
 
     const stale = await fetch(logUrl, { method: "POST", body: record });
     expect(stale.status).toBe(401);
@@ -820,15 +838,6 @@ describe("Projects & Apps Management", () => {
 });
 
 describe("Read-through cache", () => {
-  it("never overwrites a value a writer stored during the load", async () => {
-    const key = `test:${crypto.randomUUID()}`;
-    await cached(key, async () => {
-      await store(key, "fresh");
-      return "stale";
-    });
-    expect(await cached(key, async () => "other")).toBe("fresh");
-  });
-
   it("serves a cached entry until a writer stores a new one", async () => {
     const key = `test:${crypto.randomUUID()}`;
     await cached(key, async () => "first");
@@ -837,17 +846,11 @@ describe("Read-through cache", () => {
     expect(await cached(key, async () => "second")).toBe("third");
   });
 
-  it("answers a forgotten key from the cache without loading", async () => {
+  it("loads again once a key is forgotten", async () => {
     const key = `test:${crypto.randomUUID()}`;
-    await store(key, null);
-    let loads = 0;
-    expect(
-      await cached(key, async () => {
-        loads += 1;
-        return "revived";
-      }),
-    ).toBeNull();
-    expect(loads).toBe(0);
+    await cached(key, async () => "first");
+    await forget({ key });
+    expect(await cached(key, async () => "second")).toBe("second");
   });
 
   it("loads once for concurrent misses and never caches a miss", async () => {

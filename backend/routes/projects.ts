@@ -17,7 +17,6 @@ import {
 } from "../domain/route-schemas";
 import { appPlatform } from "shared/apps";
 import { queueAppPurge } from "../domain/app-purge";
-import { removeApps } from "./apps";
 
 const channelType =
   "'email' | 'webhook' | 'slack' | 'rocketchat' | 'pagerduty' | 'opsgenie' | 'msteams' | 'victorops'";
@@ -190,10 +189,7 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
                 query.purge === "true" &&
                 Promise.all(gone.map((app) => queueAppPurge(id, app.id))),
             );
-            await Promise.all([
-              forgetApps(gone),
-              removeApps(gone.map(({ id }) => id)),
-            ]);
+            await forgetApps(gone);
             return { success: true };
           },
           { query: arktype({ purge: "'true' | 'false'?" }) },

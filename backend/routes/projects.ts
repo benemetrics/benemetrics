@@ -113,9 +113,9 @@ export const projectRoutes = new Elysia({ prefix: "/projects" })
         .delete(
           "/channels/:channelId",
           async ({ params: { id, channelId } }) => {
-            await assertFound(alertChannelDAO.findInProject(id, channelId));
-            const blocking =
-              await alertChannelDAO.deleteUnlessSoleTarget(channelId);
+            const blocking = await assertFound(
+              alertChannelDAO.deleteUnlessSoleTarget(id, channelId),
+            );
             if (blocking.length > 0) {
               return status(409, {
                 error: `channel is the only target of rule(s): ${blocking.join(", ")}`,

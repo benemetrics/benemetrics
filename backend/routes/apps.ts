@@ -159,12 +159,12 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
         .patch(
           "/rules/:ruleId",
           async ({ params: { appId, ruleId }, projectId, body }) => {
-            await assertFound(alertRuleDAO.findInApp(appId, ruleId));
             const { channelIds, ...patch } = body;
             if (channelIds)
               await assertChannelsInProject(channelIds, projectId);
             return assertFound(
               alertRuleDAO.updateMerged(
+                appId,
                 ruleId,
                 (rule) => ({ ...patch, ...normalizeRule(rule, patch) }),
                 channelIds,
@@ -226,14 +226,9 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
               const problem = checkLogRegex(logConfig.regex);
               if (problem) return status(400, { error: problem });
             }
-            const saved = await appServiceDAO.set(appId, { logConfig });
-            const app = await appDAO.findIngestById(appId);
-            if (!app) return status(404, "");
-            await store(
-              keys.apps.byPublicKey(app.publicKey).logConfig,
-              saved.logConfig,
+            return appServiceDAO.set(appId, { logConfig }, (publicKey) =>
+              store(keys.apps.byPublicKey(publicKey).logConfig, logConfig),
             );
-            return saved;
           },
           { body: logConfigSchema },
         )
@@ -409,17 +404,14 @@ export const appsRoutes = new Elysia({ prefix: "/apps" })
             )
             .patch(
               "/:id",
-              async ({ params: { appId, id }, body }) => {
-                if (!(await issueDAO.findById(id, appId)))
-                  return status(404, "");
-                return issueDAO.update(id, appId, {
+              async ({ params: { appId, id }, body }) =>
+                (await issueDAO.update(id, appId, {
                   status: body.status,
                   resolvedAt:
                     body.status === "resolved"
                       ? new Date().toISOString()
                       : null,
-                });
-              },
+                })) ?? status(404, ""),
               {
                 params: issueParams,
                 body: arktype({

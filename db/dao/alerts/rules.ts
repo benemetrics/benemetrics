@@ -62,13 +62,6 @@ export const alertRuleDAO = {
       .limit(1)
       .then(([row]) => row),
 
-  findInApp: (appId: string, id: string) =>
-    selectRulesWithChannels(
-      and(eq(alertRules.appId, appId), eq(alertRules.id, id)),
-    )
-      .limit(1)
-      .then(([row]) => row),
-
   listPaged: (options: { appId: string; cursor?: string; limit?: number }) =>
     selectRulesWithChannels(
       and(
@@ -101,9 +94,8 @@ export const alertRuleDAO = {
         ),
       ),
 
-  // Serialises the read-merge-write. The route's pre-read is only for
-  // authorisation; the merge itself uses the locked row.
   updateMerged: async (
+    appId: string,
     id: string,
     build: (
       current: typeof alertRules.$inferSelect,
@@ -114,7 +106,7 @@ export const alertRuleDAO = {
       const [current] = await tx
         .select()
         .from(alertRules)
-        .where(eq(alertRules.id, id))
+        .where(and(eq(alertRules.appId, appId), eq(alertRules.id, id)))
         .for("update");
       if (!current) return false;
       await tx

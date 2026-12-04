@@ -196,6 +196,16 @@ describe("Issue query protocol", () => {
     }
   });
 
+  it("does not change an issue through another app", async () => {
+    const response = await apiRequest(
+      "PATCH",
+      `/api/apps/${otherAppId}/issues/${betaId}`,
+      { status: "resolved" },
+    );
+    expect(response.status).toBe(404);
+    expect((await issueDAO.findById(betaId, appId))?.status).toBe("unresolved");
+  });
+
   it("filters by each event attribute, included and excluded", async () => {
     const cases: Array<[IssueFilter, string[]]> = [
       [{ types: ["message"] }, ["msg:gamma"]],

@@ -15,6 +15,8 @@
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import { evaluateThresholdRules } from "../alerting/evaluation";
 import { issueDAO } from "db/dao/issues";
+import { alertRuleDAO } from "db/dao/alerts/rules";
+import { alertChannelDAO } from "db/dao/alerts/channels";
 import {
   handleFetch as fetch,
   TEST_ORIGIN,
@@ -676,6 +678,25 @@ describe("Alerting (channels, rules, threshold evaluation)", () => {
         { channelIds: [foreign.id] },
       );
       expect(foreignResponse.status).toBe(400);
+
+      const crossApp = await apiRequest(
+        "PATCH",
+        `/api/apps/${other.id}/rules/${created.id}`,
+        { name: "moved" },
+      );
+      expect(crossApp.status).toBe(404);
+      const crossProject = await apiRequest(
+        "DELETE",
+        `/api/projects/${other.projectId}/channels/${channel.id}`,
+      );
+      expect(crossProject.status).toBe(404);
+      expect(
+        (await alertRuleDAO.findById(created.id))?.name.startsWith("targeted"),
+      ).toBe(true);
+      expect(
+        (await alertChannelDAO.findInProject(appRecord.projectId, channel.id))
+          ?.id,
+      ).toBe(channel.id);
 
       await apiRequest(
         "DELETE",

@@ -266,10 +266,13 @@ live here.
   the key returns `old.public_key`, rotating the upload token returns
   `old.token_hash`, and deleting an app or project returns each app's public
   key and token hash (`appKeyFields`), which `forgetApps` forgets.
-  Saving the log setup reads the app's public key and stores only the
-  `logConfig` leaf; it never writes the app's `row`. A save that read the
-  key just before a rotation writes the old key's leaf, which nothing reads
-  again, since the old key's `row` is a tombstone.
+  Saving the log setup gets the app's public key from the upsert's
+  `RETURNING` and stores only the `logConfig` leaf, inside the transaction
+  while the `app_services` row is still locked. Two concurrent saves
+  therefore reach Redis in the same order as Postgres, and a failed store
+  rolls the save back. It never writes the app's `row`. A save that
+  returned the key just before a rotation writes the old key's leaf, which
+  nothing reads again, since the old key's `row` is a tombstone.
 - Admins (the `OIDC_ADMIN_GROUP` claim) skip every access check:
   `permissions` returns `perms: null` for them without touching Redis.
 - For everyone else, access lives in Redis keys that only writers and the

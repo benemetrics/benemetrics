@@ -11,20 +11,9 @@ import {
   type AppKeys,
 } from "db/schema/apps";
 import type { ScrapeConfig } from "shared/apps";
-import { eq, and, asc, gt, isNotNull, ne, sql, type SQL } from "drizzle-orm";
+import { eq, and, asc, gt, isNotNull, ne, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
-
-const ingestApp = (where: SQL) =>
-  db
-    .select({
-      id: apps.id,
-      projectId: apps.projectId,
-      platform: apps.platform,
-      publicKey: appPublicFields.publicKey,
-    })
-    .from(apps)
-    .where(where);
 
 export const appDAO = {
   create: (data: AppInsert) =>
@@ -45,10 +34,16 @@ export const appDAO = {
       .then(([row]) => row),
 
   findByPublicKey: (publicKey: string) =>
-    ingestApp(eq(apps.publicKey, publicKey)).then(([row]) => row),
-
-  findIngestById: (id: string) =>
-    ingestApp(eq(apps.id, id)).then(([row]) => row),
+    db
+      .select({
+        id: apps.id,
+        projectId: apps.projectId,
+        platform: apps.platform,
+        publicKey: appPublicFields.publicKey,
+      })
+      .from(apps)
+      .where(eq(apps.publicKey, publicKey))
+      .then(([row]) => row),
 
   update: (id: string, data: Pick<AppInsert, "name">) =>
     db
@@ -100,13 +95,21 @@ export const appServiceDAO = {
   set: (
     appId: string,
     data: Omit<typeof appServices.$inferInsert, "appId" | "platform">,
+    beforeCommit: (publicKey: string) => unknown = () => {},
   ) =>
-    db
-      .insert(appServices)
-      .values({ appId, ...data })
-      .onConflictDoUpdate({ target: appServices.appId, set: data })
-      .returning(appServiceFields)
-      .then(one),
+    db.transaction(async (tx) => {
+      const { publicKey, ...saved } = await tx
+        .insert(appServices)
+        .values({ appId, ...data })
+        .onConflictDoUpdate({ target: appServices.appId, set: data })
+        .returning({
+          ...appServiceFields,
+          publicKey: sql<string>`(select ${hexKey(apps.publicKey)} from ${apps} where ${apps.id} = ${appServices.appId})`,
+        })
+        .then(one);
+      await beforeCommit(publicKey);
+      return saved;
+    }),
 
   findLogConfig: (publicKey: string) =>
     db

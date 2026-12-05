@@ -1,17 +1,17 @@
 import { Elysia, sse, status } from "elysia";
 import { type as arktype } from "arktype";
 import { cron } from "@elysia/cron";
-import { FLAG_CHANGE_SUBJECT, FLAG_PING, nats } from "../nats";
-import { assertFound } from "../domain/route-schemas";
+import { FLAG_CHANGE_SUBJECT, FLAG_PING, nats } from "../../nats";
+import { assertFound } from "../../domain/route-schemas";
 import { featureFlagDAO } from "db/dao/feature-flags";
 import { flagExposureDAO } from "clickhouse/dao/flag-exposures";
 import { flagMetricDAO } from "clickhouse/dao/flag-metrics";
-import { authorizedApp } from "../auth";
+import { authorizedApp } from "../../auth";
 import {
   evaluateFlag,
   evaluateMany,
   matchedSegmentIds,
-} from "../domain/flag-evaluation";
+} from "../../domain/flag-evaluation";
 
 export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
   .use(
@@ -188,7 +188,6 @@ export const trackRoutes = new Elysia({ prefix: "/benemetrics/flags" })
         }),
       ]);
       return {
-        success: true,
         flagKey: body.flagKey,
         variantKey: result.variantKey,
       };

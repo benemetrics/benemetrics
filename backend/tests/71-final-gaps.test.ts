@@ -7,9 +7,8 @@ import { projectDAO } from "db/dao/projects";
 import { foreignKeyViolationConstraint } from "db/pg-errors";
 import { resolveSegments } from "../domain/flag-validation";
 import { mergeParams, raw, where } from "clickhouse/params";
-import { requireAdmin } from "../auth";
 import { handleFetch, TEST_ORIGIN, uniq } from "./test-helpers";
-import { expectHttpError, expectHttpErrorAsync } from "./assert-http";
+import { expectHttpErrorAsync } from "./assert-http";
 
 describe("ClickHouse parameter composition", () => {
   it("merges fragments and rejects duplicate names", () => {
@@ -44,12 +43,7 @@ describe("segment resolution", () => {
 });
 
 describe("auth guards", () => {
-  it("rejects non-admins and non-Bearer schemes", async () => {
-    expectHttpError(
-      () => requireAdmin({ isAdmin: false }),
-      403,
-      "Admin access required",
-    );
+  it("rejects non-Bearer schemes", async () => {
     const basic = await handleFetch(`${TEST_ORIGIN}/api/projects`, {
       headers: { authorization: "Basic abc" },
     });

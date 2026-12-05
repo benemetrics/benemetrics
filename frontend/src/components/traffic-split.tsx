@@ -8,8 +8,16 @@ export function SplitBar({ arms }: { arms: { key: string; weight: number }[] }) 
   const rest = remainder(arms.map((a) => a.weight));
   return (
     <div className="space-y-1">
-      <div className="flex h-3 overflow-hidden rounded-full border bg-muted" role="img" aria-label="Traffic split">
-        <div className="bg-muted-foreground/25" style={{ width: `${rest}%` }} title={`default ${rest}%`} />
+      <div
+        className="flex h-3 overflow-hidden rounded-full border bg-muted"
+        role="img"
+        aria-label="Traffic split"
+      >
+        <div
+          className="bg-muted-foreground/25"
+          style={{ width: `${rest}%` }}
+          title={`default ${rest}%`}
+        />
         {arms.map((a, i) => (
           <div
             key={a.key}
@@ -21,7 +29,8 @@ export function SplitBar({ arms }: { arms: { key: string; weight: number }[] }) 
       </div>
       <div className="flex flex-wrap gap-3 font-mono text-[11px] text-muted-foreground">
         <span className="flex items-center gap-1">
-          <i className="h-2 w-2 rounded-full bg-muted-foreground/25" />default {rest}%
+          <i className="h-2 w-2 rounded-full bg-muted-foreground/25" />
+          default {rest}%
         </span>
         {arms.map((a, i) => (
           <span key={a.key} className="flex items-center gap-1">
@@ -85,7 +94,9 @@ export function SplitSlider({
   const ref = useRef<HTMLDivElement>(null);
   const weights = arms.map((a) => a.weight);
   const rest = remainder(weights);
-  const edges = [rest, ...weights].reduce<number[]>((acc, w) => [...acc, (acc.at(-1) ?? 0) + w], []).slice(0, -1);
+  const edges = [rest, ...weights]
+    .reduce<number[]>((acc, w) => [...acc, (acc.at(-1) ?? 0) + w], [])
+    .slice(0, -1);
   // Handles stacked on the same spot would cover each other; fan them out so each stays grabbable.
   const offsets = edges.map((pos, k) => {
     const same = edges.map((p, j) => (p === pos ? j : -1)).filter((j) => j >= 0);
@@ -114,11 +125,17 @@ export function SplitSlider({
               key={a.key}
               className={cn(
                 "flex min-w-0 items-center justify-center overflow-hidden font-mono text-[11px]",
-                i === 0 ? "bg-muted text-muted-foreground" : cn(armColors[(i - 1) % armColors.length], "text-primary-foreground"),
+                i === 0
+                  ? "bg-muted text-muted-foreground"
+                  : cn(armColors[(i - 1) % armColors.length], "text-primary-foreground"),
               )}
               style={{ width: `${a.weight}%` }}
             >
-              {a.weight >= 8 && <span className="truncate px-1">{a.key} {a.weight}%</span>}
+              {a.weight >= 8 && (
+                <span className="truncate px-1">
+                  {a.key} {a.weight}%
+                </span>
+              )}
             </div>
           ))}
         </div>
@@ -144,7 +161,9 @@ export function SplitSlider({
           />
         ))}
       </div>
-      <p className="text-[11px] text-muted-foreground">Drag a handle to move people between neighbouring arms, or type exact numbers below.</p>
+      <p className="text-[11px] text-muted-foreground">
+        Drag a handle to move people between neighbouring arms, or type exact numbers below.
+      </p>
     </div>
   );
 }

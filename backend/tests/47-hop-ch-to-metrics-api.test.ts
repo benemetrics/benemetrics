@@ -79,7 +79,7 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
     const from = new Date(base - 10 * 60_000).toISOString();
     const to = new Date(base + 60_000).toISOString();
     const response = await fetch(
-      `${TEST_ORIGIN}/api/metrics/series?metric=duration&projectId=${app.projectId}&from=${from}&to=${to}`,
+      `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/series?metric=duration&from=${from}&to=${to}`,
       { headers: ADMIN_HEADERS },
     );
     expect(response.status).toBe(200);
@@ -123,7 +123,7 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
     const to = new Date(base + 2 * 60_000).toISOString();
     const series = (query: string) =>
       fetch(
-        `${TEST_ORIGIN}/api/metrics/series?metric=duration&appId=${app.appId}&from=${from}&to=${to}&stepSeconds=60&${query}`,
+        `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/series?metric=duration&from=${from}&to=${to}&stepSeconds=60&${query}`,
         { headers: ADMIN_HEADERS },
       );
 
@@ -155,7 +155,7 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
     // ClickHouse aggregates every bucket of a read, so a read spanning too
     // many buckets is rejected.
     const huge = await fetch(
-      `${TEST_ORIGIN}/api/metrics/series?metric=duration&appId=${app.appId}&from=1970-01-01T00:00:00.000Z&stepSeconds=1`,
+      `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/series?metric=duration&from=1970-01-01T00:00:00.000Z&stepSeconds=1`,
       { headers: ADMIN_HEADERS },
     );
     expect(huge.status).toBe(400);
@@ -232,33 +232,32 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
 
     const from = new Date(base - 10 * 60_000).toISOString();
     const to = new Date(base + 60_000).toISOString();
-    const breakdown = async (scope: string, limit?: number, total = false) =>
+    const breakdown = async (appId: string, limit?: number, total = false) =>
       (await (
         await fetch(
-          `${TEST_ORIGIN}/api/metrics/breakdown?metric=duration&${scope}&from=${from}&to=${to}&total=${total}${limit ? `&limit=${limit}` : ""}`,
+          `${TEST_ORIGIN}/api/apps/${appId}/metrics/breakdown?metric=duration&from=${from}&to=${to}&total=${total}${limit ? `&limit=${limit}` : ""}`,
           { headers: ADMIN_HEADERS },
         )
       ).json()) as BreakdownBody;
 
-    const byProject = await breakdown(`projectId=${app.projectId}`);
-    expect(byProject.data.map((row) => row.dimension)).toEqual([
+    const byFirstApp = await breakdown(app.appId);
+    expect(byFirstApp.data.map((row) => row.dimension)).toEqual([
       "GET /checkout",
-      "GET /cart",
       "POST /orders",
     ]);
-    expect(byProject.data[0]).toMatchObject({
+    expect(byFirstApp.data[0]).toMatchObject({
       dimension: "GET /checkout",
       count: 3,
       mean: 20,
       p50: 20,
     });
-    expect(byProject.data[0]!.p95).toBeCloseTo(29);
+    expect(byFirstApp.data[0]!.p95).toBeCloseTo(29);
 
-    const limited = await breakdown(`projectId=${app.projectId}`, 1);
+    const limited = await breakdown(app.appId, 1);
     expect(limited.data).toHaveLength(1);
     expect(limited.data[0]!.dimension).toBe("GET /checkout");
 
-    const byApp = await breakdown(`appId=${secondApp.id}`);
+    const byApp = await breakdown(secondApp.id);
     expect(byApp.data).toEqual([
       {
         dimension: "GET /cart",
@@ -272,7 +271,7 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
     ]);
 
     // `total` folds every dimension of the scope into one row.
-    const total = await breakdown(`appId=${app.appId}`, undefined, true);
+    const total = await breakdown(app.appId, undefined, true);
     expect(total.data).toHaveLength(1);
     expect(total.data[0]).toMatchObject({
       dimension: "",
@@ -283,7 +282,7 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
     // No samples: no row (not a row of NaN quantiles).
     const empty = (await (
       await fetch(
-        `${TEST_ORIGIN}/api/metrics/breakdown?metric=no_such_metric&appId=${app.appId}&total=true`,
+        `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/breakdown?metric=no_such_metric&total=true`,
         { headers: ADMIN_HEADERS },
       )
     ).json()) as BreakdownBody;
@@ -294,19 +293,19 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
     const app = await startTestApp();
     const now = Date.now();
     const inverted = await fetch(
-      `${TEST_ORIGIN}/api/metrics/series?metric=duration&from=${new Date(now).toISOString()}&to=${new Date(now - 60_000).toISOString()}`,
+      `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/series?metric=duration&from=${new Date(now).toISOString()}&to=${new Date(now - 60_000).toISOString()}`,
       { headers: ADMIN_HEADERS },
     );
     expect(inverted.status).toBe(400);
 
     const unknownApp = await fetch(
-      `${TEST_ORIGIN}/api/metrics/series?metric=duration&appId=${crypto.randomUUID()}`,
+      `${TEST_ORIGIN}/api/apps/${crypto.randomUUID()}/metrics/series?metric=duration`,
       { headers: ADMIN_HEADERS },
     );
     expect(unknownApp.status).toBe(404);
 
     const unauthenticated = await fetch(
-      `${TEST_ORIGIN}/api/metrics/series?metric=duration&projectId=${app.projectId}`,
+      `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/series?metric=duration`,
     );
     expect(unauthenticated.status).toBe(401);
   }, 20000);
@@ -351,9 +350,9 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
 
     const from = new Date(base - 10 * 60_000).toISOString();
     const to = new Date(base + 60_000).toISOString();
-    const series = async (scopeQuery: string) => {
+    const series = async (appId: string) => {
       const response = await fetch(
-        `${TEST_ORIGIN}/api/metrics/series?metric=duration&${scopeQuery}&from=${from}&to=${to}`,
+        `${TEST_ORIGIN}/api/apps/${appId}/metrics/series?metric=duration&from=${from}&to=${to}`,
         { headers },
       );
       return {
@@ -365,19 +364,13 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
       };
     };
 
-    // The owned project and app are readable.
-    expect((await series(`projectId=${owned.projectId}`)).status).toBe(200);
-    expect((await series(`appId=${owned.appId}`)).status).toBe(200);
+    // The owned app is readable, and only its samples come back.
+    const owned200 = await series(owned.appId);
+    expect(owned200.status).toBe(200);
+    expect(owned200.body.points).toHaveLength(1);
+    expect(owned200.body.points[0]!.mean).toBe(100);
 
-    // Another project and its app are not.
-    expect((await series(`projectId=${other.projectId}`)).status).toBe(404);
-    expect((await series(`appId=${other.appId}`)).status).toBe(404);
-
-    // An unscoped read defaults to the caller's apps, not every app.
-    const unscoped = await series("");
-    expect(unscoped.status).toBe(200);
-    expect(unscoped.body.points).toHaveLength(1);
-    expect(unscoped.body.points[0]!.count).toBe(1);
-    expect(unscoped.body.points[0]!.mean).toBe(100);
+    // Another project's app is not.
+    expect((await series(other.appId)).status).toBe(404);
   }, 20000);
 });

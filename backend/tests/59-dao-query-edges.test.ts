@@ -26,12 +26,16 @@ describe("feature-flag list filters", () => {
   it("filters by type within the project", async () => {
     const ids: Record<string, string> = {};
     for (const type of ["boolean", "string"] as const) {
-      const response = await admin("POST", "/api/feature-flags", {
-        projectId: app.projectId,
-        key: `edge-${type}-${uniq()}`,
-        type,
-        value: type === "boolean" ? false : "a",
-      });
+      const response = await admin(
+        "POST",
+        `/api/projects/${app.projectId}/feature-flags`,
+        {
+          projectId: app.projectId,
+          key: `edge-${type}-${uniq()}`,
+          type,
+          value: type === "boolean" ? false : "a",
+        },
+      );
       expect(response.status).toBe(200);
       ids[type] = (await json<{ id: string }>(response)).id;
     }
@@ -39,7 +43,7 @@ describe("feature-flag list filters", () => {
     const strings = await json<Array<{ id: string }>>(
       await admin(
         "GET",
-        `/api/feature-flags?projectId=${app.projectId}&type=string&limit=100`,
+        `/api/projects/${app.projectId}/feature-flags?type=string&limit=100`,
       ),
     );
     expect(strings.map((flag) => flag.id)).toEqual([ids.string!]);

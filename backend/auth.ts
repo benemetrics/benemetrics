@@ -4,7 +4,6 @@ import { appDAO, appServiceDAO } from "db/dao/apps";
 import type { AppKeys } from "db/schema/apps";
 import * as jose from "jose";
 import * as client from "openid-client";
-import { accessDAO, type Access } from "db/dao/permissions/access";
 import { cached, cachedMany, forget, keys } from "./cache";
 
 const jwksURI = (
@@ -50,49 +49,24 @@ export const verifyWithIdP = async (token: string) => {
         .map((group) => String(group).trim().toLowerCase())
         .filter((group) => group.length > 0),
     );
-    return {
-      id: `${payload.iss}-${payload.sub}`,
-      groups,
-      isAdmin: groups.has((env.OIDC_ADMIN_GROUP ?? "admin").toLowerCase()),
-    };
+    return { id: `${payload.iss}-${payload.sub}`, groups };
   } catch (error) {
     console.log(error);
     return null;
   }
 };
 
-export function requireAdmin(user: { isAdmin: boolean }): void {
-  if (!user.isAdmin) throw status(403, { error: "Admin access required" });
-}
+export type User = NonNullable<Awaited<ReturnType<typeof verifyWithIdP>>>;
 
-function isMutation(request: Request): boolean {
-  return !["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase());
-}
-
-export function assertAccess({
-  request,
-  perms,
-  projectId,
-}: {
-  request: Request;
-  perms: Access | null;
-  projectId: string;
-}) {
-  const writable = perms?.[projectId];
-  if (perms && (writable === undefined || (!writable && isMutation(request))))
-    throw status(404, "");
-}
-
-export async function permissions({ request }: { request: Request }) {
+export async function bearerUser(request: Request): Promise<User> {
   const [type, token] = request.headers.get("authorization")?.split(" ") ?? [];
   const user = type === "Bearer" && token ? await verifyWithIdP(token) : null;
   if (!user) throw status(401, { error: "Unauthorized" });
-  if (user.isAdmin) return { user, perms: null };
-  const perms = await accessDAO.read(user.id, [...user.groups]);
-  if (!perms) throw status(401, { error: "Unauthorized" });
-  if (isMutation(request) && !Object.values(perms).includes(true))
-    throw status(403, { error: "Write access required" });
-  return { user, perms };
+  return user;
+}
+
+export function isMutation(request: Request): boolean {
+  return !["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase());
 }
 
 export async function forgetApps(gone: AppKeys[]) {

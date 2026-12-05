@@ -3,6 +3,7 @@ import type { Segment } from "@/lib/data";
 import type { FlagView } from "@/lib/flag-view";
 import { api } from "@/lib/api";
 import { Btn } from "@/components/ui-kit";
+import { useParams } from "@/components/app-link";
 import { audienceSentence, splitSentence, toBackendVariants } from "@/lib/flag-view";
 const inputClass =
   "w-full min-w-0 rounded-md border bg-card px-2 py-2 text-sm outline-none focus:border-primary";
@@ -16,6 +17,7 @@ export function FlagGroups({
   groups: Segment[];
   onChange: (groupIds: string[]) => void;
 }) {
+  const { projectId } = useParams();
   const [preview, setPreview] = useState<Record<string, string>>({});
   const [result, setResult] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -45,7 +47,7 @@ export function FlagGroups({
         variant: string;
         reason: string;
         value?: unknown;
-      }>(`/api/feature-flags/${flag.flagId}/dry-run`, {
+      }>(`/api/projects/${projectId}/feature-flags/${flag.flagId}/dry-run`, {
         targetingKey,
         context,
         segments: flag.groups,

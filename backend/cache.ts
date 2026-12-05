@@ -9,11 +9,6 @@ export const keys = {
     }),
     byToken: (tokenHash: string) => ({ row: `apps:upload:${tokenHash}` }),
   },
-  access: {
-    ready: "access:ready",
-    user: (identityId: string) => `access:user:${identityId}`,
-    group: (group: string) => `access:group:${group}`,
-  },
   alerts: { sweeperLock: "alerts:sweeper:lock" },
 };
 
@@ -58,4 +53,21 @@ export async function store(key: string, value: unknown): Promise<void> {
 
 export async function forget(node: Record<string, string>) {
   await redis.send("DEL", Object.values(node));
+}
+
+// Drops every cached permission scope (`user:<id>:*`, `user:admin:*`). Call
+// after any write that changes who sees which project or app.
+export async function dropAllScopes(): Promise<void> {
+  let cursor = "0";
+  do {
+    const [next, found] = (await redis.send("SCAN", [
+      cursor,
+      "MATCH",
+      "user:*",
+      "COUNT",
+      "1000",
+    ])) as [string, string[]];
+    if (found.length > 0) await redis.send("DEL", found);
+    cursor = next;
+  } while (cursor !== "0");
 }

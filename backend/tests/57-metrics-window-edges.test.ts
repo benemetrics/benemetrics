@@ -9,7 +9,7 @@
 
 import { describe, it, expect } from "bun:test";
 import { metricsDAO } from "clickhouse";
-import { autoStepSeconds } from "../routes/metrics";
+import { autoStepSeconds } from "../routes/authenticated/metrics";
 import {
   startTestApp,
   TEST_ORIGIN,
@@ -51,7 +51,7 @@ describe("Metrics window validation", () => {
     const to = new Date(base + 240_000).toISOString();
     const response = await admin(
       "GET",
-      `/api/metrics/series?metric=duration&appId=${app.appId}&stepSeconds=120&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+      `/api/apps/${app.appId}/metrics/series?metric=duration&stepSeconds=120&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
     );
     expect(response.status).toBe(200);
     const series = await json<{
@@ -70,18 +70,20 @@ describe("Metrics window validation", () => {
   });
 
   it("rejects a step above the maximum (400)", async () => {
+    const app = await startTestApp();
     const response = await admin(
       "GET",
-      "/api/metrics/series?metric=duration&stepSeconds=86401",
+      `/api/apps/${app.appId}/metrics/series?metric=duration&stepSeconds=86401`,
     );
     expect(response.status).toBe(400);
   });
 
   it("rejects out-of-range breakdown limits (400)", async () => {
+    const app = await startTestApp();
     for (const limit of [0, 101]) {
       const response = await admin(
         "GET",
-        `/api/metrics/breakdown?metric=duration&limit=${limit}`,
+        `/api/apps/${app.appId}/metrics/breakdown?metric=duration&limit=${limit}`,
       );
       expect(response.status).toBe(400);
     }
@@ -90,7 +92,7 @@ describe("Metrics window validation", () => {
   it("404s an unknown app on breakdown", async () => {
     const response = await admin(
       "GET",
-      `/api/metrics/breakdown?metric=duration&appId=${crypto.randomUUID()}`,
+      `/api/apps/${crypto.randomUUID()}/metrics/breakdown?metric=duration`,
     );
     expect(response.status).toBe(404);
   });

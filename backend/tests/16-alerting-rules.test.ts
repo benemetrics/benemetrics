@@ -689,7 +689,8 @@ describe("Alerting (channels, rules, threshold evaluation)", () => {
         "DELETE",
         `/api/projects/${other.projectId}/channels/${channel.id}`,
       );
-      expect(crossProject.status).toBe(404);
+      // Idempotent: a channel of another project deletes nothing, with 200.
+      expect(crossProject.status).toBe(200);
       expect(
         (await alertRuleDAO.findById(created.id))?.name.startsWith("targeted"),
       ).toBe(true);

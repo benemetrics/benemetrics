@@ -7,7 +7,6 @@ import { toIsoTimestamp } from "../time";
 interface MetricReadFilter {
   metric: string;
   projectId?: string;
-  projectIds?: string[];
   appIds?: string[];
   dimension?: string;
   from: string;
@@ -48,11 +47,6 @@ function metricsWhere(filter: MetricReadFilter): Fragment {
     filter.projectId
       ? raw(`projectId = {projectId:String}`, { projectId: filter.projectId })
       : undefined,
-    filter.projectIds
-      ? raw(`projectId IN {projectIds:Array(String)}`, {
-          projectIds: filter.projectIds,
-        })
-      : undefined,
     filter.appIds && filter.appIds.length > 0
       ? raw(`appId IN {appIds:Array(String)}`, { appIds: filter.appIds })
       : undefined,
@@ -68,7 +62,6 @@ export const metricsDAO = {
   async series(
     options: MetricReadFilter & { stepSeconds: number; top?: number },
   ): Promise<MetricSeriesPoint[]> {
-    if (options.projectIds?.length === 0) return [];
     const filters = metricsWhere(options);
     const rows = await chQuery<{
       key: string;
@@ -121,7 +114,6 @@ export const metricsDAO = {
   async breakdown(
     options: MetricReadFilter & { limit: number; total?: boolean },
   ): Promise<MetricBreakdownRow[]> {
-    if (options.projectIds?.length === 0) return [];
     const filters = metricsWhere(options);
     return (
       await chQuery<{

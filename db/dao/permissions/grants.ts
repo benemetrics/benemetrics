@@ -1,14 +1,17 @@
 import { db, type DbConn } from "db";
+import { apps } from "db/schema/apps";
+import { projects } from "db/schema/project";
 import {
   permissionGrantPublicFields,
   permissionGrants,
+  permissionRules,
+  permissionsRulesProjects,
   permissionsGrantsProjects,
   type PermissionGrantInsert,
 } from "db/schema/permissions";
-import { desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
-import { accessDAO } from "./access";
 
 async function projectsByGrant(
   grantIds: string[],
@@ -48,8 +51,8 @@ async function setProjects(
 }
 
 export const permissionGrantDAO = {
-  create: async (input: PermissionGrantInsert & { projectIds?: string[] }) => {
-    const created = await db.transaction(async (tx) => {
+  create: async (input: PermissionGrantInsert & { projectIds?: string[] }) =>
+    db.transaction(async (tx) => {
       const { projectIds, ...values } = input;
       const row = one(
         await tx
@@ -60,10 +63,7 @@ export const permissionGrantDAO = {
       const ids = projectIds ?? [];
       await setProjects(row.id, ids, tx);
       return { ...row, projectIds: ids };
-    });
-    await accessDAO.refresh({ identities: [created.identityId] });
-    return created;
-  },
+    }),
 
   list: async (options?: { cursor?: string; limit?: number }) => {
     const data = await db
@@ -83,8 +83,8 @@ export const permissionGrantDAO = {
   update: async (
     id: string,
     data: Partial<PermissionGrantInsert> & { projectIds?: string[] },
-  ) => {
-    const updated = await db.transaction(async (tx) => {
+  ) =>
+    db.transaction(async (tx) => {
       const { projectIds, ...values } = data;
       const [row] = await tx
         .update(permissionGrants)
@@ -93,10 +93,7 @@ export const permissionGrantDAO = {
           updatedAt: new Date().toISOString(),
         })
         .where(eq(permissionGrants.id, id))
-        .returning({
-          ...permissionGrantPublicFields,
-          oldIdentityId: sql<string>`old.identity_id`,
-        });
+        .returning(permissionGrantPublicFields);
       if (row && projectIds !== undefined) {
         await setProjects(id, projectIds, tx);
       }
@@ -107,27 +104,86 @@ export const permissionGrantDAO = {
             projectIds ?? (await projectsByGrant([id], tx)).get(id) ?? [],
         }
       );
-    });
-    if (!updated) return;
-    const { oldIdentityId, ...grant } = updated;
-    await accessDAO.refresh({
-      identities: [...new Set([oldIdentityId, grant.identityId])],
-    });
-    return grant;
+    }),
+
+  // Every project and app, all writable: the scope behind the admin group.
+  adminScope: async () => {
+    const [projectRows, appRows] = await Promise.all([
+      db.select({ id: projects.id }).from(projects),
+      db.select({ id: apps.id, projectId: apps.projectId }).from(apps),
+    ]);
+    return {
+      projects: projectRows.map(({ id }) => ({ id, writable: true })),
+      apps: appRows.map((app) => ({ ...app, writable: true })),
+    };
   },
 
-  delete: async (id: string) => {
-    const identities = await db.transaction(async (tx) => {
+  // The projects (and their apps) granted to an identity directly or through
+  // its groups; a project is writable when any link to it can write.
+  scope: async (identityId: string, userGroups: string[]) => {
+    const [grantLinks, ruleLinks] = await Promise.all([
+      db
+        .select({
+          projectId: permissionsGrantsProjects.projectId,
+          canWrite: permissionGrants.canWrite,
+        })
+        .from(permissionGrants)
+        .innerJoin(
+          permissionsGrantsProjects,
+          eq(permissionsGrantsProjects.permissionGrantId, permissionGrants.id),
+        )
+        .where(
+          and(
+            eq(permissionGrants.identityId, identityId),
+            eq(permissionGrants.isEnabled, true),
+          ),
+        ),
+      userGroups.length > 0
+        ? db
+            .select({
+              projectId: permissionsRulesProjects.projectId,
+              canWrite: permissionRules.canWrite,
+            })
+            .from(permissionRules)
+            .innerJoin(
+              permissionsRulesProjects,
+              eq(permissionsRulesProjects.permissionRuleId, permissionRules.id),
+            )
+            .where(
+              and(
+                inArray(permissionRules.group, userGroups),
+                eq(permissionRules.isEnabled, true),
+              ),
+            )
+        : Promise.resolve([]),
+    ]);
+    const writable = new Map<string, boolean>();
+    for (const { projectId, canWrite } of [...grantLinks, ...ruleLinks])
+      writable.set(projectId, writable.get(projectId) || canWrite);
+    const appRows =
+      writable.size > 0
+        ? await db
+            .select({ id: apps.id, projectId: apps.projectId })
+            .from(apps)
+            .where(inArray(apps.projectId, [...writable.keys()]))
+        : [];
+    return {
+      projects: [...writable].map(([id, canWrite]) => ({
+        id,
+        writable: canWrite,
+      })),
+      apps: appRows.map((app) => ({
+        ...app,
+        writable: writable.get(app.projectId)!,
+      })),
+    };
+  },
+
+  delete: async (id: string) =>
+    db.transaction(async (tx) => {
       await tx
         .delete(permissionsGrantsProjects)
         .where(eq(permissionsGrantsProjects.permissionGrantId, id));
-      return tx
-        .delete(permissionGrants)
-        .where(eq(permissionGrants.id, id))
-        .returning({ identityId: permissionGrants.identityId });
-    });
-    await accessDAO.refresh({
-      identities: identities.map(({ identityId }) => identityId),
-    });
-  },
+      await tx.delete(permissionGrants).where(eq(permissionGrants.id, id));
+    }),
 };

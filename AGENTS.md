@@ -19,3 +19,5 @@
 - Do not run the e2e suite on every change. Run the backend unit/integration tests for fast feedback; reserve e2e for large refactors.
 - Create database migrations with `bunx drizzle-kit generate`; do not hand-write migration files.
 - Do CPU work on the frontend whenever possible: parsing, formatting, validation, query construction and other client-side concerns. The backend should own data access, authorization, business invariants and SQL. Do not spend server CPU on work the client can do.
+- Every API response except POST must be idempotent: repeating a request returns the same success status. POST creates something new on every call, so it is the exception. A delete of something already gone still returns 200, not 404.
+- Let the HTTP status code carry success or failure. Do not return `{ success: true }` or similar flags in the body; a delete returns 200 with no body.

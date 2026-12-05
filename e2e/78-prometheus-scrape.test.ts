@@ -31,7 +31,7 @@ function series(appId: string, metric: string): Promise<SeriesPage> {
     async () =>
       (await (
         await fetch(
-          `${testServer.baseUrl}/api/metrics/series?metric=${metric}&appId=${appId}&stepSeconds=60`,
+          `${testServer.baseUrl}/api/apps/${appId}/metrics/series?metric=${metric}&stepSeconds=60`,
           { headers: ADMIN_HEADERS },
         )
       ).json()) as SeriesPage,
@@ -169,7 +169,7 @@ describe("Prometheus scrape ingestion", () => {
       42,
     );
     const temp = await fetch(
-      `${testServer.baseUrl}/api/metrics/series?metric=checkout_temp_celsius&appId=${appId}&stepSeconds=60`,
+      `${testServer.baseUrl}/api/apps/${appId}/metrics/series?metric=checkout_temp_celsius&stepSeconds=60`,
       { headers: ADMIN_HEADERS },
     );
     expect(((await temp.json()) as SeriesPage).points).toEqual([]);

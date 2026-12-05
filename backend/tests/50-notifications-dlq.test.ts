@@ -135,7 +135,6 @@ describe("Admin: notification DLQ", () => {
 
     const dismiss = await dlq(String(seqB), "DELETE");
     expect(dismiss.status).toBe(200);
-    expect(await dismiss.json()).toEqual({ dismissed: true });
     expect((await list()).map((entry) => entry.seq)).toEqual([seqA]);
   });
 
@@ -181,7 +180,6 @@ describe("Admin: notification DLQ", () => {
   it("answers unknown entries: dismiss is a no-op, resend is a 404", async () => {
     const dismiss = await dlq("999999999", "DELETE");
     expect(dismiss.status).toBe(200);
-    expect(await dismiss.json()).toEqual({ dismissed: false });
     expect((await dlq("999999999/resend", "POST")).status).toBe(404);
   });
 

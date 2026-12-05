@@ -1,7 +1,6 @@
 import "./arktype-config";
 import { Elysia, ElysiaCustomStatusResponse } from "elysia";
 import { staticPlugin } from "@elysiajs/static";
-import { permissions, requireAdmin } from "./auth";
 import {
   foreignKeyViolationConstraint,
   uniqueViolationConstraint,
@@ -11,17 +10,11 @@ import { join } from "node:path";
 import ui from "../frontend/public/index.html";
 import { startAlertSweeper } from "./alerting/sweeper";
 import { startMetricsScraper } from "./domain/prometheus";
-import { permissionRoutes } from "./routes/permissions";
-import { appsRoutes } from "./routes/apps";
 import { issueDAO } from "db/dao/issues";
-import { projectRoutes } from "./routes/projects";
-import { featureFlagRoutes, segmentRoutes } from "./routes/feature-flags";
-import { notificationRoutes } from "./routes/notifications";
-import { metricsRoutes } from "./routes/metrics";
-import { settingsRoutes } from "./routes/settings";
-import { ingestionRoutes } from "./routes/events";
-import { openFeatureRoutes, trackRoutes } from "./routes/ofrep";
-import { sourceMapUploadRoutes } from "./routes/cli";
+import { publicRoutes } from "./routes/public";
+import { authenticatedRoutes } from "./routes/authenticated";
+import { adminRoutes } from "./routes/admin";
+import { openFeatureRoutes } from "./routes/public/ofrep";
 
 // The side-effects consumers live in `backend/consumer-entry.ts` and never
 // start here: every API replica importing them would duplicate each durable
@@ -29,31 +22,9 @@ import { sourceMapUploadRoutes } from "./routes/cli";
 
 const SERVER_PORT = Number(process.env.PORT) || 31337;
 
-const publicRoutes = new Elysia({ name: "public-routes" })
-  .use(ingestionRoutes)
-  .use(sourceMapUploadRoutes)
-  .use(trackRoutes);
-
-const tokenRoutes = new Elysia({ name: "token-routes" })
-  .use(projectRoutes)
-  .use(appsRoutes)
-  .use(metricsRoutes)
-  .use(featureFlagRoutes)
-  .use(segmentRoutes);
-
-const adminRoutes = new Elysia({ name: "admin-routes" })
-  .resolve(permissions)
-  .resolve(({ user }) => {
-    requireAdmin(user);
-    return {};
-  })
-  .use(permissionRoutes)
-  .use(settingsRoutes)
-  .use(notificationRoutes);
-
 export const api = new Elysia({ name: "api", prefix: "/api" })
   .use(publicRoutes)
-  .use(tokenRoutes)
+  .use(authenticatedRoutes)
   .use(adminRoutes);
 
 export const app = new Elysia({

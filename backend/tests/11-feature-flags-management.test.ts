@@ -65,17 +65,21 @@ async function benemetricsRequest(
 describe("Feature Flags Management API", () => {
   describe("POST /api/feature-flags", () => {
     it("should create a new boolean feature flag", async () => {
-      const response = await apiRequest("POST", "/api/feature-flags", {
-        projectId: await flagProjectId(),
-        key: "new-checkout-flow",
-        description: "Enables the redesigned checkout experience",
-        type: "boolean",
-        value: false,
-        variants: [
-          { key: "control", name: "Control", value: false, weight: 50 },
-          { key: "treatment", name: "New Flow", value: true, weight: 50 },
-        ],
-      });
+      const response = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags`,
+        {
+          projectId: await flagProjectId(),
+          key: "new-checkout-flow",
+          description: "Enables the redesigned checkout experience",
+          type: "boolean",
+          value: false,
+          variants: [
+            { key: "control", name: "Control", value: false, weight: 50 },
+            { key: "treatment", name: "New Flow", value: true, weight: 50 },
+          ],
+        },
+      );
 
       expect(response.status).toBe(200);
       const data = (await response.json()) as FeatureFlag;
@@ -92,7 +96,7 @@ describe("Feature Flags Management API", () => {
     it("should attach an audience segment when creating a flag", async () => {
       const segmentResponse = await apiRequest(
         "POST",
-        "/api/feature-flags/segments",
+        `/api/projects/${await flagProjectId()}/feature-flags/segments`,
         {
           projectId: await flagProjectId(),
           name: `Audience Segment ${Date.now()}`,
@@ -108,13 +112,17 @@ describe("Feature Flags Management API", () => {
       const segment = (await segmentResponse.json()) as { id: string };
       expect(segment.id).toBeDefined();
 
-      const response = await apiRequest("POST", "/api/feature-flags", {
-        projectId: await flagProjectId(),
-        key: `audience-flag-${Date.now()}`,
-        type: "boolean",
-        value: false,
-        segments: [segment.id],
-      });
+      const response = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags`,
+        {
+          projectId: await flagProjectId(),
+          key: `audience-flag-${Date.now()}`,
+          type: "boolean",
+          value: false,
+          segments: [segment.id],
+        },
+      );
 
       expect(response.status).toBe(200);
       const data = (await response.json()) as FeatureFlag;
@@ -122,17 +130,21 @@ describe("Feature Flags Management API", () => {
     });
 
     it("should create a string feature flag with multiple variants", async () => {
-      const response = await apiRequest("POST", "/api/feature-flags", {
-        projectId: await flagProjectId(),
-        key: "button-color",
-        type: "string",
-        value: "blue",
-        variants: [
-          { key: "control", name: "Blue", value: "blue", weight: 33 },
-          { key: "variant_a", name: "Green", value: "green", weight: 33 },
-          { key: "variant_b", name: "Orange", value: "orange", weight: 34 },
-        ],
-      });
+      const response = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags`,
+        {
+          projectId: await flagProjectId(),
+          key: "button-color",
+          type: "string",
+          value: "blue",
+          variants: [
+            { key: "control", name: "Blue", value: "blue", weight: 33 },
+            { key: "variant_a", name: "Green", value: "green", weight: 33 },
+            { key: "variant_b", name: "Orange", value: "orange", weight: 34 },
+          ],
+        },
+      );
 
       expect(response.status).toBe(200);
       const data = (await response.json()) as FeatureFlag;
@@ -145,9 +157,13 @@ describe("Feature Flags Management API", () => {
     });
 
     it("should return 400 for missing required fields", async () => {
-      const response = await apiRequest("POST", "/api/feature-flags", {
-        projectId: await flagProjectId(),
-      });
+      const response = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags`,
+        {
+          projectId: await flagProjectId(),
+        },
+      );
 
       expect(response.status).toBe(400);
     });
@@ -155,7 +171,7 @@ describe("Feature Flags Management API", () => {
     it("should reject request without admin auth", async () => {
       const response = await apiRequest(
         "POST",
-        "/api/feature-flags",
+        `/api/projects/${await flagProjectId()}/feature-flags`,
         {
           projectId: await flagProjectId(),
           key: "no-auth-test",
@@ -173,7 +189,7 @@ describe("Feature Flags Management API", () => {
     it("should list feature flags with a limit", async () => {
       const projectId = (await startTestApp()).projectId;
       for (const suffix of ["a", "b", "c"]) {
-        await apiRequest("POST", "/api/feature-flags", {
+        await apiRequest("POST", `/api/projects/${projectId}/feature-flags`, {
           projectId,
           key: `limit-${suffix}-${Date.now()}`,
           type: "boolean",
@@ -182,7 +198,7 @@ describe("Feature Flags Management API", () => {
       }
       const response = await apiRequest(
         "GET",
-        `/api/feature-flags?projectId=${projectId}&limit=2`,
+        `/api/projects/${projectId}/feature-flags?limit=2`,
       );
       expect(response.status).toBe(200);
       expect((await response.json()) as FeatureFlag[]).toHaveLength(2);
@@ -192,7 +208,7 @@ describe("Feature Flags Management API", () => {
       const projectId = (await startTestApp()).projectId;
       const create = async (key: string) =>
         (await (
-          await apiRequest("POST", "/api/feature-flags", {
+          await apiRequest("POST", `/api/projects/${projectId}/feature-flags`, {
             projectId,
             key: `${key}-${Date.now()}`,
             type: "boolean",
@@ -201,13 +217,17 @@ describe("Feature Flags Management API", () => {
         ).json()) as FeatureFlag;
       const active = await create("status-active");
       await create("status-draft");
-      await apiRequest("POST", `/api/feature-flags/${active.id}/status`, {
-        status: "active",
-      });
+      await apiRequest(
+        "POST",
+        `/api/projects/${projectId}/feature-flags/${active.id}/status`,
+        {
+          status: "active",
+        },
+      );
 
       const response = await apiRequest(
         "GET",
-        `/api/feature-flags?projectId=${projectId}&status=active`,
+        `/api/projects/${projectId}/feature-flags?status=active`,
       );
       expect(response.status).toBe(200);
       const data = (await response.json()) as FeatureFlag[];
@@ -216,17 +236,21 @@ describe("Feature Flags Management API", () => {
 
     it("should filter by search case-insensitively", async () => {
       const suffix = "search-" + Date.now();
-      const createResponse = await apiRequest("POST", "/api/feature-flags", {
-        projectId: await flagProjectId(),
-        key: suffix,
-        type: "boolean",
-        value: false,
-      });
+      const createResponse = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags`,
+        {
+          projectId: await flagProjectId(),
+          key: suffix,
+          type: "boolean",
+          value: false,
+        },
+      );
       const created = (await createResponse.json()) as FeatureFlag;
 
       const response = await apiRequest(
         "GET",
-        `/api/feature-flags?search=${suffix.toUpperCase()}`,
+        `/api/projects/${await flagProjectId()}/feature-flags?search=${suffix.toUpperCase()}`,
       );
       expect(response.status).toBe(200);
       const data = (await response.json()) as FeatureFlag[];
@@ -236,7 +260,7 @@ describe("Feature Flags Management API", () => {
     it("should reject an invalid status filter", async () => {
       const response = await apiRequest(
         "GET",
-        "/api/feature-flags?status=bogus",
+        `/api/projects/${await flagProjectId()}/feature-flags?status=bogus`,
       );
       expect(response.status).toBe(400);
     });
@@ -244,17 +268,21 @@ describe("Feature Flags Management API", () => {
 
   describe("PATCH /api/feature-flags/:id", () => {
     it("should update a feature flag", async () => {
-      const createResponse = await apiRequest("POST", "/api/feature-flags", {
-        projectId: await flagProjectId(),
-        key: "update-test-" + Date.now(),
-        type: "boolean",
-        value: false,
-      });
+      const createResponse = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags`,
+        {
+          projectId: await flagProjectId(),
+          key: "update-test-" + Date.now(),
+          type: "boolean",
+          value: false,
+        },
+      );
       const created = (await createResponse.json()) as FeatureFlag;
 
       const response = await apiRequest(
         "PATCH",
-        `/api/feature-flags/${created.id}`,
+        `/api/projects/${await flagProjectId()}/feature-flags/${created.id}`,
         {
           description: "Updated description",
           primaryMetric: "checkout_completion",
@@ -268,17 +296,21 @@ describe("Feature Flags Management API", () => {
     });
 
     it("cannot overwrite internal columns through a patch", async () => {
-      const createResponse = await apiRequest("POST", "/api/feature-flags", {
-        projectId: await flagProjectId(),
-        key: "guard-test-" + Date.now(),
-        type: "boolean",
-        value: false,
-      });
+      const createResponse = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags`,
+        {
+          projectId: await flagProjectId(),
+          key: "guard-test-" + Date.now(),
+          type: "boolean",
+          value: false,
+        },
+      );
       const created = (await createResponse.json()) as FeatureFlag;
 
       const response = await apiRequest(
         "PATCH",
-        `/api/feature-flags/${created.id}`,
+        `/api/projects/${await flagProjectId()}/feature-flags/${created.id}`,
         {
           id: crypto.randomUUID(),
           createdAt: "1970-01-01T00:00:00.000Z",
@@ -294,17 +326,21 @@ describe("Feature Flags Management API", () => {
 
   describe("POST /api/feature-flags/:id/status", () => {
     it("should activate a feature flag", async () => {
-      const createResponse = await apiRequest("POST", "/api/feature-flags", {
-        projectId: await flagProjectId(),
-        key: "status-test-" + Date.now(),
-        type: "boolean",
-        value: false,
-      });
+      const createResponse = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags`,
+        {
+          projectId: await flagProjectId(),
+          key: "status-test-" + Date.now(),
+          type: "boolean",
+          value: false,
+        },
+      );
       const created = (await createResponse.json()) as FeatureFlag;
 
       const response = await apiRequest(
         "POST",
-        `/api/feature-flags/${created.id}/status`,
+        `/api/projects/${await flagProjectId()}/feature-flags/${created.id}/status`,
         {
           status: "active",
         },
@@ -316,21 +352,29 @@ describe("Feature Flags Management API", () => {
     });
 
     it("should pause a feature flag", async () => {
-      const createResponse = await apiRequest("POST", "/api/feature-flags", {
-        projectId: await flagProjectId(),
-        key: "pause-test-" + Date.now(),
-        type: "boolean",
-        value: false,
-      });
+      const createResponse = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags`,
+        {
+          projectId: await flagProjectId(),
+          key: "pause-test-" + Date.now(),
+          type: "boolean",
+          value: false,
+        },
+      );
       const created = (await createResponse.json()) as FeatureFlag;
 
-      await apiRequest("POST", `/api/feature-flags/${created.id}/status`, {
-        status: "active",
-      });
+      await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags/${created.id}/status`,
+        {
+          status: "active",
+        },
+      );
 
       const response = await apiRequest(
         "POST",
-        `/api/feature-flags/${created.id}/status`,
+        `/api/projects/${await flagProjectId()}/feature-flags/${created.id}/status`,
         {
           status: "paused",
         },
@@ -344,23 +388,27 @@ describe("Feature Flags Management API", () => {
 
   describe("Targeting Rules", () => {
     it("rejects flag targeting rules: rules live on groups now", async () => {
-      const response = await apiRequest("POST", "/api/feature-flags", {
-        projectId: await flagProjectId(),
-        key: "targeting-test-" + Date.now(),
-        type: "boolean",
-        value: false,
-        targetingRules: [
-          {
-            attribute: "user.email",
-            operator: "ends_with",
-            value: "@company.com",
-          },
-        ],
-        variants: [
-          { key: "control", name: "Control", value: false, weight: 50 },
-          { key: "treatment", name: "Treatment", value: true, weight: 50 },
-        ],
-      });
+      const response = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags`,
+        {
+          projectId: await flagProjectId(),
+          key: "targeting-test-" + Date.now(),
+          type: "boolean",
+          value: false,
+          targetingRules: [
+            {
+              attribute: "user.email",
+              operator: "ends_with",
+              value: "@company.com",
+            },
+          ],
+          variants: [
+            { key: "control", name: "Control", value: false, weight: 50 },
+            { key: "treatment", name: "Treatment", value: true, weight: 50 },
+          ],
+        },
+      );
 
       expect(response.status).toBe(400);
     });
@@ -371,7 +419,7 @@ describe("Feature Flags Management API", () => {
       const projectId = await flagProjectId();
       const segmentResponse = await apiRequest(
         "POST",
-        "/api/feature-flags/segments",
+        `/api/projects/${await flagProjectId()}/feature-flags/segments`,
         {
           projectId,
           name: `Patched Segment ${Date.now()}`,
@@ -381,17 +429,21 @@ describe("Feature Flags Management API", () => {
       const segment = (await segmentResponse.json()) as { id: string };
 
       const created = (await (
-        await apiRequest("POST", "/api/feature-flags", {
-          projectId,
-          key: `patched-segment-${Date.now()}`,
-          type: "boolean",
-          value: false,
-        })
+        await apiRequest(
+          "POST",
+          `/api/projects/${await flagProjectId()}/feature-flags`,
+          {
+            projectId,
+            key: `patched-segment-${Date.now()}`,
+            type: "boolean",
+            value: false,
+          },
+        )
       ).json()) as FeatureFlag;
 
       const response = await apiRequest(
         "PATCH",
-        `/api/feature-flags/${created.id}`,
+        `/api/projects/${await flagProjectId()}/feature-flags/${created.id}`,
         { segments: [segment.id] },
       );
       expect(response.status).toBe(200);
@@ -400,18 +452,22 @@ describe("Feature Flags Management API", () => {
     });
 
     it("should create a segment", async () => {
-      const response = await apiRequest("POST", "/api/feature-flags/segments", {
-        projectId: await flagProjectId(),
-        name: "Premium Users",
-        description: "Users with premium subscription",
-        rules: [
-          {
-            attribute: "user.custom.subscription_tier",
-            operator: "equals",
-            value: "premium",
-          },
-        ],
-      });
+      const response = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags/segments`,
+        {
+          projectId: await flagProjectId(),
+          name: "Premium Users",
+          description: "Users with premium subscription",
+          rules: [
+            {
+              attribute: "user.custom.subscription_tier",
+              operator: "equals",
+              value: "premium",
+            },
+          ],
+        },
+      );
 
       expect(response.status).toBe(200);
       const data = (await response.json()) as { id: string; name: string };
@@ -422,21 +478,25 @@ describe("Feature Flags Management API", () => {
     it("persists the match mode and rejects anything else", async () => {
       const projectId = await flagProjectId();
       const created = (await (
-        await apiRequest("POST", "/api/feature-flags/segments", {
-          projectId,
-          name: `Any group ${Date.now()}`,
-          match: "any",
-          rules: [
-            { attribute: "user.plan", operator: "equals", value: "pro" },
-            { attribute: "user.plan", operator: "equals", value: "beta" },
-          ],
-        })
+        await apiRequest(
+          "POST",
+          `/api/projects/${await flagProjectId()}/feature-flags/segments`,
+          {
+            projectId,
+            name: `Any group ${Date.now()}`,
+            match: "any",
+            rules: [
+              { attribute: "user.plan", operator: "equals", value: "pro" },
+              { attribute: "user.plan", operator: "equals", value: "beta" },
+            ],
+          },
+        )
       ).json()) as { id: string; match: string };
       expect(created.match).toBe("any");
 
       const patched = await apiRequest(
         "PATCH",
-        `/api/feature-flags/segments/${created.id}`,
+        `/api/projects/${await flagProjectId()}/feature-flags/segments/${created.id}`,
         {
           match: "all",
         },
@@ -444,26 +504,34 @@ describe("Feature Flags Management API", () => {
       expect(patched.status).toBe(200);
       expect(((await patched.json()) as { match: string }).match).toBe("all");
 
-      const invalid = await apiRequest("POST", "/api/feature-flags/segments", {
-        projectId,
-        name: `Bad match ${Date.now()}`,
-        match: "sometimes",
-        rules: [],
-      });
+      const invalid = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags/segments`,
+        {
+          projectId,
+          name: `Bad match ${Date.now()}`,
+          match: "sometimes",
+          rules: [],
+        },
+      );
       expect(invalid.status).toBe(400);
     });
 
     it("should list segments", async () => {
       const created = (await (
-        await apiRequest("POST", "/api/feature-flags/segments", {
-          projectId: await flagProjectId(),
-          name: `listed-${Date.now()}`,
-          rules: [],
-        })
+        await apiRequest(
+          "POST",
+          `/api/projects/${await flagProjectId()}/feature-flags/segments`,
+          {
+            projectId: await flagProjectId(),
+            name: `listed-${Date.now()}`,
+            rules: [],
+          },
+        )
       ).json()) as { id: string };
       const response = await apiRequest(
         "GET",
-        `/api/feature-flags/segments?projectId=${await flagProjectId()}&limit=100`,
+        `/api/projects/${await flagProjectId()}/feature-flags/segments?limit=100`,
       );
       expect(response.status).toBe(200);
       const data = (await response.json()) as Array<{ id: string }>;
@@ -491,17 +559,21 @@ describe("Feature Flags Management API", () => {
         ],
       ];
       const segment = (await (
-        await apiRequest("POST", "/api/feature-flags/segments", {
-          projectId,
-          name: `valid-${Date.now()}`,
-          rules: [],
-        })
+        await apiRequest(
+          "POST",
+          `/api/projects/${await flagProjectId()}/feature-flags/segments`,
+          {
+            projectId,
+            name: `valid-${Date.now()}`,
+            rules: [],
+          },
+        )
       ).json()) as { id: string };
 
       for (const [rule, error] of invalid) {
         const created = await apiRequest(
           "POST",
-          "/api/feature-flags/segments",
+          `/api/projects/${await flagProjectId()}/feature-flags/segments`,
           {
             projectId,
             name: `invalid-${Date.now()}`,
@@ -515,7 +587,7 @@ describe("Feature Flags Management API", () => {
 
         const patched = await apiRequest(
           "PATCH",
-          `/api/feature-flags/segments/${segment.id}`,
+          `/api/projects/${await flagProjectId()}/feature-flags/segments/${segment.id}`,
           { rules: [rule] },
         );
         expect(patched.status).toBe(400);
@@ -525,22 +597,26 @@ describe("Feature Flags Management API", () => {
 
   describe("Measured flags", () => {
     it("creates a flag with a primary metric", async () => {
-      const response = await apiRequest("POST", "/api/feature-flags", {
-        projectId: await flagProjectId(),
-        key: "ab-test-example-" + Date.now(),
-        type: "string",
-        value: "control",
-        primaryMetric: "conversion",
-        variants: [
-          { key: "control", name: "Control", value: "control", weight: 50 },
-          {
-            key: "treatment",
-            name: "Treatment",
-            value: "treatment",
-            weight: 50,
-          },
-        ],
-      });
+      const response = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags`,
+        {
+          projectId: await flagProjectId(),
+          key: "ab-test-example-" + Date.now(),
+          type: "string",
+          value: "control",
+          primaryMetric: "conversion",
+          variants: [
+            { key: "control", name: "Control", value: "control", weight: 50 },
+            {
+              key: "treatment",
+              name: "Treatment",
+              value: "treatment",
+              weight: 50,
+            },
+          ],
+        },
+      );
 
       expect(response.status).toBe(200);
       const data = (await response.json()) as FeatureFlag;
@@ -551,12 +627,16 @@ describe("Feature Flags Management API", () => {
   describe("Flag scope", () => {
     it("keeps the same key in two projects", async () => {
       const key = `shared-${Date.now()}`;
-      const first = await apiRequest("POST", "/api/feature-flags", {
-        projectId: (await benemetricsApp()).projectId,
-        key,
-        type: "boolean",
-        value: false,
-      });
+      const first = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags`,
+        {
+          projectId: (await benemetricsApp()).projectId,
+          key,
+          type: "boolean",
+          value: false,
+        },
+      );
       expect(first.status).toBe(200);
 
       const otherProject = (await (
@@ -564,22 +644,17 @@ describe("Feature Flags Management API", () => {
           name: `Scope ${Date.now()}`,
         })
       ).json()) as { id: string };
-      const second = await apiRequest("POST", "/api/feature-flags", {
-        projectId: otherProject.id,
-        key,
-        type: "boolean",
-        value: true,
-      });
+      const second = await apiRequest(
+        "POST",
+        `/api/projects/${otherProject.id}/feature-flags`,
+        {
+          projectId: otherProject.id,
+          key,
+          type: "boolean",
+          value: true,
+        },
+      );
       expect(second.status).toBe(200);
-    });
-
-    it("rejects a flag without a project", async () => {
-      const response = await apiRequest("POST", "/api/feature-flags", {
-        key: `no-project-${Date.now()}`,
-        type: "boolean",
-        value: false,
-      });
-      expect(response.status).toBe(400);
     });
   });
 
@@ -587,29 +662,37 @@ describe("Feature Flags Management API", () => {
     it("should evaluate flags for a user context", async () => {
       const key = "eval-test-" + Date.now();
       const segment = (await (
-        await apiRequest("POST", "/api/feature-flags/segments", {
-          projectId: await flagProjectId(),
-          name: `us-${Date.now()}`,
-          rules: [
-            { attribute: "user.country", operator: "equals", value: "US" },
-          ],
-        })
+        await apiRequest(
+          "POST",
+          `/api/projects/${await flagProjectId()}/feature-flags/segments`,
+          {
+            projectId: await flagProjectId(),
+            name: `us-${Date.now()}`,
+            rules: [
+              { attribute: "user.country", operator: "equals", value: "US" },
+            ],
+          },
+        )
       ).json()) as { id: string };
-      const created = await apiRequest("POST", "/api/feature-flags", {
-        projectId: await flagProjectId(),
-        key,
-        type: "boolean",
-        value: false,
-        segments: [segment.id],
-        variants: [
-          { key: "control", name: "Control", value: false, weight: 50 },
-          { key: "treatment", name: "Treatment", value: true, weight: 50 },
-        ],
-      });
+      const created = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags`,
+        {
+          projectId: await flagProjectId(),
+          key,
+          type: "boolean",
+          value: false,
+          segments: [segment.id],
+          variants: [
+            { key: "control", name: "Control", value: false, weight: 50 },
+            { key: "treatment", name: "Treatment", value: true, weight: 50 },
+          ],
+        },
+      );
       // A draft serves its default; only an active flag serves variants.
       await apiRequest(
         "POST",
-        `/api/feature-flags/${((await created.json()) as FeatureFlag).id}/status`,
+        `/api/projects/${await flagProjectId()}/feature-flags/${((await created.json()) as FeatureFlag).id}/status`,
         { status: "active" },
       );
 
@@ -645,32 +728,46 @@ describe("Feature Flags Management API", () => {
     it("deletes a draft flag idempotently", async () => {
       const projectId = await flagProjectId();
       const created = (await (
-        await apiRequest("POST", "/api/feature-flags", {
-          projectId,
-          key: "idem-" + Date.now(),
-          type: "boolean",
-          value: false,
-        })
+        await apiRequest(
+          "POST",
+          `/api/projects/${await flagProjectId()}/feature-flags`,
+          {
+            projectId,
+            key: "idem-" + Date.now(),
+            type: "boolean",
+            value: false,
+          },
+        )
       ).json()) as FeatureFlag;
 
       expect(
-        (await apiRequest("DELETE", `/api/feature-flags/${created.id}`)).status,
+        (
+          await apiRequest(
+            "DELETE",
+            `/api/projects/${await flagProjectId()}/feature-flags/${created.id}`,
+          )
+        ).status,
       ).toBe(200);
       const rows = (await (
         await apiRequest(
           "GET",
-          `/api/feature-flags?projectId=${projectId}&limit=100`,
+          `/api/projects/${projectId}/feature-flags?limit=100`,
         )
       ).json()) as FeatureFlag[];
       expect(rows.some((flag) => flag.id === created.id)).toBe(false);
       expect(
-        (await apiRequest("DELETE", `/api/feature-flags/${created.id}`)).status,
+        (
+          await apiRequest(
+            "DELETE",
+            `/api/projects/${await flagProjectId()}/feature-flags/${created.id}`,
+          )
+        ).status,
       ).toBe(200);
       expect(
         (
           await apiRequest(
             "DELETE",
-            `/api/feature-flags/${crypto.randomUUID()}`,
+            `/api/projects/${await flagProjectId()}/feature-flags/${crypto.randomUUID()}`,
           )
         ).status,
       ).toBe(200);
@@ -678,26 +775,34 @@ describe("Feature Flags Management API", () => {
 
     it("refuses to delete a non-draft flag", async () => {
       const projectId = await flagProjectId();
-      const createResponse = await apiRequest("POST", "/api/feature-flags", {
-        projectId,
-        key: "delete-active-" + Date.now(),
-        type: "boolean",
-        value: false,
-      });
+      const createResponse = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags`,
+        {
+          projectId,
+          key: "delete-active-" + Date.now(),
+          type: "boolean",
+          value: false,
+        },
+      );
       const created = (await createResponse.json()) as FeatureFlag;
 
-      await apiRequest("POST", `/api/feature-flags/${created.id}/status`, {
-        status: "active",
-      });
+      await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags/${created.id}/status`,
+        {
+          status: "active",
+        },
+      );
 
       const response = await apiRequest(
         "DELETE",
-        `/api/feature-flags/${created.id}`,
+        `/api/projects/${await flagProjectId()}/feature-flags/${created.id}`,
       );
       expect(response.status).toBe(400);
       const listed = await apiRequest(
         "GET",
-        `/api/feature-flags?projectId=${projectId}&limit=100`,
+        `/api/projects/${projectId}/feature-flags?limit=100`,
       );
       const rows = (await listed.json()) as FeatureFlag[];
       expect(rows.some((flag) => flag.id === created.id)).toBe(true);
@@ -706,87 +811,111 @@ describe("Feature Flags Management API", () => {
 
   describe("Flag validation and lifecycle", () => {
     it("rejects variants whose weights exceed 100", async () => {
-      const response = await apiRequest("POST", "/api/feature-flags", {
-        projectId: await flagProjectId(),
-        key: "bad-weights-" + Date.now(),
-        type: "boolean",
-        value: false,
-        variants: [
-          { key: "control", name: "Control", value: false, weight: 60 },
-          { key: "treatment", name: "Treatment", value: true, weight: 60 },
-        ],
-      });
+      const response = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags`,
+        {
+          projectId: await flagProjectId(),
+          key: "bad-weights-" + Date.now(),
+          type: "boolean",
+          value: false,
+          variants: [
+            { key: "control", name: "Control", value: false, weight: 60 },
+            { key: "treatment", name: "Treatment", value: true, weight: 60 },
+          ],
+        },
+      );
       expect(response.status).toBe(400);
     });
 
     it("rejects the removed rollout percentage on create", async () => {
-      const response = await apiRequest("POST", "/api/feature-flags", {
-        projectId: await flagProjectId(),
-        key: "rollout-" + Date.now(),
-        type: "boolean",
-        value: false,
-        rolloutPercentage: 25,
-      });
+      const response = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags`,
+        {
+          projectId: await flagProjectId(),
+          key: "rollout-" + Date.now(),
+          type: "boolean",
+          value: false,
+          rolloutPercentage: 25,
+        },
+      );
       expect(response.status).toBe(400);
     });
 
     it("accepts 1-decimal weights and rejects anything finer", async () => {
-      const ok = await apiRequest("POST", "/api/feature-flags", {
-        projectId: await flagProjectId(),
-        key: "decimal-" + Date.now(),
-        type: "boolean",
-        value: false,
-        variants: [
-          { key: "control", name: "Control", value: false, weight: 12.5 },
-          { key: "treatment", name: "Treatment", value: true, weight: 0.4 },
-        ],
-      });
+      const ok = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags`,
+        {
+          projectId: await flagProjectId(),
+          key: "decimal-" + Date.now(),
+          type: "boolean",
+          value: false,
+          variants: [
+            { key: "control", name: "Control", value: false, weight: 12.5 },
+            { key: "treatment", name: "Treatment", value: true, weight: 0.4 },
+          ],
+        },
+      );
       expect(ok.status).toBe(200);
       expect(
         ((await ok.json()) as FeatureFlag).variants.map((v) => v.weight),
       ).toEqual([12.5, 0.4]);
 
       for (const weight of [12.55, Number.NaN, Number.POSITIVE_INFINITY, 101]) {
-        const bad = await apiRequest("POST", "/api/feature-flags", {
-          projectId: await flagProjectId(),
-          key: "decimal-bad-" + Date.now() + "-" + String(weight),
-          type: "boolean",
-          value: false,
-          variants: [{ key: "only", name: "Only", value: true, weight }],
-        });
+        const bad = await apiRequest(
+          "POST",
+          `/api/projects/${await flagProjectId()}/feature-flags`,
+          {
+            projectId: await flagProjectId(),
+            key: "decimal-bad-" + Date.now() + "-" + String(weight),
+            type: "boolean",
+            value: false,
+            variants: [{ key: "only", name: "Only", value: true, weight }],
+          },
+        );
         expect(bad.status).toBe(400);
       }
     });
 
     it('rejects the reserved variant key "default"', async () => {
-      const response = await apiRequest("POST", "/api/feature-flags", {
-        projectId: await flagProjectId(),
-        key: "default-key-" + Date.now(),
-        type: "boolean",
-        value: false,
-        variants: [
-          { key: "Default", name: "Default", value: true, weight: 50 },
-        ],
-      });
+      const response = await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags`,
+        {
+          projectId: await flagProjectId(),
+          key: "default-key-" + Date.now(),
+          type: "boolean",
+          value: false,
+          variants: [
+            { key: "Default", name: "Default", value: true, weight: 50 },
+          ],
+        },
+      );
       expect(response.status).toBe(400);
     });
 
     it("accepts an empty variant list as an all-default flag", async () => {
       const key = "all-default-" + Date.now();
       const created = (await (
-        await apiRequest("POST", "/api/feature-flags", {
-          projectId: await flagProjectId(),
-          key,
-          type: "boolean",
-          value: false,
-          variants: [],
-        })
+        await apiRequest(
+          "POST",
+          `/api/projects/${await flagProjectId()}/feature-flags`,
+          {
+            projectId: await flagProjectId(),
+            key,
+            type: "boolean",
+            value: false,
+            variants: [],
+          },
+        )
       ).json()) as FeatureFlag;
       expect(created.variants).toEqual([]);
 
       const patched = await apiRequest(
         "PATCH",
-        `/api/feature-flags/${created.id}`,
+        `/api/projects/${await flagProjectId()}/feature-flags/${created.id}`,
         {
           variants: [],
         },
@@ -797,24 +926,28 @@ describe("Feature Flags Management API", () => {
 
     it("rejects the removed rollout percentage on patch and dry-run", async () => {
       const created = (await (
-        await apiRequest("POST", "/api/feature-flags", {
-          projectId: await flagProjectId(),
-          key: "rollout-patch-" + Date.now(),
-          type: "boolean",
-          value: false,
-        })
+        await apiRequest(
+          "POST",
+          `/api/projects/${await flagProjectId()}/feature-flags`,
+          {
+            projectId: await flagProjectId(),
+            key: "rollout-patch-" + Date.now(),
+            type: "boolean",
+            value: false,
+          },
+        )
       ).json()) as FeatureFlag;
 
       const patched = await apiRequest(
         "PATCH",
-        `/api/feature-flags/${created.id}`,
+        `/api/projects/${await flagProjectId()}/feature-flags/${created.id}`,
         { rolloutPercentage: 25 },
       );
       expect(patched.status).toBe(400);
 
       const dry = await apiRequest(
         "POST",
-        `/api/feature-flags/${created.id}/dry-run`,
+        `/api/projects/${await flagProjectId()}/feature-flags/${created.id}/dry-run`,
         { rolloutPercentage: 25 },
       );
       expect(dry.status).toBe(400);
@@ -822,25 +955,33 @@ describe("Feature Flags Management API", () => {
 
     it("ignores a key rename on patch because the key is immutable", async () => {
       const first = (await (
-        await apiRequest("POST", "/api/feature-flags", {
-          projectId: await flagProjectId(),
-          key: "dup-a-" + Date.now(),
-          type: "boolean",
-          value: false,
-        })
+        await apiRequest(
+          "POST",
+          `/api/projects/${await flagProjectId()}/feature-flags`,
+          {
+            projectId: await flagProjectId(),
+            key: "dup-a-" + Date.now(),
+            type: "boolean",
+            value: false,
+          },
+        )
       ).json()) as FeatureFlag;
       const second = (await (
-        await apiRequest("POST", "/api/feature-flags", {
-          projectId: await flagProjectId(),
-          key: "dup-b-" + Date.now(),
-          type: "boolean",
-          value: false,
-        })
+        await apiRequest(
+          "POST",
+          `/api/projects/${await flagProjectId()}/feature-flags`,
+          {
+            projectId: await flagProjectId(),
+            key: "dup-b-" + Date.now(),
+            type: "boolean",
+            value: false,
+          },
+        )
       ).json()) as FeatureFlag;
 
       const response = await apiRequest(
         "PATCH",
-        `/api/feature-flags/${second.id}`,
+        `/api/projects/${await flagProjectId()}/feature-flags/${second.id}`,
         {
           key: first.key,
         },
@@ -854,21 +995,29 @@ describe("Feature Flags Management API", () => {
 
     it("treats archived as terminal", async () => {
       const created = (await (
-        await apiRequest("POST", "/api/feature-flags", {
-          projectId: await flagProjectId(),
-          key: "terminal-" + Date.now(),
-          type: "boolean",
-          value: false,
-        })
+        await apiRequest(
+          "POST",
+          `/api/projects/${await flagProjectId()}/feature-flags`,
+          {
+            projectId: await flagProjectId(),
+            key: "terminal-" + Date.now(),
+            type: "boolean",
+            value: false,
+          },
+        )
       ).json()) as FeatureFlag;
 
-      await apiRequest("POST", `/api/feature-flags/${created.id}/status`, {
-        status: "archived",
-      });
+      await apiRequest(
+        "POST",
+        `/api/projects/${await flagProjectId()}/feature-flags/${created.id}/status`,
+        {
+          status: "archived",
+        },
+      );
 
       const response = await apiRequest(
         "POST",
-        `/api/feature-flags/${created.id}/status`,
+        `/api/projects/${await flagProjectId()}/feature-flags/${created.id}/status`,
         {
           status: "active",
         },

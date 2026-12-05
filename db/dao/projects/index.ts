@@ -8,13 +8,6 @@ import { apps, appKeyFields, type AppKeys } from "db/schema/apps";
 import { eq, and, desc, inArray, lt, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
-import { accessDAO } from "../permissions/access";
-import {
-  permissionGrants,
-  permissionRules,
-  permissionsGrantsProjects,
-  permissionsRulesProjects,
-} from "db/schema/permissions";
 
 export const projectDAO = {
   create: (data: ProjectInsert, conn: DbConn = db) =>
@@ -88,35 +81,14 @@ export const projectDAO = {
     id: string,
     beforeCommit: (gone: AppKeys[]) => unknown = () => {},
   ) => {
-    const { gone, identities, groups } = await db.transaction(async (tx) => {
-      const identities = await tx
-        .select({ identityId: permissionGrants.identityId })
-        .from(permissionsGrantsProjects)
-        .innerJoin(
-          permissionGrants,
-          eq(permissionGrants.id, permissionsGrantsProjects.permissionGrantId),
-        )
-        .where(eq(permissionsGrantsProjects.projectId, id));
-      const groups = await tx
-        .selectDistinct({ group: permissionRules.group })
-        .from(permissionsRulesProjects)
-        .innerJoin(
-          permissionRules,
-          eq(permissionRules.id, permissionsRulesProjects.permissionRuleId),
-        )
-        .where(eq(permissionsRulesProjects.projectId, id));
+    return db.transaction(async (tx) => {
       const gone = await tx
         .delete(apps)
         .where(eq(apps.projectId, id))
         .returning(appKeyFields);
       await tx.delete(projects).where(eq(projects.id, id));
       await beforeCommit(gone);
-      return { gone, identities, groups };
+      return gone;
     });
-    await accessDAO.refresh({
-      identities: identities.map(({ identityId }) => identityId),
-      groups: groups.map(({ group }) => group),
-    });
-    return gone;
   },
 };

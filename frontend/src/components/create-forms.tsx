@@ -441,7 +441,19 @@ interface VariantDraft {
   weight: number;
 }
 
-export function EditStep({ n, title, hint, action, children }: { n: number; title: string; hint?: string; action?: ReactNode; children: ReactNode }) {
+export function EditStep({
+  n,
+  title,
+  hint,
+  action,
+  children,
+}: {
+  n: number;
+  title: string;
+  hint?: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <section className="relative pl-10" aria-label={title}>
       <span className="absolute left-0 top-0 flex h-7 w-7 items-center justify-center rounded-full border border-primary/40 bg-primary/10 font-mono text-xs font-semibold text-primary">
@@ -567,7 +579,9 @@ export function FlagForm({
             className={cn(inputCls, "disabled:opacity-70")}
           >
             {["boolean", "string", "number", "json"].map((t) => (
-              <option key={t} value={t}>{t}</option>
+              <option key={t} value={t}>
+                {t}
+              </option>
             ))}
           </select>
         </div>
@@ -578,7 +592,11 @@ export function FlagForm({
           onChange={(e) => setF({ ...f, description: e.target.value })}
           className={inputCls}
         />
-        {flag && <p className="text-[11px] text-muted-foreground">Key and type are locked after creation.</p>}
+        {flag && (
+          <p className="text-[11px] text-muted-foreground">
+            Key and type are locked after creation.
+          </p>
+        )}
       </header>
 
       <div className="space-y-4 p-4">
@@ -599,7 +617,11 @@ export function FlagForm({
                     className="accent-primary"
                     checked={on}
                     aria-label={`Attach ${g.name}`}
-                    onChange={(e) => setGroups(e.target.checked ? [...groups, g.id] : groups.filter((id) => id !== g.id))}
+                    onChange={(e) =>
+                      setGroups(
+                        e.target.checked ? [...groups, g.id] : groups.filter((id) => id !== g.id),
+                      )
+                    }
                   />
                   {g.name}
                 </label>
@@ -623,7 +645,12 @@ export function FlagForm({
               onClick={() =>
                 setVariants((rows) => [
                   ...rows,
-                  { id: crypto.randomUUID(), key: `variant-${rows.length + 1}`, value: valueText(defaultForType(f.type)), weight: 0 },
+                  {
+                    id: crypto.randomUUID(),
+                    key: `variant-${rows.length + 1}`,
+                    value: valueText(defaultForType(f.type)),
+                    weight: 0,
+                  },
                 ])
               }
             >
@@ -634,7 +661,9 @@ export function FlagForm({
         >
           <SplitSlider
             arms={variants}
-            onWeights={(ws) => setVariants((rows) => rows.map((r, i) => ({ ...r, weight: ws[i] ?? 0 })))}
+            onWeights={(ws) =>
+              setVariants((rows) => rows.map((r, i) => ({ ...r, weight: ws[i] ?? 0 })))
+            }
           />
           <div className="grid gap-2 sm:grid-cols-2">
             <div className="space-y-2 rounded-lg border border-dashed p-3">
@@ -656,7 +685,12 @@ export function FlagForm({
               return (
                 <div key={variant.id} className="space-y-2 rounded-lg border p-3">
                   <div className="flex items-center gap-2">
-                    <i className={cn("h-2 w-2 shrink-0 rounded-full", armColors[index % armColors.length])} />
+                    <i
+                      className={cn(
+                        "h-2 w-2 shrink-0 rounded-full",
+                        armColors[index % armColors.length],
+                      )}
+                    />
                     <input
                       aria-label={`Variant ${index + 1} key`}
                       value={variant.key}
@@ -669,7 +703,9 @@ export function FlagForm({
                     <Btn
                       type="button"
                       aria-label={`Remove variant ${index + 1}`}
-                      onClick={() => setVariants((rows) => rows.filter((row) => row.id !== variant.id))}
+                      onClick={() =>
+                        setVariants((rows) => rows.filter((row) => row.id !== variant.id))
+                      }
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Btn>
@@ -711,7 +747,9 @@ export function FlagForm({
         )}
       </div>
       <footer className="sticky bottom-0 flex justify-end gap-2 border-t bg-card p-3">
-        <Btn type="button" onClick={onCancel}>Cancel</Btn>
+        <Btn type="button" onClick={onCancel}>
+          Cancel
+        </Btn>
         <Btn type="submit" variant="primary" disabled={saving || !f.key.trim()}>
           {saving ? "Saving…" : flag ? "Save flag" : "Create draft flag"}
         </Btn>

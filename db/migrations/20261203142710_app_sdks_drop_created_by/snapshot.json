@@ -2,9 +2,7 @@
   "version": "8",
   "dialect": "postgres",
   "id": "0ec27619-31ce-4b12-a234-81ef8e083e2f",
-  "prevIds": [
-    "ca928ae9-e2d5-45c9-8dcb-0e172968e12a"
-  ],
+  "prevIds": ["ca928ae9-e2d5-45c9-8dcb-0e172968e12a"],
   "ddl": [
     {
       "isRlsEnabled": false,
@@ -1849,14 +1847,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "project_id"
-      ],
+      "columns": ["project_id"],
       "schemaTo": "public",
       "tableTo": "projects",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "name": "alert_channels_project_id_projects_id_fkey",
@@ -1866,14 +1860,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "rule_id"
-      ],
+      "columns": ["rule_id"],
       "schemaTo": "public",
       "tableTo": "alert_rules",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "name": "alert_rule_channels_rule_id_alert_rules_id_fkey",
@@ -1883,14 +1873,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "channel_id"
-      ],
+      "columns": ["channel_id"],
       "schemaTo": "public",
       "tableTo": "alert_channels",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "name": "alert_rule_channels_channel_id_alert_channels_id_fkey",
@@ -1900,14 +1886,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "app_id"
-      ],
+      "columns": ["app_id"],
       "schemaTo": "public",
       "tableTo": "apps",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "name": "alert_rules_app_id_apps_id_fkey",
@@ -1917,16 +1899,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "app_id",
-        "platform"
-      ],
+      "columns": ["app_id", "platform"],
       "schemaTo": "public",
       "tableTo": "apps",
-      "columnsTo": [
-        "id",
-        "platform"
-      ],
+      "columnsTo": ["id", "platform"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "name": "app_sdks_app_id_platform_apps_id_platform_fkey",
@@ -1936,16 +1912,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "app_id",
-        "platform"
-      ],
+      "columns": ["app_id", "platform"],
       "schemaTo": "public",
       "tableTo": "apps",
-      "columnsTo": [
-        "id",
-        "platform"
-      ],
+      "columnsTo": ["id", "platform"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "name": "app_services_app_id_platform_apps_id_platform_fkey",
@@ -1955,14 +1925,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "project_id"
-      ],
+      "columns": ["project_id"],
       "schemaTo": "public",
       "tableTo": "projects",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "name": "apps_project_id_projects_id_fkey",
@@ -1972,14 +1938,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "project_id"
-      ],
+      "columns": ["project_id"],
       "schemaTo": "public",
       "tableTo": "projects",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "name": "feature_flags_project_id_projects_id_fkey",
@@ -1989,14 +1951,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "flag_id"
-      ],
+      "columns": ["flag_id"],
       "schemaTo": "public",
       "tableTo": "feature_flags",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "name": "flag_segments_flag_id_feature_flags_id_fkey",
@@ -2006,14 +1964,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "segment_id"
-      ],
+      "columns": ["segment_id"],
       "schemaTo": "public",
       "tableTo": "segments",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "name": "flag_segments_segment_id_segments_id_fkey",
@@ -2023,14 +1977,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "flag_id"
-      ],
+      "columns": ["flag_id"],
       "schemaTo": "public",
       "tableTo": "feature_flags",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "name": "flag_variants_flag_id_feature_flags_id_fkey",
@@ -2040,14 +1990,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "app_id"
-      ],
+      "columns": ["app_id"],
       "schemaTo": "public",
       "tableTo": "apps",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "name": "issues_app_id_apps_id_fkey",
@@ -2057,14 +2003,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "permission_grant_id"
-      ],
+      "columns": ["permission_grant_id"],
       "schemaTo": "public",
       "tableTo": "permission_grants",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "NO ACTION",
       "name": "permission_grants_projects_WfhI4HSJd0p5_fkey",
@@ -2074,14 +2016,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "project_id"
-      ],
+      "columns": ["project_id"],
       "schemaTo": "public",
       "tableTo": "projects",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "name": "permission_grants_projects_project_id_projects_id_fkey",
@@ -2091,14 +2029,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "permission_rule_id"
-      ],
+      "columns": ["permission_rule_id"],
       "schemaTo": "public",
       "tableTo": "permission_rules",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "NO ACTION",
       "name": "permission_rules_projects_5H2ZsM6DHAWP_fkey",
@@ -2108,14 +2042,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "project_id"
-      ],
+      "columns": ["project_id"],
       "schemaTo": "public",
       "tableTo": "projects",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "name": "permission_rules_projects_project_id_projects_id_fkey",
@@ -2125,14 +2055,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "segment_id"
-      ],
+      "columns": ["segment_id"],
       "schemaTo": "public",
       "tableTo": "segments",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "name": "segment_rules_segment_id_segments_id_fkey",
@@ -2142,14 +2068,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "project_id"
-      ],
+      "columns": ["project_id"],
       "schemaTo": "public",
       "tableTo": "projects",
-      "columnsTo": [
-        "id"
-      ],
+      "columnsTo": ["id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "name": "segments_project_id_projects_id_fkey",
@@ -2159,14 +2081,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "app_id"
-      ],
+      "columns": ["app_id"],
       "schemaTo": "public",
       "tableTo": "app_sdks",
-      "columnsTo": [
-        "app_id"
-      ],
+      "columnsTo": ["app_id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "name": "source_map_chunks_app_id_app_sdks_app_id_fkey",
@@ -2176,14 +2094,10 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "app_id"
-      ],
+      "columns": ["app_id"],
       "schemaTo": "public",
       "tableTo": "app_sdks",
-      "columnsTo": [
-        "app_id"
-      ],
+      "columnsTo": ["app_id"],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
       "name": "source_maps_app_id_app_sdks_app_id_fkey",
@@ -2192,10 +2106,7 @@
       "table": "source_maps"
     },
     {
-      "columns": [
-        "rule_id",
-        "channel_id"
-      ],
+      "columns": ["rule_id", "channel_id"],
       "nameExplicit": false,
       "name": "alert_rule_channels_pkey",
       "entityType": "pks",
@@ -2203,10 +2114,7 @@
       "table": "alert_rule_channels"
     },
     {
-      "columns": [
-        "flag_id",
-        "segment_id"
-      ],
+      "columns": ["flag_id", "segment_id"],
       "nameExplicit": false,
       "name": "flag_segments_pkey",
       "entityType": "pks",
@@ -2214,10 +2122,7 @@
       "table": "flag_segments"
     },
     {
-      "columns": [
-        "flag_id",
-        "key"
-      ],
+      "columns": ["flag_id", "key"],
       "nameExplicit": false,
       "name": "flag_variants_pkey",
       "entityType": "pks",
@@ -2225,10 +2130,7 @@
       "table": "flag_variants"
     },
     {
-      "columns": [
-        "segment_id",
-        "position"
-      ],
+      "columns": ["segment_id", "position"],
       "nameExplicit": false,
       "name": "segment_rules_pkey",
       "entityType": "pks",
@@ -2236,10 +2138,7 @@
       "table": "segment_rules"
     },
     {
-      "columns": [
-        "app_id",
-        "checksum"
-      ],
+      "columns": ["app_id", "checksum"],
       "nameExplicit": false,
       "name": "source_map_chunks_pkey",
       "entityType": "pks",
@@ -2247,9 +2146,7 @@
       "table": "source_map_chunks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "alert_channels_pkey",
       "schema": "public",
@@ -2257,9 +2154,7 @@
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "alert_rules_pkey",
       "schema": "public",
@@ -2267,9 +2162,7 @@
       "entityType": "pks"
     },
     {
-      "columns": [
-        "app_id"
-      ],
+      "columns": ["app_id"],
       "nameExplicit": false,
       "name": "app_sdks_pkey",
       "schema": "public",
@@ -2277,9 +2170,7 @@
       "entityType": "pks"
     },
     {
-      "columns": [
-        "app_id"
-      ],
+      "columns": ["app_id"],
       "nameExplicit": false,
       "name": "app_services_pkey",
       "schema": "public",
@@ -2287,9 +2178,7 @@
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "apps_pkey",
       "schema": "public",
@@ -2297,9 +2186,7 @@
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "feature_flags_pkey",
       "schema": "public",
@@ -2307,9 +2194,7 @@
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "issues_pkey",
       "schema": "public",
@@ -2317,9 +2202,7 @@
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "permission_grants_pkey",
       "schema": "public",
@@ -2327,9 +2210,7 @@
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "permission_rules_pkey",
       "schema": "public",
@@ -2337,9 +2218,7 @@
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "permission_grants_projects_pkey",
       "schema": "public",
@@ -2347,9 +2226,7 @@
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "permission_rules_projects_pkey",
       "schema": "public",
@@ -2357,9 +2234,7 @@
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "projects_pkey",
       "schema": "public",
@@ -2367,9 +2242,7 @@
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "segments_pkey",
       "schema": "public",
@@ -2377,9 +2250,7 @@
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
+      "columns": ["id"],
       "nameExplicit": false,
       "name": "source_maps_pkey",
       "schema": "public",
@@ -2388,10 +2259,7 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "id",
-        "platform"
-      ],
+      "columns": ["id", "platform"],
       "nullsNotDistinct": false,
       "name": "apps_id_platform_unique",
       "entityType": "uniques",
@@ -2400,12 +2268,7 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "app_id",
-        "release",
-        "dist",
-        "filename"
-      ],
+      "columns": ["app_id", "release", "dist", "filename"],
       "nullsNotDistinct": true,
       "name": "source_maps_app_id_release_dist_filename_unique",
       "entityType": "uniques",
@@ -2414,9 +2277,7 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "token_hash"
-      ],
+      "columns": ["token_hash"],
       "nullsNotDistinct": false,
       "name": "app_sdks_token_hash_key",
       "schema": "public",
@@ -2425,9 +2286,7 @@
     },
     {
       "nameExplicit": false,
-      "columns": [
-        "public_key"
-      ],
+      "columns": ["public_key"],
       "nullsNotDistinct": false,
       "name": "apps_public_key_key",
       "schema": "public",

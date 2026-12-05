@@ -124,7 +124,7 @@ function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | nul
 
 export default function PerformancePage() {
   const { app } = useOutletContext<AppOutlet>();
-  const { transactions, vitals, loading, error, reload } = useAppPerformance(app.projectId, app.id);
+  const { transactions, vitals, loading, error, reload } = useAppPerformance(app.id);
   const live = useLiveMetrics(app.projectId, app.id, reload);
   const [selected, setSelected] = useState<string | null>(null);
 

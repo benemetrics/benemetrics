@@ -122,18 +122,19 @@ describe("Permission rules API", () => {
     expect(await grantProjectIds(grant.id)).toEqual([]);
   });
 
-  it("admits a group only while its rule is enabled", async () => {
+  it("scopes a group only while its rule is enabled", async () => {
     const group = `late-${uniq()}`;
     const token = await oidcProvider.sign({
       claims: { sub: `late-${uniq()}`, groups: [group] },
     });
     const headers = { Authorization: `Bearer ${token}` };
 
-    // Not configured yet → the allowed-groups gate rejects the token.
+    // Not configured yet → the token sees no projects.
     const before = await fetch(`${TEST_ORIGIN}/api/projects`, {
       headers,
     });
-    expect(before.status).toBe(401);
+    expect(before.status).toBe(200);
+    expect(await before.json()).toEqual([]);
 
     const rule = await json<RuleDto>(
       await api("POST", "/api/permissions/rules", {
@@ -144,22 +145,26 @@ describe("Permission rules API", () => {
       }),
     );
 
-    // Creating the rule clears the allowed-groups cache, so the token is
-    // admitted on the next request without a restart.
+    // Creating the rule drops the cached scopes, so the token sees the
+    // project on the next request without a restart.
     const admitted = await fetch(`${TEST_ORIGIN}/api/projects`, {
       headers,
     });
     expect(admitted.status).toBe(200);
+    expect(
+      ((await admitted.json()) as Array<{ id: string }>).map(({ id }) => id),
+    ).toContain(projectA);
 
     await api("PATCH", `/api/permissions/rules/${rule.id}`, {
       isEnabled: false,
     });
 
-    // A disabled rule revokes login too.
+    // A disabled rule revokes the project again.
     const revoked = await fetch(`${TEST_ORIGIN}/api/projects`, {
       headers,
     });
-    expect(revoked.status).toBe(401);
+    expect(revoked.status).toBe(200);
+    expect(await revoked.json()).toEqual([]);
   });
 
   it("normalizes an explicit group and the flags", async () => {

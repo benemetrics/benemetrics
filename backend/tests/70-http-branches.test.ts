@@ -23,11 +23,15 @@ beforeAll(async () => {
 describe("segment mutation branches", () => {
   it("patches and deletes a segment", async () => {
     const created = await json<{ id: string }>(
-      await apiRequest("POST", "/api/feature-flags/segments", {
-        projectId: app.projectId,
-        name: `patch-${uniq()}`,
-        rules: [],
-      }),
+      await apiRequest(
+        "POST",
+        `/api/projects/${app.projectId}/feature-flags/segments`,
+        {
+          projectId: app.projectId,
+          name: `patch-${uniq()}`,
+          rules: [],
+        },
+      ),
     );
 
     const patched = await json<{
@@ -35,31 +39,39 @@ describe("segment mutation branches", () => {
       description: string;
       rules: unknown[];
     }>(
-      await apiRequest("PATCH", `/api/feature-flags/segments/${created.id}`, {
-        name: "Renamed",
-        description: "desc",
-        rules: [
-          {
-            attribute: "user.plan",
-            operator: "equals",
-            value: "pro",
-          },
-        ],
-      }),
+      await apiRequest(
+        "PATCH",
+        `/api/projects/${app.projectId}/feature-flags/segments/${created.id}`,
+        {
+          name: "Renamed",
+          description: "desc",
+          rules: [
+            {
+              attribute: "user.plan",
+              operator: "equals",
+              value: "pro",
+            },
+          ],
+        },
+      ),
     );
     expect(patched.name).toBe("Renamed");
     expect(patched.description).toBe("desc");
     expect(patched.rules).toHaveLength(1);
 
     expect(
-      (await apiRequest("DELETE", `/api/feature-flags/segments/${created.id}`))
-        .status,
+      (
+        await apiRequest(
+          "DELETE",
+          `/api/projects/${app.projectId}/feature-flags/segments/${created.id}`,
+        )
+      ).status,
     ).toBe(200);
 
     const listed = await json<Array<{ id: string }>>(
       await apiRequest(
         "GET",
-        `/api/feature-flags/segments?projectId=${app.projectId}&limit=100`,
+        `/api/projects/${app.projectId}/feature-flags/segments?limit=100`,
       ),
     );
     expect(listed.some((segment) => segment.id === created.id)).toBe(false);

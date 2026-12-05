@@ -77,7 +77,7 @@ async function evaluateUser(
 async function batchResults(): Promise<Record<string, any>> {
   const res = await adminRequest(
     "GET",
-    `/api/feature-flags/results?projectId=${await flagProjectId()}`,
+    `/api/projects/${await flagProjectId()}/feature-flags/results`,
   );
   expect(res.status).toBe(200);
   return (await res.json()) as Record<string, any>;
@@ -102,31 +102,39 @@ async function createActiveFlag(
   let audience = segments;
   if (audience.length === 0) {
     // No groups means nobody: attach an explicit everyone group for open tests.
-    const everyone = await adminRequest("POST", "/api/feature-flags/segments", {
-      projectId,
-      name: `Everyone ${suffix}`,
-      rules: [],
-    });
+    const everyone = await adminRequest(
+      "POST",
+      `/api/projects/${await flagProjectId()}/feature-flags/segments`,
+      {
+        projectId,
+        name: `Everyone ${suffix}`,
+        rules: [],
+      },
+    );
     expect(everyone.status).toBe(200);
     audience = [((await everyone.json()) as { id: string }).id];
   }
-  const res = await adminRequest("POST", "/api/feature-flags", {
-    projectId,
-    key: `flag-${suffix}`,
-    type: "string",
-    value: "control",
-    primaryMetric: "conversion",
-    variants: [
-      { key: "control", name: "Control", value: "control", weight: 50 },
-      { key: "treatment", name: "Treatment", value: "treatment", weight: 50 },
-    ],
-    segments: audience,
-  });
+  const res = await adminRequest(
+    "POST",
+    `/api/projects/${await flagProjectId()}/feature-flags`,
+    {
+      projectId,
+      key: `flag-${suffix}`,
+      type: "string",
+      value: "control",
+      primaryMetric: "conversion",
+      variants: [
+        { key: "control", name: "Control", value: "control", weight: 50 },
+        { key: "treatment", name: "Treatment", value: "treatment", weight: 50 },
+      ],
+      segments: audience,
+    },
+  );
   expect(res.status).toBe(200);
   const flag = (await res.json()) as FeatureFlag;
   const activated = await adminRequest(
     "POST",
-    `/api/feature-flags/${flag.id}/status`,
+    `/api/projects/${await flagProjectId()}/feature-flags/${flag.id}/status`,
     { status: "active" },
   );
   expect(activated.status).toBe(200);
@@ -140,7 +148,7 @@ describe("Flag measurement / A/B testing", () => {
     const listed = (await (
       await adminRequest(
         "GET",
-        `/api/feature-flags?projectId=${await flagProjectId()}&status=active&limit=100`,
+        `/api/projects/${await flagProjectId()}/feature-flags?status=active&limit=100`,
       )
     ).json()) as FeatureFlag[];
     const stored = listed.find((entry) => entry.id === flag.id)!;
@@ -185,7 +193,7 @@ describe("Flag measurement / A/B testing", () => {
   it("gates audience via groups: members split, outsiders get default", async () => {
     const segmentRes = await adminRequest(
       "POST",
-      "/api/feature-flags/segments",
+      `/api/projects/${await flagProjectId()}/feature-flags/segments`,
       {
         projectId: await flagProjectId(),
         name: `Chrome ${Date.now()}`,
@@ -336,7 +344,7 @@ describe("Flag measurement / A/B testing", () => {
     ).toBe(20);
 
     const unauthorized = await fetch(
-      `${baseUrl}/api/feature-flags/results?projectId=${await flagProjectId()}`,
+      `${baseUrl}/api/projects/${await flagProjectId()}/feature-flags/results`,
     );
     expect(unauthorized.status).toBe(401);
   });
@@ -359,7 +367,7 @@ describe("Flag measurement / A/B testing", () => {
 
     const res = await adminRequest(
       "POST",
-      `/api/feature-flags/${flag.id}/promote`,
+      `/api/projects/${await flagProjectId()}/feature-flags/${flag.id}/promote`,
       { key: "treatment" },
     );
     expect(res.status).toBe(200);
@@ -383,7 +391,7 @@ describe("Flag measurement / A/B testing", () => {
     for (const body of [{ key: "nope" }, { key: "control" }, undefined]) {
       const res = await adminRequest(
         "POST",
-        `/api/feature-flags/${flag.id}/promote`,
+        `/api/projects/${await flagProjectId()}/feature-flags/${flag.id}/promote`,
         body,
       );
       expect(res.status).toBe(400);
@@ -427,12 +435,16 @@ describe("Flag measurement / A/B testing", () => {
   it("bulk-evaluates only the flags of the key's project", async () => {
     const own = await createActiveFlag(`own-${Date.now()}`);
     const foreignKey = `foreign-${Date.now()}`;
-    const created = await adminRequest("POST", "/api/feature-flags", {
-      projectId: (await startTestApp()).projectId,
-      key: foreignKey,
-      type: "boolean",
-      value: false,
-    });
+    const foreignProjectId = (await startTestApp()).projectId;
+    const created = await adminRequest(
+      "POST",
+      `/api/projects/${foreignProjectId}/feature-flags`,
+      {
+        key: foreignKey,
+        type: "boolean",
+        value: false,
+      },
+    );
     expect(created.status).toBe(200);
 
     const res = await evaluateFlags({ targetingKey: "some-user" });
@@ -475,9 +487,13 @@ describe("Flag measurement / A/B testing", () => {
     const decoder = new TextDecoder();
     let buffer = "";
 
-    await adminRequest("PATCH", `/api/feature-flags/${flag.id}`, {
-      description: "Renamed Experiment",
-    });
+    await adminRequest(
+      "PATCH",
+      `/api/projects/${await flagProjectId()}/feature-flags/${flag.id}`,
+      {
+        description: "Renamed Experiment",
+      },
+    );
 
     const deadline = Date.now() + 20000;
     while (Date.now() < deadline) {

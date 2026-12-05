@@ -12,7 +12,7 @@ import type { BenemetricsEventMessage } from "./protocol/events";
 import { env } from "bun";
 import { notifiers } from "./alert-channels";
 import { verifyWithIdP } from "./auth";
-import { accessDAO } from "db/dao/permissions/access";
+import { accessFor } from "./access";
 import type { NotificationDelivery } from "./protocol/notifications";
 import type { ConsumerMessages } from "@nats-io/jetstream";
 import type { AppPurge } from "./protocol/app-purge";
@@ -280,9 +280,7 @@ function decode(
       if (!request?.authToken) continue;
       const user = await verifyWithIdP(request.authToken);
       if (!user) continue;
-      const projectIds = user.isAdmin
-        ? ["*"]
-        : Object.keys((await accessDAO.read(user.id, [...user.groups])) ?? {});
+      const projectIds = await accessFor(user).projectIds();
 
       msg.respond(
         await encodeAuthorizationResponse(

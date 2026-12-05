@@ -25,9 +25,7 @@ function channelView(channel: ChannelRecord) {
 export function ProjectChannels({ projectId, canWrite }: { projectId: string; canWrite: boolean }) {
   const { channels, error: channelsError, reload: reloadChannels } = useProjectChannels(projectId);
   const [adding, setAdding] = useState(false);
-  const [editingChannel, setEditingChannel] = useState<ReturnType<typeof channelView> | null>(
-    null,
-  );
+  const [editingChannel, setEditingChannel] = useState<ReturnType<typeof channelView> | null>(null);
   const [deletingChannel, setDeletingChannel] = useState<ChannelRecord | null>(null);
 
   return (

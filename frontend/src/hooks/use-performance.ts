@@ -43,14 +43,8 @@ export interface PerformanceVitals {
   cls: number | null;
 }
 
-// The projectId lets the metric-store reads use its primary key.
-interface Scope {
-  projectId: string;
-  appId: string;
-}
-
 async function fetchBreakdown(
-  scope: Scope,
+  appId: string,
   metric: string,
   from: string,
   to: string,
@@ -59,14 +53,13 @@ async function fetchBreakdown(
 ): Promise<PerfBreakdownRow[]> {
   const params = new URLSearchParams({
     metric,
-    ...scope,
     from,
     to,
     limit: "100",
     total: String(total),
   });
   const response = await api.get<{ data: PerfBreakdownRow[] }>(
-    `/api/metrics/breakdown?${params.toString()}`,
+    `/api/apps/${appId}/metrics/breakdown?${params.toString()}`,
     signal,
   );
   return response.data;
@@ -75,38 +68,37 @@ async function fetchBreakdown(
 // Hourly duration points for the top 100 transactions, ranked as the
 // duration breakdown ranks them.
 async function fetchTransactionSeries(
-  scope: Scope,
+  appId: string,
   from: string,
   to: string,
   signal: AbortSignal,
 ): Promise<SeriesPoint[]> {
   const params = new URLSearchParams({
     metric: "duration",
-    ...scope,
     from,
     to,
     stepSeconds: "3600",
     top: "100",
   });
   const response = await api.get<{ points: SeriesPoint[] }>(
-    `/api/metrics/series?${params.toString()}`,
+    `/api/apps/${appId}/metrics/series?${params.toString()}`,
     signal,
   );
   return response.points;
 }
 
 async function fetchVitalP75(
-  scope: Scope,
+  appId: string,
   metric: string,
   from: string,
   to: string,
   signal: AbortSignal,
 ): Promise<number | null> {
-  const [row] = await fetchBreakdown(scope, metric, from, to, signal, true);
+  const [row] = await fetchBreakdown(appId, metric, from, to, signal, true);
   return row && row.count > 0 ? row.p75 : null;
 }
 
-export function useAppPerformance(projectId: string, appId: string) {
+export function useAppPerformance(appId: string) {
   const [transactions, setTransactions] = useState<PerformanceTransaction[]>([]);
   const [vitals, setVitals] = useState<PerformanceVitals>({
     lcp: null,
@@ -120,7 +112,6 @@ export function useAppPerformance(projectId: string, appId: string) {
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
 
   useEffect(() => {
-    const scope = { projectId, appId };
     const controller = new AbortController();
     let alive = true;
     setError(null);
@@ -133,16 +124,16 @@ export function useAppPerformance(projectId: string, appId: string) {
         // `failure_rate` has one sample per timed transaction, like
         // `duration`, so both breakdowns rank the same transactions.
         const [duration, failures, points, lcp, inp, cls] = await Promise.all([
-          fetchBreakdown(scope, "duration", fromIso, toIso, controller.signal),
-          fetchBreakdown(scope, "failure_rate", fromIso, toIso, controller.signal),
+          fetchBreakdown(appId, "duration", fromIso, toIso, controller.signal),
+          fetchBreakdown(appId, "failure_rate", fromIso, toIso, controller.signal),
           // The charts are secondary: a failed series read leaves them empty
           // instead of failing the table and the vitals.
-          fetchTransactionSeries(scope, fromIso, toIso, controller.signal).catch(
+          fetchTransactionSeries(appId, fromIso, toIso, controller.signal).catch(
             (): SeriesPoint[] => [],
           ),
-          fetchVitalP75(scope, "lcp", fromIso, toIso, controller.signal),
-          fetchVitalP75(scope, "inp", fromIso, toIso, controller.signal),
-          fetchVitalP75(scope, "cls", fromIso, toIso, controller.signal),
+          fetchVitalP75(appId, "lcp", fromIso, toIso, controller.signal),
+          fetchVitalP75(appId, "inp", fromIso, toIso, controller.signal),
+          fetchVitalP75(appId, "cls", fromIso, toIso, controller.signal),
         ]);
         const rows = duration.filter((row) => row.dimension.length > 0);
         const failureByDimension = new Map(failures.map((row) => [row.dimension, row.mean]));
@@ -199,7 +190,7 @@ export function useAppPerformance(projectId: string, appId: string) {
       alive = false;
       controller.abort();
     };
-  }, [projectId, appId, reloadKey]);
+  }, [appId, reloadKey]);
 
   return { transactions, vitals, loading, error, reload };
 }

@@ -12,12 +12,12 @@ export function useProjectFlags(projectId: string | undefined) {
       const [project, flags, segments, apps, results] = await Promise.all([
         api.get<ProjectRecord>(`/api/projects/${projectId}`, signal),
         fetchAllPages<BackendFlag>(
-          `/api/feature-flags?projectId=${projectId}`,
+          `/api/projects/${projectId}/feature-flags`,
           signal,
           (flag) => flag.id,
         ),
         fetchAllPages<BackendSegment>(
-          `/api/feature-flags/segments?projectId=${projectId}`,
+          `/api/projects/${projectId}/feature-flags/segments`,
           signal,
           (segment) => segment.id,
         ),
@@ -26,7 +26,7 @@ export function useProjectFlags(projectId: string | undefined) {
         api.get<Array<{ publicKey: string }>>(`/api/projects/${projectId}/apps?limit=1`, signal),
         api
           .get<Record<string, FlagResults>>(
-            `/api/feature-flags/results?projectId=${projectId}`,
+            `/api/projects/${projectId}/feature-flags/results`,
             signal,
           )
           .catch(() => ({}) as Record<string, FlagResults>),
@@ -58,8 +58,7 @@ export function useFlagLiveUpdates(publicKey: string | null, onRefetch: () => vo
       try {
         const data = JSON.parse(event.data) as { type?: unknown };
         if (data.type === "refetchEvaluation") schedule();
-      } catch {
-      }
+      } catch {}
     };
     source.onopen = () => setConnected(true);
     source.onerror = () => setConnected(false);

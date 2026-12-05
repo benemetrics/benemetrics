@@ -9,18 +9,22 @@
 import { describe, it, expect, beforeAll } from "bun:test";
 import { permissionGrantDAO } from "db/dao/permissions/grants";
 import { permissionRuleDAO } from "db/dao/permissions/rules";
-import { accessDAO, type Access } from "db/dao/permissions/access";
+import { dropAllScopes } from "../cache";
 import { db } from "db";
 import { permissionRules } from "db/schema/permissions";
 import { projectDAO } from "db/dao/projects";
+import { appDAO } from "db/dao/apps";
 import { oidcProvider } from "e2e/oidc-provider";
-import { redis } from "bun";
-import { keys } from "../cache";
 
 import { handleFetch, TEST_ORIGIN, uniq } from "./test-helpers";
 
 let projectId = "";
 let otherProjectId = "";
+
+type Scope = Awaited<ReturnType<typeof permissionGrantDAO.scope>>;
+const readable = (scope: Scope) => new Set(scope.projects.map(({ id }) => id));
+const writable = (scope: Scope) =>
+  new Set(scope.projects.filter((p) => p.writable).map(({ id }) => id));
 
 // A group rule: the group it applies to. Project links are added via the
 // join table (see the route tests below for the API surface).
@@ -29,12 +33,8 @@ async function createGroupRule(group: string): Promise<string> {
     .insert(permissionRules)
     .values({ name: `rule-${group}-${uniq()}`, group, isEnabled: true })
     .returning({ id: permissionRules.id });
-  await accessDAO.refresh({ groups: [group] });
   return rule!.id;
 }
-
-const writable = (scope: Access | undefined) =>
-  Object.keys(scope ?? {}).filter((id) => scope![id]);
 
 describe("Permission scope engine", () => {
   beforeAll(async () => {
@@ -65,17 +65,15 @@ describe("Permission scope engine", () => {
       isEnabled: true,
     });
 
-    const both = await accessDAO.read("group-user", [teamA, teamB]);
-    expect(new Set(Object.keys(both!))).toEqual(
-      new Set([projectId, otherProjectId]),
-    );
-    const one = await accessDAO.read("group-user", [teamA]);
-    expect(Object.keys(one!)).toEqual([projectId]);
+    const both = await permissionGrantDAO.scope("group-user", [teamA, teamB]);
+    expect(readable(both)).toEqual(new Set([projectId, otherProjectId]));
+    const one = await permissionGrantDAO.scope("group-user", [teamA]);
+    expect(readable(one)).toEqual(new Set([projectId]));
   });
 
   it("returns empty when nothing matches", async () => {
-    const scope = await accessDAO.read("nobody", ["unknown"]);
-    expect(scope).toBeUndefined();
+    const scope = await permissionGrantDAO.scope("nobody", ["unknown"]);
+    expect(scope).toEqual({ projects: [], apps: [] });
   });
 
   it("ignores disabled rules and grants", async () => {
@@ -91,10 +89,10 @@ describe("Permission scope engine", () => {
       isEnabled: false,
     });
 
-    const scope = await accessDAO.read(disabledGrant.identityId, [
+    const scope = await permissionGrantDAO.scope(disabledGrant.identityId, [
       "disabled-team",
     ]);
-    expect(scope).toBeUndefined();
+    expect(scope.projects).toEqual([]);
 
     // Enabling both brings their scopes back.
     await permissionRuleDAO.update(disabledRule.id, {
@@ -103,17 +101,15 @@ describe("Permission scope engine", () => {
     await permissionGrantDAO.update(disabledGrant.id, {
       isEnabled: true,
     });
-    const enabled = await accessDAO.read(disabledGrant.identityId, [
+    const enabled = await permissionGrantDAO.scope(disabledGrant.identityId, [
       "disabled-team",
     ]);
-    expect(new Set(Object.keys(enabled!))).toEqual(
-      new Set([projectId, otherProjectId]),
-    );
+    expect(readable(enabled)).toEqual(new Set([projectId, otherProjectId]));
     // Neither link grants write, so nothing is writable.
-    expect(writable(enabled)).toEqual([]);
+    expect(writable(enabled)).toEqual(new Set());
   });
 
-  it("resolves canWrite from enabled rules and grants", async () => {
+  it("resolves write access from enabled rules and grants", async () => {
     const rule = await permissionRuleDAO.create({
       name: `writer-${uniq()}`,
       group: "writers",
@@ -129,19 +125,16 @@ describe("Permission scope engine", () => {
       canWrite: true,
     });
 
-    const scope = await accessDAO.read(identity, ["writers"]);
-    expect(new Set(writable(scope))).toEqual(
-      new Set([projectId, otherProjectId]),
-    );
+    const scope = await permissionGrantDAO.scope(identity, ["writers"]);
+    expect(writable(scope)).toEqual(new Set([projectId, otherProjectId]));
 
     await permissionRuleDAO.update(rule.id, { canWrite: false });
     await permissionGrantDAO.update(grant.id, { canWrite: false });
-    const readOnly = await accessDAO.read(identity, ["writers"]);
-    expect(writable(readOnly)).toEqual([]);
+    const readOnly = await permissionGrantDAO.scope(identity, ["writers"]);
+    expect(writable(readOnly)).toEqual(new Set());
+    expect(readOnly.apps.some((app) => app.writable)).toBe(false);
     // Read scope survives the write removal.
-    expect(new Set(Object.keys(readOnly!))).toEqual(
-      new Set([projectId, otherProjectId]),
-    );
+    expect(readable(readOnly)).toEqual(new Set([projectId, otherProjectId]));
   });
 
   it("scopes write per project, not globally", async () => {
@@ -161,34 +154,63 @@ describe("Permission scope engine", () => {
       canWrite: true,
     });
 
-    const scope = await accessDAO.read(identity, [group]);
+    const scope = await permissionGrantDAO.scope(identity, [group]);
     // Readable everywhere linked, writable only where a write link exists.
-    expect(new Set(Object.keys(scope!))).toEqual(
-      new Set([projectId, otherProjectId]),
-    );
-    expect(writable(scope)).toEqual([otherProjectId]);
+    expect(readable(scope)).toEqual(new Set([projectId, otherProjectId]));
+    expect(writable(scope)).toEqual(new Set([otherProjectId]));
   });
 
-  it("requires canWrite for mutating requests", async () => {
+  it("requires write access for mutating requests", async () => {
     const group = `readonly-${uniq()}`;
-    await createGroupRule(group);
+    await permissionRuleDAO.create({
+      name: group,
+      group,
+      projectIds: [projectId],
+      isEnabled: true,
+      canWrite: false,
+    });
     const token = await oidcProvider.sign({
       claims: { sub: `readonly-${uniq()}`, groups: [group] },
     });
     const headers = { Authorization: `Bearer ${token}` };
 
-    const read = await handleFetch(`${TEST_ORIGIN}/api/projects`, { headers });
-    expect(read.status).toBe(200);
-    const write = await handleFetch(`${TEST_ORIGIN}/api/projects`, {
-      method: "POST",
-      headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ name: `ro-${uniq()}` }),
+    const read = await handleFetch(`${TEST_ORIGIN}/api/projects/${projectId}`, {
+      headers,
     });
+    expect(read.status).toBe(200);
+    const write = await handleFetch(
+      `${TEST_ORIGIN}/api/projects/${projectId}`,
+      {
+        method: "PATCH",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: `ro-${uniq()}` }),
+      },
+    );
     expect(write.status).toBe(403);
     expect(await write.json()).toEqual({ error: "Write access required" });
   });
 
+  it("keeps admin-only routes from non-admins", async () => {
+    const token = await oidcProvider.sign({
+      claims: { sub: `plain-${uniq()}`, groups: [] },
+    });
+    const create = await handleFetch(`${TEST_ORIGIN}/api/projects`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ name: `na-${uniq()}` }),
+    });
+    expect(create.status).toBe(403);
+    expect(await create.json()).toEqual({ error: "Admin access required" });
+  });
+
   it("honours group changes without a restart", async () => {
+    // Regression: the gate was a frozen in-process snapshot, so a group
+    // added on another replica was ignored here until restart. The empty
+    // scope is cached too, so the rule change must reach it through the
+    // shared invalidation, exactly as the rule routes do.
     const group = `late-${uniq()}`;
     const token = await oidcProvider.sign({
       claims: { sub: `late-${uniq()}`, groups: [group] },
@@ -198,7 +220,8 @@ describe("Permission scope engine", () => {
     const before = await handleFetch(`${TEST_ORIGIN}/api/projects`, {
       headers,
     });
-    expect(before.status).toBe(401);
+    expect(before.status).toBe(200);
+    expect(await before.json()).toEqual([]);
 
     await permissionRuleDAO.create({
       name: `late-${uniq()}`,
@@ -206,6 +229,7 @@ describe("Permission scope engine", () => {
       projectIds: [projectId],
       isEnabled: true,
     });
+    await dropAllScopes();
 
     const after = await handleFetch(`${TEST_ORIGIN}/api/projects`, {
       headers,
@@ -224,13 +248,15 @@ describe("Permission scope engine", () => {
     const before = await handleFetch(`${TEST_ORIGIN}/api/projects`, {
       headers,
     });
-    expect(before.status).toBe(401);
+    expect(before.status).toBe(200);
+    expect(await before.json()).toEqual([]);
 
     await permissionGrantDAO.create({
       identityId,
       projectIds: [projectId],
       isEnabled: true,
     });
+    await dropAllScopes();
 
     const after = await handleFetch(`${TEST_ORIGIN}/api/projects`, {
       headers,
@@ -251,6 +277,7 @@ describe("Permission scope engine", () => {
       isEnabled: true,
     });
     await createGroupRule(group);
+    await dropAllScopes();
 
     for (const claims of [
       { sub, groups: [] },
@@ -265,20 +292,60 @@ describe("Permission scope engine", () => {
     }
   });
 
-  it("rebuilds every key from the database when Redis lost them", async () => {
-    const group = `rebuilt-${uniq()}`;
-    await createGroupRule(group);
-    await redis.flushdb();
-    expect(await accessDAO.read(`rebuilt-${uniq()}`, [group])).toEqual({});
+  it("expands the scoped projects into their apps", async () => {
+    const app = await appDAO.create({
+      projectId,
+      name: `PermApp-${uniq()}`,
+      platform: "frontend",
+    });
+    const group = `apps-${uniq()}`;
+    await permissionRuleDAO.create({
+      name: group,
+      group,
+      projectIds: [projectId],
+      isEnabled: true,
+      canWrite: true,
+    });
+
+    const scope = await permissionGrantDAO.scope(`apps-${uniq()}`, [group]);
+    expect(scope.apps).toContainEqual({
+      id: app.id,
+      projectId: app.projectId,
+      writable: true,
+    });
   });
 
-  it("rebuilds again once the ready markers expire", async () => {
-    await redis.flushdb();
-    const group = `expiring-${uniq()}`;
-    await createGroupRule(group);
-    await accessDAO.read(`expiring-${uniq()}`, [group]);
-    const ttl = (key: string) => redis.send("TTL", [key]) as Promise<number>;
-    expect(await ttl(keys.access.ready)).toBeWithin(1, 301);
-    expect(await ttl(keys.access.group(group))).toBeGreaterThan(300);
+  it("gives an administrator every project and app", async () => {
+    const scope = await permissionGrantDAO.adminScope();
+    expect(readable(scope)).toContain(projectId);
+    expect(readable(scope)).toContain(otherProjectId);
+    expect(writable(scope)).toEqual(readable(scope));
+  });
+});
+
+describe("Permission cache", () => {
+  it("reloads the cached scope when the token's groups change", async () => {
+    const group = `moved-${uniq()}`;
+    await permissionRuleDAO.create({
+      name: group,
+      group,
+      projectIds: [projectId],
+      isEnabled: true,
+    });
+    const sub = `moved-${uniq()}`;
+    const list = async (groups: string[]) => {
+      const token = await oidcProvider.sign({ claims: { sub, groups } });
+      const response = await handleFetch(`${TEST_ORIGIN}/api/projects`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      return ((await response.json()) as Array<{ id: string }>).map(
+        ({ id }) => id,
+      );
+    };
+
+    // Same user: no invalidation in between, only the IdP groups differ.
+    expect(await list([])).not.toContain(projectId);
+    expect(await list([group])).toContain(projectId);
+    expect(await list([])).not.toContain(projectId);
   });
 });

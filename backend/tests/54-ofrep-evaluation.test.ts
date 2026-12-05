@@ -500,17 +500,25 @@ describe("OFREP auth", () => {
 describe("Conditional evaluation (304)", () => {
   it("answers 304 for a matching ETag", async () => {
     const app = await testApp();
-    const created = await admin("POST", "/api/feature-flags", {
-      projectId: app.projectId,
-      key: `bulk-304-${uniq()}`,
-      type: "boolean",
-      value: false,
-    });
+    const created = await admin(
+      "POST",
+      `/api/projects/${app.projectId}/feature-flags`,
+      {
+        projectId: app.projectId,
+        key: `bulk-304-${uniq()}`,
+        type: "boolean",
+        value: false,
+      },
+    );
     expect(created.status).toBe(200);
     const flag = (await created.json()) as { id: string };
-    await admin("POST", `/api/feature-flags/${flag.id}/status`, {
-      status: "active",
-    });
+    await admin(
+      "POST",
+      `/api/projects/${app.projectId}/feature-flags/${flag.id}/status`,
+      {
+        status: "active",
+      },
+    );
 
     const url = new URL(`${TEST_ORIGIN}/ofrep/v1/evaluate/flags`);
     url.searchParams.set("sentry_key", app.publicKey);
@@ -549,26 +557,38 @@ describe("Conditional evaluation (304)", () => {
 
   it("moves the ETag when a targeted segment is deleted", async () => {
     const app = await testApp();
-    const segmentResponse = await admin("POST", "/api/feature-flags/segments", {
-      projectId: app.projectId,
-      name: `seg-etag-${uniq()}`,
-      rules: [{ attribute: "user.plan", operator: "equals", value: "pro" }],
-    });
+    const segmentResponse = await admin(
+      "POST",
+      `/api/projects/${app.projectId}/feature-flags/segments`,
+      {
+        projectId: app.projectId,
+        name: `seg-etag-${uniq()}`,
+        rules: [{ attribute: "user.plan", operator: "equals", value: "pro" }],
+      },
+    );
     expect(segmentResponse.status).toBe(200);
     const segment = (await segmentResponse.json()) as { id: string };
 
-    const created = await admin("POST", "/api/feature-flags", {
-      projectId: app.projectId,
-      key: `seg-etag-${uniq()}`,
-      type: "boolean",
-      value: false,
-      segments: [segment.id],
-    });
+    const created = await admin(
+      "POST",
+      `/api/projects/${app.projectId}/feature-flags`,
+      {
+        projectId: app.projectId,
+        key: `seg-etag-${uniq()}`,
+        type: "boolean",
+        value: false,
+        segments: [segment.id],
+      },
+    );
     expect(created.status).toBe(200);
     const flag = (await created.json()) as { id: string };
-    await admin("POST", `/api/feature-flags/${flag.id}/status`, {
-      status: "active",
-    });
+    await admin(
+      "POST",
+      `/api/projects/${app.projectId}/feature-flags/${flag.id}/status`,
+      {
+        status: "active",
+      },
+    );
 
     const url = new URL(`${TEST_ORIGIN}/ofrep/v1/evaluate/flags`);
     url.searchParams.set("sentry_key", app.publicKey);
@@ -583,7 +603,7 @@ describe("Conditional evaluation (304)", () => {
 
     const removed = await admin(
       "DELETE",
-      `/api/feature-flags/segments/${segment.id}`,
+      `/api/projects/${app.projectId}/feature-flags/segments/${segment.id}`,
     );
     expect(removed.status).toBe(200);
 
@@ -640,23 +660,32 @@ describe("Flag metric tracking", () => {
     id: string;
     key: string;
   }> {
-    const created = await admin("POST", "/api/feature-flags", {
-      projectId: app.projectId,
-      key: `track-${suffix}-${uniq()}`,
-      type: "string",
-      value: "control",
-      primaryMetric: "conversion",
-      variants: [
-        { key: "control", name: "Control", value: "control", weight: 50 },
-        { key: "treatment", name: "Treatment", value: "treatment", weight: 50 },
-      ],
-    });
+    const created = await admin(
+      "POST",
+      `/api/projects/${app.projectId}/feature-flags`,
+      {
+        projectId: app.projectId,
+        key: `track-${suffix}-${uniq()}`,
+        type: "string",
+        value: "control",
+        primaryMetric: "conversion",
+        variants: [
+          { key: "control", name: "Control", value: "control", weight: 50 },
+          {
+            key: "treatment",
+            name: "Treatment",
+            value: "treatment",
+            weight: 50,
+          },
+        ],
+      },
+    );
     expect(created.status).toBe(200);
     const flag = (await created.json()) as { id: string; key: string };
 
     const activated = await admin(
       "POST",
-      `/api/feature-flags/${flag.id}/status`,
+      `/api/projects/${app.projectId}/feature-flags/${flag.id}/status`,
       { status: "active" },
     );
     expect(activated.status).toBe(200);
@@ -705,7 +734,7 @@ describe("Flag metric tracking", () => {
 
     const batch = await admin(
       "GET",
-      `/api/feature-flags/results?projectId=${app.projectId}`,
+      `/api/projects/${app.projectId}/feature-flags/results`,
     );
     expect(batch.status).toBe(200);
     const body = (
@@ -736,7 +765,7 @@ describe("Flag metric tracking", () => {
     expect(tracked.variantKey).toBe("default");
     const batch = await admin(
       "GET",
-      `/api/feature-flags/results?projectId=${app.projectId}`,
+      `/api/projects/${app.projectId}/feature-flags/results`,
     );
     expect(batch.status).toBe(200);
     const results = (

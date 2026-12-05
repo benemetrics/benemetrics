@@ -3,7 +3,7 @@ import { redis } from "bun";
 import { projectDAO } from "db/dao/projects";
 import { appDAO, appServiceDAO } from "db/dao/apps";
 import { eventsDAO } from "clickhouse/dao/events";
-import { cached, forget, keys, store } from "../cache";
+import { cached, dropAllScopes, forget, keys, store } from "../cache";
 import { FLAG_PING, nats, natsStream } from "../nats";
 import { STREAM_CONSUMERS } from "../stream-consumers";
 import { jetstream } from "@nats-io/jetstream";
@@ -676,6 +676,8 @@ describe("Projects & Apps Management", () => {
       name: "unseen",
       platform: "service",
     });
+    // A write outside the API leaves the cached scopes stale until dropped.
+    await dropAllScopes();
     expect((await apiRequest("GET", `/api/apps/${unseen.id}`)).status).toBe(
       200,
     );

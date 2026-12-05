@@ -4,10 +4,9 @@ import {
   permissionRules,
   permissionsRulesProjects,
 } from "db/schema/permissions";
-import { desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { desc, eq, inArray, lt } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
-import { accessDAO } from "./access";
 
 interface PermissionRuleInput {
   name: string;
@@ -54,8 +53,8 @@ async function setProjects(
 }
 
 export const permissionRuleDAO = {
-  create: async (input: PermissionRuleInput) => {
-    const created = await db.transaction(async (tx) => {
+  create: async (input: PermissionRuleInput) =>
+    db.transaction(async (tx) => {
       const row = one(
         await tx
           .insert(permissionRules)
@@ -70,10 +69,7 @@ export const permissionRuleDAO = {
       const projectIds = input.projectIds ?? [];
       await setProjects(row.id, projectIds, tx);
       return { ...row, projectIds };
-    });
-    await accessDAO.refresh({ groups: [created.group] });
-    return created;
-  },
+    }),
 
   list: async (options?: { cursor?: string; limit?: number }) => {
     const data = await db
@@ -90,8 +86,8 @@ export const permissionRuleDAO = {
     }));
   },
 
-  update: async (id: string, data: Partial<PermissionRuleInput>) => {
-    const updated = await db.transaction(async (tx) => {
+  update: async (id: string, data: Partial<PermissionRuleInput>) =>
+    db.transaction(async (tx) => {
       const [row] = await tx
         .update(permissionRules)
         .set({
@@ -106,10 +102,7 @@ export const permissionRuleDAO = {
           updatedAt: new Date().toISOString(),
         })
         .where(eq(permissionRules.id, id))
-        .returning({
-          ...permissionRulePublicFields,
-          oldGroup: sql<string>`old."group"`,
-        });
+        .returning(permissionRulePublicFields);
       if (row && data.projectIds !== undefined) {
         await setProjects(id, data.projectIds, tx);
       }
@@ -120,23 +113,13 @@ export const permissionRuleDAO = {
             data.projectIds ?? (await projectsByRule([id], tx)).get(id) ?? [],
         }
       );
-    });
-    if (!updated) return;
-    const { oldGroup, ...rule } = updated;
-    await accessDAO.refresh({ groups: [...new Set([oldGroup, rule.group])] });
-    return rule;
-  },
+    }),
 
-  delete: async (id: string) => {
-    const groups = await db.transaction(async (tx) => {
+  delete: async (id: string) =>
+    db.transaction(async (tx) => {
       await tx
         .delete(permissionsRulesProjects)
         .where(eq(permissionsRulesProjects.permissionRuleId, id));
-      return tx
-        .delete(permissionRules)
-        .where(eq(permissionRules.id, id))
-        .returning({ group: permissionRules.group });
-    });
-    await accessDAO.refresh({ groups: groups.map(({ group }) => group) });
-  },
+      await tx.delete(permissionRules).where(eq(permissionRules.id, id));
+    }),
 };

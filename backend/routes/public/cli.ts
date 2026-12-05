@@ -15,13 +15,13 @@ import { unzipSync } from "fflate";
 import { sourceMapDAO } from "db/dao/source-maps";
 import { sourceMapChunkDAO } from "db/dao/source-maps/chunks";
 import { appSdkDAO } from "db/dao/apps";
-import { cached, keys } from "../cache";
-import { mapsFromBundle } from "../source-maps";
+import { cached, keys } from "../../cache";
+import { mapsFromBundle } from "../../source-maps";
 import {
   ingestLimits,
   readBytesCapped,
   readIngestBody,
-} from "../ingest-limits";
+} from "../../ingest-limits";
 
 const CHUNK_BYTES = 8 * 2 ** 20;
 const REQUEST_BYTES = 4 * CHUNK_BYTES;

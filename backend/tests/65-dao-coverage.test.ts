@@ -64,13 +64,12 @@ describe("segmentDAO branches", () => {
     });
     expect(next[0]?.id).not.toBe(first[0]!.id);
 
-    expect(await segmentDAO.list({ projectIds: [] })).toEqual([]);
-    expect(await segmentDAO.list({ projectIds: [project.id] })).toHaveLength(3);
+    expect(await segmentDAO.list({ projectId: project.id })).toHaveLength(3);
   });
 });
 
 describe("featureFlagDAO branches", () => {
-  it("lists with filters and an empty scope", async () => {
+  it("lists with filters", async () => {
     const project = await makeProject();
     for (let index = 0; index < 3; index += 1) {
       await featureFlagDAO.create({
@@ -90,10 +89,9 @@ describe("featureFlagDAO branches", () => {
         })
       ).length,
     ).toBe(3);
-    expect(await featureFlagDAO.list({ projectIds: [] })).toEqual([]);
-    expect(
-      (await featureFlagDAO.list({ projectIds: [project.id] })).length,
-    ).toBe(3);
+    expect((await featureFlagDAO.list({ projectId: project.id })).length).toBe(
+      3,
+    );
     expect(
       await featureFlagDAO.list({
         projectId: project.id,
@@ -128,9 +126,9 @@ describe("featureFlagDAO branches", () => {
     expect(updated!.segments).toEqual([segment.id]);
     expect(updated!.variants[0]?.key).toBe("control");
 
-    await featureFlagDAO.delete(flag.id, [other.id]);
+    await featureFlagDAO.delete(flag.id, other.id);
     expect(await featureFlagDAO.findById(flag.id)).toBeDefined();
-    await featureFlagDAO.delete(flag.id, [project.id]);
+    await featureFlagDAO.delete(flag.id, project.id);
     expect(await featureFlagDAO.findById(flag.id)).toBeUndefined();
   });
 });

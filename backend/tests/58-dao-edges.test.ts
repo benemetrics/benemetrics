@@ -298,7 +298,7 @@ describe("flag segments join table", () => {
     });
     expect(flag.segments).toEqual([only.id]);
 
-    await segmentDAO.delete(only.id, [project.id]);
+    await segmentDAO.delete(only.id, project.id);
     const after = await featureFlagDAO.findById(flag.id);
     expect(after!.segments).toEqual([]);
   });

@@ -32,7 +32,9 @@ export function issueFilterValues(key: IssueFilterKey, issues: Issue[]): string[
   if (key === "level") return ["fatal", "error", "warning", "info"];
   if (key === "handled") return ["yes", "no"];
   return [
-    ...new Set(issues.map((i) => (key === "assignee" ? (i.assignee ?? "unassigned") : i.tags[key]) ?? "")),
+    ...new Set(
+      issues.map((i) => (key === "assignee" ? (i.assignee ?? "unassigned") : i.tags[key]) ?? ""),
+    ),
   ]
     .filter(Boolean)
     .sort();

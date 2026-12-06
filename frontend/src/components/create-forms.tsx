@@ -131,6 +131,7 @@ export function ProjectForm({
       <Field label="Description">
         <input
           value={f.description}
+          maxLength={1000}
           onChange={(e) => setF({ ...f, description: e.target.value })}
           placeholder="What ships together"
           className={inputCls}

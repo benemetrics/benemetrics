@@ -113,16 +113,6 @@ export const issueDAO = {
     return counts;
   },
 
-  countUnresolvedByProject: (projectId: string) =>
-    db
-      .select({ appId: issues.appId, count: sql<number>`count(*)::int` })
-      .from(issues)
-      .innerJoin(apps, eq(apps.id, issues.appId))
-      .where(
-        and(eq(apps.projectId, projectId), eq(issues.status, "unresolved")),
-      )
-      .groupBy(issues.appId),
-
   countNewSince: async (appId: string, since: string): Promise<number> =>
     Number(
       await db.$count(

@@ -2,6 +2,9 @@ import { describe, it, expect, spyOn } from "bun:test";
 import { redis } from "bun";
 import { projectDAO } from "db/dao/projects";
 import { appDAO, appServiceDAO } from "db/dao/apps";
+import { db } from "db";
+import { issues } from "db/schema/issues";
+import { featureFlags } from "db/schema/feature-flags";
 import { eventsDAO } from "clickhouse/dao/events";
 import { cached, forget, keys, version } from "../cache";
 import { FLAG_PING, nats, natsStream, TOPICS } from "../nats";
@@ -301,6 +304,49 @@ describe("Projects & Apps Management", () => {
     ).json()) as AppResponse[];
     expect(copiedApps).toHaveLength(1);
     expect(copiedApps[0]!.name).toBe("Source App");
+  });
+
+  it("keeps a duplicate's default name within 200 characters", async () => {
+    const source = (await (
+      await apiRequest("POST", "/api/projects", {
+        name: "x".repeat(200),
+        description: "kept",
+      })
+    ).json()) as ProjectResponse;
+    const copied = await apiRequest(
+      "POST",
+      `/api/projects/${source.id}/duplicate`,
+      {},
+    );
+    expect(copied.status).toBe(200);
+    const copy = (await copied.json()) as ProjectResponse;
+    expect(copy.name).toBe(`${"x".repeat(193)} (copy)`);
+    expect(copy.description).toBe("kept");
+
+    const missing = await apiRequest(
+      "POST",
+      `/api/projects/${crypto.randomUUID()}/duplicate`,
+      {},
+    );
+    expect(missing.status).toBe(404);
+  });
+
+  it("caps a project description at 1000 characters", async () => {
+    const tooLong = await apiRequest("POST", "/api/projects", {
+      name: "Long",
+      description: "d".repeat(1001),
+    });
+    expect(tooLong.status).toBe(400);
+    const project = (await (
+      await apiRequest("POST", "/api/projects", {
+        name: "Long",
+        description: "d".repeat(1000),
+      })
+    ).json()) as ProjectResponse;
+    const patched = await apiRequest("PATCH", `/api/projects/${project.id}`, {
+      description: "d".repeat(1001),
+    });
+    expect(patched.status).toBe(400);
   });
 
   it("ingests an event through a generated app DSN", async () => {
@@ -848,6 +894,43 @@ describe("Projects & Apps Management", () => {
     expect(await stats.json()).toEqual({
       flags: 0,
       openIssues: [],
+      events: [],
+    });
+  });
+
+  it("counts a project's flags and open issues per app", async () => {
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "Counted" })
+    ).json()) as { id: string };
+    const other = (await (
+      await apiRequest("POST", "/api/projects", { name: "Other" })
+    ).json()) as { id: string };
+    const app = await appDAO.create({
+      projectId: project.id,
+      name: "a",
+      platform: "backend",
+    });
+    const otherApp = await appDAO.create({
+      projectId: other.id,
+      name: "b",
+      platform: "backend",
+    });
+    const lastSeen = new Date().toISOString();
+    await db.insert(issues).values([
+      { appId: app.id, fingerprint: "1", lastSeen },
+      { appId: app.id, fingerprint: "2", lastSeen },
+      { appId: app.id, fingerprint: "3", lastSeen, status: "resolved" },
+      { appId: otherApp.id, fingerprint: "1", lastSeen },
+    ]);
+    await db.insert(featureFlags).values([
+      { projectId: project.id, key: "a", type: "boolean" },
+      { projectId: other.id, key: "a", type: "boolean" },
+    ]);
+    spyOn(eventsDAO, "projectStats").mockResolvedValueOnce([]);
+    const stats = await apiRequest("GET", `/api/projects/${project.id}/stats`);
+    expect(await stats.json()).toEqual({
+      flags: 1,
+      openIssues: [{ appId: app.id, count: 2 }],
       events: [],
     });
   });

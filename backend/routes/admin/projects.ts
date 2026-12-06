@@ -3,7 +3,11 @@ import { type as arktype } from "arktype";
 import { projectDAO } from "db/dao/projects";
 import { forget, keys } from "../../cache";
 import { forgetApps } from "../../auth";
-import { displayName, assertFound } from "../../domain/route-schemas";
+import {
+  displayName,
+  assertFound,
+  projectDescription,
+} from "../../domain/route-schemas";
 import { queueAppPurge } from "../../domain/app-purge";
 import type { Admin } from ".";
 
@@ -17,7 +21,12 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
       await forget(keys.scopes);
       return project;
     },
-    { body: arktype({ name: displayName, description: "string?" }) },
+    {
+      body: arktype({
+        name: displayName,
+        "description?": projectDescription,
+      }),
+    },
   )
   .group(
     "/:projectId",
@@ -42,12 +51,17 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
         .post(
           "/duplicate",
           async ({ params: { projectId }, body }) => {
-            const { project } = await assertFound(
+            const project = await assertFound(
               projectDAO.duplicate(projectId, body),
             );
             await forget(keys.scopes);
             return project;
           },
-          { body: arktype({ "name?": displayName, description: "string?" }) },
+          {
+            body: arktype({
+              "name?": displayName,
+              "description?": projectDescription,
+            }),
+          },
         ),
   );

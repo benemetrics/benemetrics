@@ -89,9 +89,6 @@ async function setVariants(
 }
 
 export const featureFlagDAO = {
-  countByProject: (projectId: string) =>
-    db.$count(featureFlags, eq(featureFlags.projectId, projectId)),
-
   create: async (
     data: Omit<PgInsertValue<typeof featureFlags>, "id"> & {
       id?: string;

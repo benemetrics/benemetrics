@@ -27,3 +27,5 @@ export const idParams = arktype({ id: "string.uuid" });
 
 // A user-given name (project, app, channel, rule): trimmed, 1–200 characters.
 export const displayName = arktype("string.trim").to("0 < string <= 200");
+
+export const projectDescription = arktype("string <= 1000");

@@ -2,8 +2,6 @@ import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
 import { projectDAO } from "db/dao/projects";
 import { appDAO } from "db/dao/apps";
-import { featureFlagDAO } from "db/dao/feature-flags";
-import { issueDAO } from "db/dao/issues";
 import { eventsDAO } from "clickhouse";
 import { forget, keys } from "../../cache";
 import { alertChannelDAO } from "db/dao/alerts/channels";
@@ -17,6 +15,7 @@ import {
   displayName,
   assertFound,
   idCursorQuery,
+  projectDescription,
 } from "../../domain/route-schemas";
 import { appPlatform } from "shared/apps";
 
@@ -158,12 +157,11 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
     canWrite: project.writable,
   }))
   .get("/stats", async ({ params: { projectId: id } }) => {
-    const [flags, openIssues, events] = await Promise.all([
-      featureFlagDAO.countByProject(id),
-      issueDAO.countUnresolvedByProject(id),
+    const [counts, events] = await Promise.all([
+      assertFound(projectDAO.counts(id)),
       eventsDAO.projectStats(id).catch(() => []),
     ]);
-    return { flags, openIssues, events };
+    return { ...counts, events };
   })
   .patch(
     "/",
@@ -172,7 +170,7 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
     {
       body: arktype({
         "name?": displayName,
-        description: "string?",
+        "description?": projectDescription,
       }),
     },
   )

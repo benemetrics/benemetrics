@@ -1,4 +1,4 @@
-import { db, type DbConn } from "db";
+import { db } from "db";
 import {
   projects,
   type ProjectInsert,
@@ -10,40 +10,69 @@ import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
 
 export const projectDAO = {
-  create: (data: ProjectInsert, conn: DbConn = db) =>
-    conn.insert(projects).values(data).returning(projectPublicFields).then(one),
+  create: (data: ProjectInsert) =>
+    db.insert(projects).values(data).returning(projectPublicFields).then(one),
 
   duplicate: (
     sourceId: string,
     overrides: { name?: string; description?: string },
-  ) =>
-    db.transaction(async (tx) => {
-      const [source] = await tx
-        .select(projectPublicFields)
-        .from(projects)
-        .where(eq(projects.id, sourceId));
-      if (!source) return;
-      const project = await projectDAO.create(
-        {
-          name: overrides.name ?? `${source.name} (copy)`,
-          description: overrides.description ?? source.description,
-        },
-        tx,
-      );
-      // Only names and platforms: by design a duplicate's apps start
-      // unconfigured (no log or scrape setup) with new keys.
-      await tx.insert(apps).select(
-        tx
+  ) => {
+    const project = db.$with("project").as(
+      db
+        .insert(projects)
+        .select(
+          db
+            .select({
+              name: sql<string>`coalesce(${overrides.name ?? null}::text, left(${projects.name}, 193) || ' (copy)')`.as(
+                "name",
+              ),
+              description:
+                sql<string>`coalesce(${overrides.description ?? null}::text, ${projects.description})`.as(
+                  "description",
+                ),
+            })
+            .from(projects)
+            .where(eq(projects.id, sourceId)),
+        )
+        .returning(projectPublicFields),
+    );
+    const copies = db.$with("copies").as(
+      db.insert(apps).select(
+        db
           .select({
-            projectId: sql`${project.id}::uuid`.as("project_id"),
+            projectId: sql<string>`${project.id}`.as("project_id"),
             name: apps.name,
             platform: apps.platform,
           })
-          .from(apps)
-          .where(eq(apps.projectId, sourceId)),
-      );
-      return { project };
-    }),
+          .from(project)
+          .innerJoin(apps, eq(apps.projectId, sourceId)),
+      ),
+    );
+    return db
+      .with(project, copies)
+      .select()
+      .from(project)
+      .then(([row]) => row);
+  },
+
+  counts: (id: string) =>
+    db
+      .select({
+        flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = projects.id)`,
+        openIssues: sql<{ appId: string; count: number }[]>`coalesce((
+          select jsonb_agg(jsonb_build_object('appId', counted.app_id, 'count', counted.count))
+          from (
+            select i.app_id, count(*)::int as count
+            from issues i
+            join apps a on a.id = i.app_id
+            where a.project_id = projects.id and i.status = 'unresolved'
+            group by i.app_id
+          ) counted
+        ), '[]'::jsonb)`,
+      })
+      .from(projects)
+      .where(eq(projects.id, id))
+      .then(([row]) => row),
 
   findById: (id: string) =>
     db

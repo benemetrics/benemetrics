@@ -156,12 +156,12 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
     ...(await assertFound(projectDAO.findById(id))),
     canWrite: project.writable,
   }))
-  .get("/stats", async ({ params: { projectId: id } }) => {
-    const [counts, events] = await Promise.all([
-      assertFound(projectDAO.counts(id)),
+  .get("/overview", async ({ params: { projectId: id }, project }) => {
+    const [[row], events] = await Promise.all([
+      projectDAO.overview({}, [id]),
       eventsDAO.projectStats([id]).catch(() => []),
     ]);
-    return { ...counts, events };
+    return { ...(await assertFound(row)), canWrite: project.writable, events };
   })
   .patch(
     "/",

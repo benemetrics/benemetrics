@@ -33,10 +33,16 @@ const show = (path: string, pattern: string, element: ReactNode) =>
       router={createMemoryRouter([{ path: pattern, element }], { initialEntries: [path] })}
     />,
   );
-const stats = { flags: 0, openIssues: [], events: [] };
+const stats = { flags: 0, openIssues: [], apps: [], events: [] };
 const projectRoutes = (canWrite: boolean) => ({
-  "GET /api/projects/p": { id: "p", name: "Proj", description: "", updatedAt: "", canWrite },
-  "GET /api/projects/p/stats": stats,
+  "GET /api/projects/p/overview": {
+    id: "p",
+    name: "Proj",
+    description: "",
+    updatedAt: "",
+    canWrite,
+    ...stats,
+  },
   "GET /api/projects/p/channels?limit=100": [
     {
       id: "c",
@@ -130,12 +136,13 @@ it("opens no form of the source project on its copy", async () => {
   routes = {
     ...projectRoutes(true),
     "POST /api/projects/p/duplicate": { id: "q" },
-    "GET /api/projects/q": {
+    "GET /api/projects/q/overview": {
       id: "q",
       name: "Copy",
       description: "",
       updatedAt: "",
       canWrite: true,
+      ...stats,
     },
   };
   show("/projects/p", "/projects/:projectId", <ProjectPage />);
@@ -183,14 +190,14 @@ it("renders Not Found for a malformed project or app id", async () => {
 
   signIn(["admin"]);
   routes = {
-    [`GET /api/projects/${projectId}`]: {
+    [`GET /api/projects/${projectId}/overview`]: {
       id: projectId,
       name: "Valid project",
       description: "",
       updatedAt: "",
       canWrite: true,
+      ...stats,
     },
-    [`GET /api/projects/${projectId}/stats`]: stats,
   };
   navigate(`/projects/${projectId}`);
   expect(await screen.findAllByText("Valid project")).not.toHaveLength(0);

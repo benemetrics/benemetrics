@@ -357,7 +357,7 @@ describe("Releases (auto-created from ingestion)", () => {
     // The project overview agrees on the app's latest release.
     const stats = await json<{
       events: Array<{ appId: string; release: string }>;
-    }>(await apiRequest("GET", `/api/projects/${projectId}/stats`));
+    }>(await apiRequest("GET", `/api/projects/${projectId}/overview`));
     expect(stats.events.find((row) => row.appId === appId)?.release).toBe(
       "7.0.0",
     );

@@ -385,7 +385,7 @@ describe("Projects & Apps Management", () => {
 
     const stats = await apiRequest(
       "GET",
-      `/api/projects/${projectData.id}/stats`,
+      `/api/projects/${projectData.id}/overview`,
     );
     expect(stats.status).toBe(200);
     expect(await stats.json()).toMatchObject({
@@ -884,16 +884,20 @@ describe("Projects & Apps Management", () => {
     expect(await eventsDAO.findById(id)).toBeUndefined();
   });
 
-  it("serves project stats while ClickHouse is down", async () => {
+  it("serves a project overview while ClickHouse is down", async () => {
     const project = (await (
       await apiRequest("POST", "/api/projects", { name: "No CH" })
     ).json()) as { id: string };
     spyOn(eventsDAO, "projectStats").mockRejectedValueOnce(new Error("down"));
-    const stats = await apiRequest("GET", `/api/projects/${project.id}/stats`);
-    expect(stats.status).toBe(200);
-    expect(await stats.json()).toEqual({
+    const overview = await apiRequest(
+      "GET",
+      `/api/projects/${project.id}/overview`,
+    );
+    expect(overview.status).toBe(200);
+    expect(await overview.json()).toMatchObject({
       flags: 0,
       openIssues: [],
+      apps: [],
       events: [],
     });
   });
@@ -927,12 +931,25 @@ describe("Projects & Apps Management", () => {
       { projectId: other.id, key: "a", type: "boolean" },
     ]);
     spyOn(eventsDAO, "projectStats").mockResolvedValueOnce([]);
-    const stats = await apiRequest("GET", `/api/projects/${project.id}/stats`);
-    expect(await stats.json()).toEqual({
+    const detail = await apiRequest(
+      "GET",
+      `/api/projects/${project.id}/overview`,
+    );
+    expect(await detail.json()).toEqual({
+      id: project.id,
+      name: "Counted",
+      description: "",
+      updatedAt: expect.any(String),
+      canWrite: true,
       flags: 1,
       openIssues: [{ appId: app.id, count: 2 }],
+      apps: [{ id: app.id, name: "a", platform: "backend" }],
       events: [],
     });
+    expect(
+      (await apiRequest("GET", `/api/projects/${crypto.randomUUID()}/overview`))
+        .status,
+    ).toBe(404);
 
     const events = [
       { projectId: project.id, appId: app.id, events24h: 5, release: "1.0" },

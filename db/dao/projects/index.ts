@@ -17,20 +17,6 @@ const inPage = (page: Page, projectIds?: string[]) =>
     whereNotNull(lt, projects.id, page.cursor),
   );
 
-const projectCounts = {
-  flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = projects.id)`,
-  openIssues: sql<{ appId: string; count: number }[]>`coalesce((
-    select jsonb_agg(jsonb_build_object('appId', counted.app_id, 'count', counted.count))
-    from (
-      select i.app_id, count(*)::int as count
-      from issues i
-      join apps a on a.id = i.app_id
-      where a.project_id = projects.id and i.status = 'unresolved'
-      group by i.app_id
-    ) counted
-  ), '[]'::jsonb)`,
-};
-
 export const projectDAO = {
   create: (data: ProjectInsert) =>
     db.insert(projects).values(data).returning(projectPublicFields).then(one),
@@ -77,13 +63,6 @@ export const projectDAO = {
       .then(([row]) => row);
   },
 
-  counts: (id: string) =>
-    db
-      .select(projectCounts)
-      .from(projects)
-      .where(eq(projects.id, id))
-      .then(([row]) => row),
-
   findById: (id: string) =>
     db
       .select(projectPublicFields)
@@ -115,7 +94,17 @@ export const projectDAO = {
     db
       .select({
         ...projectPublicFields,
-        ...projectCounts,
+        flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = projects.id)`,
+        openIssues: sql<{ appId: string; count: number }[]>`coalesce((
+          select jsonb_agg(jsonb_build_object('appId', counted.app_id, 'count', counted.count))
+          from (
+            select i.app_id, count(*)::int as count
+            from issues i
+            join apps a on a.id = i.app_id
+            where a.project_id = projects.id and i.status = 'unresolved'
+            group by i.app_id
+          ) counted
+        ), '[]'::jsonb)`,
         apps: sql<{ id: string; name: string; platform: string }[]>`coalesce((
           select jsonb_agg(jsonb_build_object('id', a.id, 'name', a.name, 'platform', a.platform) order by a.id)
           from apps a

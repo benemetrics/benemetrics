@@ -22,6 +22,7 @@ reaches it and writes when any of those links can write. Admins (the
 | Route                              | Who                   |
 | ---------------------------------- | --------------------- |
 | `GET /api/projects`                | Any user: their scope |
+| `GET /api/projects/overview`       | Any user: their scope |
 | `GET /api/projects/:id`, `/stats`  | Readers               |
 | `PATCH /api/projects/:id`          | Writers               |
 | `POST /api/projects/:id/apps`      | Writers               |
@@ -51,6 +52,11 @@ unresolved issues per app (`openIssues: [{ appId, count }]`) and, from
 ClickHouse, each app's events in the last 24 hours and its latest release.
 When ClickHouse fails, `events` is empty and the rest is still served.
 
+`GET /api/projects/overview` serves the projects page in one request: a page
+of the projects in the caller's scope (cursor and limit as for the plain
+list), each with its apps (`id`, `name`, `platform`) and the same `flags`,
+`openIssues` and `events` as its stats. The browser sums them per project.
+
 ## Implementation notes
 
 - The duplicate is one statement: a CTE inserts the project from the source
@@ -59,6 +65,9 @@ When ClickHouse fails, `events` is empty and the rest is still served.
   subqueries for flags and open issues). The subqueries name their tables
   with aliases: Drizzle drops table names from columns in a single-table
   select, which makes correlated references ambiguous.
+- The overview selects the same subqueries, plus the apps, for a page of
+  projects, then reads ClickHouse once for that whole page: `projectStats`
+  takes a list of project ids.
 - The delete runs three statements in one transaction, the one exception to
   one query per route: it locks the project row, deletes and returns the
   apps, then deletes the project. In a single statement, an app created

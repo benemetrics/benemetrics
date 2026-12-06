@@ -102,36 +102,42 @@ export const eventsDAO = {
     )[0];
   },
 
-  // Per-app 24h event count and its latest release: the newest by first event
-  // or session, as on the releases page. No FINAL: redelivered rows share an
+  // The apps of the given projects: each app's 24h event count and its
+  // latest release, the newest by first event or session, as on the
+  // releases page. No FINAL: redelivered rows share an
   // id, so uniqExact dedups the count, and duplicates never change a
   // release's first appearance.
-  projectStats: (projectId: string) =>
-    chQuery<{ appId: string; events24h: number; release: string }>(
+  projectStats: (projectIds: string[]) =>
+    chQuery<{
+      projectId: string;
+      appId: string;
+      events24h: number;
+      release: string;
+    }>(
       raw(
-        `SELECT appId,
+        `SELECT projectId, appId,
                 toUInt32(sum(recent)) AS events24h,
                 argMaxIf(release, first_seen, release != '') AS release
-           FROM (SELECT appId, release,
+           FROM (SELECT projectId, appId, release,
                         sum(recent) AS recent,
                         min(first_seen) AS first_seen
-                   FROM (SELECT appId, release,
+                   FROM (SELECT projectId, appId, release,
                                 uniqExactIf(id, receivedAt >= now64(3) - INTERVAL 1 DAY) AS recent,
                                 min(receivedAt) AS first_seen
                            FROM ${events.qualifiedName}
-                          WHERE projectId = {projectId:String}
-                          GROUP BY appId, release
+                          WHERE projectId IN {projectIds:Array(String)}
+                          GROUP BY projectId, appId, release
                          UNION ALL
-                         SELECT appId, dimension AS release,
+                         SELECT projectId, appId, dimension AS release,
                                 toUInt64(0) AS recent,
                                 min(receivedAt) AS first_seen
                            FROM ${metrics.qualifiedName}
-                          WHERE projectId = {projectId:String}
+                          WHERE projectId IN {projectIds:Array(String)}
                             AND metric = 'session_total'
-                          GROUP BY appId, release)
-                  GROUP BY appId, release)
-          GROUP BY appId`,
-        { projectId },
+                          GROUP BY projectId, appId, release)
+                  GROUP BY projectId, appId, release)
+          GROUP BY projectId, appId`,
+        { projectIds },
       ),
     ),
 

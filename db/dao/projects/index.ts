@@ -9,6 +9,28 @@ import { eq, and, desc, inArray, lt, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
 
+type Page = { cursor?: string; limit?: number };
+
+const inPage = (page: Page, projectIds?: string[]) =>
+  and(
+    projectIds && inArray(projects.id, projectIds),
+    whereNotNull(lt, projects.id, page.cursor),
+  );
+
+const projectCounts = {
+  flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = projects.id)`,
+  openIssues: sql<{ appId: string; count: number }[]>`coalesce((
+    select jsonb_agg(jsonb_build_object('appId', counted.app_id, 'count', counted.count))
+    from (
+      select i.app_id, count(*)::int as count
+      from issues i
+      join apps a on a.id = i.app_id
+      where a.project_id = projects.id and i.status = 'unresolved'
+      group by i.app_id
+    ) counted
+  ), '[]'::jsonb)`,
+};
+
 export const projectDAO = {
   create: (data: ProjectInsert) =>
     db.insert(projects).values(data).returning(projectPublicFields).then(one),
@@ -57,19 +79,7 @@ export const projectDAO = {
 
   counts: (id: string) =>
     db
-      .select({
-        flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = projects.id)`,
-        openIssues: sql<{ appId: string; count: number }[]>`coalesce((
-          select jsonb_agg(jsonb_build_object('appId', counted.app_id, 'count', counted.count))
-          from (
-            select i.app_id, count(*)::int as count
-            from issues i
-            join apps a on a.id = i.app_id
-            where a.project_id = projects.id and i.status = 'unresolved'
-            group by i.app_id
-          ) counted
-        ), '[]'::jsonb)`,
-      })
+      .select(projectCounts)
       .from(projects)
       .where(eq(projects.id, id))
       .then(([row]) => row),
@@ -93,16 +103,27 @@ export const projectDAO = {
       .returning(projectPublicFields)
       .then(([row]) => row),
 
-  list: (page: { cursor?: string; limit?: number }, projectIds?: string[]) =>
+  list: (page: Page, projectIds?: string[]) =>
     db
       .select(projectPublicFields)
       .from(projects)
-      .where(
-        and(
-          projectIds && inArray(projects.id, projectIds),
-          whereNotNull(lt, projects.id, page.cursor),
-        ),
-      )
+      .where(inPage(page, projectIds))
+      .orderBy(desc(projects.id))
+      .limit(cursorLimit(page.limit)),
+
+  overview: (page: Page, projectIds?: string[]) =>
+    db
+      .select({
+        ...projectPublicFields,
+        ...projectCounts,
+        apps: sql<{ id: string; name: string; platform: string }[]>`coalesce((
+          select jsonb_agg(jsonb_build_object('id', a.id, 'name', a.name, 'platform', a.platform) order by a.id)
+          from apps a
+          where a.project_id = projects.id
+        ), '[]'::jsonb)`,
+      })
+      .from(projects)
+      .where(inPage(page, projectIds))
       .orderBy(desc(projects.id))
       .limit(cursorLimit(page.limit)),
 

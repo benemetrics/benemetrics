@@ -62,25 +62,33 @@ it("reads admin from the groups claim the way the backend does", () => {
   }
 });
 
-it("drops a project that 404s after the list loaded instead of blanking the page", async () => {
+it("loads the project overview in one request", async () => {
   signIn(["admin"]);
   routes = {
-    "GET /api/projects?limit=100": [
-      { id: "a", name: "Kept" },
-      { id: "gone", name: "Gone" },
+    "GET /api/projects/overview?limit=100": [
+      {
+        id: "a",
+        name: "Kept",
+        description: "",
+        updatedAt: "",
+        flags: 1,
+        apps: [{ id: "x", name: "web", platform: "frontend" }],
+        openIssues: [{ appId: "x", count: 3 }],
+        events: [{ appId: "x", events24h: 7, release: "1.0" }],
+      },
     ],
-    "GET /api/projects/a/stats": stats,
-    "GET /api/projects/gone/apps?limit=100": new Response("", { status: 404 }),
   };
   show("/", "/", <IndexPage />);
   expect(await screen.findByText("Kept")).toBeTruthy();
-  expect(screen.queryByText("Gone")).toBeNull();
+  expect(screen.getByText("3 open issues")).toBeTruthy();
+  expect(screen.getByText("7 events 24h")).toBeTruthy();
+  expect(calls).toEqual(["GET /api/projects/overview?limit=100"]);
 });
 
 it("shows New project, Duplicate and Delete to admins only", async () => {
   for (const isAdmin of [true, false]) {
     signIn(isAdmin ? ["admin"] : ["dev"]);
-    routes = { "GET /api/projects?limit=100": [], ...projectRoutes(true) };
+    routes = { "GET /api/projects/overview?limit=100": [], ...projectRoutes(true) };
     show("/", "/", <IndexPage />);
     await screen.findByText(/No projects yet/);
     expect(!!screen.queryByText("New project")).toBe(isAdmin);

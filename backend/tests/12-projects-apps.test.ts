@@ -933,6 +933,35 @@ describe("Projects & Apps Management", () => {
       openIssues: [{ appId: app.id, count: 2 }],
       events: [],
     });
+
+    const events = [
+      { projectId: project.id, appId: app.id, events24h: 5, release: "1.0" },
+      { projectId: other.id, appId: otherApp.id, events24h: 9, release: "" },
+    ];
+    const statsOf = spyOn(eventsDAO, "projectStats").mockResolvedValueOnce(
+      events,
+    );
+    const overview = (await (
+      await apiRequest("GET", "/api/projects/overview?limit=200")
+    ).json()) as Record<string, unknown>[];
+    expect(statsOf).toHaveBeenLastCalledWith(overview.map(({ id }) => id));
+    expect(overview.find(({ id }) => id === project.id)).toEqual({
+      id: project.id,
+      name: "Counted",
+      description: "",
+      updatedAt: expect.any(String),
+      flags: 1,
+      openIssues: [{ appId: app.id, count: 2 }],
+      apps: [{ id: app.id, name: "a", platform: "backend" }],
+      events: [events[0]],
+    });
+  });
+
+  it("reads per-app event stats for several projects from ClickHouse", async () => {
+    expect(await eventsDAO.projectStats([])).toEqual([]);
+    expect(
+      await eventsDAO.projectStats([crypto.randomUUID(), crypto.randomUUID()]),
+    ).toEqual([]);
   });
 });
 

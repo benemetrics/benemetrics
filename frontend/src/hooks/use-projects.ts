@@ -1,4 +1,4 @@
-import { api, ApiError } from "@/lib/api";
+import { api } from "@/lib/api";
 import { fetchAllPages } from "@/lib/pagination";
 import type { AppRecord } from "./use-apps";
 import { useResource } from "./use-resource";
@@ -11,7 +11,7 @@ export interface ProjectRecord {
   canWrite?: boolean;
 }
 
-export interface AppOverview extends AppRecord {
+export interface AppOverview extends Pick<AppRecord, "id" | "name" | "platform"> {
   openIssues: number;
   events24h: number;
   release: string;
@@ -30,16 +30,11 @@ interface ProjectStats {
   events: { appId: string; events24h: number; release: string }[];
 }
 
-async function withStats(
-  id: string,
-  project: ProjectRecord | Promise<ProjectRecord>,
-  signal: AbortSignal,
-): Promise<ProjectDetail> {
-  const [record, apps, stats] = await Promise.all([
-    project,
-    fetchAllPages<AppRecord>(`/api/projects/${id}/apps`, signal, (app) => app.id),
-    api.get<ProjectStats>(`/api/projects/${id}/stats`, signal),
-  ]);
+function withStats(
+  record: ProjectRecord,
+  apps: Pick<AppRecord, "id" | "name" | "platform">[],
+  stats: ProjectStats,
+): ProjectDetail {
   const overviews = apps.map((app) => {
     const events = stats.events.find((row) => row.appId === app.id);
     return {
@@ -60,27 +55,29 @@ async function withStats(
 
 export function useProjectDetail(projectId: string | undefined) {
   return useResource<ProjectDetail>(
-    (signal) =>
-      withStats(projectId!, api.get<ProjectRecord>(`/api/projects/${projectId}`, signal), signal),
+    async (signal) => {
+      const [record, apps, stats] = await Promise.all([
+        api.get<ProjectRecord>(`/api/projects/${projectId}`, signal),
+        fetchAllPages<AppRecord>(`/api/projects/${projectId}/apps`, signal, (app) => app.id),
+        api.get<ProjectStats>(`/api/projects/${projectId}/stats`, signal),
+      ]);
+      return withStats(record, apps, stats);
+    },
     [projectId],
     { enabled: !!projectId, fallbackError: "Failed to load project." },
   );
 }
 
+type ProjectOverview = ProjectRecord &
+  ProjectStats & { apps: Pick<AppRecord, "id" | "name" | "platform">[] };
+
 export function useProjectsOverview() {
   return useResource<ProjectDetail[]>(
-    async (signal) => {
-      const list = await fetchAllPages<ProjectRecord>("/api/projects", signal, (p) => p.id);
-      const details = await Promise.all(
-        list.map((project) =>
-          withStats(project.id, project, signal).catch((cause) => {
-            if (cause instanceof ApiError && cause.status === 404) return null;
-            throw cause;
-          }),
-        ),
-      );
-      return details.filter((detail) => detail !== null);
-    },
+    async (signal) =>
+      (await fetchAllPages<ProjectOverview>("/api/projects/overview", signal, (p) => p.id)).map(
+        ({ apps, flags, openIssues, events, ...record }) =>
+          withStats(record, apps, { flags, openIssues, events }),
+      ),
     [],
     { fallbackError: "Failed to load projects." },
   );

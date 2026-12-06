@@ -159,7 +159,7 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
   .get("/stats", async ({ params: { projectId: id } }) => {
     const [counts, events] = await Promise.all([
       assertFound(projectDAO.counts(id)),
-      eventsDAO.projectStats(id).catch(() => []),
+      eventsDAO.projectStats([id]).catch(() => []),
     ]);
     return { ...counts, events };
   })
@@ -196,6 +196,23 @@ export const projectRoutes = new Elysia<"/projects", Authenticated>({
     "/",
     async ({ query, access }) =>
       projectDAO.list(query, await access.projectIds()),
+    { query: idCursorQuery },
+  )
+  .get(
+    "/overview",
+    async ({ query, access }) => {
+      const projects = await projectDAO.overview(
+        query,
+        await access.projectIds(),
+      );
+      const events = await eventsDAO
+        .projectStats(projects.map(({ id }) => id))
+        .catch(() => []);
+      return projects.map((project) => ({
+        ...project,
+        events: events.filter(({ projectId }) => projectId === project.id),
+      }));
+    },
     { query: idCursorQuery },
   )
   .use(projectScope);

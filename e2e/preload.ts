@@ -11,21 +11,19 @@ import { afterAll, beforeAll, beforeEach } from "bun:test";
 import { readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { redis } from "bun";
 // The test environment comes first: the backend reads the settings at
 // import time.
 import "./test-env";
+import "../backend/arktype-config";
 // The identity provider stub configures OIDC_* at import time: the backend
 // discovers the provider when it boots, so it must come before any backend
 // module is loaded.
 import "./oidc-provider";
 import { closeDb } from "db";
+import { forget, keys } from "../backend/cache";
 import { closeClickHouse, initClickHouse } from "../clickhouse";
 import { oidcProvider } from "./oidc-provider";
-
-// Global test config: drop undeclared keys from every ArkType schema.
-import { configure } from "arktype/config";
-configure({ onUndeclaredKey: "delete" });
+import { redis } from "bun";
 
 // Import the consumer only after `test-env` has acquired the cross-process
 // lock and purged the streams. A static import would evaluate while
@@ -68,12 +66,13 @@ beforeAll(async () => {
   // leftover backlog so this file starts clean. (Purge only — the file's
   // own consumer loops are already attached to the test durables.)
   await purgeNatsStreams();
+  await redis.flushdb();
 });
 
 beforeEach(async () => {
   // The preload runs once per process: a scope cached by an earlier test
   // would hide grants/groups created later.
-  await redis.incr("PERMISSIONS_GENERATION");
+  await forget(keys.scopes);
 });
 
 async function natsManager() {

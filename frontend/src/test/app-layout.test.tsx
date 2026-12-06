@@ -1,17 +1,19 @@
 import { afterEach, expect, it } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
-// The DOM must exist before React Testing Library loads.
 GlobalRegistrator.register({ url: "http://localhost/" });
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react");
 const { createMemoryRouter, RouterProvider } = await import("react-router-dom");
 const { default: AppLayout } = await import("@/routes/projects.$projectId.apps.$appId");
+const { setSessionTokens } = await import("@/lib/api");
+const signIn = (groups: string[]) =>
+  setSessionTokens({ idToken: `h.${btoa(JSON.stringify({ groups }))}.s` });
 
 const app = (id: string) => ({
   id,
   projectId: "p",
   name: `app ${id}`,
-  platform: "javascript",
+  platform: "frontend",
   publicKey: "k",
   logConfig: null,
   scrapeConfig: null,
@@ -37,12 +39,16 @@ const routes: Record<string, unknown> = {
   "POST /api/apps/a1/source-map-token/rotate": { token: "smt_secret_of_a1" },
 };
 
-globalThis.fetch = (async (path: string, init?: RequestInit) =>
-  Response.json(routes[`${init?.method ?? "GET"} ${path}`])) as typeof fetch;
+const requested: string[] = [];
+globalThis.fetch = (async (path: string, init?: RequestInit) => {
+  requested.push(path);
+  return Response.json(routes[`${init?.method ?? "GET"} ${path}`]);
+}) as typeof fetch;
 
 afterEach(cleanup);
 
 it("does not show an app's freshly rotated token on another app", async () => {
+  signIn(["admin"]);
   const router = createMemoryRouter(
     [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
     { initialEntries: ["/projects/p/apps/a1"] },
@@ -56,4 +62,99 @@ it("does not show an app's freshly rotated token on another app", async () => {
   await act(() => router.navigate("/projects/p/apps/a2"));
   await screen.findByText("smt_5678…");
   expect(screen.queryByText("smt_secret_of_a1")).toBeNull();
+});
+
+it("redirects a tab the app's platform lacks to the app's issues", async () => {
+  routes["GET /api/apps/s1"] = { ...app("s1"), platform: "service" };
+  routes["GET /api/apps/s1/source-map-token"] = null;
+  const page = (name: string) => <p>{name} page</p>;
+  const router = createMemoryRouter(
+    [
+      {
+        path: "/projects/:projectId/apps/:appId",
+        element: <AppLayout />,
+        children: [
+          { index: true, element: page("issues") },
+          { path: "log-setup", element: page("log setup") },
+          { path: "releases", element: page("releases") },
+        ],
+      },
+    ],
+    { initialEntries: ["/projects/p/apps/a1/log-setup"] },
+  );
+  render(<RouterProvider router={router} />);
+  await screen.findByText("issues page");
+  expect(router.state.location.pathname).toBe("/projects/p/apps/a1");
+
+  await act(() => router.navigate("/projects/p/apps/a1/log-setup/"));
+  await screen.findByText("issues page");
+  expect(router.state.location.pathname).toBe("/projects/p/apps/a1");
+
+  await act(() => router.navigate("/projects/p/apps/s1/releases"));
+  await screen.findByText("issues page");
+  expect(router.state.location.pathname).toBe("/projects/p/apps/s1");
+
+  await act(() => router.navigate("/projects/p/apps/s1/log-setup"));
+  expect(await screen.findByText("log setup page")).toBeTruthy();
+});
+
+it("shows the app's write actions only with write access to its project", async () => {
+  routes["GET /api/projects/w"] = { id: "w", name: "writable", canWrite: true };
+  routes["GET /api/apps/w1"] = { ...app("w1"), projectId: "w" };
+  routes["GET /api/apps/w1/source-map-token"] = null;
+  const writeButtons = () =>
+    ["Edit app", "Delete app", "Rotate DSN public key"].map(
+      (label) => screen.queryByLabelText(label) !== null,
+    );
+  const router = createMemoryRouter(
+    [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
+    { initialEntries: ["/projects/p/apps/a1"] },
+  );
+  render(<RouterProvider router={router} />);
+  await screen.findByRole("heading", { name: "app a1" });
+  expect(writeButtons()).toEqual([false, false, false]);
+
+  await act(() => router.navigate("/projects/w/apps/w1"));
+  await screen.findByRole("heading", { name: "app w1" });
+  expect(writeButtons()).toEqual([true, true, true]);
+});
+
+it("skips the source map token for non-admins", async () => {
+  signIn(["dev"]);
+  requested.length = 0;
+  const router = createMemoryRouter(
+    [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
+    { initialEntries: ["/projects/p/apps/a1"] },
+  );
+  render(<RouterProvider router={router} />);
+  await screen.findByRole("heading", { name: "app a1" });
+  expect(screen.queryByText("Source map token")).toBeNull();
+  expect(requested).not.toContain("/api/apps/a1/source-map-token");
+});
+
+it("keeps a late rotate-key response off the app navigated to", async () => {
+  routes["GET /api/projects/w"] = { id: "w", name: "writable", canWrite: true };
+  routes["GET /api/apps/w1"] = { ...app("w1"), projectId: "w" };
+  routes["GET /api/apps/w2"] = { ...app("w2"), projectId: "w" };
+  let respond = (_: Response) => {};
+  const served = globalThis.fetch;
+  globalThis.fetch = ((path: string, init?: RequestInit) =>
+    path === "/api/apps/w1/rotate-key"
+      ? new Promise<Response>((resolve) => (respond = resolve))
+      : served(path, init)) as typeof fetch;
+  try {
+    const router = createMemoryRouter(
+      [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
+      { initialEntries: ["/projects/w/apps/w1"] },
+    );
+    render(<RouterProvider router={router} />);
+    fireEvent.click(await screen.findByLabelText(/^Rotate .* public key$/));
+    fireEvent.click(await screen.findByRole("button", { name: "Rotate key" }));
+    await act(() => router.navigate("/projects/w/apps/w2"));
+    await screen.findByRole("heading", { name: "app w2" });
+    await act(async () => respond(Response.json({ ...app("w1"), publicKey: "new" })));
+    expect(screen.getByRole("heading", { name: "app w2" })).toBeTruthy();
+  } finally {
+    globalThis.fetch = served;
+  }
 });

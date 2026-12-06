@@ -1,4 +1,4 @@
-import { isServiceApp } from "@/lib/data";
+import type { Platform } from "shared/apps";
 
 export const appTabs = [
   { to: "/projects/$projectId/apps/$appId", label: "Issues", exact: true },
@@ -14,10 +14,10 @@ export const appTabs = [
   },
 ] as const;
 
-export const visibleAppTabs = (app: { platform: string }) =>
+export const visibleAppTabs = ({ platform }: { platform: Platform }) =>
   appTabs.filter((t) =>
-    "service" in t ? isServiceApp(app) : "sdk" in t ? !isServiceApp(app) : true,
+    "service" in t ? platform === "service" : "sdk" in t ? platform !== "service" : true,
   );
 
-export const dsnLabel = (app: { platform: string }) =>
-  isServiceApp(app) ? "Log ingest URL" : "DSN";
+export const dsnLabel = ({ platform }: { platform: Platform }) =>
+  platform === "service" ? "Log ingest URL" : "DSN";

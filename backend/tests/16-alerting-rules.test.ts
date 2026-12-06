@@ -15,6 +15,8 @@
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import { evaluateThresholdRules } from "../alerting/evaluation";
 import { issueDAO } from "db/dao/issues";
+import { alertRuleDAO } from "db/dao/alerts/rules";
+import { alertChannelDAO } from "db/dao/alerts/channels";
 import {
   handleFetch as fetch,
   TEST_ORIGIN,
@@ -677,6 +679,26 @@ describe("Alerting (channels, rules, threshold evaluation)", () => {
       );
       expect(foreignResponse.status).toBe(400);
 
+      const crossApp = await apiRequest(
+        "PATCH",
+        `/api/apps/${other.id}/rules/${created.id}`,
+        { name: "moved" },
+      );
+      expect(crossApp.status).toBe(404);
+      const crossProject = await apiRequest(
+        "DELETE",
+        `/api/projects/${other.projectId}/channels/${channel.id}`,
+      );
+      // Idempotent: a channel of another project deletes nothing, with 200.
+      expect(crossProject.status).toBe(200);
+      expect(
+        (await alertRuleDAO.findById(created.id))?.name.startsWith("targeted"),
+      ).toBe(true);
+      expect(
+        (await alertChannelDAO.findInProject(appRecord.projectId, channel.id))
+          ?.id,
+      ).toBe(channel.id);
+
       await apiRequest(
         "DELETE",
         `/api/apps/${created.appId}/rules/${created.id}`,
@@ -1088,6 +1110,38 @@ describe("Alerting (channels, rules, threshold evaluation)", () => {
       expect(notification.metric).toBe("latency");
       expect(notification.value).toBeCloseTo(480);
       expect(notification.threshold).toBe(400);
+    });
+
+    it("does not fire a below-threshold latency rule without samples", async () => {
+      const appRecord = await startTestApp();
+      const channel = await json<{ id: string }>(
+        await apiRequest(
+          "POST",
+          `/api/projects/${appRecord.projectId}/channels`,
+          {
+            name: `quiet-${uniq()}`,
+            type: "webhook",
+            config: { url: webhookUrl },
+          },
+        ),
+      );
+      await apiRequest("POST", `/api/apps/${appRecord.id}/rules`, {
+        name: `fast p95 ${uniq()}`,
+        metric: "latency",
+        operator: "lt",
+        threshold: 50,
+        windowSeconds: 3600,
+        measurement: "duration",
+        percentile: 95,
+        channelIds: [channel.id],
+      });
+
+      // No transactions: the p95 has no value, so "below 50" is not true.
+      await evaluateThresholdRules(appRecord.id, appRecord.projectId);
+      const [rule] = await json<Array<{ lastTriggeredAt: string | null }>>(
+        await apiRequest("GET", `/api/apps/${appRecord.id}/rules`),
+      );
+      expect(rule!.lastTriggeredAt).toBeNull();
     });
 
     it("delivers through slack and rocketchat channels via their webhook URLs", async () => {

@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useOutletContext } from "react-router-dom";
+import type { AppOutlet } from "@/hooks/use-apps";
 import { toast } from "sonner";
 import { Link, useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
@@ -10,6 +12,7 @@ import { useIssueDetail } from "@/hooks/use-issues";
 
 export default function IssuePage() {
   const params = useParams();
+  const { canWrite } = useOutletContext<AppOutlet>();
   const {
     issue,
     occurrences,
@@ -62,6 +65,7 @@ export default function IssuePage() {
           issue={view}
           status={view.status}
           onStatus={(status) => void updateStatus(status)}
+          canWrite={canWrite}
         />
       </div>
     </div>

@@ -18,11 +18,7 @@ export type ReplayState = "idle" | "loading" | "ready" | "missing" | "error";
  * The plain `fetch(seg.url)` carries no auth header on purpose — it would
  * break the presigned object-store signature.
  */
-export function useReplay(
-  appId: string | undefined,
-  replayId: string | null,
-  open: boolean,
-) {
+export function useReplay(appId: string | undefined, replayId: string | null, open: boolean) {
   const [events, setEvents] = useState<RrwebEvent[] | null>(null);
   const [state, setState] = useState<ReplayState>("idle");
 

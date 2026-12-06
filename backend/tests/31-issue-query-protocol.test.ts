@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, beforeAll } from "bun:test";
+import { forget, keys } from "../cache";
 import {
   TEST_ORIGIN,
   issueCountsUrl,
@@ -15,11 +16,18 @@ import {
 } from "./test-helpers";
 import type { IssueFilter } from "../domain/issue-types";
 import { issueDAO } from "db/dao/issues";
-import { appDAO } from "db/dao/apps";
 import { projectDAO } from "db/dao/projects";
 import { issueEventsDAO } from "clickhouse";
 
 const apiRequest = makeApiRequest(() => TEST_ORIGIN);
+
+const createApp = async (projectId: string, name: string) =>
+  (await (
+    await apiRequest("POST", `/api/projects/${projectId}/apps`, {
+      name,
+      platform: "frontend",
+    })
+  ).json()) as { id: string };
 
 interface IssueRow {
   id: string;
@@ -126,20 +134,12 @@ beforeAll(async () => {
     name: `QueryProj-${uniq()}`,
     description: "",
   });
-  const app = await appDAO.create({
-    id: crypto.randomUUID(),
-    projectId: project.id,
-    name: "Query App",
-    platform: "javascript",
-  });
+  // Written past the API, so retire the cached scopes by hand.
+  await forget(keys.scopes);
+  const app = await createApp(project.id, "Query App");
   appId = app.id;
 
-  const other = await appDAO.create({
-    id: crypto.randomUUID(),
-    projectId: project.id,
-    name: "Other Query App",
-    platform: "javascript",
-  });
+  const other = await createApp(project.id, "Other Query App");
   otherAppId = other.id;
 
   await seedIssue(appId, project.id, "msg:alpha", "Alpha failure", {
@@ -197,6 +197,16 @@ describe("Issue query protocol", () => {
         status: "unresolved",
       });
     }
+  });
+
+  it("does not change an issue through another app", async () => {
+    const response = await apiRequest(
+      "PATCH",
+      `/api/apps/${otherAppId}/issues/${betaId}`,
+      { status: "resolved" },
+    );
+    expect(response.status).toBe(404);
+    expect((await issueDAO.findById(betaId, appId))?.status).toBe("unresolved");
   });
 
   it("filters by each event attribute, included and excluded", async () => {
@@ -299,12 +309,7 @@ describe("Issue query protocol", () => {
 
   it("paginates when the cursor issue leaves the filter", async () => {
     const project = await projectDAO.create({ name: `CursorProj-${uniq()}` });
-    const app = await appDAO.create({
-      id: crypto.randomUUID(),
-      projectId: project.id,
-      name: "Cursor App",
-      platform: "javascript",
-    });
+    const app = await createApp(project.id, "Cursor App");
     const base = Date.now();
     for (let index = 0; index < 3; index += 1) {
       const at = new Date(base + index * 1000).toISOString();
@@ -345,12 +350,7 @@ describe("Issue query protocol", () => {
 
   it("counts issues by status in one scoped query", async () => {
     const project = await projectDAO.create({ name: `CountProj-${uniq()}` });
-    const app = await appDAO.create({
-      id: crypto.randomUUID(),
-      projectId: project.id,
-      name: "Count App",
-      platform: "javascript",
-    });
+    const app = await createApp(project.id, "Count App");
     const now = new Date().toISOString();
     const ids: string[] = [];
     for (let index = 0; index < 3; index += 1) {
@@ -424,6 +424,17 @@ describe("Issue query protocol", () => {
     ).toBe(400);
   });
 
+  it("serves at least one issue for a limit below 1", async () => {
+    for (const limit of ["0", "-5"]) {
+      const response = await apiRequest(
+        "GET",
+        `/api/apps/${appId}/issues?limit=${limit}`,
+      );
+      expect(response.status).toBe(200);
+      expect(((await response.json()) as ListResponse).data).toHaveLength(1);
+    }
+  });
+
   it("returns 404 for an unknown app id", async () => {
     const unknownApp = await apiRequest(
       "GET",
@@ -440,12 +451,7 @@ describe("Issue query protocol", () => {
       name: `Scan-${uniq()}`,
       description: "",
     });
-    const fresh = await appDAO.create({
-      id: crypto.randomUUID(),
-      projectId: proj.id,
-      name: "Scan App",
-      platform: "javascript",
-    });
+    const fresh = await createApp(proj.id, "Scan App");
     const at = new Date().toISOString();
     const noise: Array<{ id: string; fingerprint: string }> = [];
     for (let index = 0; index < 510; index += 1) {
@@ -506,12 +512,7 @@ describe("Issue query protocol", () => {
       name: `Cap-${uniq()}`,
       description: "",
     });
-    const fresh = await appDAO.create({
-      id: crypto.randomUUID(),
-      projectId: proj.id,
-      name: "Cap App",
-      platform: "javascript",
-    });
+    const fresh = await createApp(proj.id, "Cap App");
     const at = new Date().toISOString();
     const fingerprints = Array.from(
       { length: 501 },

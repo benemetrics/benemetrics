@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from "bun:test";
 import { sourceMapForStorage, symbolicateFrames } from "../source-maps";
-import { appDAO } from "db/dao/apps";
+import { appDAO, appSdkDAO } from "db/dao/apps";
 import { projectDAO } from "db/dao/projects";
 import { sourceMapDAO } from "db/dao/source-maps";
 import { uniq } from "./test-helpers";
@@ -32,8 +32,9 @@ async function makeArtifact(
   const app = await appDAO.create({
     projectId: project.id,
     name: `SM App ${uniq()}`,
-    platform: "javascript",
+    platform: "frontend",
   });
+  await appSdkDAO.rotateToken(app.id);
   await sourceMapDAO.create({
     appId: app.id,
     release,

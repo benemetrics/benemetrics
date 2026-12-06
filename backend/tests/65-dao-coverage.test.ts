@@ -5,10 +5,9 @@
  */
 import { describe, it, expect } from "bun:test";
 import { projectDAO } from "db/dao/projects";
-import { appDAO } from "db/dao/apps";
+import { appDAO, appSdkDAO } from "db/dao/apps";
 import { featureFlagDAO } from "db/dao/feature-flags";
 import { segmentDAO } from "db/dao/feature-flags/segments";
-import { sourceMapTokenDAO } from "db/dao/source-maps/tokens";
 import { uniq } from "./test-helpers";
 
 async function makeProject() {
@@ -19,7 +18,7 @@ async function makeApp(projectId: string) {
   return appDAO.create({
     projectId,
     name: `Cov App ${uniq()}`,
-    platform: "javascript",
+    platform: "frontend",
   });
 }
 
@@ -65,13 +64,12 @@ describe("segmentDAO branches", () => {
     });
     expect(next[0]?.id).not.toBe(first[0]!.id);
 
-    expect(await segmentDAO.list({ projectIds: [] })).toEqual([]);
-    expect(await segmentDAO.list({ projectIds: [project.id] })).toHaveLength(3);
+    expect(await segmentDAO.list({ projectId: project.id })).toHaveLength(3);
   });
 });
 
 describe("featureFlagDAO branches", () => {
-  it("lists with filters and an empty scope", async () => {
+  it("lists with filters", async () => {
     const project = await makeProject();
     for (let index = 0; index < 3; index += 1) {
       await featureFlagDAO.create({
@@ -91,10 +89,9 @@ describe("featureFlagDAO branches", () => {
         })
       ).length,
     ).toBe(3);
-    expect(await featureFlagDAO.list({ projectIds: [] })).toEqual([]);
-    expect(
-      (await featureFlagDAO.list({ projectIds: [project.id] })).length,
-    ).toBe(3);
+    expect((await featureFlagDAO.list({ projectId: project.id })).length).toBe(
+      3,
+    );
     expect(
       await featureFlagDAO.list({
         projectId: project.id,
@@ -129,9 +126,9 @@ describe("featureFlagDAO branches", () => {
     expect(updated!.segments).toEqual([segment.id]);
     expect(updated!.variants[0]?.key).toBe("control");
 
-    await featureFlagDAO.delete(flag.id, [other.id]);
+    await featureFlagDAO.delete(flag.id, other.id);
     expect(await featureFlagDAO.findById(flag.id)).toBeDefined();
-    await featureFlagDAO.delete(flag.id, [project.id]);
+    await featureFlagDAO.delete(flag.id, project.id);
     expect(await featureFlagDAO.findById(flag.id)).toBeUndefined();
   });
 });
@@ -140,23 +137,18 @@ describe("source-map token branches", () => {
   it("finds by hash and records use at most once a minute", async () => {
     const project = await makeProject();
     const app = await makeApp(project.id);
-    // The app is created with a token; rotating mints the raw value.
-    const created = await sourceMapTokenDAO.rotateForApp(app.id, "admin");
-    const hash = new Bun.CryptoHasher("sha256")
-      .update(created.token)
-      .digest("hex");
-    const found = await sourceMapTokenDAO.findByHash(hash);
-    expect(found?.appId).toBe(app.id);
-    expect(found?.lastUsedAt).toBeNull();
+    const created = await appSdkDAO.rotateToken(app.id);
+    const hash = Bun.SHA256.hash(created!.token, "hex");
+    expect(await appSdkDAO.findByTokenHash(hash)).toEqual({ appId: app.id });
+    expect((await appSdkDAO.findToken(app.id))?.lastUsedAt).toBeNull();
 
-    await sourceMapTokenDAO.touchLastUsed(created.id);
-    const used = (await sourceMapTokenDAO.findByHash(hash))?.lastUsedAt;
+    await appSdkDAO.touchLastUsed(app.id);
+    const used = (await appSdkDAO.findToken(app.id))?.lastUsedAt;
     expect(used).toBeString();
-    await sourceMapTokenDAO.touchLastUsed(created.id);
-    expect((await sourceMapTokenDAO.findByHash(hash))?.lastUsedAt).toBe(used);
+    await appSdkDAO.touchLastUsed(app.id);
+    expect((await appSdkDAO.findToken(app.id))?.lastUsedAt).toBe(used);
 
-    // Rotation resets the use.
-    await sourceMapTokenDAO.rotateForApp(app.id, "admin");
-    expect((await sourceMapTokenDAO.findByApp(app.id))?.lastUsedAt).toBeNull();
+    await appSdkDAO.rotateToken(app.id);
+    expect((await appSdkDAO.findToken(app.id))?.lastUsedAt).toBeNull();
   });
 });

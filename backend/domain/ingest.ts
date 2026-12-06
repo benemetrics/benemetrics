@@ -1,7 +1,3 @@
-import { appDAO } from "db/dao/apps";
-import { status } from "elysia";
-import { extractSentryKey } from "../auth";
-import { sentryKey } from "./route-schemas";
 import { events, metrics, nats, TOPICS } from "../nats";
 import { extractMetricSamples } from "./metrics-samples";
 import type { BenemetricsEventMessage } from "../protocol/events";
@@ -17,91 +13,100 @@ import { extractIssueDigests } from "./issue-digest";
 import { symbolicateFrames } from "../source-maps";
 import { S3Client } from "bun";
 
-function measurementsOfSpan(
-  span: Record<string, any>,
-): Record<string, { value: number }> {
-  const values: Record<string, { value: number }> = {};
-  for (const [key, attr] of Object.entries(span.attributes ?? {})) {
-    if (!key.startsWith("sentry.measurement.")) continue;
-    const value =
-      typeof attr === "object" && attr !== null ? (attr as any).value : attr;
-    if (value !== undefined)
-      values[key.replace("sentry.measurement.", "")] = { value };
-  }
-  for (const [key, value] of Object.entries(span.measurements ?? {})) {
-    if (typeof value === "number") values[key] = { value };
-  }
-  return values;
+interface SpanV2 {
+  span_id?: string;
+  parent_span_id?: string;
+  trace_id?: string;
+  name?: string;
+  op?: string;
+  status?: string;
+  start_timestamp?: number;
+  end_timestamp?: number;
+  is_segment?: boolean;
+  attributes?: Record<string, unknown>;
+  measurements?: Record<string, unknown>;
 }
+
+const attributeValue = (attr: unknown) =>
+  typeof attr === "object" && attr !== null
+    ? (attr as { value?: unknown }).value
+    : attr;
+
+const attribute = (span: SpanV2, key: string) =>
+  attributeValue(span.attributes?.[key]);
+
+function measurementsOfSpan(span: SpanV2): Record<string, { value: unknown }> {
+  return Object.fromEntries([
+    ...Object.entries(span.attributes ?? {}).flatMap(([key, attr]) => {
+      const value = attributeValue(attr);
+      return key.startsWith("sentry.measurement.") && value !== undefined
+        ? [[key.slice("sentry.measurement.".length), { value }]]
+        : [];
+    }),
+    ...Object.entries(span.measurements ?? {})
+      .filter(([, value]) => typeof value === "number")
+      .map(([key, value]) => [key, { value }]),
+  ]);
+}
+
+const spanOp = (span: SpanV2) => attribute(span, "sentry.op") || span.op;
 
 export function convertSpanToTransaction(
   itemHeader: ItemHeader,
   payload: unknown,
 ): ParsedItem {
-  const p = payload as Record<string, any>;
-  if (p.version !== 2 || !Array.isArray(p.items))
+  const p = payload as { version?: unknown; items?: unknown } | null;
+  if (p?.version !== 2 || !Array.isArray(p.items))
     return { header: itemHeader, payload };
-  const segment = p.items.find((span: any) => span.is_segment) ?? p.items[0];
+  const spans = p.items.filter(
+    (span): span is SpanV2 => span !== null && typeof span === "object",
+  );
+  const segment = spans.find((span) => span.is_segment) ?? spans[0];
   if (!segment) return { header: itemHeader, payload };
-  const op = segment.attributes?.["sentry.op"]?.value || segment.op;
-  const transaction: Record<string, any> = {
-    transaction:
-      segment.name ||
-      segment.attributes?.["sentry.segment.name"]?.value ||
-      "unknown",
-    event_id: segment.span_id || crypto.randomUUID(),
-    trace_id: segment.trace_id,
-    span_id: segment.span_id,
-    start_timestamp: segment.start_timestamp,
-    timestamp: segment.end_timestamp,
-    op,
-    status: segment.status,
-  };
+  const op = spanOp(segment);
   const measurements = measurementsOfSpan(segment);
-  if (Object.keys(measurements).length > 0)
-    transaction.measurements = measurements;
-  const children = p.items.filter((span: any) => !span.is_segment);
-  if (children.length > 0) {
-    transaction.spans = children.map((span: any) => ({
-      span_id: span.span_id,
-      parent_span_id: span.parent_span_id,
-      name: span.name,
-      op: span.attributes?.["sentry.op"]?.value || span.op,
-      start_timestamp: span.start_timestamp,
-      timestamp: span.end_timestamp,
-      status: span.status,
-    }));
-  }
-  transaction.contexts = {
-    trace: {
+  const children = spans.filter((span) => !span.is_segment);
+  return {
+    header: { ...itemHeader, type: "transaction" },
+    payload: {
+      transaction:
+        segment.name || attribute(segment, "sentry.segment.name") || "unknown",
+      event_id: segment.span_id || crypto.randomUUID(),
       trace_id: segment.trace_id,
       span_id: segment.span_id,
+      start_timestamp: segment.start_timestamp,
+      timestamp: segment.end_timestamp,
       op,
       status: segment.status,
-      ...(segment.parent_span_id
-        ? { parent_span_id: segment.parent_span_id }
-        : {}),
+      ...(Object.keys(measurements).length > 0 && { measurements }),
+      ...(children.length > 0 && {
+        spans: children.map((span) => ({
+          span_id: span.span_id,
+          parent_span_id: span.parent_span_id,
+          name: span.name,
+          op: spanOp(span),
+          start_timestamp: span.start_timestamp,
+          timestamp: span.end_timestamp,
+          status: span.status,
+        })),
+      }),
+      contexts: {
+        trace: {
+          trace_id: segment.trace_id,
+          span_id: segment.span_id,
+          op,
+          status: segment.status,
+          ...(segment.parent_span_id && {
+            parent_span_id: segment.parent_span_id,
+          }),
+        },
+      },
+      ...(segment.start_timestamp &&
+        segment.end_timestamp && {
+          duration: segment.end_timestamp - segment.start_timestamp,
+        }),
     },
   };
-  if (segment.start_timestamp && segment.end_timestamp) {
-    transaction.duration = segment.end_timestamp - segment.start_timestamp;
-  }
-  return {
-    header: { ...itemHeader, type: "transaction" as const },
-    payload: transaction,
-  };
-}
-
-// The DSN public key alone identifies the app. The DSN path segment exists
-// only because Sentry SDKs require an integer project id there; it is ignored.
-export async function resolveAuthorizedApp(request: Request) {
-  const key = extractSentryKey(request);
-  const app =
-    key && sentryKey.allows(key)
-      ? await appDAO.findByPublicKey(key)
-      : undefined;
-  if (!app) throw status(401, { error: "Unauthorized - Invalid DSN" });
-  return app;
 }
 
 export async function dispatchIngestedEvent(
@@ -117,18 +122,11 @@ export async function dispatchIngestedEvent(
     receivedAt: message.receivedAt,
   });
   metrics.push(TOPICS.METRICS, samples);
-  // An empty, project/app-scoped ping for the browser live feed: the page
-  // only refetches, and the samples' tag values must not reach browsers. The
-  // global subject is still what the ClickHouse engine consumes. Session
-  // counts change no live view, so they alone do not ping.
   if (samples.some((sample) => !sample.metric.startsWith("session_"))) {
     void nats.publish(`${TOPICS.METRICS}.${app.projectId}.${app.id}`);
   }
 }
 
-// A per-operation client: Bun's global `s3` singleton stops working in a
-// process after a server starts listening (the test suite starts a listener
-// per file), while a client created for the call keeps working.
 export function objectStore(): S3Client {
   return new S3Client({
     bucket: process.env.S3_BUCKET ?? "benemetrics-replays",
@@ -145,12 +143,29 @@ function sanitizeKeyPart(value: string): string {
   return value.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 128) || "_";
 }
 
+const appReplayPrefix = (projectId: string, appId: string) =>
+  `replays/${sanitizeKeyPart(projectId)}/${sanitizeKeyPart(appId)}/`;
+
 export function replayObjectPrefix(
   projectId: string,
   appId: string,
   replayId: string,
 ): string {
-  return `replays/${sanitizeKeyPart(projectId)}/${sanitizeKeyPart(appId)}/${sanitizeKeyPart(replayId)}/`;
+  return `${appReplayPrefix(projectId, appId)}${sanitizeKeyPart(replayId)}/`;
+}
+
+export async function purgeAppReplays(
+  projectId: string,
+  appId: string,
+): Promise<void> {
+  const store = objectStore();
+  const prefix = appReplayPrefix(projectId, appId);
+  for (;;) {
+    const page = await store.list({ prefix, maxKeys: 1000 });
+    const keys = (page.contents ?? []).map((entry) => entry.key);
+    if (keys.length === 0) return;
+    await Promise.all(keys.map((key) => store.delete(key)));
+  }
 }
 
 function replayIdOf(payload: unknown): string | null {
@@ -159,23 +174,25 @@ function replayIdOf(payload: unknown): string | null {
 }
 
 function replayKeyFor(items: ParsedItem[], fallback: string): string {
-  for (const item of items.filter(
-    (item) => item.header.type === "replay_event",
-  )) {
-    const replayId = replayIdOf(item.payload);
-    if (replayId) return sanitizeKeyPart(replayId);
-  }
-  for (const item of items) {
-    if (item.header.type !== "event") continue;
-    const replayId = replayIdOf(
-      (
-        (item.payload as Record<string, unknown> | null)?.contexts as
-          Record<string, unknown> | null | undefined
-      )?.replay,
-    );
-    if (replayId) return sanitizeKeyPart(replayId);
-  }
-  return sanitizeKeyPart(fallback);
+  const replayId =
+    items
+      .values()
+      .filter((item) => item.header.type === "replay_event")
+      .map((item) => replayIdOf(item.payload))
+      .find(Boolean) ??
+    items
+      .values()
+      .filter((item) => item.header.type === "event")
+      .map((item) =>
+        replayIdOf(
+          (
+            (item.payload as Record<string, unknown> | null)?.contexts as
+              Record<string, unknown> | null | undefined
+          )?.replay,
+        ),
+      )
+      .find(Boolean);
+  return sanitizeKeyPart(replayId ?? fallback);
 }
 
 function segmentStartMs(payload: unknown): number {
@@ -236,6 +253,37 @@ async function offloadReplayItems(
   );
 }
 
+export async function sdkItems(
+  app: { projectId: string; id: string; platform: string },
+  parsed: ParsedEnvelope,
+): Promise<ParsedEnvelope> {
+  if (app.platform === "service")
+    return {
+      header: parsed.header,
+      items: parsed.items.filter(
+        (item) =>
+          !["replay_event", "replay_recording"].includes(item.header.type),
+      ),
+    };
+  for (const item of parsed.items) {
+    if (item.header.type !== "event") continue;
+    if (!item.payload || typeof item.payload !== "object") continue;
+    await symbolicateFrames(
+      app.id,
+      item.payload as Record<string, unknown>,
+    ).catch((e) => console.error("[source-maps] symbolication failed:", e));
+  }
+  const eventId = extractEventId(parsed);
+  return {
+    header: { ...parsed.header, event_id: eventId },
+    items: await offloadReplayItems(parsed.items, {
+      projectId: app.projectId,
+      appId: app.id,
+      messageId: eventId,
+    }),
+  };
+}
+
 export async function ingest(
   app: { projectId: string; id: string },
   parsed: ParsedEnvelope,
@@ -246,29 +294,20 @@ export async function ingest(
       ? convertSpanToTransaction(item.header, item.payload)
       : item,
   );
-  // Before the digests: grouping uses the original frame positions.
-  for (const item of items) {
-    if (item.header.type !== "event") continue;
-    if (!item.payload || typeof item.payload !== "object") continue;
-    await symbolicateFrames(
-      app.id,
-      item.payload as Record<string, unknown>,
-    ).catch((e) => console.error("[source-maps] symbolication failed:", e));
-  }
   const eventId = extractEventId({ header: parsed.header, items });
   await dispatchIngestedEvent(app, {
     id: eventId,
     projectId: app.projectId,
     appId: app.id,
     envelopeHeader: JSON.stringify(parsed.header),
-    envelopeItems: JSON.stringify(
-      await offloadReplayItems(items, {
-        projectId: app.projectId,
-        appId: app.id,
-        messageId: eventId,
-      }),
+    envelopeItems: JSON.stringify(items),
+    issueEvents: JSON.stringify(
+      extractIssueDigests(items).filter(
+        (digest) =>
+          type !== "log" ||
+          ["warning", "error", "fatal"].includes(digest.level),
+      ),
     ),
-    issueEvents: JSON.stringify(extractIssueDigests(items)),
     release: extractRelease({ items }) ?? "",
     receivedAt: new Date().toISOString(),
     type,

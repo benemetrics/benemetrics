@@ -177,8 +177,7 @@ export function toFlagView(flag: BackendFlag, results?: FlagResults): FlagView {
     };
   });
   const winner = results?.recommendation.winner;
-  const best =
-    results?.variants.find((variant) => variant.key === winner) ?? results?.variants[0];
+  const best = results?.variants.find((variant) => variant.key === winner) ?? results?.variants[0];
   const pValue = best?.pValue ?? 1;
   return {
     flagId: flag.id,
@@ -253,4 +252,3 @@ export function moveBoundary(weights: number[], k: number, pos: number): number[
   edges[k] = r1(Math.max(lo, Math.min(hi, Math.round(pos))));
   return edges.map((e, i) => r1(e - (i ? (edges[i - 1] ?? 0) : 0))).slice(1);
 }
-

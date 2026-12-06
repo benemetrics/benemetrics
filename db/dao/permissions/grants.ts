@@ -106,34 +106,21 @@ export const permissionGrantDAO = {
       );
     }),
 
-  getAdminGrantWithPermissions: async () => {
-    const [uniqueProjectIds, appIds] = await Promise.all([
-      db
-        .select({ id: projects.id })
-        .from(projects)
-        .then((rows) => rows.map(({ id }) => id)),
-      db
-        .select({ id: apps.id })
-        .from(apps)
-        .then((rows) => rows.map(({ id }) => id)),
+  // Every project and app, all writable: the scope behind the admin group.
+  adminScope: async () => {
+    const [projectRows, appRows] = await Promise.all([
+      db.select({ id: projects.id }).from(projects),
+      db.select({ id: apps.id, projectId: apps.projectId }).from(apps),
     ]);
     return {
-      appIds,
-      projectIds: uniqueProjectIds,
-      writableProjectIds: uniqueProjectIds,
-      writableAppIds: appIds,
-      canWrite: true,
-      admitted: true,
+      projects: projectRows.map(({ id }) => ({ id, writable: true })),
+      apps: appRows.map((app) => ({ ...app, writable: true })),
     };
   },
 
-  getUserGrantWithPermissions: async (
-    identityId: string,
-    userGroups: string[],
-  ) => {
-    // Project links carry their own write flag, so readable and writable
-    // scope come out of the same rows: no separate canWrite fan-out. Left
-    // joins keep a grant or rule with no projects: it still admits its holder.
+  // The projects (and their apps) granted to an identity directly or through
+  // its groups; a project is writable when any link to it can write.
+  scope: async (identityId: string, userGroups: string[]) => {
     const [grantLinks, ruleLinks] = await Promise.all([
       db
         .select({
@@ -141,7 +128,7 @@ export const permissionGrantDAO = {
           canWrite: permissionGrants.canWrite,
         })
         .from(permissionGrants)
-        .leftJoin(
+        .innerJoin(
           permissionsGrantsProjects,
           eq(permissionsGrantsProjects.permissionGrantId, permissionGrants.id),
         )
@@ -158,7 +145,7 @@ export const permissionGrantDAO = {
               canWrite: permissionRules.canWrite,
             })
             .from(permissionRules)
-            .leftJoin(
+            .innerJoin(
               permissionsRulesProjects,
               eq(permissionsRulesProjects.permissionRuleId, permissionRules.id),
             )
@@ -170,38 +157,25 @@ export const permissionGrantDAO = {
             )
         : Promise.resolve([]),
     ]);
-
-    const links = [...grantLinks, ...ruleLinks].filter(
-      (link): link is { projectId: string; canWrite: boolean } =>
-        link.projectId !== null,
-    );
-    const uniqueProjectIds = [
-      ...new Set(links.map(({ projectId }) => projectId)),
-    ];
-    const writableProjectIds = [
-      ...new Set(
-        links
-          .filter(({ canWrite }) => canWrite)
-          .map(({ projectId }) => projectId),
-      ),
-    ];
+    const writable = new Map<string, boolean>();
+    for (const { projectId, canWrite } of [...grantLinks, ...ruleLinks])
+      writable.set(projectId, writable.get(projectId) || canWrite);
     const appRows =
-      uniqueProjectIds.length > 0
+      writable.size > 0
         ? await db
-            .select({ appId: apps.id, projectId: apps.projectId })
+            .select({ id: apps.id, projectId: apps.projectId })
             .from(apps)
-            .where(inArray(apps.projectId, uniqueProjectIds))
+            .where(inArray(apps.projectId, [...writable.keys()]))
         : [];
-    const writableProjects = new Set(writableProjectIds);
     return {
-      appIds: appRows.map(({ appId }) => appId),
-      projectIds: uniqueProjectIds,
-      writableProjectIds,
-      writableAppIds: appRows
-        .filter(({ projectId }) => writableProjects.has(projectId))
-        .map(({ appId }) => appId),
-      canWrite: writableProjectIds.length > 0,
-      admitted: grantLinks.length > 0 || ruleLinks.length > 0,
+      projects: [...writable].map(([id, canWrite]) => ({
+        id,
+        writable: canWrite,
+      })),
+      apps: appRows.map((app) => ({
+        ...app,
+        writable: writable.get(app.projectId)!,
+      })),
     };
   },
 

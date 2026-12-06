@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { useParams } from "@/components/app-link";
+import { useOutletContext } from "react-router-dom";
+import type { AppOutlet } from "@/hooks/use-apps";
 import { Btn, Pill, Stat } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
 import { useAppPerformance, useLiveMetrics } from "@/hooks/use-performance";
 
-// A null value is an hour without samples: the line bridges it.
 function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | null)[] }) {
   const [hover, setHover] = useState<number | null>(null);
   const peak = Math.max(...p95.filter((v) => v !== null), 1) * 1.05;
@@ -123,9 +123,9 @@ function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | nul
 }
 
 export default function PerformancePage() {
-  const params = useParams();
-  const { transactions, vitals, loading, error, reload } = useAppPerformance(params.appId);
-  const live = useLiveMetrics(params.projectId, params.appId, reload);
+  const { app } = useOutletContext<AppOutlet>();
+  const { transactions, vitals, loading, error, reload } = useAppPerformance(app.id);
+  const live = useLiveMetrics(app.projectId, app.id, reload);
   const [selected, setSelected] = useState<string | null>(null);
 
   if (loading) {
@@ -142,7 +142,6 @@ export default function PerformancePage() {
     );
   }
 
-  // Selected by name: a live reload re-sorts the rows.
   const tx = transactions.find((t) => t.name === selected) ?? transactions[0];
   if (!tx) {
     return (

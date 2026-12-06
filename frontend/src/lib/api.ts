@@ -53,8 +53,7 @@ export function setSessionTokens(options: {
     else store.removeItem(REFRESH_KEY);
     if (options.expiresAt) store.setItem(EXPIRES_KEY, String(options.expiresAt));
     else store.removeItem(EXPIRES_KEY);
-  } catch {
-  }
+  } catch {}
 }
 
 export function clearSession(): void {
@@ -86,8 +85,9 @@ export function readIdTokenClaims(): {
   const claims = decodePayload(idToken);
   if (!claims) return { isAdmin: false };
   const raw = claims[authEnv["OIDC_GROUPS_CLAIM"] ?? "groups"];
-  const groups = (Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[\s,;|]+/) : [])
-    .map((group) => String(group).trim().toLowerCase());
+  const groups = (
+    Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[\s,;|]+/) : []
+  ).map((group) => String(group).trim().toLowerCase());
   return {
     isAdmin: groups.includes((authEnv["OIDC_ADMIN_GROUP"] ?? "admin").toLowerCase()),
     ...(typeof claims["name"] === "string" ? { name: claims["name"] } : {}),
@@ -177,10 +177,6 @@ export const api = {
   delete: <T>(path: string) => apiFetch<T>(path, { method: "DELETE" }),
 };
 
-// App DSNs are composed, never stored: the caller builds the SDK url for the
-// origin it reached. The key identifies the app; the trailing `/1` is only
-// there because Sentry SDKs require an integer project id in the path.
 export function appDsn(app: { publicKey: string }): string {
-  // Same scheme as the UI: an https deployment must not hand out http DSNs.
   return `${window.location.protocol}//${app.publicKey}@${window.location.host}/1`;
 }

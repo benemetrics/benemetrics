@@ -1,0 +1,1 @@
+ALTER TABLE "app_services" ADD COLUMN "scraped_at" timestamp with time zone;

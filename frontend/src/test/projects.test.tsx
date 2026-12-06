@@ -93,7 +93,7 @@ it("shows New project, Duplicate and Delete to admins only", async () => {
   }
 });
 
-it("disables write actions for a read-only user", async () => {
+it("disables or hides write actions for a read-only user", async () => {
   signIn(["dev"]);
   for (const canWrite of [true, false]) {
     routes = projectRoutes(canWrite);
@@ -101,9 +101,7 @@ it("disables write actions for a read-only user", async () => {
     await screen.findByLabelText("Edit hook");
     for (const label of ["Edit project", "Send test to hook", "Edit hook", "Delete hook"])
       expect((screen.getByLabelText(label) as HTMLButtonElement).disabled).toBe(!canWrite);
-    expect((screen.getByText("New app").closest("button") as HTMLButtonElement).disabled).toBe(
-      !canWrite,
-    );
+    expect(!!screen.queryByText("New app")).toBe(canWrite);
     cleanup();
   }
 });

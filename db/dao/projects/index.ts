@@ -4,7 +4,7 @@ import {
   type ProjectInsert,
   projectPublicFields,
 } from "db/schema/project";
-import { apps, appPublicFields } from "db/schema/apps";
+import { apps, appKeyFields, type AppKeys } from "db/schema/apps";
 import { eq, and, desc, inArray, lt, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
@@ -30,6 +30,8 @@ export const projectDAO = {
         },
         tx,
       );
+      // Only names and platforms: by design a duplicate's apps start
+      // unconfigured (no log or scrape setup) with new keys.
       await tx.insert(apps).select(
         tx
           .select({
@@ -40,7 +42,7 @@ export const projectDAO = {
           .from(apps)
           .where(eq(apps.projectId, sourceId)),
       );
-      return project;
+      return { project };
     }),
 
   findById: (id: string) =>
@@ -62,25 +64,37 @@ export const projectDAO = {
       .returning(projectPublicFields)
       .then(([row]) => row),
 
-  list: (page: { cursor?: string; limit?: number }, projectIds: string[]) =>
+  list: (page: { cursor?: string; limit?: number }, projectIds?: string[]) =>
     db
       .select(projectPublicFields)
       .from(projects)
       .where(
         and(
-          inArray(projects.id, projectIds),
+          projectIds && inArray(projects.id, projectIds),
           whereNotNull(lt, projects.id, page.cursor),
         ),
       )
       .orderBy(desc(projects.id))
       .limit(cursorLimit(page.limit)),
 
-  delete: (id: string) => db.delete(projects).where(eq(projects.id, id)),
-
-  // Unpaginated on purpose: only the key column, to clear per-app caches.
-  appPublicKeys: (id: string) =>
-    db
-      .select({ publicKey: appPublicFields.publicKey })
-      .from(apps)
-      .where(eq(apps.projectId, id)),
+  delete: async (
+    id: string,
+    beforeCommit: (gone: AppKeys[]) => unknown = () => {},
+  ) => {
+    return db.transaction(async (tx) => {
+      // Locked first, so no app can be added between the two deletes.
+      await tx
+        .select({ id: projects.id })
+        .from(projects)
+        .where(eq(projects.id, id))
+        .for("update");
+      const gone = await tx
+        .delete(apps)
+        .where(eq(apps.projectId, id))
+        .returning(appKeyFields);
+      await tx.delete(projects).where(eq(projects.id, id));
+      await beforeCommit(gone);
+      return gone;
+    });
+  },
 };

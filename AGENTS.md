@@ -2,11 +2,16 @@
 
 ## Working style
 
+- Always check the feature docs in `docs/features/` before working on a feature. The code is the source of truth: it is what runs. The docs can lag behind it; they describe what a feature does and does not do, and explain why. When they disagree, trust the code and fix the doc.
 - Always use Graphify to support decisions, especially when searching or exploring the codebase. Prefer querying the existing graph before broad grepping.
 - Keep code minimal and simple.
 - Do not add constants used only once; inline them.
 - Do not add wrapper functions that only call one other function; call the target directly from the start.
 - Avoid unnecessary complexity and speculative abstractions.
+- Never read and then write based on what was read (check-then-act). Another request can change the row between the two queries. Fold the check into the write itself: scope the `WHERE` (for example `id` and `app_id`) and treat no returned row as 404, use `ON CONFLICT`, a conditional `UPDATE`, or `RETURNING old.*`. When a read is unavoidable, lock the row (`FOR UPDATE`) in the same transaction as the write.
+- One database query per route. Do not issue several queries in one request; fold them into one statement (joins, CTEs, `RETURNING`) or serve the lookup from the cache.
+- Redis is never the source of truth; it is only a cache in front of the database. Every cached tree has a root with a version counter (`<root>:v`) and its values live at `<root>:<version>:<field>`. Read with `cached()` (the version, then the values: two round trips), always `SET` on load (no `NX`) with a 300s TTL, and after a commit call `forget(root)` to bump the version; never `DEL` values. A miss always falls back to the database and is never stored, so callers cannot fill Redis with arbitrary keys. Valkey must run with `maxmemory-policy noeviction` (the default): an evicted version counter restarts and could expose old values.
+- No local flags or in-flight maps to check whether a promise is already running (no `let running: Promise | undefined`, no `Map<key, Promise>` single-flight). Let concurrent calls run.
 - Always look for alternative architectural solutions that would simplify the design. Do not implement an architectural change without my approval.
 - Always check for dead code, and for code that does not belong in that file or feature.
 - Never prompt for approval to remove dead code. Remove it and always state exactly what was removed.
@@ -14,3 +19,5 @@
 - Do not run the e2e suite on every change. Run the backend unit/integration tests for fast feedback; reserve e2e for large refactors.
 - Create database migrations with `bunx drizzle-kit generate`; do not hand-write migration files.
 - Do CPU work on the frontend whenever possible: parsing, formatting, validation, query construction and other client-side concerns. The backend should own data access, authorization, business invariants and SQL. Do not spend server CPU on work the client can do.
+- Every API response except POST must be idempotent: repeating a request returns the same success status. POST creates something new on every call, so it is the exception. A delete of something already gone still returns 200, not 404.
+- Let the HTTP status code carry success or failure. Do not return `{ success: true }` or similar flags in the body; a delete returns 200 with no body.

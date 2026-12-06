@@ -42,15 +42,13 @@ function sessionGet(key: string): string | null {
 function sessionSet(key: string, value: string): void {
   try {
     sessionStorage?.setItem(key, value);
-  } catch {
-  }
+  } catch {}
 }
 
 function sessionRemove(key: string): void {
   try {
     sessionStorage?.removeItem(key);
-  } catch {
-  }
+  } catch {}
 }
 
 function getConfiguration(): Promise<client.Configuration | null> {

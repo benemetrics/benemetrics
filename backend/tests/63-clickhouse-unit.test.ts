@@ -57,6 +57,7 @@ describe("ClickHouse table metadata", () => {
         receivedAt: chDateTime64("receivedAt"),
         ratio: chFloat64("ratio"),
         note: chString("note", { insert: false, default: "'x'" }),
+        upper: chString("upper", { materialized: "upper(note)" }),
       },
       {
         engine: "MergeTree",
@@ -71,6 +72,10 @@ describe("ClickHouse table metadata", () => {
     expect(table.selectList).toContain("`receivedAt`");
     expect(table.payloadSelectList).not.toContain("`receivedAt`");
     expect(table.insertColumnList).not.toContain("`note`");
+    // A materialized column is computed by the store: never written.
+    expect(table.payloadSelectList).not.toContain("`upper`");
+    expect(table.insertColumnList).not.toContain("`upper`");
+    expect(table.selectList).toContain("`upper`");
 
     const sql = table.createTableSql({ ttlExpression: "TTL_EXPR" });
     expect(sql).toContain("ENGINE = MergeTree");
@@ -78,6 +83,7 @@ describe("ClickHouse table metadata", () => {
     expect(sql).toContain("TTL TTL_EXPR");
     expect(sql).toContain("SETTINGS index_granularity = 8192");
     expect(sql).toContain("`note` String DEFAULT 'x'");
+    expect(sql).toContain("`upper` String MATERIALIZED upper(note)");
 
     expect(table.createTableSql()).not.toContain("TTL ");
   });

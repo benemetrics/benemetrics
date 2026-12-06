@@ -25,12 +25,5 @@ export const stringArray = arktype("string | string[]").pipe((value) =>
 
 export const idParams = arktype({ id: "string.uuid" });
 
-export const appName = arktype("string.trim").to("string > 0");
-
-/**
- * A DSN public key as the backend emits it: 32 dashless hex characters.
- * Sentry DSN keys are dashless; anything else can never match a stored key,
- * so the boundary rejects it before it reaches the uuid column (where it
- * would throw 22P02 instead of failing closed with a 401).
- */
-export const sentryKey = arktype("string").matching(/^[0-9a-fA-F]{32}$/);
+// A user-given name (project, app, channel, rule): trimmed, 1–200 characters.
+export const displayName = arktype("string.trim").to("0 < string <= 200");

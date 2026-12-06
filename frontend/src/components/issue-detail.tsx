@@ -2,13 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, EyeOff, MonitorPlay, RotateCcw, X } from "lucide-react";
 import { compact, type EventItem, type Issue, type IssueStatus } from "@/lib/data";
 import { timeAgoReal } from "@/lib/time";
-import {
-  Btn,
-  LevelBadge,
-  Pill,
-  ReplayBadge,
-  formatReplayDuration,
-} from "@/components/ui-kit";
+import { Btn, LevelBadge, Pill, ReplayBadge, formatReplayDuration } from "@/components/ui-kit";
 import { ReplaySheet } from "@/components/session-replay";
 import { cn } from "@/lib/utils";
 
@@ -17,12 +11,14 @@ export function IssueDetail({
   issue,
   status,
   onStatus,
+  canWrite,
   onClose,
 }: {
   events: EventItem[];
   issue: Issue;
   status: IssueStatus;
   onStatus: (s: IssueStatus) => void;
+  canWrite: boolean;
   onClose?: () => void;
 }) {
   const [appOnly, setAppOnly] = useState(true);
@@ -67,25 +63,27 @@ export function IssueDetail({
         )}
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        {status === "unresolved" ? (
-          <>
-            <Btn variant="primary" onClick={() => onStatus("resolved")}>
-              <Check className="h-4 w-4" />
-              Resolve
+      {canWrite && (
+        <div className="flex flex-wrap gap-2">
+          {status === "unresolved" ? (
+            <>
+              <Btn variant="primary" onClick={() => onStatus("resolved")}>
+                <Check className="h-4 w-4" />
+                Resolve
+              </Btn>
+              <Btn onClick={() => onStatus("ignored")}>
+                <EyeOff className="h-4 w-4" />
+                Ignore
+              </Btn>
+            </>
+          ) : (
+            <Btn onClick={() => onStatus("unresolved")}>
+              <RotateCcw className="h-4 w-4" />
+              Reopen
             </Btn>
-            <Btn onClick={() => onStatus("ignored")}>
-              <EyeOff className="h-4 w-4" />
-              Ignore
-            </Btn>
-          </>
-        ) : (
-          <Btn onClick={() => onStatus("unresolved")}>
-            <RotateCcw className="h-4 w-4" />
-            Reopen
-          </Btn>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-2 font-mono text-xs sm:grid-cols-4">
         {[
@@ -100,7 +98,6 @@ export function IssueDetail({
           </div>
         ))}
       </div>
-
 
       <section className="space-y-2">
         <div className="flex items-center justify-between">

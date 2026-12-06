@@ -14,13 +14,7 @@ import {
   type ProjectOption,
 } from "@/hooks/use-permissions";
 
-function ProjectChip({
-  name,
-  onRemove,
-}: {
-  name: string;
-  onRemove?: () => void;
-}) {
+function ProjectChip({ name, onRemove }: { name: string; onRemove?: () => void }) {
   return (
     <span
       className={cn(
@@ -64,7 +58,11 @@ function ProjectPicker({
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {selected.map((id) => (
-        <ProjectChip key={id} name={projects.find((project) => project.id === id)?.name ?? id} onRemove={() => toggle(id)} />
+        <ProjectChip
+          key={id}
+          name={projects.find((project) => project.id === id)?.name ?? id}
+          onRemove={() => toggle(id)}
+        />
       ))}
       {options.length > 0 && (
         <Popover>

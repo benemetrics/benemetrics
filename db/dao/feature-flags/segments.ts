@@ -17,7 +17,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
-import { one } from "db/utils";
+import { one, whereNotNull } from "db/utils";
 
 type SegmentInsert = typeof segments.$inferInsert;
 type SegmentPatch = Partial<
@@ -134,15 +134,12 @@ export const segmentDAO = {
       return one(await selectSegments(eq(segments.id, id), tx));
     }),
 
-  delete: (id: string, projectIds: string[]) =>
+  delete: (id: string, projectId: string) =>
     db.transaction(async (tx) => {
-      if (projectIds.length === 0) return;
       const [target] = await tx
         .select({ id: segments.id })
         .from(segments)
-        .where(
-          and(eq(segments.id, id), inArray(segments.projectId, projectIds)),
-        )
+        .where(and(eq(segments.id, id), eq(segments.projectId, projectId)))
         .limit(1);
       if (!target) return;
       // Every linked flag changes audience, so its version must move even
@@ -151,28 +148,13 @@ export const segmentDAO = {
       await tx.delete(segments).where(eq(segments.id, id));
     }),
 
-  list: async (options?: {
-    projectId?: string | null;
-    projectIds?: string[];
-    cursor?: string;
-    limit?: number;
-  }) => {
-    const limit = cursorLimit(options?.limit);
-    const conditions = [];
-    if (options?.projectId) {
-      conditions.push(eq(segments.projectId, options.projectId));
-    } else if (options?.projectIds) {
-      if (options.projectIds.length === 0) return [];
-      conditions.push(inArray(segments.projectId, options.projectIds));
-    }
-    if (options?.cursor) {
-      conditions.push(lt(segments.id, options.cursor));
-    }
-
-    return await selectSegments(
-      conditions.length > 0 ? and(...conditions) : undefined,
+  list: (options: { projectId: string; cursor?: string; limit?: number }) =>
+    selectSegments(
+      and(
+        eq(segments.projectId, options.projectId),
+        whereNotNull(lt, segments.id, options.cursor),
+      ),
     )
       .orderBy(desc(segments.id))
-      .limit(limit);
-  },
+      .limit(cursorLimit(options.limit)),
 };

@@ -8,6 +8,10 @@
 
 import { describe, it, expect, beforeAll } from "bun:test";
 import { app, ADMIN_HEADERS, waitFor } from "./test-helpers";
+import {
+  mainPayload,
+  type StoredEventRecord,
+} from "frontend/src/lib/event-view";
 const ORIGIN = "http://localhost:31337";
 let projectId = "";
 let appId = "";
@@ -74,9 +78,10 @@ describe("Ingestion authentication (DSN key)", () => {
         }),
       (result) => result.status === 200,
     );
-    expect(((await stored.json()) as { message: string }).message).toBe(
-      "DSN-only auth test",
-    );
+    expect(
+      mainPayload(((await stored.json()) as StoredEventRecord).envelopeItems)
+        .message,
+    ).toBe("DSN-only auth test");
   });
 
   it("rejects an envelope without a DSN key", async () => {
@@ -111,18 +116,24 @@ describe("Ingestion authentication (DSN key)", () => {
 
 describe("Admin authentication (OIDC Bearer)", () => {
   it("rejects an admin endpoint without a Bearer token", async () => {
-    expect((await handle("/api/feature-flags")).status).toBe(401);
+    expect(
+      (await handle(`/api/projects/${projectId}/feature-flags`)).status,
+    ).toBe(401);
   });
 
   it("accepts an admin endpoint with the admin token", async () => {
     expect(
-      (await handle("/api/feature-flags", { headers: ADMIN_HEADERS })).status,
+      (
+        await handle(`/api/projects/${projectId}/feature-flags`, {
+          headers: ADMIN_HEADERS,
+        })
+      ).status,
     ).toBe(200);
   });
 
   it("rejects an admin endpoint with only a DSN key", async () => {
     const response = await handle(
-      `/api/feature-flags?sentry_key=${encodeURIComponent(publicKey)}`,
+      `/api/projects/${projectId}/feature-flags?sentry_key=${encodeURIComponent(publicKey)}`,
     );
     expect(response.status).toBe(401);
   });

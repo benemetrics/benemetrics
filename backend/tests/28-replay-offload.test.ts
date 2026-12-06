@@ -23,9 +23,12 @@ import {
   handleFetch as appFetch,
   startTestApp,
   waitForStoredEvent,
+  waitForEventPayload,
   ADMIN_HEADERS,
   type TestApp,
 } from "./test-helpers";
+import type { StoredEventRecord } from "frontend/src/lib/event-view";
+import { parseStoredEvent } from "e2e/stored-events";
 // A fresh client per call: Bun's global `s3` stops working after a listener
 // starts in the process, and the suite starts one per file.
 function objectStore(): S3Client {
@@ -113,11 +116,14 @@ function buildEnvelope(
   return lines.join("\n");
 }
 
-// The DSN carries the public key as the userinfo (which resolveAuthorizedApp
+// The DSN carries the public key as the userinfo (which authorizedApp
 // reads) and a fixed `/1` path the Sentry SDKs require.
-async function sendEnvelope(envelope: string): Promise<Response> {
-  const dsn = new URL(testServer.dsn);
-  return await appFetch(`${testServer.baseUrl}/api${dsn.pathname}/envelope/`, {
+async function sendEnvelope(
+  envelope: string,
+  app: TestApp = testServer,
+): Promise<Response> {
+  const dsn = new URL(app.dsn);
+  return await appFetch(`${app.baseUrl}/api${dsn.pathname}/envelope/`, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-sentry-envelope",
@@ -163,6 +169,68 @@ beforeAll(async () => {
 });
 
 describe("Replay segment offload to the S3-compatible object store", () => {
+  it("names a segment after the stored event when the header has no id", async () => {
+    const replayId = crypto.randomUUID();
+    const response = await sendEnvelope(
+      buildEnvelope({ sent_at: new Date().toISOString() }, [
+        {
+          header: { type: "replay_event", content_type: "application/json" },
+          payload: replayEventPayload(replayId),
+        },
+        {
+          header: {
+            type: "replay_recording",
+            content_type: "application/json",
+          },
+          payload: replayRecording(),
+        },
+      ]),
+    );
+    expect(response.status).toBe(200);
+    const { id } = (await response.json()) as { id: string };
+    const page = await readReplay(replayId);
+    expect(page.segments.map((segment) => segment.key)).toEqual([
+      objectKeyFor({ replayKey: replayId, eventId: id, index: 1 }),
+    ]);
+  }, 30000);
+
+  it("drops a service app's replay items and keeps the rest", async () => {
+    const service = await startTestApp("service");
+    const eventId = crypto.randomUUID();
+    const replayId = crypto.randomUUID();
+    const response = await sendEnvelope(
+      buildEnvelope({ event_id: eventId, sent_at: new Date().toISOString() }, [
+        {
+          header: { type: "event", content_type: "application/json" },
+          payload: { event_id: eventId, message: "kept" },
+        },
+        {
+          header: { type: "replay_event", content_type: "application/json" },
+          payload: replayEventPayload(replayId),
+        },
+        {
+          header: {
+            type: "replay_recording",
+            content_type: "application/json",
+          },
+          payload: replayRecording(),
+        },
+      ]),
+      service,
+    );
+    expect(response.status).toBe(200);
+    const stored = await waitForStoredEvent(eventId);
+    expect(
+      (
+        JSON.parse(stored.envelopeItems) as Array<{ header: { type: string } }>
+      ).map((item) => item.header.type),
+    ).toEqual(["event"]);
+    const listed = await objectStore().list({
+      prefix: `replays/${service.projectId}/${service.appId}/`,
+    });
+    expect(listed.contents ?? []).toEqual([]);
+  }, 30000);
+
   it("uploads recording segments, stores a pointer row and presigns the read path", async () => {
     const eventId = crypto.randomUUID();
     const replayId = crypto.randomUUID();
@@ -209,17 +277,14 @@ describe("Replay segment offload to the S3-compatible object store", () => {
     ).toEqual({ key });
 
     // The events API still serves the row: list summary + detail metadata.
-    const list = await apiGet<{
-      data: Array<{ id: string; itemTypes: string[] }>;
-    }>(`/api/apps/${testServer.appId}/events`);
-    expect(list.data.find((row) => row.id === eventId)?.itemTypes).toEqual([
-      "replay_event",
-      "replay_recording",
-    ]);
-
-    const detail = await apiGet<Record<string, unknown>>(
-      `/api/apps/${testServer.appId}/events/${eventId}`,
+    const list = await apiGet<{ data: StoredEventRecord[] }>(
+      `/api/apps/${testServer.appId}/events`,
     );
+    expect(
+      parseStoredEvent(list.data.find((row) => row.id === eventId)!).itemTypes,
+    ).toEqual(["replay_event", "replay_recording"]);
+
+    const detail = await waitForEventPayload(testServer.appId, eventId);
     expect(detail.replay_id).toBe(replayId);
     expect(detail.segment_id).toBe(3);
 
@@ -300,9 +365,7 @@ describe("Replay segment offload to the S3-compatible object store", () => {
     expect(JSON.parse(await objectStore().file(key).text())).toEqual(recording);
 
     await waitForStoredEvent(eventId);
-    const detail = await apiGet<{ key: string }>(
-      `/api/apps/${testServer.appId}/events/${eventId}`,
-    );
+    const detail = await waitForEventPayload(testServer.appId, eventId);
     expect(detail.key).toBe(key);
   }, 30000);
 
@@ -313,7 +376,7 @@ describe("Replay segment offload to the S3-compatible object store", () => {
       level: "error",
       message: `s3 passthrough ${eventId}`,
       timestamp: 1700000000.5,
-      platform: "javascript",
+      platform: "frontend",
     };
 
     const response = await sendEnvelope(
@@ -333,9 +396,7 @@ describe("Replay segment offload to the S3-compatible object store", () => {
     }>;
     expect(storedItems[0]!.payload).toEqual(event);
 
-    const detail = await apiGet<Record<string, unknown>>(
-      `/api/apps/${testServer.appId}/events/${eventId}`,
-    );
+    const detail = await waitForEventPayload(testServer.appId, eventId);
     expect(detail.message).toBe(event.message);
   }, 30000);
 
@@ -450,9 +511,7 @@ describe("Replay segment offload to the S3-compatible object store", () => {
       }>;
       expect(storedItems[0]!.payload).toEqual(recording);
 
-      const detail = await apiGet<unknown>(
-        `/api/apps/${testServer.appId}/events/${eventId}`,
-      );
+      const detail = await waitForEventPayload(testServer.appId, eventId);
       expect(detail).toEqual(recording);
     } finally {
       process.env.S3_ENDPOINT = originalEndpoint;

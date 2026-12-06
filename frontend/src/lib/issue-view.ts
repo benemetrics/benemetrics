@@ -81,7 +81,9 @@ export function toIssueView(record: BackendIssue, statusOverride?: IssueStatus):
     const parsed: unknown = JSON.parse(record.tags);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
       tags = Object.fromEntries(
-        Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+        Object.entries(parsed).filter(
+          (entry): entry is [string, string] => typeof entry[1] === "string",
+        ),
       );
   } catch {}
   const tag = (key: string): string => tags[key] ?? "";

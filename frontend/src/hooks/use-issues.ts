@@ -5,6 +5,7 @@ import { useResource } from "./use-resource";
 import type { BackendIssue, IssueOccurrenceRecord } from "@/lib/issue-view";
 import type { LiveIssueDigest } from "@/lib/live-events";
 import type { IssueStatus } from "@/lib/data";
+import { mainPayload, type StoredEventRecord } from "@/lib/event-view";
 
 const ISSUE_PAGE_SIZE = 20;
 
@@ -157,8 +158,7 @@ export function useAppIssues(appId: string | undefined, query: string, sort: str
           if (!existingIds.has(row.id) && !simple) continue;
           byId.set(row.id, row);
         }
-        const status =
-          filters.statuses?.length === 1 ? filters.statuses[0] : undefined;
+        const status = filters.statuses?.length === 1 ? filters.statuses[0] : undefined;
         let next = [...byId.values()];
         if (status) next = next.filter((issue) => issue.status === status);
         return sortIssues(next, sort);
@@ -196,10 +196,11 @@ export function useIssueDetail(appId: string | undefined, issueId: string | unde
         ),
         record.latestEventId
           ? api
-              .get<Record<string, unknown>>(
+              .get<StoredEventRecord>(
                 `/api/apps/${record.appId}/events/${record.latestEventId}`,
                 signal,
               )
+              .then(({ envelopeItems }) => mainPayload(envelopeItems))
               .catch(() => null)
           : Promise.resolve(null),
       ]);
@@ -226,8 +227,7 @@ export type StatusCounts = Record<IssueStatus, number>;
 
 export function useIssueCounts(appId: string | undefined) {
   const resource = useResource<StatusCounts>(
-    (signal) =>
-      api.get<StatusCounts>(`/api/apps/${appId}/issues/counts`, signal),
+    (signal) => api.get<StatusCounts>(`/api/apps/${appId}/issues/counts`, signal),
     [appId],
     { enabled: !!appId },
   );

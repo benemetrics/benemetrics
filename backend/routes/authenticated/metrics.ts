@@ -1,7 +1,7 @@
 import { Elysia, status, ElysiaCustomStatusResponse } from "elysia";
 import { type as arktype } from "arktype";
 import { metricsDAO } from "clickhouse";
-import { assertInScope, withPermissions } from "../auth";
+import type { AppScoped } from "./apps";
 
 const METRIC_UNITS: Record<string, "millisecond" | "ratio" | "count"> = {
   lcp: "millisecond",
@@ -64,32 +64,17 @@ function resolveRange(
 
 const readQuery = {
   metric: "string",
-  projectId: "string.uuid?",
-  appId: "string.uuid?",
   dimension: "string?",
   from: "string.date.iso?",
   to: "string.date.iso?",
 } as const;
 
-function resolveMetricScope(
-  query: { projectId?: string; appId?: string },
-  perms: { projectIds: string[]; appIds: string[] },
-): { projectId?: string; appIds?: string[] } {
-  if (query.appId) assertInScope(query.appId, perms.appIds);
-  if (query.projectId) assertInScope(query.projectId, perms.projectIds);
-  if (query.appId) return { projectId: query.projectId, appIds: [query.appId] };
-  if (query.projectId) return { projectId: query.projectId };
-  return { appIds: perms.appIds };
-}
-
-// The guard is declared here (not only on the group in index.ts) so the
-// module typechecks standalone; application stays single thanks to the
-// guard's idempotence.
-export const metricsRoutes = new Elysia({ prefix: "/metrics" })
-  .use(withPermissions)
+export const metricsRoutes = new Elysia<"/metrics", AppScoped>({
+  prefix: "/metrics",
+})
   .get(
     "/series",
-    async ({ query, perms }) => {
+    async ({ query, app }) => {
       const range = resolveRange(query);
       if (range instanceof ElysiaCustomStatusResponse) return range;
       const { from, to, windowMs } = range;
@@ -112,7 +97,8 @@ export const metricsRoutes = new Elysia({ prefix: "/metrics" })
         unit: METRIC_UNITS[query.metric] ?? "none",
         points: await metricsDAO.series({
           metric: query.metric,
-          ...resolveMetricScope(query, perms),
+          projectId: app.projectId,
+          appIds: [app.id],
           ...(query.dimension ? { dimension: query.dimension } : {}),
           from,
           to,
@@ -131,7 +117,7 @@ export const metricsRoutes = new Elysia({ prefix: "/metrics" })
   )
   .get(
     "/breakdown",
-    async ({ query, perms }) => {
+    async ({ query, app }) => {
       const range = resolveRange(query);
       if (range instanceof ElysiaCustomStatusResponse) return range;
       const { from, to } = range;
@@ -142,7 +128,8 @@ export const metricsRoutes = new Elysia({ prefix: "/metrics" })
         });
       const data = await metricsDAO.breakdown({
         metric: query.metric,
-        ...resolveMetricScope(query, perms),
+        projectId: app.projectId,
+        appIds: [app.id],
         ...(query.dimension ? { dimension: query.dimension } : {}),
         from,
         to,

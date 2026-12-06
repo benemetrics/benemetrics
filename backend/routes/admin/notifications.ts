@@ -1,8 +1,8 @@
 import { Elysia } from "elysia";
 import { type as arktype } from "arktype";
-import { manager, natsStream, STREAMS, TOPICS } from "../nats";
-import { assertFound } from "../domain/route-schemas";
-import type { NotificationDelivery } from "../protocol/notifications";
+import { manager, natsStream, STREAMS, TOPICS } from "../../nats";
+import { assertFound } from "../../domain/route-schemas";
+import type { NotificationDelivery } from "../../protocol/notifications";
 
 // The DLQ stream carries the notification consumer's MAX_DELIVERIES
 // advisories only (nats.ts pins the subject). The original delivery still
@@ -79,14 +79,14 @@ export const notificationRoutes = new Elysia({
       .delete("", async ({ params: { seq } }) => {
         const stream = await manager.streams.get(STREAMS.DLQ);
         const message = await readMessage(stream, seq);
-        if (!message) return { dismissed: false };
+        if (!message) return;
         const queue = await manager.streams.get(STREAMS.QUEUE);
         const original = await readMessage(
           queue,
           message.json<Advisory>().stream_seq,
         );
         if (original) await queue.deleteMessage(original.seq, true);
-        return { dismissed: await stream.deleteMessage(seq, true) };
+        await stream.deleteMessage(seq, true);
       })
       .post("/resend", async ({ params: { seq } }) => {
         const stream = await manager.streams.get(STREAMS.DLQ);

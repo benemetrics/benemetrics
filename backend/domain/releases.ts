@@ -1,8 +1,5 @@
 import type { ReleaseData } from "clickhouse/dao/releases";
 
-// A release's issues: the ones it touched, the ones it introduced (the release
-// they were first seen in) and the ones it regressed (their first occurrence
-// in it came after the issue was resolved).
 export function summarizeReleases(
   releases: ReleaseData[],
   issueStates: Array<{

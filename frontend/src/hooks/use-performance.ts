@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, getToken } from "@/lib/api";
 import { subscribeSubject } from "@/lib/live-events";
 
@@ -53,14 +53,13 @@ async function fetchBreakdown(
 ): Promise<PerfBreakdownRow[]> {
   const params = new URLSearchParams({
     metric,
-    appId,
     from,
     to,
     limit: "100",
     total: String(total),
   });
   const response = await api.get<{ data: PerfBreakdownRow[] }>(
-    `/api/metrics/breakdown?${params.toString()}`,
+    `/api/apps/${appId}/metrics/breakdown?${params.toString()}`,
     signal,
   );
   return response.data;
@@ -76,14 +75,13 @@ async function fetchTransactionSeries(
 ): Promise<SeriesPoint[]> {
   const params = new URLSearchParams({
     metric: "duration",
-    appId,
     from,
     to,
     stepSeconds: "3600",
     top: "100",
   });
   const response = await api.get<{ points: SeriesPoint[] }>(
-    `/api/metrics/series?${params.toString()}`,
+    `/api/apps/${appId}/metrics/series?${params.toString()}`,
     signal,
   );
   return response.points;
@@ -100,7 +98,7 @@ async function fetchVitalP75(
   return row && row.count > 0 ? row.p75 : null;
 }
 
-export function useAppPerformance(appId: string | undefined) {
+export function useAppPerformance(appId: string) {
   const [transactions, setTransactions] = useState<PerformanceTransaction[]>([]);
   const [vitals, setVitals] = useState<PerformanceVitals>({
     lcp: null,
@@ -110,21 +108,12 @@ export function useAppPerformance(appId: string | undefined) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const loadedApp = useRef<string | null>(null);
 
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
 
   useEffect(() => {
-    if (!appId) {
-      setLoading(false);
-      return;
-    }
     const controller = new AbortController();
     let alive = true;
-    if (loadedApp.current !== appId) {
-      loadedApp.current = appId;
-      setLoading(true);
-    }
     setError(null);
     const to = new Date();
     const fromIso = new Date(to.getTime() - WINDOW_MS).toISOString();
@@ -206,18 +195,10 @@ export function useAppPerformance(appId: string | undefined) {
   return { transactions, vitals, loading, error, reload };
 }
 
-export function useLiveMetrics(
-  projectId: string | undefined,
-  appId: string | undefined,
-  onRefetch: () => void,
-): boolean {
+export function useLiveMetrics(projectId: string, appId: string, onRefetch: () => void): boolean {
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
-    if (!projectId || !appId) {
-      setConnected(false);
-      return;
-    }
     let timer: ReturnType<typeof setTimeout> | null = null;
     const close = subscribeSubject(
       `benemetrics.metrics.${projectId}.${appId}`,

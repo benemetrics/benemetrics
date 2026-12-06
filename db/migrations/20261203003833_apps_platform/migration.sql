@@ -1,0 +1,1 @@
+ALTER TABLE "apps" ADD CONSTRAINT "apps_platform" CHECK ("platform" in ('frontend', 'backend', 'mobile', 'service'));

@@ -68,6 +68,7 @@ export const TOPICS = {
   FLAGS_CHANGED: "flags.changed",
   FLAGS_PING: "flags.ping",
   NOTIFY: "snotify.deliver",
+  APP_PURGE: "benemetrics.apps.purge",
 };
 
 export const FLAG_CHANGE_SUBJECT = TOPICS.FLAGS_CHANGED;
@@ -122,7 +123,7 @@ const YEAR_NS = 365 * 24 * 60 * 60 * 1_000_000_000;
 // same message id when the event is retried, and NATS drops the copy.
 await ensureStream({
   name: "QUEUE",
-  subjects: [TOPICS.NOTIFY],
+  subjects: [TOPICS.NOTIFY, TOPICS.APP_PURGE],
   retention: RetentionPolicy.Workqueue,
   max_age: YEAR_NS,
   allow_atomic: true,
@@ -158,6 +159,13 @@ const consumerConfigs = [
     name: STREAM_CONSUMERS.notifications,
     subject: TOPICS.NOTIFY,
     maxDeliver: 5,
+  },
+  // No max_deliver: a purge is put back (nak with a delay) until it is due
+  // and retried until it succeeds.
+  {
+    stream: STREAMS.QUEUE,
+    name: STREAM_CONSUMERS.appPurges,
+    subject: TOPICS.APP_PURGE,
   },
 ];
 for (const { stream, name, subject, maxDeliver } of consumerConfigs) {

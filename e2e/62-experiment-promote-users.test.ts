@@ -21,29 +21,41 @@ async function createMeasuredFlag(suffix: string): Promise<{
   key: string;
 }> {
   // No groups means nobody: attach an explicit everyone group.
-  const everyone = await api("POST", "/api/feature-flags/segments", {
-    projectId: testServer.projectId,
-    name: `Everyone ${suffix}`,
-    rules: [],
-  });
+  const everyone = await api(
+    "POST",
+    `/api/projects/${testServer.projectId}/feature-flags/segments`,
+    {
+      projectId: testServer.projectId,
+      name: `Everyone ${suffix}`,
+      rules: [],
+    },
+  );
   const segment = (await everyone.json()) as { id: string };
-  const response = await api("POST", "/api/feature-flags", {
-    projectId: testServer.projectId,
-    key: `flag-${suffix}`,
-    type: "string",
-    value: "control",
-    primaryMetric: "conversion",
-    variants: [
-      { key: "control", name: "Control", value: "control", weight: 50 },
-      { key: "treatment", name: "Treatment", value: "treatment", weight: 50 },
-    ],
-    segments: [segment.id],
-  });
+  const response = await api(
+    "POST",
+    `/api/projects/${testServer.projectId}/feature-flags`,
+    {
+      projectId: testServer.projectId,
+      key: `flag-${suffix}`,
+      type: "string",
+      value: "control",
+      primaryMetric: "conversion",
+      variants: [
+        { key: "control", name: "Control", value: "control", weight: 50 },
+        { key: "treatment", name: "Treatment", value: "treatment", weight: 50 },
+      ],
+      segments: [segment.id],
+    },
+  );
   expect(response.status).toBe(200);
   const flag = (await response.json()) as { id: string; key: string };
-  const activated = await api("POST", `/api/feature-flags/${flag.id}/status`, {
-    status: "active",
-  });
+  const activated = await api(
+    "POST",
+    `/api/projects/${testServer.projectId}/feature-flags/${flag.id}/status`,
+    {
+      status: "active",
+    },
+  );
   expect(activated.status).toBe(200);
   return flag;
 }
@@ -110,7 +122,7 @@ describe("Flag promote and users", () => {
       async () => {
         const response = await api(
           "GET",
-          `/api/feature-flags/results?projectId=${testServer.projectId}`,
+          `/api/projects/${testServer.projectId}/feature-flags/results`,
         );
         const body = (await response.json()) as Record<
           string,
@@ -135,7 +147,10 @@ describe("Flag promote and users", () => {
       results.find((variant) => variant.key === "control")?.conversions,
     ).toBe(0);
 
-    const promoted = await api("POST", `/api/feature-flags/${flag.id}/promote`);
+    const promoted = await api(
+      "POST",
+      `/api/projects/${testServer.projectId}/feature-flags/${flag.id}/promote`,
+    );
     expect(promoted.status).toBe(200);
     const body = (await promoted.json()) as {
       variants: Array<{ key: string; weight: number }>;
@@ -153,7 +168,10 @@ describe("Flag promote and users", () => {
 
   it("rejects promoting without a significant winner", async () => {
     const flag = await createMeasuredFlag(`nopromote-${Date.now()}`);
-    const response = await api("POST", `/api/feature-flags/${flag.id}/promote`);
+    const response = await api(
+      "POST",
+      `/api/projects/${testServer.projectId}/feature-flags/${flag.id}/promote`,
+    );
     expect(response.status).toBe(400);
     expect(((await response.json()) as { error: string }).error).toContain(
       "No significant winner",

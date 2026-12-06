@@ -12,6 +12,10 @@ import {
   waitFor,
   type TestServer,
 } from "./test-helpers";
+import {
+  mainPayload,
+  type StoredEventRecord,
+} from "frontend/src/lib/event-view";
 let testServer: TestServer;
 
 const hex = (length: number) =>
@@ -67,7 +71,9 @@ async function readEvent(eventId: string): Promise<Record<string, any>> {
         { headers: ADMIN_HEADERS },
       );
       return response.status === 200
-        ? ((await response.json()) as Record<string, any>)
+        ? (mainPayload(
+            ((await response.json()) as StoredEventRecord).envelopeItems,
+          ) as Record<string, any>)
         : null;
     },
     (event) => event !== null,

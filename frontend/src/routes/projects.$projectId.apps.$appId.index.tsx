@@ -1,4 +1,4 @@
-import { useSearchParams } from "react-router-dom";
+import { useOutletContext, useSearchParams } from "react-router-dom";
 import { useState } from "react";
 import { Search, User, X } from "lucide-react";
 import { toast } from "sonner";
@@ -18,6 +18,7 @@ import {
   type BackendIssue,
 } from "@/lib/issue-view";
 import { useAppLiveFeed } from "@/hooks/use-live-feed";
+import type { AppOutlet } from "@/hooks/use-apps";
 import { useAppIssues, useIssueCounts, useIssueDetail } from "@/hooks/use-issues";
 
 const SORT_MAP: Record<IssueSort, "new" | "frequent" | "first-seen" | "users"> = {
@@ -31,6 +32,7 @@ const STATUSES: IssueStatus[] = ["unresolved", "resolved", "ignored"];
 
 export default function IssuesPage() {
   const params = useParams();
+  const { canWrite } = useOutletContext<AppOutlet>();
   const [searchParams] = useSearchParams();
   const initialQ = searchParams.get("q") ?? "";
   const rawStatus = searchParams.get("status");
@@ -328,6 +330,7 @@ export default function IssuesPage() {
               issue={selectedView ?? selected}
               status={selected.status}
               onStatus={(status) => void updateStatus(selected.id, status)}
+              canWrite={canWrite}
             />
           ) : (
             <div className="py-20 text-center font-mono text-sm text-muted-foreground">
@@ -350,6 +353,7 @@ export default function IssuesPage() {
               issue={selectedView ?? selected}
               status={selected.status}
               onStatus={(status) => void updateStatus(selected.id, status)}
+              canWrite={canWrite}
               onClose={() => setSelectedId(null)}
             />
           </div>

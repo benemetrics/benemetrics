@@ -80,7 +80,7 @@ describe("Project apps listing", () => {
     expect(page.length).toBe(1);
   });
 
-  it("answers 404 for an unknown project", async () => {
+  it("answers 404 for the apps of an unknown project", async () => {
     const listed = await admin(
       "GET",
       `/api/projects/${crypto.randomUUID()}/apps`,

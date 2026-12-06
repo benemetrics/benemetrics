@@ -4,9 +4,9 @@ import { useOutletContext } from "react-router-dom";
 import { toast } from "sonner";
 import {
   availableSources,
-  baselineTargets,
   runBatch,
   suggestMappings,
+  targets,
   type ParserKind,
   type Pipeline,
 } from "shared/log-pipeline";
@@ -19,7 +19,7 @@ import {
 } from "@/lib/log-setup";
 import { copyToClipboard } from "@/lib/clipboard";
 import { api, appDsn } from "@/lib/api";
-import type { AppOutlet } from "@/hooks/use-apps";
+import type { AppOutlet, AppService } from "@/hooks/use-apps";
 import { Btn } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
 import { Link, useParams } from "@/components/app-link";
@@ -28,11 +28,10 @@ const input = "w-full min-w-0 rounded-md border bg-background px-2.5 py-2 font-m
 
 export default function LogSetupPage() {
   const params = useParams();
-  const { app, reload } = useOutletContext<AppOutlet>();
+  const { app, updateApp, canWrite } = useOutletContext<AppOutlet>();
   const [p, setP] = useState<Pipeline>(() => pipelineFor(app.logConfig));
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const [hasSaved, setHasSaved] = useState(!!app.logConfig);
   const [receiptTime] = useState(() => new Date().toISOString());
   const update = (next: Pipeline) => {
     setP(next);
@@ -45,25 +44,19 @@ export default function LogSetupPage() {
     unknown
   >;
   const rows = mappingRows(p, sources);
-  const targets = baselineTargets();
   const required = targets.filter((t) => t.required);
   const optional = targets.filter((t) => !t.required);
   const errors = [...new Set(batch.results.flatMap((r) => r.errors))];
   const save = async () => {
     setSaving(true);
     try {
+      const { samples: _, ...config } = p;
       const version = p.version + 1;
-      await api.put(`/api/apps/${params.appId}/log-config`, {
-        format: p.format,
-        regex: p.regex,
-        mappings: p.mappings,
-        unmapped: p.unmapped,
-        version,
-      });
+      updateApp(
+        await api.put<AppService>(`/api/apps/${params.appId}/log-config`, { ...config, version }),
+      );
       setP({ ...p, version });
-      setHasSaved(true);
       setDirty(false);
-      reload();
       toast.success("Log mapping saved");
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not save log mapping");
@@ -74,7 +67,7 @@ export default function LogSetupPage() {
   const yaml = kubernetesYaml(appDsn(app));
   return (
     <div className="min-w-0">
-      {!hasSaved && app.platform === "service" && (
+      {!app.logConfig && (
         <p className="mb-4 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
           No log mapping saved yet — logs need a mapping. Metrics need a target:{" "}
           <Link
@@ -140,13 +133,17 @@ export default function LogSetupPage() {
           <h2 id="mapping-heading" className="flex items-center gap-3 font-semibold">
             <span className="font-mono text-xs text-muted-foreground">02</span> Field mapping
           </h2>
-          <div className="flex items-center gap-3">
-            <span className="text-xs text-muted-foreground">{dirty ? "Unsaved changes" : ""}</span>
-            <Btn variant="primary" disabled={saving} onClick={save}>
-              <Save className="h-3.5 w-3.5" />
-              {saving ? "Saving…" : "Save"}
-            </Btn>
-          </div>
+          {canWrite && (
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-muted-foreground">
+                {dirty ? "Unsaved changes" : ""}
+              </span>
+              <Btn variant="primary" disabled={saving} onClick={save}>
+                <Save className="h-3.5 w-3.5" />
+                {saving ? "Saving…" : "Save"}
+              </Btn>
+            </div>
+          )}
         </div>
         <div className="grid grid-cols-[minmax(0,1fr)_4.5rem_minmax(0,1fr)] gap-2 border-b pb-2 text-[10px] font-medium uppercase text-muted-foreground sm:grid-cols-[minmax(0,1fr)_8rem_minmax(0,1fr)] sm:gap-5 sm:text-xs">
           <span>Source field</span>

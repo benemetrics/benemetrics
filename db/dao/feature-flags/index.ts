@@ -8,7 +8,7 @@ import {
   flagSegments,
   flagVariants,
 } from "db/schema/feature-flags";
-import { and, desc, eq, getColumns, inArray, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, getColumns, sql, type SQL } from "drizzle-orm";
 import type { PgInsertValue } from "drizzle-orm/pg-core";
 import { cursorLimit } from "../cursor";
 import { one } from "db/utils";
@@ -180,20 +180,10 @@ export const featureFlagDAO = {
     status?: FeatureFlagStatus;
     type?: string;
     search?: string;
-    projectId?: string | null;
-    projectIds?: string[];
+    projectId: string;
   }) => {
     const limit = cursorLimit(options.limit);
-
-    const scope =
-      options.projectId !== undefined && options.projectId !== null
-        ? eq(featureFlags.projectId, options.projectId)
-        : options.projectIds
-          ? options.projectIds.length === 0
-            ? null
-            : inArray(featureFlags.projectId, options.projectIds)
-          : undefined;
-    if (scope === null) return [];
+    const scope = eq(featureFlags.projectId, options.projectId);
 
     const filters = [];
     if (options.status) filters.push(eq(featureFlags.status, options.status));
@@ -221,16 +211,14 @@ export const featureFlagDAO = {
 
   // Only drafts: the status check sits in the WHERE so a flag activated
   // concurrently is never removed.
-  delete: (id: string, projectIds: string[]) =>
+  delete: (id: string, projectId: string) =>
     db
       .delete(featureFlags)
       .where(
         and(
           eq(featureFlags.id, id),
           eq(featureFlags.status, "draft"),
-          projectIds.length > 0
-            ? inArray(featureFlags.projectId, projectIds)
-            : sql`false`,
+          eq(featureFlags.projectId, projectId),
         ),
       ),
 };

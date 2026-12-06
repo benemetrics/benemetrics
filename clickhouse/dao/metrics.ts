@@ -62,9 +62,6 @@ export const metricsDAO = {
   async series(
     options: MetricReadFilter & { stepSeconds: number; top?: number },
   ): Promise<MetricSeriesPoint[]> {
-    // An environment without apps has no samples (an empty `IN ()` is not
-    // valid SQL).
-    if (options.appIds && options.appIds.length === 0) return [];
     const filters = metricsWhere(options);
     const rows = await chQuery<{
       key: string;
@@ -117,7 +114,6 @@ export const metricsDAO = {
   async breakdown(
     options: MetricReadFilter & { limit: number; total?: boolean },
   ): Promise<MetricBreakdownRow[]> {
-    if (options.appIds && options.appIds.length === 0) return [];
     const filters = metricsWhere(options);
     return (
       await chQuery<{
@@ -156,7 +152,10 @@ export const metricsDAO = {
     }));
   },
 
+  // `projectId` is the sort-key prefix: the alert sweep runs these every
+  // minute per app, so they must not scan every project's parts.
   async count(options: {
+    projectId: string;
     appId: string;
     metric: string;
     since: string;
@@ -176,11 +175,12 @@ export const metricsDAO = {
   },
 
   async quantile(options: {
+    projectId: string;
     appId: string;
     metric: string;
     quantile: number;
     since: string;
-  }): Promise<number> {
+  }): Promise<number | null> {
     const filters = metricsWhere({
       ...options,
       appIds: [options.appId],
@@ -194,8 +194,10 @@ export const metricsDAO = {
         mergeParams([filters.params, { q: options.quantile / 100 }]),
       ),
     );
-    const value = Number(row?.value ?? 0);
-    return Number.isFinite(value) ? value : 0;
+    // No samples is NaN, which the JSON output sends as null: keep it null,
+    // not 0, so "below N" never fires on silence.
+    const value = row?.value == null ? NaN : Number(row.value);
+    return Number.isFinite(value) ? value : null;
   },
 
   // `projectId` is the sort-key prefix: without it the read scans every

@@ -8,36 +8,34 @@ import {
   targetingRuleSchema,
 } from "shared/feature-flags";
 import { featureFlagDAO } from "db/dao/feature-flags";
-import { assertInScope, assertWritable, withPermissions } from "../auth";
+import type { ProjectScoped } from "./projects";
 import {
   assertTargetingRules,
   assertValue,
   assertVariants,
   resolveSegments,
-} from "../domain/flag-validation";
-import { computeResults } from "../domain/flag-stats";
-import { assertFound, idParams } from "../domain/route-schemas";
-import { FLAG_CHANGE_SUBJECT, nats } from "../nats";
-import { evaluateFlag, matchedSegmentIds } from "../domain/flag-evaluation";
+} from "../../domain/flag-validation";
+import { computeResults } from "../../domain/flag-stats";
+import { assertFound, cursorQuery } from "../../domain/route-schemas";
+import { FLAG_CHANGE_SUBJECT, nats } from "../../nats";
+import { evaluateFlag, matchedSegmentIds } from "../../domain/flag-evaluation";
 
-export const segmentRoutes = new Elysia({
-  prefix: "/feature-flags/segments",
-})
-  // The guard is declared here (not only on the group in index.ts) so the
-  // module typechecks standalone; application stays single thanks to the
-  // guard's idempotence.
-  .use(withPermissions)
+// "+": "ignore" keeps the parent's projectId: ArkType cannot delete keys from
+// Bun's non-configurable router params.
+const idParams = arktype({ "+": "ignore", id: "string.uuid" });
+
+export const segmentRoutes = new Elysia<
+  "/feature-flags/segments",
+  ProjectScoped
+>({ prefix: "/feature-flags/segments" })
   .post(
     "/",
-    async ({ body, perms }) => {
-      assertInScope(body.projectId, perms.projectIds);
-      assertWritable(body.projectId, perms.writableProjectIds);
+    async ({ body, project }) => {
       assertTargetingRules(body.rules);
-      return await segmentDAO.create(body);
+      return await segmentDAO.create({ ...body, projectId: project.id });
     },
     {
       body: arktype({
-        projectId: "string.uuid",
         name: "string >= 1",
         description: "string?",
         match: "'all' | 'any'?",
@@ -47,35 +45,24 @@ export const segmentRoutes = new Elysia({
   )
   .get(
     "/",
-    async ({ query, perms: { projectIds } }) => {
-      const projectId = query.projectId ?? null;
-      if (projectId) assertInScope(projectId, projectIds);
-      return await segmentDAO.list({
-        projectId,
-        projectIds,
+    ({ query, project }) =>
+      segmentDAO.list({
+        projectId: project.id,
         cursor: query.cursor,
         limit: query.limit,
-      });
-    },
-    {
-      query: arktype({
-        projectId: "string.uuid?",
-        cursor: "string?",
-        limit: "string.integer.parse?",
       }),
-    },
+    { query: cursorQuery },
   )
   .group("/:id", { params: idParams }, (group) =>
     group
-      .resolve(async ({ params: { id }, perms: { projectIds } }) => {
+      .resolve(async ({ params: { id }, project }) => {
         const segment = await assertFound(segmentDAO.findById(id));
-        if (!projectIds.includes(segment.projectId)) return status(404, "");
+        if (segment.projectId !== project.id) return status(404, "");
         return { segment };
       })
       .patch(
         "/",
-        async ({ segment, body, perms }) => {
-          assertWritable(segment.projectId, perms.writableProjectIds);
+        async ({ segment, body }) => {
           if (body.rules !== undefined) assertTargetingRules(body.rules);
           const updated = await assertFound(
             segmentDAO.update(segment.id, body),
@@ -96,15 +83,10 @@ export const segmentRoutes = new Elysia({
   )
   .delete(
     "/:id",
-    async ({ params: { id }, perms }) => {
-      const current = await segmentDAO.findById(id);
-      if (current) {
-        assertInScope(current.projectId, perms.projectIds);
-        assertWritable(current.projectId, perms.writableProjectIds);
-      }
-      await segmentDAO.delete(id, perms.writableProjectIds);
+    async ({ params: { id }, project }) => {
+      // A segment of another project, or a missing one, is a no-op 200.
+      await segmentDAO.delete(id, project.id);
       await nats.publish(FLAG_CHANGE_SUBJECT);
-      return { success: true };
     },
     { params: idParams },
   );
@@ -120,26 +102,21 @@ const removedFields = {
   "rolloutPercentage?": "never",
 } as const;
 
-export const featureFlagRoutes = new Elysia({
+export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
   prefix: "/feature-flags",
 })
-  // The guard is declared here (not only on the group in index.ts) so the
-  // module typechecks standalone; application stays single thanks to the
-  // guard's idempotence.
-  .use(withPermissions)
   .post(
     "/",
-    async ({ body, perms }) => {
-      assertInScope(body.projectId, perms.projectIds);
-      assertWritable(body.projectId, perms.writableProjectIds);
+    async ({ body, project }) => {
       const variants = body.variants ?? [];
       assertVariants(variants, body.type);
       assertValue(body.type, body.value);
       const created = await featureFlagDAO.create({
         ...body,
+        projectId: project.id,
         value: String(body.value),
         variants,
-        segments: await resolveSegments(body.projectId, body.segments),
+        segments: await resolveSegments(project.id, body.segments),
       });
       await nats.publish(FLAG_CHANGE_SUBJECT);
       return created;
@@ -153,26 +130,21 @@ export const featureFlagRoutes = new Elysia({
         variants: variantsSchema,
         segments: "string.uuid[]?",
         primaryMetric: "string >= 1?",
-        projectId: "string.uuid",
         ...removedFields,
       }),
     },
   )
   .get(
     "/",
-    async ({ query, perms: { projectIds } }) => {
-      const projectId = query.projectId ?? null;
-      if (projectId) assertInScope(projectId, projectIds);
-      return await featureFlagDAO.list({
+    ({ query, project }) =>
+      featureFlagDAO.list({
         cursor: query.cursor,
         limit: query.limit,
         status: query.status,
         type: query.type,
         search: query.search,
-        projectId,
-        projectIds,
-      });
-    },
+        projectId: project.id,
+      }),
     {
       query: arktype({
         cursor: "string?",
@@ -180,35 +152,22 @@ export const featureFlagRoutes = new Elysia({
         "status?": flagStatusSchema,
         "type?": flagTypeSchema,
         search: "string?",
-        projectId: "string.uuid?",
       }),
     },
   )
-  .get(
-    "/results",
-    async ({ query, perms: { projectIds } }) => {
-      assertInScope(query.projectId, projectIds);
-      return await computeResults(
-        await featureFlagDAO.listForScope(query.projectId),
-      );
-    },
-    {
-      query: arktype({
-        projectId: "string.uuid",
-      }),
-    },
+  .get("/results", async ({ project }) =>
+    computeResults(await featureFlagDAO.listForScope(project.id)),
   )
   .group("/:id", { params: idParams }, (group) =>
     group
-      .resolve(async ({ params: { id }, perms: { projectIds } }) => {
+      .resolve(async ({ params: { id }, project }) => {
         const flag = await assertFound(featureFlagDAO.findById(id));
-        if (!projectIds.includes(flag.projectId)) return status(404, "");
+        if (flag.projectId !== project.id) return status(404, "");
         return { flag };
       })
       .patch(
         "/",
-        async ({ flag, body, perms }) => {
-          assertWritable(flag.projectId, perms.writableProjectIds);
+        async ({ flag, body }) => {
           const updated = await assertFound(
             featureFlagDAO.updateMerged(flag.id, async (current, tx) => {
               if (body.variants !== undefined)
@@ -247,8 +206,7 @@ export const featureFlagRoutes = new Elysia({
       )
       .post(
         "/status",
-        async ({ flag, body, perms }) => {
-          assertWritable(flag.projectId, perms.writableProjectIds);
+        async ({ flag, body }) => {
           const updated = await assertFound(
             featureFlagDAO.updateMerged(flag.id, (current) => {
               if (current.status === "archived" && body.status !== "archived") {
@@ -270,8 +228,7 @@ export const featureFlagRoutes = new Elysia({
       // ignored. It never logs an exposure.
       .post(
         "/dry-run",
-        async ({ flag, body, perms }) => {
-          assertWritable(flag.projectId, perms.writableProjectIds);
+        async ({ flag, body }) => {
           if (body.variants !== undefined)
             assertVariants(body.variants, flag.type);
           const targetingKey = body.targetingKey ?? "";
@@ -304,8 +261,7 @@ export const featureFlagRoutes = new Elysia({
           }),
         },
       )
-      .post("/promote", async ({ flag, body, perms }) => {
-        assertWritable(flag.projectId, perms.writableProjectIds);
+      .post("/promote", async ({ flag, body }) => {
         const rawKey = (body as { key?: unknown } | undefined)?.key;
         if (rawKey !== undefined && typeof rawKey !== "string")
           throw status(400, { error: "Promote key must be a string" });
@@ -342,19 +298,17 @@ export const featureFlagRoutes = new Elysia({
   )
   .delete(
     "/:id",
-    async ({ params: { id }, perms }) => {
+    async ({ params: { id }, project }) => {
+      // A flag of another project, or a missing one, is a no-op 200.
       const current = await featureFlagDAO.findById(id);
-      if (current) {
-        assertInScope(current.projectId, perms.projectIds);
-        assertWritable(current.projectId, perms.writableProjectIds);
+      if (current?.projectId === project.id) {
         // Removing a served flag would make SDKs get FLAG_NOT_FOUND; live
         // flags are retired by archiving.
         if (current.status !== "draft")
           throw status(400, { error: "Only draft flags can be deleted" });
       }
-      await featureFlagDAO.delete(id, perms.writableProjectIds);
+      await featureFlagDAO.delete(id, project.id);
       await nats.publish(FLAG_CHANGE_SUBJECT);
-      return { success: true };
     },
     {
       params: idParams,

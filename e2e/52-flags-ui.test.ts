@@ -31,7 +31,7 @@ const admin = makeApiRequest(() => testServer.baseUrl);
 function flagStatus(): Promise<string | undefined> {
   return admin(
     "GET",
-    `/api/feature-flags?projectId=${testServer.projectId}&limit=100`,
+    `/api/projects/${testServer.projectId}/feature-flags?limit=100`,
   )
     .then(
       (response) =>
@@ -109,7 +109,7 @@ describe("Feature flags UI", () => {
           (await (
             await admin(
               "GET",
-              `/api/feature-flags/segments?projectId=${testServer.projectId}`,
+              `/api/projects/${testServer.projectId}/feature-flags/segments`,
             )
           ).json()) as Array<{
             name: string;

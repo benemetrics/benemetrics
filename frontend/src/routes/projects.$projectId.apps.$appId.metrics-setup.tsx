@@ -4,7 +4,7 @@ import { useOutletContext } from "react-router-dom";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import type { ScrapeConfig } from "shared/apps";
-import type { AppOutlet, AppRecord } from "@/hooks/use-apps";
+import type { AppOutlet, AppService } from "@/hooks/use-apps";
 import { Btn } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
 import { Link, useParams } from "@/components/app-link";
@@ -27,33 +27,43 @@ function toForm(config: ScrapeConfig | null): ScrapeForm {
 
 export default function MetricsSetupPage() {
   const params = useParams();
-  const { app, reload } = useOutletContext<AppOutlet>();
+  const { app, updateApp, canWrite } = useOutletContext<AppOutlet>();
   const [form, setForm] = useState<ScrapeForm>(() => toForm(app.scrapeConfig));
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const [hasSaved, setHasSaved] = useState(!!app.scrapeConfig);
   const update = (next: ScrapeForm) => {
     setForm(next);
     setDirty(true);
   };
   const save = async () => {
+    const url = form.url.trim();
+    const frequency = Number(form.frequency);
+    if (!/^https?:\/\/[^/?#\s]+/.test(url)) {
+      toast.error("Enter an http:// or https:// URL");
+      return;
+    }
+    if (!Number.isInteger(frequency) || frequency < 60 || frequency > 3600) {
+      toast.error("Frequency must be a whole number of seconds from 60 to 3600");
+      return;
+    }
+    const prefixes = form.prefixes
+      .split("\n")
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (prefixes.length > 100) {
+      toast.error("Use at most 100 prefixes");
+      return;
+    }
     setSaving(true);
     try {
-      const saved = await api.put<AppRecord>(
-        `/api/apps/${params.appId}/scrape-config`,
-        {
-          url: form.url.trim(),
-          frequency: Number(form.frequency),
-          prefixes: form.prefixes
-            .split("\n")
-            .map((p) => p.trim())
-            .filter(Boolean),
-        },
-      );
+      const saved = await api.put<AppService>(`/api/apps/${params.appId}/scrape-config`, {
+        url,
+        frequency,
+        prefixes,
+      });
       setForm(toForm(saved.scrapeConfig));
-      setHasSaved(true);
       setDirty(false);
-      reload();
+      updateApp(saved);
       toast.success("Scrape target saved");
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not save scrape target");
@@ -65,10 +75,9 @@ export default function MetricsSetupPage() {
     setSaving(true);
     try {
       await api.delete(`/api/apps/${params.appId}/scrape-config`);
+      updateApp({ scrapeConfig: null });
       setForm(toForm(null));
-      setHasSaved(false);
       setDirty(false);
-      reload();
       toast.success("Scrape target removed");
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not remove scrape target");
@@ -78,7 +87,7 @@ export default function MetricsSetupPage() {
   };
   return (
     <div className="min-w-0">
-      {!hasSaved && (
+      {!app.scrapeConfig && (
         <p className="mb-4 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
           No metrics target saved yet — metrics need a target. Logs need a mapping:{" "}
           <Link
@@ -96,18 +105,22 @@ export default function MetricsSetupPage() {
           <h2 id="target-heading" className="flex items-center gap-3 font-semibold">
             <span className="font-mono text-xs text-muted-foreground">01</span> Scrape target
           </h2>
-          <div className="flex items-center gap-3">
-            <span className="text-xs text-muted-foreground">{dirty ? "Unsaved changes" : ""}</span>
-            {hasSaved && (
-              <Btn variant="danger" disabled={saving} onClick={remove}>
-                Remove
+          {canWrite && (
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-muted-foreground">
+                {dirty ? "Unsaved changes" : ""}
+              </span>
+              {app.scrapeConfig && (
+                <Btn variant="danger" disabled={saving} onClick={remove}>
+                  Remove
+                </Btn>
+              )}
+              <Btn variant="primary" disabled={saving} onClick={save}>
+                <Save className="h-3.5 w-3.5" />
+                {saving ? "Saving…" : "Save"}
               </Btn>
-            )}
-            <Btn variant="primary" disabled={saving} onClick={save}>
-              <Save className="h-3.5 w-3.5" />
-              {saving ? "Saving…" : "Save"}
-            </Btn>
-          </div>
+            </div>
+          )}
         </div>
         <label className="block text-xs text-muted-foreground">
           Prometheus exposition URL
@@ -127,6 +140,7 @@ export default function MetricsSetupPage() {
               aria-label="Scrape frequency in seconds"
               type="number"
               min={60}
+              max={3600}
               step={1}
               className={cn(input, "mt-1")}
               value={form.frequency}
@@ -153,9 +167,9 @@ export default function MetricsSetupPage() {
           <span className="font-mono text-xs text-muted-foreground">02</span> What happens next
         </h2>
         <p className="mt-3 max-w-2xl text-xs leading-relaxed text-muted-foreground">
-          The backend scrapes the target on your frequency and ingests the series as this
-          app&apos;s metrics. Labels become tags. Scraped series appear on the existing
-          metrics views under their own names.
+          The backend scrapes the target on your frequency and ingests the series as this app&apos;s
+          metrics. Labels become tags. Scraped series appear on the existing metrics views under
+          their own names.
         </p>
       </section>
     </div>

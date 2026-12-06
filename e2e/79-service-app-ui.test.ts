@@ -1,13 +1,3 @@
-/**
- * E2E Test: service app end-to-end in the real UI.
- *
- * Creates the app through the frontend (service platform), reads the log
- * ingest URL off the app page, ingests log lines with it, and asserts the
- * data is visible in the frontend: events on the Events page, each log as
- * an issue with its level on the Issues page, and the saved scrape target on the Metrics
- * setup page.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
   ADMIN_HEADERS,
@@ -79,13 +69,10 @@ describe("Service app UI", () => {
     await view.navigate(`${testServer.baseUrl}/projects/${projectId}`);
     await waitForTextInUI(view, "Apps", 60000);
 
-    // Create the app through the frontend and pick the service platform.
     expect(await clickText(view, "New app")).toBe(true);
     expect(await fillPlaceholder(view, "Android Shop", APP_NAME)).toBe(true);
     expect(await clickText(view, "Service")).toBe(true);
     expect(await clickText(view, "Create app")).toBe(true);
-    // The form itself mentions the log ingest URL once service is picked,
-    // so wait for the navigation to the new app page first.
     const navigated = await waitFor(
       async () => (await view.evaluate("window.location.href")) as string,
       (href) => href.includes("/apps/"),
@@ -105,9 +92,11 @@ describe("Service app UI", () => {
     appUrl = navigated;
     appId = new URL(appUrl).pathname.split("/").pop()!;
 
-    // Ingest through the URL shown in the UI; default mappings fit these fields.
-    // One request per line: each batch becomes one stored message, and the
-    // events list shows one row per message.
+    await view.navigate(`${appUrl}/log-setup`);
+    await waitForTextInUI(view, "Example log");
+    expect(await clickText(view, "Save")).toBe(true);
+    await waitForTextInUI(view, "Log mapping saved");
+
     const infoLine = JSON.stringify({
       ts: "2026-10-28T23:01:02Z",
       severity: "info",
@@ -118,10 +107,8 @@ describe("Service app UI", () => {
       severity: "ERROR",
       body: ERROR_MESSAGE,
     });
-    expect((await postLogs(`${infoLine}\n`)).status).toBe(200);
-    expect((await postLogs(`${errorLine}\n`)).status).toBe(200);
+    expect((await postLogs(`${infoLine}\n${errorLine}\n`)).status).toBe(200);
 
-    // Make sure both rows are stored before opening the screens.
     for (const message of [INFO_MESSAGE, ERROR_MESSAGE]) {
       await waitForEventListItem(
         testServer.baseUrl,
@@ -132,7 +119,6 @@ describe("Service app UI", () => {
         appId,
       );
     }
-    await waitForIssue(INFO_MESSAGE);
     await waitForIssue(ERROR_MESSAGE);
   }, 120000);
 
@@ -157,11 +143,11 @@ describe("Service app UI", () => {
     expect(body).toContain(ERROR_MESSAGE);
   }, 30000);
 
-  it("shows each log as an issue with its level", async () => {
+  it("shows error logs as issues with their level, not info logs", async () => {
     await view.navigate(appUrl);
-    const body = await waitForTextInUI(view, INFO_MESSAGE);
+    const body = await waitForTextInUI(view, ERROR_MESSAGE);
     expect(body).toContain(`ERROR\nError\n${ERROR_MESSAGE}`);
-    expect(body).toContain(`INFO\nError\n${INFO_MESSAGE}`);
+    expect(body).not.toContain(INFO_MESSAGE);
   }, 30000);
 
   it("saves the metrics target from the UI and keeps it", async () => {
@@ -191,7 +177,6 @@ describe("Service app UI", () => {
     expect(await clickText(view, "Save")).toBe(true);
     await waitForTextInUI(view, "Scrape target saved");
 
-    // Reload: the saved target is visible again.
     await view.navigate(`${appUrl}/metrics-setup`);
     await waitForTextInUI(view, "Scrape target");
     const saved = await view.evaluate(`(() => ({

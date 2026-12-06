@@ -16,11 +16,13 @@ import {
   TEST_ORIGIN,
   ADMIN_HEADERS,
   waitFor,
-  waitForApiGet,
+  waitForEventPayload,
   startTestApp,
   json,
   type TestApp,
 } from "./test-helpers";
+import type { StoredEventRecord } from "frontend/src/lib/event-view";
+import { parseStoredEvent } from "e2e/stored-events";
 const baseUrl = TEST_ORIGIN;
 
 let nats: NatsConnection;
@@ -108,9 +110,7 @@ describe("OTLP/JSON ingestion", () => {
     const { ids } = await json<{ ids: string[] }>(response);
     expect(ids).toEqual([rootSpanId]);
 
-    const event = await waitForApiGet<Record<string, any>>(
-      `/api/apps/${appRecord.id}/events/${rootSpanId}`,
-    );
+    const event = await waitForEventPayload(appRecord.id, rootSpanId);
     expect(event.transaction).toBe("GET /api/orders");
     expect(event.trace_id).toBe(traceId);
     expect(event.contexts.trace.trace_id).toBe(traceId);
@@ -139,9 +139,7 @@ describe("OTLP/JSON ingestion", () => {
     const response = await postOtlp(appRecord, otlpBatch(failing));
     expect(response.status).toBe(200);
 
-    const event = await waitForApiGet<Record<string, any>>(
-      `/api/apps/${appRecord.id}/events/${failingSpanId}`,
-    );
+    const event = await waitForEventPayload(appRecord.id, failingSpanId);
     expect(event.status).toBe("error");
     expect(event.measurements.duration.value).toBe(150);
     expect(event.tags["http.status_code"]).toBe("500");
@@ -161,11 +159,20 @@ describe("OTLP/JSON ingestion", () => {
     expect(ids).toContain(second.spanId as string);
 
     for (const id of ids) {
-      const event = await waitForApiGet<Record<string, any>>(
-        `/api/apps/${appRecord.id}/events/${id}`,
-      );
+      const event = await waitForEventPayload(appRecord.id, id);
       expect(event.transaction).toBe("GET /api/orders");
       expect(event.spans).toHaveLength(0);
+    }
+  });
+
+  it("stores a span whose id is not a usable event id under a random one", async () => {
+    const appRecord = await startTestApp();
+    for (const spanId of [12345, "x".repeat(65)]) {
+      const response = await postOtlp(appRecord, otlpBatch(span({ spanId })));
+      expect(response.status).toBe(200);
+      const [id] = (await json<{ ids: unknown[] }>(response)).ids;
+      expect(id).toMatch(/^[0-9a-f]{16}$/);
+      await waitForEventPayload(appRecord.id, id as string);
     }
   });
 
@@ -262,7 +269,7 @@ describe("OTLP/JSON ingestion", () => {
     const feed = await waitFor(
       async () =>
         json<{
-          data: Array<{ id: string; itemTypes: string[] }>;
+          data: StoredEventRecord[];
         }>(
           await fetch(`${baseUrl}/api/apps/${appRecord.id}/events?limit=1`, {
             headers: ADMIN_HEADERS,
@@ -270,7 +277,7 @@ describe("OTLP/JSON ingestion", () => {
         ),
       (body) => body.data.some((item) => item.id === rootSpanId),
     );
-    const stored = feed.data.find((item) => item.id === rootSpanId);
-    expect(stored?.itemTypes).toEqual(["transaction"]);
+    const stored = feed.data.find((item) => item.id === rootSpanId)!;
+    expect(parseStoredEvent(stored).itemTypes).toEqual(["transaction"]);
   });
 });

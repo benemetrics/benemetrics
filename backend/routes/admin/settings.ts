@@ -1,7 +1,7 @@
 import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
 import { retentionDAO, type TtlUnit } from "clickhouse";
-import { setBucketTtl } from "../s3-ttl";
+import { setBucketTtl } from "../../s3-ttl";
 
 const MAX_AMOUNT = 1200;
 

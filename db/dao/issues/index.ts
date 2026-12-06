@@ -99,13 +99,12 @@ export const issueDAO = {
 
   countByStatus: async (
     appId: string,
-    cutoff: string,
   ): Promise<Record<"unresolved" | "resolved" | "ignored", number>> => {
     const counts = { unresolved: 0, resolved: 0, ignored: 0 };
     for (const row of await db
       .select({ status: issues.status, count: sql<number>`count(*)` })
       .from(issues)
-      .where(and(eq(issues.appId, appId), gte(issues.lastSeen, cutoff)))
+      .where(eq(issues.appId, appId))
       .groupBy(issues.status)) {
       if (row.status === "unresolved") counts.unresolved = Number(row.count);
       else if (row.status === "resolved") counts.resolved = Number(row.count);

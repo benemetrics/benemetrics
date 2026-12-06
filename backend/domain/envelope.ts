@@ -52,6 +52,8 @@ export function parseEnvelope(raw: string): ParsedEnvelope | null {
     const headerLine = nextLine();
     if (headerLine === null) return null;
     const header = JSON.parse(headerLine || "{}") as EnvelopeHeader;
+    if (!header || typeof header !== "object" || Array.isArray(header))
+      return null;
     const items: ParsedItem[] = [];
     while (offset < bytes.length) {
       const itemHeaderLine = nextLine();
@@ -63,10 +65,6 @@ export function parseEnvelope(raw: string): ParsedEnvelope | null {
       } catch {
         break;
       }
-      // A zero-length item is normally an empty placeholder, but some SDKs
-      // send `length: 0` and put the payload on the following line. Peek at
-      // the next line: if it is another item header, drop this item and let
-      // the loop consume the header; otherwise treat the line as the payload.
       const rawLength = itemHeader.length;
       const declared =
         typeof rawLength === "number" && rawLength > 0 ? rawLength : null;
@@ -135,25 +133,27 @@ const ID_FIELDS: Partial<Record<string, string>> = {
   check_in: "check_in_id",
 };
 
+export const usableEventId = (id: unknown): id is string =>
+  typeof id === "string" && id.length > 0 && id.length <= 64;
+
 export function extractEventId(parsed: {
   header: EnvelopeHeader;
   items: ParsedItem[];
 }): string {
-  if (parsed.header.event_id) return parsed.header.event_id;
+  const headerId = parsed.header.event_id;
+  if (usableEventId(headerId)) return headerId;
   for (const type of ["event", "transaction", "span", "check_in"]) {
     for (const item of parsed.items) {
       if (item.header.type !== type) continue;
       const id = (item.payload as Record<string, unknown> | null)?.[
         ID_FIELDS[type]!
       ];
-      if (typeof id === "string" && id.length > 0) return id;
+      if (usableEventId(id)) return id;
     }
   }
   return crypto.randomUUID();
 }
 
-// A release is any SDK-sent string, so it is bounded and kept free of
-// characters that would break the issue query language (`release:"…"`).
 export function validRelease(value: unknown): string | null {
   return typeof value === "string" &&
     value.length > 0 &&

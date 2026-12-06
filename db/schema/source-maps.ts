@@ -9,7 +9,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { isoTimestamp } from "./timestamps";
 import { sql } from "drizzle-orm/sql";
-import { apps } from "./apps";
+import { appSdks } from "./apps";
 
 export const sourceMaps = pgTable(
   "source_maps",
@@ -18,7 +18,7 @@ export const sourceMaps = pgTable(
       .default(sql`uuidv7()`)
       .primaryKey(),
     appId: uuid("app_id")
-      .references(() => apps.id, { onDelete: "cascade" })
+      .references(() => appSdks.appId, { onDelete: "cascade" })
       .notNull(),
     release: text("release"),
     dist: text("dist"),
@@ -43,28 +43,11 @@ export const sourceMaps = pgTable(
 
 export type SourceMapInsert = typeof sourceMaps.$inferInsert;
 
-export const sourceMapTokens = pgTable(
-  "source_map_tokens",
-  {
-    id: uuid("id")
-      .default(sql`uuidv7()`)
-      .primaryKey(),
-    appId: uuid("app_id")
-      .notNull()
-      .references(() => apps.id, { onDelete: "cascade" }),
-    tokenHash: text("token_hash").notNull(),
-    tokenPrefix: text("token_prefix").notNull(),
-    createdBy: text("created_by").notNull(),
-    lastUsedAt: isoTimestamp("last_used_at"),
-  },
-  (t) => [unique().on(t.appId), unique().on(t.tokenHash)],
-);
-
 export const sourceMapChunks = pgTable(
   "source_map_chunks",
   {
     appId: uuid("app_id")
-      .references(() => apps.id, { onDelete: "cascade" })
+      .references(() => appSdks.appId, { onDelete: "cascade" })
       .notNull(),
     checksum: text("checksum").notNull(),
     bytes: bytea("bytes").notNull(),

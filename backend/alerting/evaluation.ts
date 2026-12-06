@@ -48,22 +48,24 @@ async function publish(
 }
 
 async function computeRuleValue(
+  projectId: string,
   appId: string,
   metric: AlertMetric,
   windowSeconds: number,
   measurement: string | null,
   percentile: number | null,
-): Promise<number> {
+): Promise<number | null> {
   const since = new Date(Date.now() - windowSeconds * 1000).toISOString();
   switch (metric) {
     case "event_count":
     case "error_count":
     case "fatal_count":
-      return metricsDAO.count({ appId, metric, since });
+      return metricsDAO.count({ projectId, appId, metric, since });
     case "new_issue_count":
       return issueDAO.countNewSince(appId, since);
     case "latency":
       return metricsDAO.quantile({
+        projectId,
         appId,
         metric: measurement ?? "duration",
         quantile: percentile ?? 95,
@@ -95,13 +97,18 @@ export async function evaluateThresholdRules(
     }
     try {
       const value = await computeRuleValue(
+        projectId,
         appId,
         metric,
         windowSeconds,
         rule.measurement,
         rule.percentile,
       );
-      if (!(operator === "gt" ? value > threshold : value < threshold)) {
+      // A latency with no samples has no value to compare.
+      if (
+        value === null ||
+        !(operator === "gt" ? value > threshold : value < threshold)
+      ) {
         continue;
       }
       const selected = selectChannels(rule, channels);

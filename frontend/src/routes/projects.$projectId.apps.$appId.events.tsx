@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { Level } from "@/lib/data";
 import { timeAgoReal } from "@/lib/time";
@@ -9,7 +9,6 @@ import { useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
 import { useAppEvents } from "@/hooks/use-events";
 import { useAppLiveFeed } from "@/hooks/use-live-feed";
-import { toStoredEvent } from "@/lib/live-events";
 import { toEventView, type EventView } from "@/lib/event-view";
 
 const LEVELS: Array<Level | "all"> = ["all", "fatal", "error", "warning", "info"];
@@ -24,6 +23,7 @@ export default function EventsPage() {
   const [time, setTime] = useState("all");
   const [sinceInput, setSinceInput] = useState("");
   const [untilInput, setUntilInput] = useState("");
+  const [presetSince, setPresetSince] = useState<string>();
   const [replay, setReplay] = useState<OpenReplay | null>(null);
 
   const invalid =
@@ -36,7 +36,13 @@ export default function EventsPage() {
       ? undefined
       : time === "since" || time === "range"
         ? sinceInput
-        : new Date(Date.now() - Number(time) * 3_600_000).toISOString();
+        : presetSince;
+  const until = !invalid && time === "range" ? untilInput : undefined;
+  const filter = new URLSearchParams({
+    ...(since ? { since } : {}),
+    ...(until ? { until } : {}),
+    ...(level !== "all" ? { level } : {}),
+  }).toString();
 
   const {
     events,
@@ -47,22 +53,18 @@ export default function EventsPage() {
     hasMore,
     loadMore,
     prepend,
-  } = useAppEvents(params.appId, since, !invalid);
+  } = useAppEvents(params.appId, filter, !invalid);
   const live = useAppLiveFeed({
     projectId: params.projectId,
     appId: params.appId,
-    onEvent: (item) => prepend(toStoredEvent(item)),
+    onEvent: (item) => {
+      if (!until && (level === "all" || toEventView(item).level === level)) prepend(item);
+    },
   });
 
-  if (eventsNotFound) return <NotFoundPage />;
+  const visible = useMemo(() => events.map(toEventView), [events]);
 
-  const views = events.map(toEventView);
-  const visible = views
-    .filter((event) => level === "all" || event.level === level)
-    .filter(
-      (event) =>
-        time !== "range" || !untilInput || Date.parse(event.timestamp) <= Date.parse(untilInput),
-    );
+  if (eventsNotFound) return <NotFoundPage />;
 
   const openReplay = (event: EventView) => {
     if (!event.replayId) {
@@ -96,7 +98,11 @@ export default function EventsPage() {
             aria-label="Event time filter"
             value={time}
             className="rounded-md border bg-card px-2 py-2"
-            onChange={(e) => setTime(e.target.value)}
+            onChange={(e) => {
+              const hours = Number(e.target.value);
+              if (hours) setPresetSince(new Date(Date.now() - hours * 3_600_000).toISOString());
+              setTime(e.target.value);
+            }}
           >
             <option value="all">All time</option>
             <option value="1">Last hour</option>

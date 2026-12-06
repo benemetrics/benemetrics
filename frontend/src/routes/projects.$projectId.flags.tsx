@@ -90,7 +90,9 @@ export default function FlagsPage() {
   const saveGroups = async (flag: FlagView, ids: string[]) => {
     setGroupOverrides((current) => ({ ...current, [flag.flagId]: ids }));
     try {
-      await api.patch(`/api/feature-flags/${flag.flagId}`, { segments: ids });
+      await api.patch(`/api/projects/${project.id}/feature-flags/${flag.flagId}`, {
+        segments: ids,
+      });
       reload();
     } catch (cause) {
       setGroupOverrides((current) => {
@@ -104,7 +106,7 @@ export default function FlagsPage() {
 
   const giveAll = (flag: FlagView, index: number) =>
     run(
-      api.patch(`/api/feature-flags/${flag.flagId}`, {
+      api.patch(`/api/projects/${project.id}/feature-flags/${flag.flagId}`, {
         variants: toBackendVariants(
           flag.variants.map((v, j) => ({ ...v, weight: j === index ? 100 : 0 })),
         ),
@@ -117,7 +119,7 @@ export default function FlagsPage() {
     const variants = toBackendVariants(input.variants);
     const value = encodeDefaultValue(input.type, input.defaultValue);
     if (existing) {
-      await api.patch(`/api/feature-flags/${existing.flagId}`, {
+      await api.patch(`/api/projects/${project.id}/feature-flags/${existing.flagId}`, {
         description: input.description,
         value,
         variants,
@@ -126,7 +128,7 @@ export default function FlagsPage() {
       });
       toast.success("Flag saved");
     } else {
-      const created = await api.post<{ id: string }>(`/api/feature-flags`, {
+      const created = await api.post<{ id: string }>(`/api/projects/${project.id}/feature-flags`, {
         key: input.key,
         description: input.description,
         type: input.type,
@@ -134,7 +136,6 @@ export default function FlagsPage() {
         variants,
         segments: input.groups ?? [],
         primaryMetric: input.primaryMetric,
-        projectId: project.id,
       });
       setSelected(created.id);
       toast.success("Flag created");
@@ -295,7 +296,9 @@ export default function FlagsPage() {
             onGroups={(ids) => void saveGroups(f, ids)}
             onStatus={(s) =>
               void run(
-                api.post(`/api/feature-flags/${f.flagId}/status`, { status: s }),
+                api.post(`/api/projects/${project.id}/feature-flags/${f.flagId}/status`, {
+                  status: s,
+                }),
                 `${f.key} is now ${s}`,
                 "Could not update the status",
               )
@@ -314,7 +317,7 @@ export default function FlagsPage() {
         onConfirm={() =>
           remove &&
           run(
-            api.delete(`/api/feature-flags/${remove.flagId}`).then(() => {
+            api.delete(`/api/projects/${project.id}/feature-flags/${remove.flagId}`).then(() => {
               setRemove(null);
               setSelected(null);
             }),
@@ -333,7 +336,9 @@ export default function FlagsPage() {
           promote &&
           run(
             api
-              .post(`/api/feature-flags/${promote.flag.flagId}/promote`, { key: promote.key })
+              .post(`/api/projects/${project.id}/feature-flags/${promote.flag.flagId}/promote`, {
+                key: promote.key,
+              })
               .then(() => setPromote(null)),
             "Winner promoted",
             "Could not promote winner",

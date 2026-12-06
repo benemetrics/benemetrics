@@ -215,11 +215,15 @@ describe("OIDC authentication", () => {
     expect(await adminStatus(token)).toBe(401);
   });
 
-  it("rejects a token with neither a granted identity nor a ruled group", async () => {
+  it("shows nothing to a token with neither a granted identity nor a ruled group", async () => {
     const token = await sign({
       claims: { sub: "e2e-oidc-stranger", groups: ["e2e-no-such-group"] },
     });
-    expect(await adminStatus(token)).toBe(401);
+    const response = await fetch(`${baseUrl}/api/projects`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual([]);
   });
 
   it("rejects a token without an expiry", async () => {

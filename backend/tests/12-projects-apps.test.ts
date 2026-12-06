@@ -1,19 +1,10 @@
-/**
- * API Test: Projects & Apps Management
- *
- * Tests the admin panel project/app endpoints:
- *   - Create / list / get / delete projects
- *   - Create apps inside a project, each app getting its own DSN
- *   - Ingest an event through a generated app DSN (full circle)
- * Runs in-process through app.handle (no listener, no port).
- */
-
 import { describe, it, expect, spyOn } from "bun:test";
+import { redis } from "bun";
 import { projectDAO } from "db/dao/projects";
+import { appDAO, appServiceDAO } from "db/dao/apps";
 import { eventsDAO } from "clickhouse/dao/events";
-import { cache, invalidateLogPipeline } from "../cache";
-import { newPipeline } from "shared/log-pipeline";
-import { FLAG_PING, nats } from "../nats";
+import { cached, forget, keys, version } from "../cache";
+import { FLAG_PING, nats, natsStream, TOPICS } from "../nats";
 import { STREAM_CONSUMERS } from "../stream-consumers";
 import { jetstream } from "@nats-io/jetstream";
 import {
@@ -44,6 +35,10 @@ interface AppResponse {
   publicKey: string;
   createdAt: string;
 }
+
+// The value a reader would see now under the root's current version.
+const cachedValue = async (root: string, field: string) =>
+  redis.get(`${root}:${await version(root)}:${field}`);
 
 describe("Projects & Apps Management", () => {
   it("creates, lists, gets and deletes projects", async () => {
@@ -90,10 +85,8 @@ describe("Projects & Apps Management", () => {
       await apiRequest("GET", `/api/projects?limit=2&cursor=${cursor}`)
     ).json()) as ProjectResponse[];
 
-    // The page after a cursor must not repeat rows from the previous page.
     const firstIds = new Set(first.map((project) => project.id));
     expect(second.some((project) => firstIds.has(project.id))).toBe(false);
-    // Descending order: the next page sits strictly below the cursor.
     expect(second.every((project) => project.id < cursor)).toBe(true);
   });
 
@@ -206,7 +199,6 @@ describe("Projects & Apps Management", () => {
     expect(appBody.name).toBe("New App");
     expect(appBody.platform).toBe("frontend");
 
-    // The platform is fixed at creation.
     const replatformed = await apiRequest("PATCH", `/api/apps/${appData.id}`, {
       name: "New App",
       platform: "service",
@@ -250,7 +242,7 @@ describe("Projects & Apps Management", () => {
     expect(gone.status).toBe(404);
   });
 
-  it("clears an app's log cache that a push re-filled during the project delete", async () => {
+  it("clears an app's cached key that a push re-filled during the project delete", async () => {
     const project = (await (
       await apiRequest("POST", "/api/projects", { name: "Del" })
     ).json()) as { id: string };
@@ -262,18 +254,20 @@ describe("Projects & Apps Management", () => {
     ).json()) as AppResponse;
     const remove = projectDAO.delete;
     const spy = spyOn(projectDAO, "delete").mockImplementationOnce((async (
-      id: string,
+      ...args: Parameters<typeof remove>
     ) => {
-      await (
-        await cache.LOG_PIPELINE(app.publicKey)
-      ).write({ app, pipeline: {} } as never);
-      return remove(id);
+      await cached(keys.apps.byPublicKey(app.publicKey), {
+        app: async () => app,
+      });
+      return remove(...args);
     }) as never);
     expect(
       (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
     ).toBe(200);
     spy.mockRestore();
-    expect((await cache.LOG_PIPELINE(app.publicKey)).value).toBeNull();
+    expect(
+      await cachedValue(keys.apps.byPublicKey(app.publicKey), "app"),
+    ).toBeNull();
   });
 
   it("rejects a malformed list cursor with 400", async () => {
@@ -370,7 +364,6 @@ describe("Projects & Apps Management", () => {
     const appData = (await app.json()) as AppResponse;
     const oldKey = appData.publicKey;
 
-    // Old key ingests fine.
     const before = await fetch(`${baseUrl}/api/1/store/`, {
       method: "POST",
       headers: {
@@ -393,12 +386,10 @@ describe("Projects & Apps Management", () => {
     const rotatedData = (await rotated.json()) as AppResponse;
     expect(rotatedData.publicKey).not.toBe(oldKey);
 
-    // The app detail reflects the new key.
     const detail = await apiRequest("GET", `/api/apps/${appData.id}`);
     expect(detail.status).toBe(200);
     expect((await detail.json()).publicKey).toBe(rotatedData.publicKey);
 
-    // Old key is rejected; new key works.
     const withOld = await fetch(`${baseUrl}/api/1/store/`, {
       method: "POST",
       headers: {
@@ -436,7 +427,7 @@ describe("Projects & Apps Management", () => {
     const app = await apiRequest(
       "POST",
       `/api/projects/${projectData.id}/apps`,
-      { name: "Scraped App", platform: "frontend" },
+      { name: "Scraped App", platform: "service" },
     );
     const appData = (await app.json()) as { id: string };
 
@@ -457,12 +448,84 @@ describe("Projects & Apps Management", () => {
     );
     expect(cleared.status).toBe(200);
     const reread = await apiRequest("GET", `/api/apps/${appData.id}`);
-    expect(
-      ((await reread.json()) as { scrapeConfig: unknown }).scrapeConfig,
-    ).toBeNull();
+    expect(await reread.json()).toMatchObject({
+      logConfig: null,
+      scrapeConfig: null,
+    });
   });
 
-  it("rejects a hostile log regex (400) and accepts a safe one", async () => {
+  it("keeps log and scrape setup to service apps", async () => {
+    const project = await apiRequest("POST", "/api/projects", {
+      name: "Platform Guard",
+    });
+    const { id: projectId } = (await project.json()) as { id: string };
+    const sdkApp = (await (
+      await apiRequest("POST", `/api/projects/${projectId}/apps`, {
+        name: "SDK App",
+        platform: "backend",
+      })
+    ).json()) as { id: string; publicKey: string };
+
+    expect(
+      await (await apiRequest("GET", `/api/apps/${sdkApp.id}`)).json(),
+    ).toMatchObject({ logConfig: null, scrapeConfig: null });
+    for (const [method, path, body] of [
+      [
+        "PUT",
+        "log-config",
+        {
+          format: "json",
+          regex: "",
+          mappings: [],
+          unmapped: "drop",
+          version: 1,
+        },
+      ],
+      [
+        "PUT",
+        "scrape-config",
+        { url: "http://metrics.local/metrics", frequency: 60, prefixes: [] },
+      ],
+    ] as const) {
+      expect(
+        (await apiRequest(method, `/api/apps/${sdkApp.id}/${path}`, body))
+          .status,
+      ).toBe(409);
+    }
+    // Nothing to clear on a non-service app: the delete is a no-op 200.
+    expect(
+      (await apiRequest("DELETE", `/api/apps/${sdkApp.id}/scrape-config`))
+        .status,
+    ).toBe(200);
+    const logs = await fetch(
+      `${TEST_ORIGIN}/api/1/logs?sentry_key=${sdkApp.publicKey}`,
+      { method: "POST", body: '{"message":"x"}\n' },
+    );
+    expect(logs.status).toBe(400);
+
+    await expect(
+      appServiceDAO.set(sdkApp.id, { logConfig: null }),
+    ).rejects.toThrow();
+  });
+
+  it("gives no source map token to a service app", async () => {
+    const project = await apiRequest("POST", "/api/projects", {
+      name: "Token Guard",
+    });
+    const { id: projectId } = (await project.json()) as { id: string };
+    const app = (await (
+      await apiRequest("POST", `/api/projects/${projectId}/apps`, {
+        name: "Service",
+        platform: "service",
+      })
+    ).json()) as { id: string };
+    expect(
+      (await apiRequest("POST", `/api/apps/${app.id}/source-map-token/rotate`))
+        .status,
+    ).toBe(400);
+  });
+
+  it("rejects an unsupported log regex (400) and accepts a safe one", async () => {
     const project = await apiRequest("POST", "/api/projects", {
       name: "Log Regex Guard",
     });
@@ -470,22 +533,22 @@ describe("Projects & Apps Management", () => {
     const app = await apiRequest(
       "POST",
       `/api/projects/${projectData.id}/apps`,
-      { name: "Regex App", platform: "frontend" },
+      { name: "Regex App", platform: "service" },
     );
     const appData = (await app.json()) as { id: string };
 
-    const hostile = await apiRequest(
+    const unsupported = await apiRequest(
       "PUT",
       `/api/apps/${appData.id}/log-config`,
       {
         format: "regex",
-        regex: "(a+)+$",
+        regex: "(?<m>a(?=b))",
         mappings: [],
         unmapped: "drop",
         version: 1,
       },
     );
-    expect(hostile.status).toBe(400);
+    expect(unsupported.status).toBe(400);
 
     const safe = await apiRequest("PUT", `/api/apps/${appData.id}/log-config`, {
       format: "regex",
@@ -526,12 +589,17 @@ describe("Projects & Apps Management", () => {
       (await log({ mappings: [{ target: "message", kind: "magic" }] })).status,
     ).toBe(400);
     expect((await log({ version: 0 })).status).toBe(400);
-    const scrape = (frequency: number) =>
+    const scrape = (
+      frequency: number,
+      url = "https://metrics.example.com/metrics",
+    ) =>
       apiRequest("PUT", `/api/apps/${appData.id}/scrape-config`, {
-        url: "https://metrics.example.com/metrics",
+        url,
         frequency,
         prefixes: [],
       });
+    expect((await scrape(60, "http://")).status).toBe(400);
+    expect((await scrape(60, "https:///metrics")).status).toBe(400);
     expect((await scrape(30)).status).toBe(400);
     expect((await scrape(7200)).status).toBe(400);
     expect((await scrape(60.5)).status).toBe(400);
@@ -561,6 +629,108 @@ describe("Projects & Apps Management", () => {
     expect(denied.status).toBe(400);
   });
 
+  it("keeps an app and its project when the purge cannot be queued", async () => {
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "Unpurged" })
+    ).json()) as { id: string };
+    const app = (await (
+      await apiRequest("POST", `/api/projects/${project.id}/apps`, {
+        name: "kept",
+        platform: "backend",
+      })
+    ).json()) as AppResponse;
+    for (const path of [
+      `/api/apps/${app.id}?purge=true`,
+      `/api/projects/${project.id}?purge=true`,
+    ]) {
+      // Only the purge fails: other in-process publishes must go through.
+      const publish = natsStream.publish.bind(natsStream);
+      const spy = spyOn(natsStream, "publish").mockImplementation(
+        (subject, ...rest) =>
+          subject === TOPICS.APP_PURGE
+            ? Promise.reject(new Error("NATS down"))
+            : publish(subject, ...rest),
+      );
+      expect((await apiRequest("DELETE", path)).status).toBe(500);
+      spy.mockRestore();
+      expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(200);
+    }
+  });
+
+  it("forgets a deleted app's project", async () => {
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "Forget" })
+    ).json()) as { id: string };
+    const app = (await (
+      await apiRequest("POST", `/api/projects/${project.id}/apps`, {
+        name: "forget",
+        platform: "service",
+      })
+    ).json()) as AppResponse;
+    expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(200);
+    const root = keys.apps.byId(app.id);
+    expect(await cachedValue(root, "project")).toBe(JSON.stringify(project.id));
+    await apiRequest("DELETE", `/api/apps/${app.id}`);
+    expect(await cachedValue(root, "project")).toBeNull();
+    expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(404);
+  });
+
+  it("finds an app created outside the API", async () => {
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "Unseen" })
+    ).json()) as { id: string };
+    const seen = (await (
+      await apiRequest("POST", `/api/projects/${project.id}/apps`, {
+        name: "seen",
+        platform: "service",
+      })
+    ).json()) as AppResponse;
+    expect((await apiRequest("GET", `/api/apps/${seen.id}`)).status).toBe(200);
+    const unseen = await appDAO.create({
+      projectId: project.id,
+      name: "unseen",
+      platform: "service",
+    });
+    // A write outside the API leaves the cached scopes stale until dropped.
+    await forget(keys.scopes);
+    expect((await apiRequest("GET", `/api/apps/${unseen.id}`)).status).toBe(
+      200,
+    );
+  });
+
+  it("answers 404 when the app is gone after the access check", async () => {
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "Gone" })
+    ).json()) as { id: string };
+    const app = (await (
+      await apiRequest("POST", `/api/projects/${project.id}/apps`, {
+        name: "gone",
+        platform: "service",
+      })
+    ).json()) as AppResponse;
+    expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(200);
+    await appDAO.delete(app.id);
+    for (const [method, path, body] of [
+      ["PATCH", "", { name: "renamed" }],
+      ["POST", "/rotate-key", undefined],
+      ["POST", "/source-map-token/rotate", undefined],
+    ] as const)
+      expect(
+        (await apiRequest(method, `/api/apps/${app.id}${path}`, body)).status,
+      ).toBe(404);
+    expect(
+      (
+        await apiRequest("PUT", `/api/apps/${app.id}/log-config`, {
+          format: "json",
+          regex: "",
+          unmapped: "drop",
+          version: 1,
+          mappings: [],
+        })
+      ).status,
+    ).toBe(409);
+  });
+
   it("stops accepting a rotated key for cached log pipelines", async () => {
     const project = await apiRequest("POST", "/api/projects", {
       name: "Log Cache Project",
@@ -569,22 +739,40 @@ describe("Projects & Apps Management", () => {
     const app = await apiRequest(
       "POST",
       `/api/projects/${projectData.id}/apps`,
-      { name: "Logged App", platform: "frontend" },
+      { name: "Logged App", platform: "service" },
     );
     const appData = (await app.json()) as { id: string; publicKey: string };
 
-    // An uppercase project id is a non-canonical segment, cached under its own key.
     const logUrl = `${baseUrl}/api/${projectData.id.toUpperCase()}/logs?sentry_key=${appData.publicKey}`;
     const record =
       '{"ts":"2026-10-28T23:01:02Z","severity":"ERROR","body":"cache probe","service":{"name":"checkout"}}';
+    const unset = await fetch(logUrl, { method: "POST", body: record });
+    expect(unset.status).toBe(400);
+    expect(((await unset.json()) as { error: string }).error).toContain(
+      "Logs need a service app with a saved log setup",
+    );
+    expect(
+      (
+        await apiRequest("PUT", `/api/apps/${appData.id}/log-config`, {
+          format: "json",
+          regex: "",
+          unmapped: "drop",
+          version: 1,
+          mappings: [{ target: "message", kind: "field", source: "body" }],
+        })
+      ).status,
+    ).toBe(200);
     const warm = await fetch(logUrl, { method: "POST", body: record });
     expect(warm.status).toBe(200);
+    const root = keys.apps.byPublicKey(appData.publicKey);
+    expect(await cachedValue(root, "app")).not.toBeNull();
 
     const rotated = await apiRequest(
       "POST",
       `/api/apps/${appData.id}/rotate-key`,
     );
     expect(rotated.status).toBe(200);
+    expect(await cachedValue(root, "app")).toBeNull();
 
     const stale = await fetch(logUrl, { method: "POST", body: record });
     expect(stale.status).toBe(401);
@@ -600,7 +788,6 @@ describe("Projects & Apps Management", () => {
         platform: "frontend",
       })
     ).json()) as AppResponse;
-    // The stream answers on its first ping.
     const timer = setInterval(() => nats.publish(FLAG_PING), 100);
     const stream = await fetch(
       `${baseUrl}/ofrep/v1/events?sentry_key=${app.publicKey}`,
@@ -666,18 +853,45 @@ describe("Projects & Apps Management", () => {
   });
 });
 
-describe("Log pipeline cache", () => {
-  it("never serves an entry built from a read that raced an invalidation", async () => {
-    const publicKey = crypto.randomUUID().replaceAll("-", "");
-    // A log push resolves its cache handle, then reads the app from Postgres…
-    const racing = await cache.LOG_PIPELINE(publicKey);
-    // …a key rotation or log-config save lands in between…
-    await invalidateLogPipeline(publicKey);
-    // …and the push caches what it read before the change.
-    await racing.write({
-      app: { projectId: "p", id: "a" },
-      pipeline: newPipeline("stale", "log-mapping"),
+describe("Versioned cache", () => {
+  it("serves a filled value until the root is forgotten", async () => {
+    const root = `test:${crypto.randomUUID()}`;
+    await cached(root, { value: async () => "first" });
+    expect((await cached(root, { value: async () => "second" })).value).toBe(
+      "first",
+    );
+    await forget(root);
+    expect((await cached(root, { value: async () => "second" })).value).toBe(
+      "second",
+    );
+  });
+
+  it("keeps a slow reader's stale fill out of the new version", async () => {
+    const root = `test:${crypto.randomUUID()}`;
+    // The reader misses, then the writer commits and forgets before the
+    // reader's fill lands.
+    const slow = cached(root, {
+      value: async () => {
+        await forget(root);
+        return "stale";
+      },
     });
-    expect((await cache.LOG_PIPELINE(publicKey)).value).toBeNull();
+    expect((await slow).value).toBe("stale");
+    expect((await cached(root, { value: async () => "fresh" })).value).toBe(
+      "fresh",
+    );
+  });
+
+  it("never caches a miss", async () => {
+    const root = `test:${crypto.randomUUID()}`;
+    let loads = 0;
+    const load = async () => {
+      loads += 1;
+      return undefined;
+    };
+    expect(await cached(root, { value: load })).toEqual({ value: null });
+    await cached(root, { value: load });
+    expect(loads).toBe(2);
+    expect(await cachedValue(root, "value")).toBeNull();
   });
 });

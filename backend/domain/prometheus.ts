@@ -1,9 +1,9 @@
-import { redis } from "bun";
-import { appDAO } from "db/dao/apps";
+import { appServiceDAO } from "db/dao/apps";
 import { metrics, TOPICS } from "../nats";
 import type { MetricSample } from "clickhouse";
 import type { ScrapeConfig } from "shared/apps";
 import { fetchEgress } from "./egress";
+import { derivedCounters } from "./metrics-samples";
 
 export interface ScrapedSample {
   metric: string;
@@ -11,11 +11,6 @@ export interface ScrapedSample {
   tags: Record<string, string>;
 }
 
-// The text exposition format: comments and blank lines are skipped,
-// `_bucket` histogram lines are skipped (cardinality), everything else
-// with a finite value becomes a sample. Labels become tags. Lines are
-// consumed as they arrive and parsing stops at 1000 samples; leaving the
-// loop early cancels a streamed source, so the rest is never downloaded.
 export async function parsePrometheusText(
   lines: Iterable<string> | AsyncIterable<string>,
   prefixes: string[] = [],
@@ -30,7 +25,11 @@ export async function parsePrometheusText(
       );
     if (!match) continue;
     const name = match[1]!;
-    if (name.endsWith("_bucket")) continue;
+    if (
+      name.endsWith("_bucket") ||
+      [...derivedCounters, "duration", "failure_rate"].includes(name)
+    )
+      continue;
     if (prefixes.length > 0 && !prefixes.some((p) => name.startsWith(p)))
       continue;
     const value = Number(match[3]);
@@ -56,10 +55,7 @@ export async function parsePrometheusText(
   return samples;
 }
 
-// Streams the body as lines, so memory holds one line at a time whatever
-// the target sends. A line past 64 KiB (no newline in sight) ends the read.
 async function* linesOf(body: ReadableStream<Uint8Array>) {
-  // `stream: true` keeps a multi-byte character split across chunks intact.
   const decoder = new TextDecoder();
   let pending = "";
   for await (const chunk of body) {
@@ -80,9 +76,6 @@ async function scrapeTarget(target: {
 }): Promise<void> {
   let samples: ScrapedSample[];
   try {
-    // The URL is operator- or writer-controlled: every hop is egress-checked,
-    // so a target that flips to metadata/link-local mid-redirect is refused.
-    // The timeout also bounds the body read below.
     const response = await fetchEgress(target.config.url, {
       signal: AbortSignal.timeout(5000),
     });
@@ -112,61 +105,12 @@ async function scrapeTarget(target: {
   );
 }
 
-// Due tracking lives in Redis so every replica shares one schedule: with a
-// per-process map, N replicas would each scrape on their own cadence and
-// multiply the effective frequency. The key expires with the interval, so a
-// missing key simply means "due". The per-minute leader lock above still
-// elects a single sweeper; the due keys make handovers exact.
-
-export function isScrapeDue(
-  lastScrapeMs: number | null,
-  nowMs: number,
-  frequencySeconds: number,
-): boolean {
-  if (lastScrapeMs === null || !Number.isFinite(lastScrapeMs)) return true;
-  return nowMs - lastScrapeMs >= frequencySeconds * 1000;
-}
-
 export async function scrapeDueTargets(): Promise<void> {
   try {
-    if (
-      (await redis.send("SET", [
-        "metrics:scraper:lock",
-        crypto.randomUUID(),
-        "PX",
-        "55000",
-        "NX",
-      ])) !== "OK"
-    )
-      return;
-    const now = Date.now();
-    const due: { projectId: string; id: string; config: ScrapeConfig }[] = [];
-    for (const row of await appDAO.listScrapeTargets()) {
-      const config = row.scrapeConfig;
-      if (!config) continue;
-      const dueKey = `metrics:scraper:due:${row.id}`;
-      const last = await redis.get(dueKey).then(
-        (raw) => (raw === null ? null : Number(raw)),
-        () => null,
-      );
-      if (!isScrapeDue(last, now, config.frequency)) continue;
-      try {
-        await redis.send("SET", [
-          dueKey,
-          String(now),
-          "EX",
-          String(config.frequency),
-        ]);
-      } catch {
-        // Claiming the slot is best-effort: the next tick retries.
-      }
-      due.push({ projectId: row.projectId, id: row.id, config });
-    }
-    // Ten at a time: one slow target (up to its 5s timeout) must not delay
-    // the rest past their interval.
+    const queue = (await appServiceDAO.claimDueScrapes()).values();
     await Promise.all(
       Array.from({ length: 10 }, async () => {
-        for (let target; (target = due.shift());) {
+        for (const target of queue) {
           await scrapeTarget(target).catch((err) => {
             console.error(
               `[metrics] scrape failed for ${target.id}:`,

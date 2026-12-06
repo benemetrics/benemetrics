@@ -1,0 +1,1 @@
+ALTER TABLE "app_sdks" DROP COLUMN "created_by";

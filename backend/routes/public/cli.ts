@@ -1,26 +1,20 @@
-// Sentry-compatible surface for sentry-cli under `/api/0/organizations/:org/`:
-// `releases new` / `releases finalize`, and the chunked artifact-bundle
-// protocol of `sourcemaps upload`.
-//
-// Releases are derived from events, so the release calls only acknowledge
-// the version; the CLI needs `version` and `dateCreated` back.
-//
-// The CLI asks for the chunk options, calls assemble to learn which chunks
-// are missing, uploads those, then calls assemble again; an "ok" state ends
-// the upload. The bundle is a zip; `mapsFromBundle` picks its source maps.
+// The sentry-cli surface under `/api/0/organizations/:org/`: release calls
+// only acknowledge a version (releases are derived from events), and the
+// artifact-bundle upload stores chunks, then assembles them into source maps.
 
 import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
 import { unzipSync } from "fflate";
 import { sourceMapDAO } from "db/dao/source-maps";
 import { sourceMapChunkDAO } from "db/dao/source-maps/chunks";
-import { sourceMapTokenDAO } from "db/dao/source-maps/tokens";
-import { mapsFromBundle } from "../source-maps";
+import { appSdkDAO } from "db/dao/apps";
+import { cached, keys } from "../../cache";
+import { mapsFromBundle } from "../../source-maps";
 import {
   ingestLimits,
   readBytesCapped,
   readIngestBody,
-} from "../ingest-limits";
+} from "../../ingest-limits";
 
 const CHUNK_BYTES = 8 * 2 ** 20;
 const REQUEST_BYTES = 4 * CHUNK_BYTES;
@@ -47,26 +41,26 @@ const assembleError = (detail: string) => ({
 export const sourceMapUploadRoutes = new Elysia({
   prefix: "/0/organizations/:org",
 })
-  // The token is scoped to one app, so the organization in the path (and
-  // the projects in the assemble body) carry no authority.
-  // Tokens are stored hashed; only the bearer (SENTRY_AUTH_TOKEN) or
-  // X-Upload-Token header is accepted.
   .resolve(async ({ request }) => {
     const raw =
       request.headers.get("Authorization")?.match(/^Bearer\s+(.+)$/i)?.[1] ??
       request.headers.get("X-Upload-Token");
-    const token =
-      raw && (await sourceMapTokenDAO.findByHash(Bun.SHA256.hash(raw, "hex")));
-    if (!token)
+    const tokenHash = raw && Bun.SHA256.hash(raw, "hex");
+    const sdk =
+      tokenHash &&
+      (
+        await cached(keys.apps.byToken(tokenHash), {
+          sdk: () => appSdkDAO.findByTokenHash(tokenHash),
+        })
+      ).sdk;
+    if (!sdk)
       return status(401, { error: "Unauthorized - Invalid upload token" });
-    // Bookkeeping for the token widget; never fail an upload because the
-    // usage timestamp could not be written.
-    await sourceMapTokenDAO
-      .touchLastUsed(token.id)
+    appSdkDAO
+      .touchLastUsed(sdk.appId)
       .catch((error) =>
         console.warn("[Auth] Failed to record upload token use:", error),
       );
-    return { appId: token.appId };
+    return { appId: sdk.appId };
   })
   .post(
     "/releases/",
@@ -87,10 +81,8 @@ export const sourceMapUploadRoutes = new Elysia({
     { parse: "none" },
   )
   .get("/chunk-upload/", ({ request }) => {
-    // The chunks go back to this same URL. It must be absolute: the JS
-    // `sentry` CLI behind the bundler plugins parses it without a base. Behind
-    // a TLS-terminating proxy the request arrives as http, so the forwarded
-    // scheme wins; it only shapes the URL returned to this same caller.
+    // Absolute, as the JS `sentry` CLI parses it without a base; behind a
+    // TLS-terminating proxy the forwarded scheme wins.
     const url = new URL(request.url);
     const scheme = request.headers.get("x-forwarded-proto");
     if (scheme === "http" || scheme === "https") url.protocol = scheme;

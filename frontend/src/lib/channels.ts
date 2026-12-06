@@ -96,11 +96,7 @@ function withConfiguredSecrets(
 ): Record<string, unknown> {
   const filled: Record<string, unknown> = { ...(config ?? {}) };
   for (const field of channelFields[type] ?? []) {
-    if (
-      field.secret &&
-      !(field.key in filled) &&
-      secretsConfigured.includes(field.key)
-    ) {
+    if (field.secret && !(field.key in filled) && secretsConfigured.includes(field.key)) {
       filled[field.key] = "••••";
     }
   }

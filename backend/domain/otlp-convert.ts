@@ -5,6 +5,7 @@ import type {
   OtlpExportTraceServiceRequest,
 } from "../protocol/otlp";
 import type { ItemHeader } from "../protocol/item-header";
+import { usableEventId } from "./envelope";
 
 interface FlattenedSpan {
   span: OtlpSpan;
@@ -99,7 +100,7 @@ function buildTransaction(
   tags: Record<string, string>,
 ): Record<string, unknown> {
   const traceId = span.traceId || randomHex(32);
-  const spanId = span.spanId || randomHex(16);
+  const spanId = usableEventId(span.spanId) ? span.spanId : randomHex(16);
   const startTimestamp =
     nanoToSeconds(span.startTimeUnixNano) ?? Date.now() / 1000;
   const endTimestamp = nanoToSeconds(span.endTimeUnixNano) ?? startTimestamp;

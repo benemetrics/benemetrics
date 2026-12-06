@@ -1,4 +1,4 @@
-import { permissionGrantDAO } from "../../db/dao/permissions/grants";
+import { permissionGrantDAO } from "db/dao/permissions/grants";
 import { Elysia } from "elysia";
 import { permissionRuleDAO } from "db/dao/permissions/rules";
 import {
@@ -7,9 +7,9 @@ import {
   permissionGrantPatchSchema,
   permissionRuleBodySchema,
   permissionRulePatchSchema,
-} from "../protocol/permissions";
-import { cursorQuery, idParams } from "../domain/route-schemas";
-import { invalidatePermissions } from "../auth";
+} from "../../protocol/permissions";
+import { cursorQuery, idParams } from "../../domain/route-schemas";
+import { forget, keys } from "../../cache";
 
 export const permissionRoutes = new Elysia({ prefix: "/permissions" })
   .get(
@@ -45,7 +45,7 @@ export const permissionRoutes = new Elysia({ prefix: "/permissions" })
         group: (body.group ?? body.name).trim(),
         projectIds: normalizeScopeList(body.projectIds ?? [], "projectIds"),
       });
-      await invalidatePermissions();
+      await forget(keys.scopes);
       return created;
     },
     { body: permissionRuleBodySchema },
@@ -62,7 +62,7 @@ export const permissionRoutes = new Elysia({ prefix: "/permissions" })
           ? { projectIds: normalizeScopeList(projectIds, "projectIds") }
           : {}),
       });
-      await invalidatePermissions();
+      await forget(keys.scopes);
       return updated;
     },
     { params: idParams, body: permissionRulePatchSchema },
@@ -71,8 +71,7 @@ export const permissionRoutes = new Elysia({ prefix: "/permissions" })
     "/rules/:id",
     async ({ params: { id } }) => {
       await permissionRuleDAO.delete(id);
-      await invalidatePermissions();
-      return { success: true };
+      await forget(keys.scopes);
     },
     { params: idParams },
   )
@@ -85,7 +84,7 @@ export const permissionRoutes = new Elysia({ prefix: "/permissions" })
         label: body.label?.trim() ?? null,
         projectIds: normalizeScopeList(body.projectIds ?? [], "projectIds"),
       });
-      await invalidatePermissions();
+      await forget(keys.scopes);
       return created;
     },
     { body: permissionGrantBodySchema },
@@ -102,7 +101,7 @@ export const permissionRoutes = new Elysia({ prefix: "/permissions" })
           ? { projectIds: normalizeScopeList(projectIds, "projectIds") }
           : {}),
       });
-      await invalidatePermissions();
+      await forget(keys.scopes);
       return updated;
     },
     {
@@ -114,8 +113,7 @@ export const permissionRoutes = new Elysia({ prefix: "/permissions" })
     "/grants/:id",
     async ({ params: { id } }) => {
       await permissionGrantDAO.delete(id);
-      await invalidatePermissions();
-      return { success: true };
+      await forget(keys.scopes);
     },
     { params: idParams },
   );

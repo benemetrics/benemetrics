@@ -17,7 +17,6 @@
  * OIDC admin token, and `ADMIN_JWT` is the raw token.
  */
 
-import { db } from "db";
 import { eventsDAO } from "clickhouse";
 import { chQuery } from "clickhouse/client";
 import { raw } from "clickhouse/params";
@@ -28,7 +27,10 @@ import { jetstreamManager } from "@nats-io/jetstream";
 import { issueDigest } from "../domain/issue-digest";
 import type { IssueFilter } from "../domain/issue-types";
 import { oidcProvider } from "e2e/oidc-provider";
-import { permissionRules } from "db/schema/permissions";
+import {
+  mainPayload,
+  type StoredEventRecord,
+} from "frontend/src/lib/event-view";
 
 /** Canonical origin for in-process requests; DSN hosts derive from it. */
 export const TEST_ORIGIN = "http://test.local";
@@ -39,19 +41,6 @@ export const TEST_ORIGIN = "http://test.local";
 export const ADMIN_JWT = await oidcProvider.sign({
   claims: { sub: "backend-admin", groups: ["admin"] },
 });
-
-// Seed the `admin` group into permission_rules so the allowed-groups gate in
-// `resolveIdentity` admits the admin JWT. The database is fresh per test file
-// (in-memory PGlite), so this runs once per file at helper import time.
-await db
-  .insert(permissionRules)
-  .values({
-    name: "admin",
-    group: "admin",
-    isEnabled: true,
-    canWrite: true,
-  })
-  .onConflictDoNothing();
 
 const { default: app } = await import("../index");
 
@@ -84,12 +73,11 @@ export interface TestApp {
   appId: string;
   /** Alias for `appId`, kept for suites that call it `id`. */
   id: string;
-  ingestKey: string;
   publicKey: string;
 }
 
 /** Provisions a project + app through the admin API (no server started). */
-export async function startTestApp(): Promise<TestApp> {
+export async function startTestApp(platform = "frontend"): Promise<TestApp> {
   const projectResponse = await handleFetch(`${TEST_ORIGIN}/api/projects`, {
     method: "POST",
     headers: ADMIN_HEADERS,
@@ -109,7 +97,7 @@ export async function startTestApp(): Promise<TestApp> {
     {
       method: "POST",
       headers: ADMIN_HEADERS,
-      body: JSON.stringify({ name: "E2E App", platform: "frontend" }),
+      body: JSON.stringify({ name: "E2E App", platform }),
     },
   );
   if (!appResponse.ok) {
@@ -117,7 +105,6 @@ export async function startTestApp(): Promise<TestApp> {
   }
   const created = (await appResponse.json()) as {
     id: string;
-    ingestKey: string;
     publicKey: string;
   };
 
@@ -127,7 +114,6 @@ export async function startTestApp(): Promise<TestApp> {
     projectId: project.id,
     appId: created.id,
     id: created.id,
-    ingestKey: created.ingestKey,
     publicKey: created.publicKey,
   };
 }
@@ -254,6 +240,15 @@ export async function waitForApiGet<T>(
   }
   return (await response.json()) as T;
 }
+
+export const waitForEventPayload = async (appId: string, eventId: string) =>
+  mainPayload(
+    (
+      await waitForApiGet<StoredEventRecord>(
+        `/api/apps/${appId}/events/${eventId}`,
+      )
+    ).envelopeItems,
+  ) as Record<string, any>;
 
 /** The JetStream stream/consumers the suite relies on (backend/nats.ts). */
 export const TEST_STREAM = "CONSUMERS";

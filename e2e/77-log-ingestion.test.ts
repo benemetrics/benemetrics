@@ -1,12 +1,3 @@
-/**
- * E2E Test: log ingestion over a real HTTP listener.
- *
- * Saves parse rules via `PUT /api/apps/:appId/log-config`, posts NDJSON
- * log batches to `/api/:number/logs` with the `X-Glitchlog-Key` header,
- * then reads the results back: normal logs surface as events, error logs
- * additionally surface as an issue.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
   ADMIN_HEADERS,
@@ -24,16 +15,6 @@ const INFO_BODY_LOGFMT = "cache warmed ok";
 const ERROR_BODY_LOGFMT = "db pool exhausted";
 const INFO_BODY_REGEX = "worker heartbeat ok";
 const ERROR_BODY_REGEX = "checkout timeout after 30000ms";
-
-interface LogEventItem {
-  id: string;
-  itemTypes: string[];
-  event?: {
-    message?: string;
-    level?: string;
-    environment?: string;
-  } | null;
-}
 
 interface IssueRow {
   title: string;
@@ -74,7 +55,7 @@ async function waitForIssue(title: string): Promise<IssueRow | null> {
 
 describe("Log ingestion", () => {
   beforeAll(async () => {
-    testServer = await startTestServer();
+    testServer = await startTestServer("service");
   }, 30000);
 
   afterAll(() => {
@@ -137,13 +118,12 @@ describe("Log ingestion", () => {
     const response = await postLogs(`${lines}\n`, withKey());
     expect(response.status).toBe(200);
 
-    const item = await waitForEventListItem<LogEventItem>(
+    const item = await waitForEventListItem(
       testServer.baseUrl,
       (entry) => entry.event?.message === INFO_BODY,
       20000,
       testServer.appId,
     );
-    // The unparsable line was dropped: the batch stored one event item.
     expect(item.itemTypes).toEqual(["event"]);
     expect(item.event?.level).toBe("info");
     expect(item.event?.environment).toBe("production");
@@ -161,6 +141,43 @@ describe("Log ingestion", () => {
     const issue = await waitForIssue(ERROR_BODY);
     expect(issue!.level).toBe("error");
   }, 40000);
+
+  it("stores each line as its own event and opens issues from warning up", async () => {
+    const stamp = Date.now();
+    const line = (severity: string) =>
+      JSON.stringify({ severity, body: `per-line ${severity} ${stamp}` });
+    const response = await postLogs(
+      `${["info", "debug", "warning", "error"].map(line).join("\n")}\n`,
+      withKey(),
+    );
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { ids: string[] }).ids).toHaveLength(4);
+
+    for (const severity of ["info", "debug", "warning", "error"]) {
+      const item = await waitForEventListItem(
+        testServer.baseUrl,
+        (entry) => entry.event?.message === `per-line ${severity} ${stamp}`,
+        20000,
+        testServer.appId,
+      );
+      expect(item.itemTypes).toEqual(["event"]);
+    }
+    expect((await waitForIssue(`per-line warning ${stamp}`))!.level).toBe(
+      "warning",
+    );
+    expect((await waitForIssue(`per-line error ${stamp}`))!.level).toBe(
+      "error",
+    );
+    const issues = (await (
+      await fetch(
+        `${testServer.baseUrl}/api/apps/${testServer.appId}/issues?limit=100`,
+        { headers: ADMIN_HEADERS },
+      )
+    ).json()) as { data: IssueRow[] };
+    expect(
+      issues.data.filter((issue) => /per-line (info|debug) /.test(issue.title)),
+    ).toEqual([]);
+  }, 60000);
 
   it("applies re-saved rules to the next push", async () => {
     const save = (environment: string, version: number) =>
@@ -185,7 +202,7 @@ describe("Log ingestion", () => {
       (await postLogs(`${JSON.stringify({ body: first })}\n`, withKey()))
         .status,
     ).toBe(200);
-    const staging = await waitForEventListItem<LogEventItem>(
+    const staging = await waitForEventListItem(
       testServer.baseUrl,
       (entry) => entry.event?.message === first,
       20000,
@@ -199,7 +216,7 @@ describe("Log ingestion", () => {
       (await postLogs(`${JSON.stringify({ body: second })}\n`, withKey()))
         .status,
     ).toBe(200);
-    const production = await waitForEventListItem<LogEventItem>(
+    const production = await waitForEventListItem(
       testServer.baseUrl,
       (entry) => entry.event?.message === second,
       20000,
@@ -245,7 +262,7 @@ describe("Log ingestion", () => {
     ].join("\n");
     expect((await postLogs(`${lines}\n`, withKey())).status).toBe(200);
 
-    const info = await waitForEventListItem<LogEventItem>(
+    const info = await waitForEventListItem(
       testServer.baseUrl,
       (entry) => entry.event?.message === INFO_BODY_LOGFMT,
       20000,
@@ -295,7 +312,7 @@ describe("Log ingestion", () => {
     ].join("\n");
     expect((await postLogs(`${lines}\n`, withKey())).status).toBe(200);
 
-    const info = await waitForEventListItem<LogEventItem>(
+    const info = await waitForEventListItem(
       testServer.baseUrl,
       (entry) => entry.event?.message === INFO_BODY_REGEX,
       20000,

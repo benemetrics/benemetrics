@@ -1,47 +1,69 @@
 import { redis } from "bun";
-import type { Pipeline } from "shared/log-pipeline";
-import type { permissionGrantDAO } from "db/dao/permissions/grants";
 
-const store = async <T>(seconds: number, key: string) => {
-  const raw = await redis.get(key);
-  return {
-    value: raw ? (JSON.parse(raw) as T) : null,
-    write: async (v: T | Promise<T>) => {
-      const newV = await v;
-      await redis.send("SET", [
-        key,
-        JSON.stringify(newV),
-        "EX",
-        String(seconds),
-      ]);
-      return newV;
-    },
-  };
+// Every cached tree has a root. Its values live at `<root>:<version>:<field>`
+// and its counter at `<root>:v`. A writer bumps the counter after its commit,
+// which retires the whole tree at once: a reader that loaded the old row
+// before the commit fills it under the old version, where nobody reads.
+export const keys = {
+  apps: {
+    byId: (id: string) => `apps:${id}`,
+    byPublicKey: (publicKey: string) => `apps:${publicKey}`,
+    byToken: (tokenHash: string) => `apps:upload:${tokenHash}`,
+  },
+  scopes: "scopes",
+  alerts: { sweeperLock: "alerts:sweeper:lock" },
 };
 
-const HOUR = 3_600;
+/** The root's current version: values are read and filled under it. */
+export async function version(root: string): Promise<string> {
+  return (await redis.get(`${root}:v`)) ?? "0";
+}
 
-export const cache = {
-  PERMISSIONS: (identity: string) =>
-    store<
-      Awaited<ReturnType<typeof permissionGrantDAO.getUserGrantWithPermissions>>
-    >(HOUR, `${identity}:PERMISSIONS`),
-  // Keyed by the DSN key's generation: an entry built from a DB read that
-  // raced an invalidation lands under the old generation and is never read.
-  LOG_PIPELINE: async (publicKey: string) =>
-    store<{
-      app: { projectId: string; id: string };
-      pipeline: Pipeline;
-    }>(
-      HOUR,
-      `LOG_PIPELINES:${(await redis.get(`LOG_PIPELINE_GENERATION:${publicKey}`)) ?? "0"}:${publicKey}`,
+/**
+ * Reads the fields of a tree, loading and filling the missing ones. Two
+ * round trips on a hit: the version, then every field in one MGET.
+ */
+export async function cached<T extends Record<string, unknown>>(
+  root: string,
+  loads: { [K in keyof T]: () => Promise<T[K]> },
+): Promise<{ [K in keyof T]: Exclude<T[K], undefined> | null }> {
+  const fields = Object.keys(loads) as (keyof T & string)[];
+  const prefix = `${root}:${await version(root)}`;
+  const hits = (await redis.send(
+    "MGET",
+    fields.map((field) => `${prefix}:${field}`),
+  )) as (string | null)[];
+  return Object.fromEntries(
+    await Promise.all(
+      fields.map(async (field, i) => {
+        const hit = hits[i];
+        if (hit != null) return [field, JSON.parse(hit)];
+        // A miss is never stored: keys come from callers, so storing them
+        // would let anyone fill Redis with arbitrary ones.
+        const value = (await loads[field]()) ?? null;
+        if (value !== null)
+          await redis.send("SET", [
+            `${prefix}:${field}`,
+            JSON.stringify(value),
+            "EX",
+            "300",
+          ]);
+        return [field, value];
+      }),
     ),
-} as const;
+  ) as { [K in keyof T]: Exclude<T[K], undefined> | null };
+}
 
-/** Call after the DB write that changes what a DSN key resolves to. */
-export async function invalidateLogPipeline(publicKey: string): Promise<void> {
-  const key = `LOG_PIPELINE_GENERATION:${publicKey}`;
-  await redis.incr(key);
-  // Outlives every entry cached under an older generation.
-  await redis.expire(key, 2 * HOUR);
+/**
+ * Retires every value under the roots; call after the commit. The counter
+ * outlives every value, so when it expires and restarts nothing older is
+ * left under the reused versions.
+ */
+export async function forget(...roots: string[]): Promise<void> {
+  await Promise.all(
+    roots.flatMap((root) => [
+      redis.incr(`${root}:v`),
+      redis.expire(`${root}:v`, 3600),
+    ]),
+  );
 }

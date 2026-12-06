@@ -4,7 +4,8 @@ import type { StoredEventRecord } from "@/lib/event-view";
 
 const EVENT_PAGE_SIZE = 20;
 
-export function useAppEvents(appId: string | undefined, since: string | undefined, enabled = true) {
+/** `filter` is the query string of the list filters (since, until, level). */
+export function useAppEvents(appId: string | undefined, filter: string, enabled = true) {
   const [events, setEvents] = useState<StoredEventRecord[]>([]);
   const [notFound, setNotFound] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -32,11 +33,9 @@ export function useAppEvents(appId: string | undefined, since: string | undefine
     setLoading(true);
     setError(null);
     setNotFound(false);
-    const params = new URLSearchParams({ limit: String(EVENT_PAGE_SIZE) });
-    if (since) params.set("since", since);
     void api
       .get<{ data: StoredEventRecord[] }>(
-        `/api/apps/${appId}/events?${params.toString()}`,
+        `/api/apps/${appId}/events?limit=${EVENT_PAGE_SIZE}&${filter}`,
         controller.signal,
       )
       .then((page) => {
@@ -58,7 +57,7 @@ export function useAppEvents(appId: string | undefined, since: string | undefine
       alive = false;
       controller.abort();
     };
-  }, [appId, since, enabled, reloadKey]);
+  }, [appId, filter, enabled, reloadKey]);
 
   const loadMore = useCallback(async () => {
     if (!appId || !hasMore || loadingMore) return;
@@ -66,13 +65,8 @@ export function useAppEvents(appId: string | undefined, since: string | undefine
     if (!last) return;
     setLoadingMore(true);
     try {
-      const params = new URLSearchParams({
-        limit: String(EVENT_PAGE_SIZE),
-        cursor: last.id,
-      });
-      if (since) params.set("since", since);
       const page = await api.get<{ data: StoredEventRecord[] }>(
-        `/api/apps/${appId}/events?${params.toString()}`,
+        `/api/apps/${appId}/events?limit=${EVENT_PAGE_SIZE}&cursor=${encodeURIComponent(last.id)}&${filter}`,
       );
       setEvents((current) => [...current, ...page.data]);
       setHasMore(page.data.length === EVENT_PAGE_SIZE);
@@ -81,7 +75,7 @@ export function useAppEvents(appId: string | undefined, since: string | undefine
     } finally {
       setLoadingMore(false);
     }
-  }, [appId, since, events, hasMore, loadingMore]);
+  }, [appId, filter, events, hasMore, loadingMore]);
 
   const prepend = useCallback((record: StoredEventRecord) => {
     setEvents((current) =>

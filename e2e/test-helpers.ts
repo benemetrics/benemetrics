@@ -22,9 +22,12 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { connect, type NatsConnection } from "@nats-io/transport-node";
-import { db } from "db";
-import { permissionRules } from "db/schema/permissions";
 import { oidcProvider } from "./oidc-provider";
+import {
+  mainPayload,
+  type StoredEventRecord,
+} from "frontend/src/lib/event-view";
+import { parseStoredEvent } from "./stored-events";
 // Static on purpose: a top-level dynamic import of the backend breaks Bun's
 // global S3 client for later files in the same run.
 import app from "../backend";
@@ -35,19 +38,6 @@ import app from "../backend";
 const adminJwt = await oidcProvider.sign({
   claims: { sub: "e2e-admin", groups: ["admin"] },
 });
-
-// Seed the `admin` group into permission_rules so the allowed-groups gate in
-// `resolveIdentity` admits the admin JWT. The database is fresh per test file
-// (in-memory PGlite), so this runs once per file at helper import time.
-await db
-  .insert(permissionRules)
-  .values({
-    name: "admin",
-    group: "admin",
-    isEnabled: true,
-    canWrite: true,
-  })
-  .onConflictDoNothing();
 
 export { app };
 
@@ -96,18 +86,15 @@ export async function waitFor<T>(
   );
 }
 
+type ParsedStoredEvent = ReturnType<typeof parseStoredEvent>;
+
 /** Polls an app's events list until an item matches; throws on timeout. */
-export async function waitForEventListItem<
-  T extends { id: string; itemTypes: string[] } = {
-    id: string;
-    itemTypes: string[];
-  },
->(
+export async function waitForEventListItem(
   baseUrl: string,
-  predicate: (item: T) => boolean,
+  predicate: (item: ParsedStoredEvent) => boolean,
   timeoutMs: number,
   appId: string,
-): Promise<T> {
+): Promise<ParsedStoredEvent> {
   const item = await waitFor(
     async () => {
       const response = await fetch(
@@ -116,8 +103,8 @@ export async function waitForEventListItem<
           headers: ADMIN_HEADERS,
         },
       );
-      const body = (await response.json()) as { data?: T[] };
-      return (body.data ?? []).find(predicate) ?? null;
+      const body = (await response.json()) as { data?: StoredEventRecord[] };
+      return (body.data ?? []).map(parseStoredEvent).find(predicate) ?? null;
     },
     (value) => value !== null,
     timeoutMs,
@@ -143,7 +130,9 @@ export interface TestServer {
   stop: () => void;
 }
 
-export async function startTestServer(): Promise<TestServer> {
+export async function startTestServer(
+  platform = "frontend",
+): Promise<TestServer> {
   app.listen(0);
   const server = (app as any).server;
   const baseUrl = `http://localhost:${server.port}`;
@@ -165,7 +154,7 @@ export async function startTestServer(): Promise<TestServer> {
     {
       method: "POST",
       headers: ADMIN_HEADERS,
-      body: JSON.stringify({ name: "E2E App", platform: "frontend" }),
+      body: JSON.stringify({ name: "E2E App", platform }),
     },
   );
   if (!appResponse.ok) {
@@ -266,7 +255,11 @@ export function makeEventWaiters<T = Record<string, unknown>>(
           `${getBaseUrl()}/api/apps/${getAppId()}/events/${eventId}`,
           { headers: ADMIN_HEADERS },
         );
-        return response.ok ? ((await response.json()) as T) : null;
+        return response.ok
+          ? (mainPayload(
+              ((await response.json()) as StoredEventRecord).envelopeItems,
+            ) as T)
+          : null;
       },
       (value) => value !== null,
       timeoutMs,
@@ -375,7 +368,9 @@ export async function ingestFrame(
       { headers: ADMIN_HEADERS },
     );
     if (stored.ok) {
-      const event = (await stored.json()) as {
+      const event = mainPayload(
+        ((await stored.json()) as StoredEventRecord).envelopeItems,
+      ) as {
         exception: {
           values: Array<{
             stacktrace: { frames: Array<Record<string, unknown>> };

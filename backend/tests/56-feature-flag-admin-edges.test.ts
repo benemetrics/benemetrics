@@ -44,20 +44,24 @@ async function createFlag(
   type: "boolean" | "string" | "number" | "json",
   extras: Record<string, unknown> = {},
 ): Promise<FlagDto> {
-  const response = await admin("POST", "/api/feature-flags", {
-    projectId: app.projectId,
-    key: `edge-${type}-${uniq()}`,
-    type,
-    value:
-      type === "string"
-        ? "blue"
-        : type === "number"
-          ? 42
-          : type === "json"
-            ? '{"a":1}'
-            : false,
-    ...extras,
-  });
+  const response = await admin(
+    "POST",
+    `/api/projects/${app.projectId}/feature-flags`,
+    {
+      projectId: app.projectId,
+      key: `edge-${type}-${uniq()}`,
+      type,
+      value:
+        type === "string"
+          ? "blue"
+          : type === "number"
+            ? 42
+            : type === "json"
+              ? '{"a":1}'
+              : false,
+      ...extras,
+    },
+  );
   expect(response.status).toBe(200);
   return json<FlagDto>(response);
 }
@@ -69,15 +73,19 @@ describe("Omitted and reserved variants", () => {
   });
 
   it("rejects the reserved default key", async () => {
-    const response = await admin("POST", "/api/feature-flags", {
-      projectId: app.projectId,
-      key: `reserved-${uniq()}`,
-      type: "string",
-      value: "blue",
-      variants: [
-        { key: "default", name: "Default", value: "blue", weight: 100 },
-      ],
-    });
+    const response = await admin(
+      "POST",
+      `/api/projects/${app.projectId}/feature-flags`,
+      {
+        projectId: app.projectId,
+        key: `reserved-${uniq()}`,
+        type: "string",
+        value: "blue",
+        variants: [
+          { key: "default", name: "Default", value: "blue", weight: 100 },
+        ],
+      },
+    );
     expect(response.status).toBe(400);
   });
 });
@@ -85,55 +93,75 @@ describe("Omitted and reserved variants", () => {
 describe("Value and variant validation", () => {
   it("rejects keys that cannot be an OFREP path segment", async () => {
     for (const key of ["", "has space", "a/b"]) {
-      const response = await admin("POST", "/api/feature-flags", {
-        projectId: app.projectId,
-        key,
-        type: "boolean",
-        value: false,
-      });
+      const response = await admin(
+        "POST",
+        `/api/projects/${app.projectId}/feature-flags`,
+        {
+          projectId: app.projectId,
+          key,
+          type: "boolean",
+          value: false,
+        },
+      );
       expect(response.status).toBe(400);
     }
   });
 
   it("rejects a value that does not match the flag type", async () => {
-    const response = await admin("POST", "/api/feature-flags", {
-      projectId: app.projectId,
-      key: `bad-value-${uniq()}`,
-      type: "boolean",
-      value: "yes",
-    });
+    const response = await admin(
+      "POST",
+      `/api/projects/${app.projectId}/feature-flags`,
+      {
+        projectId: app.projectId,
+        key: `bad-value-${uniq()}`,
+        type: "boolean",
+        value: "yes",
+      },
+    );
     expect(response.status).toBe(400);
   });
 
   it("rejects invalid JSON for a json flag", async () => {
-    const response = await admin("POST", "/api/feature-flags", {
-      projectId: app.projectId,
-      key: `bad-json-${uniq()}`,
-      type: "json",
-      value: "{not json",
-    });
+    const response = await admin(
+      "POST",
+      `/api/projects/${app.projectId}/feature-flags`,
+      {
+        projectId: app.projectId,
+        key: `bad-json-${uniq()}`,
+        type: "json",
+        value: "{not json",
+      },
+    );
     expect(response.status).toBe(400);
   });
 
   it("rejects duplicate variant keys", async () => {
-    const response = await admin("POST", "/api/feature-flags", {
-      projectId: app.projectId,
-      key: `dup-variants-${uniq()}`,
-      type: "boolean",
-      value: false,
-      variants: [
-        { key: "dup", name: "A", value: false, weight: 50 },
-        { key: "dup", name: "B", value: true, weight: 50 },
-      ],
-    });
+    const response = await admin(
+      "POST",
+      `/api/projects/${app.projectId}/feature-flags`,
+      {
+        projectId: app.projectId,
+        key: `dup-variants-${uniq()}`,
+        type: "boolean",
+        value: false,
+        variants: [
+          { key: "dup", name: "A", value: false, weight: 50 },
+          { key: "dup", name: "B", value: true, weight: 50 },
+        ],
+      },
+    );
     expect(response.status).toBe(400);
   });
 
   it("rejects a patch value that does not match the flag type", async () => {
     const flag = await createFlag("boolean");
-    const response = await admin("PATCH", `/api/feature-flags/${flag.id}`, {
-      value: "yes",
-    });
+    const response = await admin(
+      "PATCH",
+      `/api/projects/${app.projectId}/feature-flags/${flag.id}`,
+      {
+        value: "yes",
+      },
+    );
     expect(response.status).toBe(400);
   });
 });
@@ -143,7 +171,11 @@ describe("Feature-flag PATCH branches", () => {
     id: string,
     body: Record<string, unknown>,
   ): Promise<Response> {
-    return admin("PATCH", `/api/feature-flags/${id}`, body);
+    return admin(
+      "PATCH",
+      `/api/projects/${app.projectId}/feature-flags/${id}`,
+      body,
+    );
   }
 
   it("patches description, variants, segments and primaryMetric", async () => {
@@ -157,7 +189,7 @@ describe("Feature-flag PATCH branches", () => {
     for (let index = 0; index < 2; index += 1) {
       const createdSegment = await admin(
         "POST",
-        "/api/feature-flags/segments",
+        `/api/projects/${app.projectId}/feature-flags/segments`,
         {
           projectId: app.projectId,
           name: `edge-segment-${uniq()}`,
@@ -245,11 +277,15 @@ describe("Feature-flag PATCH branches", () => {
 
 describe("Dry-run preview", () => {
   it("previews a draft flag as if it were active", async () => {
-    const segmentResponse = await admin("POST", "/api/feature-flags/segments", {
-      projectId: app.projectId,
-      name: `preview-everyone-${uniq()}`,
-      rules: [],
-    });
+    const segmentResponse = await admin(
+      "POST",
+      `/api/projects/${app.projectId}/feature-flags/segments`,
+      {
+        projectId: app.projectId,
+        name: `preview-everyone-${uniq()}`,
+        rules: [],
+      },
+    );
     expect(segmentResponse.status).toBe(200);
     const segment = await json<{ id: string }>(segmentResponse);
     const flag = await createFlag("boolean", {
@@ -259,7 +295,7 @@ describe("Dry-run preview", () => {
 
     const response = await admin(
       "POST",
-      `/api/feature-flags/${flag.id}/dry-run`,
+      `/api/projects/${app.projectId}/feature-flags/${flag.id}/dry-run`,
       {
         targetingKey: "preview-user",
       },
@@ -276,7 +312,7 @@ describe("Dry-run preview", () => {
     const flag = await createFlag("boolean");
     const response = await admin(
       "POST",
-      `/api/feature-flags/${flag.id}/dry-run`,
+      `/api/projects/${app.projectId}/feature-flags/${flag.id}/dry-run`,
       {
         targetingKey: "preview-user",
       },

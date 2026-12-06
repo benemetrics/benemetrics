@@ -1,8 +1,8 @@
 import { type as arktype } from "arktype";
 
-export const appPlatform = arktype(
-  "'frontend' | 'backend' | 'mobile' | 'service'",
-);
+export const platforms = ["frontend", "backend", "mobile", "service"] as const;
+export type Platform = (typeof platforms)[number];
+export const appPlatform = arktype.enumerated(...platforms);
 
 export const logConfigSchema = arktype({
   format: "'json' | 'logfmt' | 'regex'",
@@ -14,15 +14,17 @@ export const logConfigSchema = arktype({
     "value?": "string",
     "coerce?":
       "'none' | 'level' | 'timestamp' | 'number' | 'boolean' | 'lowercase'",
-  }).array(),
+  })
+    .array()
+    .atMostLength(100),
   unmapped: "'preserve' | 'drop'",
   version: "number.integer > 0",
 });
 
 export const scrapeConfigSchema = arktype({
-  url: /^https?:\/\//,
+  url: /^https?:\/\/[^/?#\s]+/,
   frequency: "60 <= number.integer <= 3600",
-  prefixes: "string[]",
+  prefixes: arktype("string[]").atMostLength(100),
 });
 
 export type LogConfig = typeof logConfigSchema.infer;

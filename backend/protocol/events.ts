@@ -16,5 +16,5 @@ export interface BenemetricsEventMessage {
   issueEvents?: string;
   release?: string;
   receivedAt: string;
-  type: "envelope" | "store";
+  type: "envelope" | "store" | "log";
 }

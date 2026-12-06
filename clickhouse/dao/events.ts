@@ -8,15 +8,15 @@ interface ListEventsOptions {
   cursor?: string;
   limit?: number;
   projectId?: string;
-  appIds?: string[];
+  appId?: string;
   since?: string;
+  until?: string;
+  level?: string;
 }
 
 export const eventsDAO = {
   async list(options: ListEventsOptions = {}): Promise<EventRow[]> {
     const limit = chLimit(options.limit);
-
-    if (options.appIds && options.appIds.length === 0) return [];
 
     // Keyset pagination: `cursor` is the id of the last event the caller saw.
     // Its `receivedAt` anchors the slice, so a deep page never scans (or
@@ -26,6 +26,7 @@ export const eventsDAO = {
       const anchor = await eventsDAO.findById(
         options.cursor,
         options.projectId,
+        options.appId,
       );
       if (!anchor) return [];
       after = descKeyset("receivedAt", "id", {
@@ -40,14 +41,23 @@ export const eventsDAO = {
             projectId: options.projectId,
           })
         : undefined,
-      options.appIds
-        ? raw(`appId IN {appIds:Array(String)}`, { appIds: options.appIds })
+      options.appId
+        ? raw(`appId = {appId:String}`, { appId: options.appId })
         : undefined,
       options.since
         ? raw(
             `receivedAt >= parseDateTime64BestEffortOrNull({since:String}, 3)`,
             { since: options.since },
           )
+        : undefined,
+      options.until
+        ? raw(
+            `receivedAt <= parseDateTime64BestEffortOrNull({until:String}, 3)`,
+            { until: options.until },
+          )
+        : undefined,
+      options.level
+        ? raw(`level = {level:String}`, { level: options.level })
         : undefined,
       after,
     ]);
@@ -65,15 +75,18 @@ export const eventsDAO = {
   },
 
   // `projectId` is the sort-key prefix: without it the lookup scans every
-  // project's parts.
+  // project's parts. Event ids come from the client, so two apps can share
+  // one: `appId` picks the app's own.
   async findById(
     id: string,
     projectId?: string,
+    appId?: string,
   ): Promise<EventRow | undefined> {
     const filters = where([
       projectId
         ? raw(`projectId = {projectId:String}`, { projectId })
         : undefined,
+      appId ? raw(`appId = {appId:String}`, { appId }) : undefined,
       raw(`id = {id:String}`, { id }),
     ]);
     return (
@@ -122,5 +135,6 @@ export const eventsDAO = {
       ),
     ),
 
-  insert: (rows: readonly EventRow[]): Promise<void> => chInsert(events, rows),
+  insert: (rows: readonly Omit<EventRow, "level">[]): Promise<void> =>
+    chInsert(events, rows),
 };

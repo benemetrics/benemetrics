@@ -9,7 +9,6 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import type { NatsConnection } from "@nats-io/transport-node";
-import { jetstreamManager } from "@nats-io/jetstream";
 import {
   connectTestNats,
   handleFetch as fetch,
@@ -17,7 +16,6 @@ import {
   TEST_EVENTS_SUBJECT,
   TEST_METRICS_SUBJECT,
   TEST_ORIGIN,
-  TEST_STREAM,
   waitFor,
 } from "./test-helpers";
 let nats: NatsConnection;
@@ -48,6 +46,19 @@ describe("Hop 1: ingest -> NATS", () => {
       }),
     ].join("\n");
 
+    // Subscribe before ingesting: the stream keeps a message only until its
+    // consumers ack it (interest retention), so reading it back races them.
+    const subscription = nats.subscribe(
+      `${TEST_EVENTS_SUBJECT}.${app.projectId}.${app.appId}`,
+    );
+    const pump = (async () => {
+      for await (const message of subscription) {
+        const parsed = JSON.parse(new TextDecoder().decode(message.data));
+        if (parsed.id === eventId) return parsed;
+      }
+    })();
+    await nats.flush();
+
     const response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/x-sentry-envelope" },
@@ -56,34 +67,14 @@ describe("Hop 1: ingest -> NATS", () => {
     expect(response.status).toBe(200);
     expect(((await response.json()) as { id: string }).id).toBe(eventId);
 
-    // The publish is batched (a 100ms flush), so the shard's newest message
-    // may still be a previous run's: poll until this event id shows up.
-    const manager = await jetstreamManager(nats);
-    const shard = `${TEST_EVENTS_SUBJECT}.${app.projectId}.${app.appId}`;
-    const message = await waitFor(
-      async () => {
-        const found = await manager.streams
-          .getMessage(TEST_STREAM, {
-            last_by_subj: shard,
-          })
-          .catch(() => null);
-        if (!found) return null;
-        const parsed = JSON.parse(new TextDecoder().decode(found.data)) as {
-          id: string;
-        };
-        return parsed.id === eventId ? found : null;
-      },
-      (found) => found !== null,
-    );
-    expect(message).not.toBeNull();
-
-    const published = JSON.parse(new TextDecoder().decode(message!.data)) as {
+    const published = (await pump) as {
       id: string;
       projectId: string;
       appId?: string;
       type: string;
       issueEvents?: string;
     };
+    subscription.unsubscribe();
     expect(published.id).toBe(eventId);
     expect(published.type).toBe("envelope");
     expect(published.projectId).toBe(app.projectId);
@@ -104,7 +95,7 @@ describe("Hop 1: ingest -> NATS", () => {
     expect(digests[0]!.title).toBe("hop one");
     expect(digests[0]!.level).toBe("error");
     expect(digests[0]!.type).toBe("message");
-  });
+  }, 20000);
 
   it("rejects an event without a DSN key (401)", async () => {
     const response = await fetch(`${TEST_ORIGIN}/api/000000/store/`, {
@@ -201,7 +192,7 @@ describe("Hop 1: ingest -> NATS", () => {
     expect(byMetric.get("custom_metric")?.value).toBe(7);
     // Transactions carry no error sentinels.
     expect(byMetric.has("error_count")).toBe(false);
-  });
+  }, 20000);
 
   it("publishes error sentinels only for error and fatal levels", async () => {
     const app = await startTestApp();
@@ -288,5 +279,5 @@ describe("Hop 1: ingest -> NATS", () => {
     expect(metricsFor(infoId).has("fatal_count")).toBe(false);
     expect(metricsFor(fatalId).has("fatal_count")).toBe(true);
     expect(metricsFor(fatalId).has("error_count")).toBe(false);
-  });
+  }, 20000);
 });

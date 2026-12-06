@@ -83,13 +83,16 @@ export const alertChannelDAO = {
    * this channel wait, then fail on the foreign key, instead of racing the
    * check.
    */
-  deleteUnlessSoleTarget: (id: string) =>
+  deleteUnlessSoleTarget: (projectId: string, id: string) =>
     db.transaction(async (tx) => {
-      await tx
+      const [channel] = await tx
         .select({ id: alertChannels.id })
         .from(alertChannels)
-        .where(eq(alertChannels.id, id))
+        .where(
+          and(eq(alertChannels.projectId, projectId), eq(alertChannels.id, id)),
+        )
         .for("update");
+      if (!channel) return undefined;
       const blocking = await tx
         .select({ name: alertRules.name })
         .from(alertRuleChannels)

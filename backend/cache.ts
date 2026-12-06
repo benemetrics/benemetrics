@@ -1,73 +1,69 @@
 import { redis } from "bun";
 
+// Every cached tree has a root. Its values live at `<root>:<version>:<field>`
+// and its counter at `<root>:v`. A writer bumps the counter after its commit,
+// which retires the whole tree at once: a reader that loaded the old row
+// before the commit fills it under the old version, where nobody reads.
 export const keys = {
   apps: {
-    byId: (id: string) => ({ project: `apps:${id}:project` }),
-    byPublicKey: (publicKey: string) => ({
-      row: `apps:${publicKey}`,
-      logConfig: `apps:${publicKey}:log-config`,
-    }),
-    byToken: (tokenHash: string) => ({ row: `apps:upload:${tokenHash}` }),
+    byId: (id: string) => `apps:${id}`,
+    byPublicKey: (publicKey: string) => `apps:${publicKey}`,
+    byToken: (tokenHash: string) => `apps:upload:${tokenHash}`,
   },
+  scopes: "scopes",
   alerts: { sweeperLock: "alerts:sweeper:lock" },
 };
 
-const loading = new Map<string, Promise<unknown>>();
-
-export function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
-  const pending =
-    (loading.get(key) as Promise<T> | undefined) ??
-    lookup(key, load).finally(() => loading.delete(key));
-  loading.set(key, pending);
-  return pending;
+/** The root's current version: values are read and filled under it. */
+export async function version(root: string): Promise<string> {
+  return (await redis.get(`${root}:v`)) ?? "0";
 }
 
-async function lookup<T>(key: string, load: () => Promise<T>) {
-  const hit = await redis.get(key).catch(() => undefined);
-  if (hit != null) return JSON.parse(hit) as T;
-  const value = await load();
-  if (hit === null && value != null) await store(key, value).catch(() => {});
-  return value;
+/**
+ * Reads the fields of a tree, loading and filling the missing ones. Two
+ * round trips on a hit: the version, then every field in one MGET.
+ */
+export async function cached<T extends Record<string, unknown>>(
+  root: string,
+  loads: { [K in keyof T]: () => Promise<T[K]> },
+): Promise<{ [K in keyof T]: Exclude<T[K], undefined> | null }> {
+  const fields = Object.keys(loads) as (keyof T & string)[];
+  const prefix = `${root}:${await version(root)}`;
+  const hits = (await redis.send(
+    "MGET",
+    fields.map((field) => `${prefix}:${field}`),
+  )) as (string | null)[];
+  return Object.fromEntries(
+    await Promise.all(
+      fields.map(async (field, i) => {
+        const hit = hits[i];
+        if (hit != null) return [field, JSON.parse(hit)];
+        // A miss is never stored: keys come from callers, so storing them
+        // would let anyone fill Redis with arbitrary ones.
+        const value = (await loads[field]()) ?? null;
+        if (value !== null)
+          await redis.send("SET", [
+            `${prefix}:${field}`,
+            JSON.stringify(value),
+            "EX",
+            "300",
+          ]);
+        return [field, value];
+      }),
+    ),
+  ) as { [K in keyof T]: Exclude<T[K], undefined> | null };
 }
 
-export async function cachedMany<T extends unknown[]>(entries: {
-  [I in keyof T]: [string, () => Promise<T[I]>];
-}): Promise<T> {
-  const hits = (await redis
-    .send(
-      "MGET",
-      entries.map(([key]) => key),
-    )
-    .catch(() => undefined)) as (string | null)[] | undefined;
-  return Promise.all(
-    entries.map(([key, load], i) => {
-      const hit = hits?.[i];
-      return hit == null ? cached(key, load) : JSON.parse(hit);
-    }),
-  ) as Promise<T>;
-}
-
-export async function store(key: string, value: unknown): Promise<void> {
-  await redis.send("SET", [key, JSON.stringify(value), "EX", "300"]);
-}
-
-export async function forget(node: Record<string, string>) {
-  await redis.send("DEL", Object.values(node));
-}
-
-// Drops every cached permission scope (`user:<id>:*`, `user:admin:*`). Call
-// after any write that changes who sees which project or app.
-export async function dropAllScopes(): Promise<void> {
-  let cursor = "0";
-  do {
-    const [next, found] = (await redis.send("SCAN", [
-      cursor,
-      "MATCH",
-      "user:*",
-      "COUNT",
-      "1000",
-    ])) as [string, string[]];
-    if (found.length > 0) await redis.send("DEL", found);
-    cursor = next;
-  } while (cursor !== "0");
+/**
+ * Retires every value under the roots; call after the commit. The counter
+ * outlives every value, so when it expires and restarts nothing older is
+ * left under the reused versions.
+ */
+export async function forget(...roots: string[]): Promise<void> {
+  await Promise.all(
+    roots.flatMap((root) => [
+      redis.incr(`${root}:v`),
+      redis.expire(`${root}:v`, 3600),
+    ]),
+  );
 }

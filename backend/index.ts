@@ -77,8 +77,8 @@ export const app = new Elysia({
     const foreignKey = foreignKeyViolationConstraint(error);
     if (foreignKey) {
       console.error(`[CONFLICT] foreign key violated: ${foreignKey}`);
-      set.status = 400;
-      return { error: "A referenced resource does not exist" };
+      set.status = 409;
+      return { error: `Foreign key violated (${foreignKey})` };
     }
     console.error(
       `[${code}] ${error instanceof Error ? error.message : String(error)}`,

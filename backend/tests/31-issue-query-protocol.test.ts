@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, beforeAll } from "bun:test";
+import { forget, keys } from "../cache";
 import {
   TEST_ORIGIN,
   issueCountsUrl,
@@ -133,6 +134,8 @@ beforeAll(async () => {
     name: `QueryProj-${uniq()}`,
     description: "",
   });
+  // Written past the API, so retire the cached scopes by hand.
+  await forget(keys.scopes);
   const app = await createApp(project.id, "Query App");
   appId = app.id;
 

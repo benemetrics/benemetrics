@@ -20,7 +20,7 @@ import "../backend/arktype-config";
 // module is loaded.
 import "./oidc-provider";
 import { closeDb } from "db";
-import { dropAllScopes } from "../backend/cache";
+import { forget, keys } from "../backend/cache";
 import { closeClickHouse, initClickHouse } from "../clickhouse";
 import { oidcProvider } from "./oidc-provider";
 import { redis } from "bun";
@@ -72,7 +72,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   // The preload runs once per process: a scope cached by an earlier test
   // would hide grants/groups created later.
-  await dropAllScopes();
+  await forget(keys.scopes);
 });
 
 async function natsManager() {

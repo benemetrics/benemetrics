@@ -1,6 +1,6 @@
 import { env, redis } from "bun";
 import { appDAO } from "db/dao/apps";
-import { cached, keys } from "./cache";
+import { cached, keys, version } from "./cache";
 import { permissionGrantDAO } from "db/dao/permissions/grants";
 import type { User } from "./auth";
 
@@ -8,21 +8,22 @@ type Scope = Awaited<ReturnType<typeof permissionGrantDAO.scope>>;
 
 export type Access = ReturnType<typeof accessFor>;
 
-const TTL = "3600";
-
-// Per user, two Redis sets hold the readable ids ("<id>") and the writable
-// ones ("<id>:w"); "*" marks a loaded set. Admins share `user:admin`. The
-// groups the sets were built from are cached too, so an IdP group change
-// reloads them on the next request.
+// Per user and IdP groups, two Redis sets hold the readable ids ("<id>") and
+// the writable ones ("<id>:w"); "*" marks a loaded set. Admins share one
+// pair. The sets sit under the `scopes` version, so a grant or rule change
+// retires them all with one `forget(keys.scopes)`.
 // Shared by the authenticated resolver and the NATS auth callout.
 export function accessFor(user: User) {
   const admin = user.groups.has(
     (env.OIDC_ADMIN_GROUP ?? "admin").toLowerCase(),
   );
-  const prefix = admin ? "user:admin" : `user:${user.id}`;
-  const groups = [...user.groups].sort().join(",");
+  const owner = admin
+    ? "admin"
+    : JSON.stringify([user.id, ...[...user.groups].sort()]);
+  const sets = async () =>
+    `${keys.scopes}:${await version(keys.scopes)}:${owner}`;
 
-  const load = async (): Promise<Scope> => {
+  const load = async (prefix: string): Promise<Scope> => {
     const scope = await (admin
       ? permissionGrantDAO.adminScope()
       : permissionGrantDAO.scope(user.id, [...user.groups]));
@@ -30,39 +31,39 @@ export function accessFor(user: User) {
       "*",
       ...entries.map(({ id, writable }) => (writable ? `${id}:w` : id)),
     ];
-    await Promise.all([
-      redis.send("DEL", [`${prefix}:apps`, `${prefix}:projects`]),
-      redis.send("SADD", [`${prefix}:apps`, ...members(scope.apps)]),
-      redis.send("SADD", [`${prefix}:projects`, ...members(scope.projects)]),
-      redis.send("EXPIRE", [`${prefix}:apps`, TTL]),
-      redis.send("EXPIRE", [`${prefix}:projects`, TTL]),
-      redis.send("SET", [`${prefix}:groups`, groups, "EX", TTL]),
-    ]);
+    await Promise.all(
+      (["apps", "projects"] as const).flatMap((kind) => [
+        redis.send("SADD", [`${prefix}:${kind}`, ...members(scope[kind])]),
+        redis.expire(`${prefix}:${kind}`, 300),
+      ]),
+    );
     return scope;
   };
 
   const lookup = async (kind: "apps" | "projects", id: string) => {
-    const [cachedGroups, [read, write, loaded]] = await Promise.all([
-      admin ? groups : redis.get(`${prefix}:groups`),
-      redis.send("SMISMEMBER", [`${prefix}:${kind}`, id, `${id}:w`, "*"]),
-    ]);
-    if (loaded && cachedGroups === groups)
-      return read || write ? { writable: write === 1 } : undefined;
-    const entry = (await load())[kind].find((entry) => entry.id === id);
+    const prefix = await sets();
+    const [read, write, loaded] = (await redis.send("SMISMEMBER", [
+      `${prefix}:${kind}`,
+      id,
+      `${id}:w`,
+      "*",
+    ])) as number[];
+    if (loaded) return read || write ? { writable: write === 1 } : undefined;
+    const entry = (await load(prefix))[kind].find((entry) => entry.id === id);
     return entry && { writable: entry.writable };
   };
 
   return {
     app: async (appId: string) => {
       // An app never moves project, so the mapping is cached for all users.
-      const [access, projectId] = await Promise.all([
+      const [access, { project }] = await Promise.all([
         lookup("apps", appId),
-        cached(keys.apps.byId(appId).project, () =>
-          appDAO.findProjectId(appId),
-        ),
+        cached(keys.apps.byId(appId), {
+          project: () => appDAO.findProjectId(appId),
+        }),
       ]);
-      return access && projectId
-        ? { id: appId, projectId, writable: access.writable }
+      return access && project
+        ? { id: appId, projectId: project, writable: access.writable }
         : undefined;
     },
     project: async (projectId: string) => {
@@ -70,15 +71,15 @@ export function accessFor(user: User) {
       return access && { id: projectId, writable: access.writable };
     },
     projectIds: async () => {
+      const prefix = await sets();
       const members = (await redis.send("SMEMBERS", [
         `${prefix}:projects`,
       ])) as string[];
-      return members.includes("*") &&
-        (admin || (await redis.get(`${prefix}:groups`)) === groups)
+      return members.includes("*")
         ? members
             .filter((member) => member !== "*")
-            .map((m) => m.split(":")[0]!)
-        : (await load()).projects.map(({ id }) => id);
+            .map((member) => member.split(":")[0]!)
+        : (await load(prefix)).projects.map(({ id }) => id);
     },
   };
 }

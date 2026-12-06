@@ -5,7 +5,7 @@ import { appDAO } from "db/dao/apps";
 import { featureFlagDAO } from "db/dao/feature-flags";
 import { issueDAO } from "db/dao/issues";
 import { eventsDAO } from "clickhouse";
-import { dropAllScopes } from "../../cache";
+import { forget, keys } from "../../cache";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import { toChannelResponse } from "../../alert-channels/helpers";
 import { notifiers } from "../../alert-channels";
@@ -180,7 +180,7 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
     "/apps",
     async ({ params: { projectId: id }, body }) => {
       const app = await appDAO.create({ projectId: id, ...body });
-      await dropAllScopes();
+      await forget(keys.scopes);
       return app;
     },
     {

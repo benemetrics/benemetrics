@@ -3,8 +3,8 @@ import { redis } from "bun";
 import { projectDAO } from "db/dao/projects";
 import { appDAO, appServiceDAO } from "db/dao/apps";
 import { eventsDAO } from "clickhouse/dao/events";
-import { cached, dropAllScopes, forget, keys, store } from "../cache";
-import { FLAG_PING, nats, natsStream } from "../nats";
+import { cached, forget, keys, version } from "../cache";
+import { FLAG_PING, nats, natsStream, TOPICS } from "../nats";
 import { STREAM_CONSUMERS } from "../stream-consumers";
 import { jetstream } from "@nats-io/jetstream";
 import {
@@ -35,6 +35,10 @@ interface AppResponse {
   publicKey: string;
   createdAt: string;
 }
+
+// The value a reader would see now under the root's current version.
+const cachedValue = async (root: string, field: string) =>
+  redis.get(`${root}:${await version(root)}:${field}`);
 
 describe("Projects & Apps Management", () => {
   it("creates, lists, gets and deletes projects", async () => {
@@ -252,7 +256,9 @@ describe("Projects & Apps Management", () => {
     const spy = spyOn(projectDAO, "delete").mockImplementationOnce((async (
       ...args: Parameters<typeof remove>
     ) => {
-      await cached(keys.apps.byPublicKey(app.publicKey).row, async () => app);
+      await cached(keys.apps.byPublicKey(app.publicKey), {
+        app: async () => app,
+      });
       return remove(...args);
     }) as never);
     expect(
@@ -260,7 +266,7 @@ describe("Projects & Apps Management", () => {
     ).toBe(200);
     spy.mockRestore();
     expect(
-      await redis.get(keys.apps.byPublicKey(app.publicKey).row),
+      await cachedValue(keys.apps.byPublicKey(app.publicKey), "app"),
     ).toBeNull();
   });
 
@@ -480,13 +486,17 @@ describe("Projects & Apps Management", () => {
         "scrape-config",
         { url: "http://metrics.local/metrics", frequency: 60, prefixes: [] },
       ],
-      ["DELETE", "scrape-config", undefined],
     ] as const) {
       expect(
         (await apiRequest(method, `/api/apps/${sdkApp.id}/${path}`, body))
           .status,
-      ).toBe(400);
+      ).toBe(409);
     }
+    // Nothing to clear on a non-service app: the delete is a no-op 200.
+    expect(
+      (await apiRequest("DELETE", `/api/apps/${sdkApp.id}/scrape-config`))
+        .status,
+    ).toBe(200);
     const logs = await fetch(
       `${TEST_ORIGIN}/api/1/logs?sentry_key=${sdkApp.publicKey}`,
       { method: "POST", body: '{"message":"x"}\n' },
@@ -633,8 +643,13 @@ describe("Projects & Apps Management", () => {
       `/api/apps/${app.id}?purge=true`,
       `/api/projects/${project.id}?purge=true`,
     ]) {
-      const spy = spyOn(natsStream, "publish").mockRejectedValueOnce(
-        new Error("NATS down"),
+      // Only the purge fails: other in-process publishes must go through.
+      const publish = natsStream.publish.bind(natsStream);
+      const spy = spyOn(natsStream, "publish").mockImplementation(
+        (subject, ...rest) =>
+          subject === TOPICS.APP_PURGE
+            ? Promise.reject(new Error("NATS down"))
+            : publish(subject, ...rest),
       );
       expect((await apiRequest("DELETE", path)).status).toBe(500);
       spy.mockRestore();
@@ -653,10 +668,10 @@ describe("Projects & Apps Management", () => {
       })
     ).json()) as AppResponse;
     expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(200);
-    const key = keys.apps.byId(app.id).project;
-    expect(await redis.get(key)).toBe(JSON.stringify(project.id));
+    const root = keys.apps.byId(app.id);
+    expect(await cachedValue(root, "project")).toBe(JSON.stringify(project.id));
     await apiRequest("DELETE", `/api/apps/${app.id}`);
-    expect(await redis.get(key)).toBeNull();
+    expect(await cachedValue(root, "project")).toBeNull();
     expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(404);
   });
 
@@ -677,7 +692,7 @@ describe("Projects & Apps Management", () => {
       platform: "service",
     });
     // A write outside the API leaves the cached scopes stale until dropped.
-    await dropAllScopes();
+    await forget(keys.scopes);
     expect((await apiRequest("GET", `/api/apps/${unseen.id}`)).status).toBe(
       200,
     );
@@ -713,7 +728,7 @@ describe("Projects & Apps Management", () => {
           mappings: [],
         })
       ).status,
-    ).toBe(400);
+    ).toBe(409);
   });
 
   it("stops accepting a rotated key for cached log pipelines", async () => {
@@ -749,16 +764,15 @@ describe("Projects & Apps Management", () => {
     ).toBe(200);
     const warm = await fetch(logUrl, { method: "POST", body: record });
     expect(warm.status).toBe(200);
-    const node = keys.apps.byPublicKey(appData.publicKey);
-    expect(await redis.get(node.logConfig)).not.toBeNull();
+    const root = keys.apps.byPublicKey(appData.publicKey);
+    expect(await cachedValue(root, "app")).not.toBeNull();
 
     const rotated = await apiRequest(
       "POST",
       `/api/apps/${appData.id}/rotate-key`,
     );
     expect(rotated.status).toBe(200);
-    expect(await redis.get(node.logConfig)).toBeNull();
-    expect(await redis.get(node.row)).toBeNull();
+    expect(await cachedValue(root, "app")).toBeNull();
 
     const stale = await fetch(logUrl, { method: "POST", body: record });
     expect(stale.status).toBe(401);
@@ -839,32 +853,45 @@ describe("Projects & Apps Management", () => {
   });
 });
 
-describe("Read-through cache", () => {
-  it("serves a cached entry until a writer stores a new one", async () => {
-    const key = `test:${crypto.randomUUID()}`;
-    await cached(key, async () => "first");
-    expect(await cached(key, async () => "second")).toBe("first");
-    await store(key, "third");
-    expect(await cached(key, async () => "second")).toBe("third");
+describe("Versioned cache", () => {
+  it("serves a filled value until the root is forgotten", async () => {
+    const root = `test:${crypto.randomUUID()}`;
+    await cached(root, { value: async () => "first" });
+    expect((await cached(root, { value: async () => "second" })).value).toBe(
+      "first",
+    );
+    await forget(root);
+    expect((await cached(root, { value: async () => "second" })).value).toBe(
+      "second",
+    );
   });
 
-  it("loads again once a key is forgotten", async () => {
-    const key = `test:${crypto.randomUUID()}`;
-    await cached(key, async () => "first");
-    await forget({ key });
-    expect(await cached(key, async () => "second")).toBe("second");
+  it("keeps a slow reader's stale fill out of the new version", async () => {
+    const root = `test:${crypto.randomUUID()}`;
+    // The reader misses, then the writer commits and forgets before the
+    // reader's fill lands.
+    const slow = cached(root, {
+      value: async () => {
+        await forget(root);
+        return "stale";
+      },
+    });
+    expect((await slow).value).toBe("stale");
+    expect((await cached(root, { value: async () => "fresh" })).value).toBe(
+      "fresh",
+    );
   });
 
-  it("loads once for concurrent misses and never caches a miss", async () => {
-    const key = `test:${crypto.randomUUID()}`;
+  it("never caches a miss", async () => {
+    const root = `test:${crypto.randomUUID()}`;
     let loads = 0;
     const load = async () => {
       loads += 1;
       return undefined;
     };
-    await Promise.all([cached(key, load), cached(key, load)]);
-    expect(loads).toBe(1);
-    await cached(key, load);
+    expect(await cached(root, { value: load })).toEqual({ value: null });
+    await cached(root, { value: load });
     expect(loads).toBe(2);
+    expect(await cachedValue(root, "value")).toBeNull();
   });
 });

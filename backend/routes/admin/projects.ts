@@ -1,7 +1,7 @@
 import { Elysia } from "elysia";
 import { type as arktype } from "arktype";
 import { projectDAO } from "db/dao/projects";
-import { dropAllScopes } from "../../cache";
+import { forget, keys } from "../../cache";
 import { forgetApps } from "../../auth";
 import { displayName, assertFound } from "../../domain/route-schemas";
 import { queueAppPurge } from "../../domain/app-purge";
@@ -14,7 +14,7 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
     "/",
     async ({ body }) => {
       const project = await projectDAO.create(body);
-      await dropAllScopes();
+      await forget(keys.scopes);
       return project;
     },
     { body: arktype({ name: displayName, description: "string?" }) },
@@ -35,7 +35,7 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
                   gone.map((app) => queueAppPurge(projectId, app.id)),
                 ),
             );
-            await Promise.all([forgetApps(gone), dropAllScopes()]);
+            await Promise.all([forgetApps(gone), forget(keys.scopes)]);
           },
           { query: arktype({ purge: "'true' | 'false'?" }) },
         )
@@ -45,7 +45,7 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
             const { project } = await assertFound(
               projectDAO.duplicate(projectId, body),
             );
-            await dropAllScopes();
+            await forget(keys.scopes);
             return project;
           },
           { body: arktype({ "name?": displayName, description: "string?" }) },

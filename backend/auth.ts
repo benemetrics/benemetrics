@@ -1,10 +1,10 @@
 import { env } from "bun";
 import { status } from "elysia";
-import { appDAO, appServiceDAO } from "db/dao/apps";
+import { appDAO } from "db/dao/apps";
 import type { AppKeys } from "db/schema/apps";
 import * as jose from "jose";
 import * as client from "openid-client";
-import { cached, cachedMany, forget, keys } from "./cache";
+import { cached, forget, keys } from "./cache";
 
 const jwksURI = (
   env.OIDC_ISSUER && env.OIDC_CLIENT_ID
@@ -69,15 +69,15 @@ export function isMutation(request: Request): boolean {
   return !["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase());
 }
 
-export async function forgetApps(gone: AppKeys[]) {
-  await Promise.all(
-    gone.flatMap(({ id, publicKey, tokenHash }) => [
-      forget(keys.apps.byId(id)),
-      forget(keys.apps.byPublicKey(publicKey)),
-      tokenHash && forget(keys.apps.byToken(tokenHash)),
+/** Retires every cached value of the apps; call after the commit. */
+export const forgetApps = (gone: AppKeys[]) =>
+  forget(
+    ...gone.flatMap(({ id, publicKey, tokenHash }) => [
+      keys.apps.byId(id),
+      keys.apps.byPublicKey(publicKey),
+      ...(tokenHash ? [keys.apps.byToken(tokenHash)] : []),
     ]),
   );
-}
 
 function publicKey(request: Request) {
   const key = (
@@ -92,20 +92,9 @@ function publicKey(request: Request) {
 
 export async function authorizedApp({ request }: { request: Request }) {
   const key = publicKey(request);
-  const app = await cached(keys.apps.byPublicKey(key).row, () =>
-    appDAO.findByPublicKey(key),
-  );
+  const { app } = await cached(keys.apps.byPublicKey(key), {
+    app: () => appDAO.findByPublicKey(key),
+  });
   if (!app) throw status(401, { error: "Unauthorized - Invalid DSN" });
   return { app };
-}
-
-export async function authorizedLogApp({ request }: { request: Request }) {
-  const key = publicKey(request);
-  const node = keys.apps.byPublicKey(key);
-  const [app, logConfig] = await cachedMany([
-    [node.row, () => appDAO.findByPublicKey(key)],
-    [node.logConfig, () => appServiceDAO.findLogConfig(key)],
-  ]);
-  if (!app) throw status(401, { error: "Unauthorized - Invalid DSN" });
-  return { app, logConfig };
 }

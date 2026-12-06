@@ -34,6 +34,8 @@ export const appDAO = {
       .where(eq(apps.id, id))
       .then(([row]) => row),
 
+  // The ingest app: its log setup rides along, so one cached value serves
+  // the envelope routes and the log route.
   findByPublicKey: (publicKey: string) =>
     db
       .select({
@@ -41,8 +43,10 @@ export const appDAO = {
         projectId: apps.projectId,
         platform: apps.platform,
         publicKey: appPublicFields.publicKey,
+        logConfig: appServices.logConfig,
       })
       .from(apps)
+      .leftJoin(appServices, eq(appServices.appId, apps.id))
       .where(eq(apps.publicKey, publicKey))
       .then(([row]) => row),
 
@@ -93,32 +97,25 @@ export const appDAO = {
 };
 
 export const appServiceDAO = {
+  clearScrapeConfig: (appId: string) =>
+    db
+      .update(appServices)
+      .set({ scrapeConfig: null })
+      .where(eq(appServices.appId, appId)),
+
   set: (
     appId: string,
     data: Omit<typeof appServices.$inferInsert, "appId" | "platform">,
-    beforeCommit: (publicKey: string) => unknown = () => {},
   ) =>
-    db.transaction(async (tx) => {
-      const { publicKey, ...saved } = await tx
-        .insert(appServices)
-        .values({ appId, ...data })
-        .onConflictDoUpdate({ target: appServices.appId, set: data })
-        .returning({
-          ...appServiceFields,
-          publicKey: sql<string>`(select ${hexKey(apps.publicKey)} from ${apps} where ${apps.id} = ${appServices.appId})`,
-        })
-        .then(one);
-      await beforeCommit(publicKey);
-      return saved;
-    }),
-
-  findLogConfig: (publicKey: string) =>
     db
-      .select({ logConfig: appServices.logConfig })
-      .from(appServices)
-      .innerJoin(apps, eq(apps.id, appServices.appId))
-      .where(eq(apps.publicKey, publicKey))
-      .then(([row]) => row?.logConfig ?? null),
+      .insert(appServices)
+      .values({ appId, ...data })
+      .onConflictDoUpdate({ target: appServices.appId, set: data })
+      .returning({
+        ...appServiceFields,
+        publicKey: sql<string>`(select ${hexKey(apps.publicKey)} from ${apps} where ${apps.id} = ${appServices.appId})`,
+      })
+      .then(one),
 
   claimDueScrapes: () =>
     db

@@ -401,13 +401,13 @@ describe("Permission grants API", () => {
       name: `missing-${uniq()}`,
       projectIds: [missing],
     });
-    expect(rule.status).toBe(400);
+    expect(rule.status).toBe(409);
 
     const grant = await api("POST", "/api/permissions/grants", {
       identityId: `missing-${uniq()}`,
       projectIds: [missing],
     });
-    expect(grant.status).toBe(400);
+    expect(grant.status).toBe(409);
   });
 
   it("defaults an omitted label to null", async () => {

@@ -9,7 +9,7 @@
 import { describe, it, expect, beforeAll } from "bun:test";
 import { permissionGrantDAO } from "db/dao/permissions/grants";
 import { permissionRuleDAO } from "db/dao/permissions/rules";
-import { dropAllScopes } from "../cache";
+import { forget, keys } from "../cache";
 import { db } from "db";
 import { permissionRules } from "db/schema/permissions";
 import { projectDAO } from "db/dao/projects";
@@ -229,7 +229,7 @@ describe("Permission scope engine", () => {
       projectIds: [projectId],
       isEnabled: true,
     });
-    await dropAllScopes();
+    await forget(keys.scopes);
 
     const after = await handleFetch(`${TEST_ORIGIN}/api/projects`, {
       headers,
@@ -256,7 +256,7 @@ describe("Permission scope engine", () => {
       projectIds: [projectId],
       isEnabled: true,
     });
-    await dropAllScopes();
+    await forget(keys.scopes);
 
     const after = await handleFetch(`${TEST_ORIGIN}/api/projects`, {
       headers,
@@ -277,7 +277,7 @@ describe("Permission scope engine", () => {
       isEnabled: true,
     });
     await createGroupRule(group);
-    await dropAllScopes();
+    await forget(keys.scopes);
 
     for (const claims of [
       { sub, groups: [] },

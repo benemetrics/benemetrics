@@ -14,7 +14,7 @@ import { summarizeReleases } from "../../domain/releases";
 import { objectStore, replayObjectPrefix } from "../../domain/ingest";
 import { isDisallowedLiteral } from "../../domain/egress";
 import { checkLogRegex } from "shared/log-pipeline";
-import { dropAllScopes, forget, keys, store } from "../../cache";
+import { forget, keys } from "../../cache";
 import { forgetApps, isMutation } from "../../auth";
 import {
   displayName,
@@ -84,12 +84,7 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
   )
   .get(
     "/rules",
-    ({ app, query }) =>
-      alertRuleDAO.listPaged({
-        appId: app.id,
-        cursor: query.cursor,
-        limit: query.limit,
-      }),
+    ({ app, query }) => alertRuleDAO.listPaged({ ...query, appId: app.id }),
     { query: idCursorQuery },
   )
   .post(
@@ -146,10 +141,9 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
     "/measurements",
     ({ app, query }) =>
       metricsDAO.listMeasurements({
+        ...query,
         projectId: app.projectId,
         appId: app.id,
-        cursor: query.cursor,
-        limit: query.limit,
       }),
     { query: cursorQuery },
   )
@@ -180,9 +174,11 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
         const problem = checkLogRegex(logConfig.regex);
         if (problem) return status(400, { error: problem });
       }
-      return appServiceDAO.set(app.id, { logConfig }, (publicKey) =>
-        store(keys.apps.byPublicKey(publicKey).logConfig, logConfig),
-      );
+      const { publicKey, ...saved } = await appServiceDAO.set(app.id, {
+        logConfig,
+      });
+      await forget(keys.apps.byPublicKey(publicKey));
+      return saved;
     },
     { body: logConfigSchema },
   )
@@ -193,12 +189,16 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
         return status(400, {
           error: "Scrape URLs must not target disallowed addresses",
         });
-      return appServiceDAO.set(app.id, { scrapeConfig, scrapedAt: null });
+      const { publicKey: _, ...saved } = await appServiceDAO.set(app.id, {
+        scrapeConfig,
+        scrapedAt: null,
+      });
+      return saved;
     },
     { body: scrapeConfigSchema },
   )
   .delete("/scrape-config", async ({ app }) => {
-    await appServiceDAO.set(app.id, { scrapeConfig: null });
+    await appServiceDAO.clearScrapeConfig(app.id);
   })
   .delete(
     "/",
@@ -207,7 +207,7 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
         app.id,
         () => query.purge === "true" && queueAppPurge(app.projectId, app.id),
       );
-      await Promise.all([forgetApps(gone), dropAllScopes()]);
+      await Promise.all([forgetApps(gone), forget(keys.scopes)]);
     },
     { query: arktype({ purge: "'true' | 'false'?" }) },
   )
@@ -216,11 +216,7 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
     async ({ app, query }) => ({
       data: (
         await eventsDAO.list({
-          cursor: query.cursor,
-          limit: query.limit,
-          since: query.since,
-          until: query.until,
-          level: query.level,
+          ...query,
           projectId: app.projectId,
           appId: app.id,
         })
@@ -256,7 +252,7 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
       // The prefix comes from the scope-checked app, never from the
       // request, so a replay id can only address this app's segments.
       const prefix = replayObjectPrefix(app.projectId, app.id, replayId);
-      const cursor = query.cursor;
+      const { cursor } = query;
       if (cursor && !cursor.startsWith(prefix))
         return status(400, { error: "Invalid replay cursor" });
       try {

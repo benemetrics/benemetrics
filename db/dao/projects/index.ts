@@ -82,6 +82,12 @@ export const projectDAO = {
     beforeCommit: (gone: AppKeys[]) => unknown = () => {},
   ) => {
     return db.transaction(async (tx) => {
+      // Locked first, so no app can be added between the two deletes.
+      await tx
+        .select({ id: projects.id })
+        .from(projects)
+        .where(eq(projects.id, id))
+        .for("update");
       const gone = await tx
         .delete(apps)
         .where(eq(apps.projectId, id))

@@ -74,7 +74,8 @@ export default function MetricsSetupPage() {
   const remove = async () => {
     setSaving(true);
     try {
-      updateApp(await api.delete<AppService>(`/api/apps/${params.appId}/scrape-config`));
+      await api.delete(`/api/apps/${params.appId}/scrape-config`);
+      updateApp({ scrapeConfig: null });
       setForm(toForm(null));
       setDirty(false);
       toast.success("Scrape target removed");

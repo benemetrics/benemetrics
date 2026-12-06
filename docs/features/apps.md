@@ -33,7 +33,8 @@ in its own table, so platforms grow independently. Service apps have
 
 The row is created by the first save. Its foreign key carries the platform,
 and a check pins it to `service`, so the database itself refuses log or scrape
-setup for any other app. The API answers such a save with a 400, and
+setup for any other app. The API answers such a save with a 409 (foreign
+key violated); the frontend only offers this setup on service apps. And
 `POST /api/:id/logs` rejects the keys of non-service apps with a 400: only
 a service app can have a log setup, so the missing setup is the one check.
 
@@ -169,7 +170,11 @@ of them.
   updated.
 - **Delete:** removes the app with its issues, alert rules, source maps and
   source map upload token, and stops ingest at once. Stored events, metrics and replays are
-  kept (unreachable) until retention expires them, unless:
+  kept (unreachable) until retention expires them. This is deliberate, for
+  regulatory reasons: a plain delete must not destroy stored telemetry
+  before its retention period ends. Do not make purging the default, and
+  do not report the kept data as a leak or a bug. Only an explicit purge
+  removes it early:
 - **Delete with `purge=true`:** a background job deletes the app's events,
   metrics, issue events and replays after `APP_PURGE_DELAY_MS`
   (default 1 hour). The delay lets events already in flight land first.
@@ -207,7 +212,7 @@ live here.
   `(id, platform)`, the target of each platform table's foreign key. `app_services` carries the platform in its key, pinned to
   `service` by a check, so the database itself refuses setup for other apps.
   The setup routes have no platform check of their own: the foreign key
-  violation is their 400.
+  violation is their 409, like every foreign key violation.
 - `app_sdks` does the same for the SDK platforms. Its row has no single
   platform to default to, so the rotation copies it from `apps` in one
   `insert … select` that skips service apps; an empty result is the
@@ -215,7 +220,7 @@ live here.
   `app_sdks`, so source maps cannot exist without an SDK row and are deleted
   with it.
 - Upload requests resolve their token through the cache under
-  `keys.apps.byToken(tokenHash)`, and a rotation deletes the old hash's node.
+  `keys.apps.byToken(tokenHash)`, and a rotation forgets the old hash's root.
   `lastUsedAt` is
   written in the background, at most once a minute, so no upload request
   waits on it.
@@ -229,99 +234,55 @@ live here.
 - The DSN path's project id is never read: Sentry SDKs require an integer
   there, and the public key alone identifies the app.
 - The ingest routes (envelope, `/store/`, `/logs`, OTLP) live together in
-  `backend/routes/events.ts`. Envelope, `/store/` and OTLP sit behind
-  `.resolve(authorizedApp)`; `/logs` sits behind `authorizedLogApp`, which
-  also returns the log setup. Each handler receives the app the way
-  `/api/apps/:appId` routes do. The OFREP and flag tracking routes use
-  `authorizedApp`.
+  `backend/routes/public/events.ts`, all behind `.resolve(authorizedApp)`.
+  The app it resolves carries its `logConfig`, which `/logs` reads, so one
+  cached value serves every ingest route. The OFREP and flag tracking
+  routes use `authorizedApp` too.
 - `authorizedApp` (`backend/auth.ts`) checks the key is 32 hex characters
   before the lookup: anything else can never match, and reaching the uuid
   column with it would throw instead of answering 401.
 - Redis is only a cache in front of Postgres, never the source of truth.
-  Every Redis key lives in one tree, `keys` in `backend/cache.ts`. A node
-  groups the keys of one app or credential under one prefix: `byId(id)` is
-  `project` (`apps:<id>:project`), `byPublicKey(pk)` is `row` (`apps:<pk>`)
-  and `logConfig` (`apps:<pk>:log-config`), `byToken` is `row`
-  (`apps:upload:<hash>`). `forget(node)` deletes every key of the node in
-  one `DEL`, with no `SCAN`. A new cached value is a new leaf, and every
-  delete of that node picks it up.
-- Every ingest path and OFREP flag evaluation resolve a key through the
-  read-through cache on `byPublicKey(pk).row`: the key's app (`id`,
-  `projectId`, `platform`, `publicKey`), so a hit is one Redis `GET` and
-  never touches Postgres. `/logs` reads `row` and `logConfig` in one `MGET`
-  (`cachedMany`), so it is one round trip as well. Unknown keys and apps
-  without a log setup are not cached, so they always reach Postgres.
-- `backend/cache.ts` has these calls. `cached(key, load)` returns the cached
-  value, or runs `load` and stores a non-empty result with a plain `SET`.
-  `store(key, value)` is a plain `SET` for writers that have the new value.
-  Entries live 5 minutes. A reader that loaded a value just before a write
-  and stores it just after leaves that stale value until it expires or the
-  next write; Postgres is never wrong, so that is the bound. Concurrent
-  calls for one key share one lookup. A Redis failure falls back to `load`
-  and stores nothing.
-- `cachedMany(entries)` reads several keys in one `MGET` and runs `cached`
-  for each miss, so a full hit is one round trip.
-- The writers know which keys they change from the write itself: rotating
+  Every cached tree has a root (`keys` in `backend/cache.ts`): `apps:<id>`
+  (`project`), `apps:<publicKey>` (`app`, with its log setup),
+  `apps:upload:<hash>` (`sdk`) and `scopes` (the permission sets). Values
+  live at `<root>:<version>:<field>`; the version counter is `<root>:v`.
+- `cached(root, { field: load })` reads the version, then every field in
+  one `MGET`: two round trips on a hit, and Postgres is not touched. A miss
+  runs `load` and stores a found value with a plain `SET … EX 300` under
+  the version it read. A miss is never stored: keys come from callers, so
+  storing them would let anyone fill Redis with random ones. Unknown keys
+  therefore always reach Postgres, one primary-key read each; rate-limit
+  them at the proxy if that ever matters.
+- `forget(...roots)` bumps each root's version after the commit; values are
+  never deleted. A reader that loaded the old row before the commit stores
+  it under the old version, where nobody reads, so a write is never undone
+  by a slow reader. The counter lives an hour, longer than any value, so a
+  counter that expires and restarts finds nothing left under old versions.
+- The writers know which roots they change from the write itself: rotating
   the key returns `old.public_key`, rotating the upload token returns
-  `old.token_hash`, and deleting an app or project returns each app's public
-  key and token hash (`appKeyFields`), which `forgetApps` forgets.
-  Saving the log setup gets the app's public key from the upsert's
-  `RETURNING` and stores only the `logConfig` leaf, inside the transaction
-  while the `app_services` row is still locked. Two concurrent saves
-  therefore reach Redis in the same order as Postgres, and a failed store
-  rolls the save back. It never writes the app's `row`. A save that
-  returned the key just before a rotation writes the old key's leaf, which
-  is never served: `/logs` answers 401 when the key has no app.
-- Admins (the `OIDC_ADMIN_GROUP` claim) skip every access check:
-  `permissions` returns `perms: null` for them without touching Redis.
-- For everyone else, access lives in Redis keys that only writers and the
-  rebuild set: `keys.access.user(identityId)` (`access:user:<id>`) from the identity's enabled
-  grant and `keys.access.group(group)` from the group's enabled rules, each
-  `{ [projectId]: writable }`. `permissions` reads the user's key and one per
-  token group in one `MGET` and merges them. No key at all is a 401; a write
-  by someone with no writable project is a 403.
-- The grant and rule DAOs refresh the keys of the identities and groups a
-  write touches, the old and the new one when an update renames them
-  (`RETURNING old.*`). Deleting a project refreshes the identities and groups
-  linked to it. Creating projects or apps changes nobody's access.
-- `appProject` (`routes/apps.ts`) reads the app's project id through
-  `cached` on `keys.apps.byId(id).project`, so a hit is one Redis `GET`, and
-  answers 404 for an unknown app, for admins too. Apps never move, so
-  nothing but a delete changes the value: the app and project delete routes
-  forget the node through `forgetApps`.
-- `assertAccess({ request, perms, projectId })` passes for admins and
-  otherwise answers 404 when the project is not in the caller's access or is
-  read-only for a mutation: never 403, so nothing reveals that a project or
-  app exists. Every route under `/apps/:appId`, issues included, lives in
-  the one `/:appId` group of `routes/apps.ts`, which runs
-  `.resolve(appProject)` then `.onBeforeHandle(assertAccess)` once for all of
-  them; the issue list and detail logic lives in `domain/issues.ts`. Project
-  routes pass the path id; flag and
-  segment routes pass the loaded row's project id. Admin requests on an
-  unknown project id reach the handlers, which answer with their own 404 or
-  an empty list.
-- `keys.access.ready` (`access:ready`) marks a complete rebuild of the access keys. It
-  expires after 5 minutes, and the next read after that (or after Redis lost its data)
-  rebuilds the set from Postgres, once per process, then answers. So
-  anything a write could not reach is corrected within 5 minutes: a Redis
-  write that failed after the database commit, a rebuild that read the rows
-  just before a write and stored them just after it, or two concurrent edits
-  of one grant or rule.
-- The rebuild overwrites every access key and gives each a 10 minute TTL,
-  longer than the marker's, so a key never lapses while its marker stands;
-  writers set the same TTL. A key no rebuild rewrites (a grant or rule that
-  is gone) expires on its own.
-- A cached project id can outlive its app: a delete that lands between the
-  access check and the handler, an app deleted outside the routes, or a
-  reader that stored the id just after the delete's `DEL`, for up to 5
-  minutes. So every write scopes itself to the app id and returns
-  `undefined` for a missing row, and the routes answer 404. Saving the log setup of a missing app fails earlier, on the
-  `app_services` foreign key, with the same 400 an SDK app gets.
-- Routes resolve the caller with `.resolve(permissions)` in each route file,
-  so it runs once per request.
-- Metrics without an app or project read the caller's projects
-  (`projectId IN …`), or everything for admins. The NATS live feed allows an
-  admin every project's subjects.
+  `old.token_hash`, saving the log setup returns the app's public key, and
+  deleting an app or project returns each app's id, public key and token
+  hash (`appKeyFields`), which `forgetApps` forgets.
+- Permissions are resolved once per request by the resolver of
+  `routes/authenticated/index.ts`, through `accessFor(user)`
+  (`backend/access.ts`). Per user and sorted IdP groups, two Redis sets
+  under `scopes:<v>:<user>:<groups>` hold the readable ids (`<id>`) and the
+  writable ones (`<id>:w`) of apps and projects; `*` marks a loaded set.
+  Admins (the `OIDC_ADMIN_GROUP` claim) share one pair holding every
+  project and app. A check is one `SMISMEMBER`. Any grant, rule, project or
+  app write calls `forget(keys.scopes)`.
+- The `/apps/:appId` and `/projects/:projectId` resolvers answer 404 for an
+  id outside the caller's scope, 403 for a mutation without write access,
+  and 200 with no body for a DELETE outside the scope (the delete is
+  idempotent and the answer leaks nothing). Issues and metrics live under
+  `/apps/:appId`, feature flags and segments under `/projects/:projectId`.
+  Admin-only routes (project create, delete and duplicate, source map
+  tokens, permissions, settings, notifications) live in `routes/admin`.
+- A cached project id can outlive its app for a request already past the
+  access check, so every write scopes itself to the app id and returns
+  `undefined` for a missing row, and the routes answer 404.
+- The NATS live feed allows a user the subjects of the projects in their
+  scope.
 - Nothing filters by retention at read time. ClickHouse drops expired rows
   when it merges them away, a few hours late at most, and the daily issue
   cleanup deletes Postgres issues whose last event is older than retention.

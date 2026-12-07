@@ -13,13 +13,22 @@ import type { Admin } from ".";
 export const adminProjectRoutes = new Elysia<"/projects", Admin>({
   prefix: "/projects",
 })
-  .post(
-    "/",
-    ({ body }) => projectDAO.create(body),
+  .post("/", ({ body }) => projectDAO.create(body), {
+    body: arktype({
+      name: displayName,
+      "description?": projectDescription,
+    }),
+  })
+  // Every project, searched by name prefix, for the permission pickers.
+  .get(
+    "/search",
+    ({ query: { q, ...page } }) => projectDAO.search(q ?? "", page),
     {
-      body: arktype({
-        name: displayName,
-        "description?": projectDescription,
+      query: arktype({
+        "q?": "string <= 200",
+        "cursor?": "string.uuid",
+        "cursorName?": "string <= 200",
+        "limit?": "string.integer.parse",
       }),
     },
   )

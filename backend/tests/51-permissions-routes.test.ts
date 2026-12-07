@@ -63,8 +63,14 @@ interface GrantDto {
   updatedAt: string;
 }
 
+/** A list row: its linked projects come named, for the pickers. */
+type Listed<T> = Omit<T, "projectIds"> & {
+  projects: { id: string; name: string }[];
+};
+
 let projectA = "";
 let projectB = "";
+let nameA = "";
 
 beforeAll(async () => {
   const [a, b] = await Promise.all([
@@ -73,6 +79,7 @@ beforeAll(async () => {
   ]);
   projectA = a.id;
   projectB = b.id;
+  nameA = a.name;
 });
 
 describe("Permission rules API", () => {
@@ -192,10 +199,12 @@ describe("Permission rules API", () => {
       }),
     );
 
-    const all = await json<RuleDto[]>(
+    const all = await json<Listed<RuleDto>[]>(
       await api("GET", "/api/permissions/rules?limit=200"),
     );
-    expect(all.some((rule) => rule.id === created.id)).toBe(true);
+    expect(all.find((rule) => rule.id === created.id)?.projects).toEqual([
+      { id: projectA, name: nameA },
+    ]);
 
     const page = await json<RuleDto[]>(
       await api("GET", "/api/permissions/rules?limit=1"),
@@ -423,13 +432,16 @@ describe("Permission grants API", () => {
     const created = await json<GrantDto>(
       await api("POST", "/api/permissions/grants", {
         identityId: `list-${uniq()}`,
+        projectIds: [projectA],
       }),
     );
 
-    const all = await json<GrantDto[]>(
+    const all = await json<Listed<GrantDto>[]>(
       await api("GET", "/api/permissions/grants?limit=200"),
     );
-    expect(all.some((grant) => grant.id === created.id)).toBe(true);
+    expect(all.find((grant) => grant.id === created.id)?.projects).toEqual([
+      { id: projectA, name: nameA },
+    ]);
 
     const page = await json<GrantDto[]>(
       await api("GET", "/api/permissions/grants?limit=1"),

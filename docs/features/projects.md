@@ -31,6 +31,7 @@ routes neither list nor change.
 | `POST /api/projects`                 | Admins                |
 | `POST /api/projects/:id/duplicate`   | Admins                |
 | `DELETE /api/projects/:id`           | Admins                |
+| `GET /api/projects/search`           | Admins                |
 
 An id outside the caller's scope is a 404, a write without write access a
 403, and a DELETE outside the scope a 200 with no body.
@@ -70,7 +71,26 @@ served.
 `GET /api/projects/:id` stays a plain row: the app layout and the flags page
 read it on every load for the name and `canWrite`, and need no counts.
 
+## Search
+
+`GET /api/projects/search?q=` lists every project whose name starts with
+`q`, ignoring case, in name order; an empty `q` lists them all. It pages by
+the last row: `cursor` (its id) and `cursorName` (its name). The permission
+pickers use it, so an admin scrolls through every project or narrows them
+from the first letter. The rule and grant lists return each linked project
+named (`projects: [{ id, name }]`), so the page never loads every project to
+name them. Create and update still take and return `projectIds`.
+
 ## Implementation notes
+
+- The search reads the `projects_search_index` btree on `(lower(name)
+  collate "C", id)`. A trigram index cannot serve a prefix of one or two
+  letters; a C-collation btree serves any prefix. The prefix is a range of
+  the index (from the greater of the prefix and the cursor, to below the
+  prefix followed by the highest code point) rather than a `^@` filter: a
+  cached generic plan cannot turn `^@ $1` into index bounds and would filter
+  the whole index. A page reads about one index leaf and its rows, whatever
+  the prefix or the depth.
 
 - Access is resolved in two steps (`db/dao/permissions/scope.ts`), the same
   for admins and everyone else. `scopeDAO.sources` reads the caller's

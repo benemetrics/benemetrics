@@ -1,4 +1,5 @@
 import { db, type DbConn } from "db";
+import { projects } from "db/schema/project";
 import {
   permissionGrantPublicFields,
   permissionGrants,
@@ -12,19 +13,20 @@ import { one, whereNotNull } from "db/utils";
 async function projectsByGrant(
   grantIds: string[],
   conn: DbConn = db,
-): Promise<Map<string, string[]>> {
-  const byGrant = new Map<string, string[]>();
+): Promise<Map<string, { id: string; name: string }[]>> {
+  const byGrant = new Map<string, { id: string; name: string }[]>();
   if (grantIds.length === 0) return byGrant;
   for (const row of await conn
     .select({
       grantId: permissionsGrantsProjects.permissionGrantId,
-      projectId: permissionsGrantsProjects.projectId,
+      project: { id: projects.id, name: projects.name },
     })
     .from(permissionsGrantsProjects)
+    .innerJoin(projects, eq(projects.id, permissionsGrantsProjects.projectId))
     .where(inArray(permissionsGrantsProjects.permissionGrantId, grantIds))) {
     const list = byGrant.get(row.grantId);
-    if (list) list.push(row.projectId);
-    else byGrant.set(row.grantId, [row.projectId]);
+    if (list) list.push(row.project);
+    else byGrant.set(row.grantId, [row.project]);
   }
   return byGrant;
 }
@@ -69,10 +71,10 @@ export const permissionGrantDAO = {
       .orderBy(desc(permissionGrants.id))
       .limit(cursorLimit(options?.limit));
 
-    const projects = await projectsByGrant(data.map((row) => row.id));
+    const linked = await projectsByGrant(data.map((row) => row.id));
     return data.map((row) => ({
       ...row,
-      projectIds: projects.get(row.id) ?? [],
+      projects: linked.get(row.id) ?? [],
     }));
   },
 
@@ -97,7 +99,10 @@ export const permissionGrantDAO = {
         row && {
           ...row,
           projectIds:
-            projectIds ?? (await projectsByGrant([id], tx)).get(id) ?? [],
+            projectIds ??
+            ((await projectsByGrant([id], tx)).get(id) ?? []).map(
+              ({ id }) => id,
+            ),
         }
       );
     }),

@@ -1,4 +1,5 @@
 import { db, type DbConn } from "db";
+import { projects } from "db/schema/project";
 import {
   adminRuleId,
   permissionRulePublicFields,
@@ -20,19 +21,20 @@ interface PermissionRuleInput {
 async function projectsByRule(
   ruleIds: string[],
   conn: DbConn = db,
-): Promise<Map<string, string[]>> {
-  const byRule = new Map<string, string[]>();
+): Promise<Map<string, { id: string; name: string }[]>> {
+  const byRule = new Map<string, { id: string; name: string }[]>();
   if (ruleIds.length === 0) return byRule;
   for (const row of await conn
     .select({
       ruleId: permissionsRulesProjects.permissionRuleId,
-      projectId: permissionsRulesProjects.projectId,
+      project: { id: projects.id, name: projects.name },
     })
     .from(permissionsRulesProjects)
+    .innerJoin(projects, eq(projects.id, permissionsRulesProjects.projectId))
     .where(inArray(permissionsRulesProjects.permissionRuleId, ruleIds))) {
     const list = byRule.get(row.ruleId);
-    if (list) list.push(row.projectId);
-    else byRule.set(row.ruleId, [row.projectId]);
+    if (list) list.push(row.project);
+    else byRule.set(row.ruleId, [row.project]);
   }
   return byRule;
 }
@@ -85,10 +87,10 @@ export const permissionRuleDAO = {
       .orderBy(desc(permissionRules.id))
       .limit(cursorLimit(options?.limit));
 
-    const projects = await projectsByRule(data.map((row) => row.id));
+    const linked = await projectsByRule(data.map((row) => row.id));
     return data.map((row) => ({
       ...row,
-      projectIds: projects.get(row.id) ?? [],
+      projects: linked.get(row.id) ?? [],
     }));
   },
 
@@ -107,7 +109,9 @@ export const permissionRuleDAO = {
           ...(data.canWrite !== undefined ? { canWrite: data.canWrite } : {}),
           updatedAt: new Date().toISOString(),
         })
-        .where(and(eq(permissionRules.id, id), ne(permissionRules.id, adminRuleId)))
+        .where(
+          and(eq(permissionRules.id, id), ne(permissionRules.id, adminRuleId)),
+        )
         .returning(permissionRulePublicFields);
       if (row && data.projectIds !== undefined) {
         await setProjects(id, data.projectIds, tx);
@@ -116,7 +120,10 @@ export const permissionRuleDAO = {
         row && {
           ...row,
           projectIds:
-            data.projectIds ?? (await projectsByRule([id], tx)).get(id) ?? [],
+            data.projectIds ??
+            ((await projectsByRule([id], tx)).get(id) ?? []).map(
+              ({ id }) => id,
+            ),
         }
       );
     }),
@@ -133,7 +140,9 @@ export const permissionRuleDAO = {
         );
       await tx
         .delete(permissionRules)
-        .where(and(eq(permissionRules.id, id), ne(permissionRules.id, adminRuleId)));
+        .where(
+          and(eq(permissionRules.id, id), ne(permissionRules.id, adminRuleId)),
+        );
     }),
 
   // The admin rule follows OIDC_ADMIN_GROUP; the server sets it on start.

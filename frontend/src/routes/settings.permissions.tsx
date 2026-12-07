@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, FolderKanban, KeyRound, Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Btn } from "@/components/ui-kit";
@@ -9,10 +9,14 @@ import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import {
   usePermissions,
+  useProjectSearch,
   type PermissionGrantRecord,
   type PermissionRuleRecord,
   type ProjectOption,
 } from "@/hooks/use-permissions";
+
+/** A rule or grant write: the project scope goes as ids. */
+type ScopePatch<T> = Partial<Omit<T, "projects">> & { projectIds?: string[] };
 
 function ProjectChip({ name, onRemove }: { name: string; onRemove?: () => void }) {
   return (
@@ -41,75 +45,122 @@ function ProjectChip({ name, onRemove }: { name: string; onRemove?: () => void }
 
 function ProjectPicker({
   selected,
-  exclude = [],
-  projects,
   onChange,
   label,
 }: {
-  selected: string[];
-  exclude?: string[];
-  projects: ProjectOption[];
-  onChange: (ids: string[]) => void;
+  selected: ProjectOption[];
+  onChange: (next: ProjectOption[]) => void;
   label: string;
 }) {
-  const options = projects.filter((project) => !exclude.includes(project.id));
-  const toggle = (id: string) =>
-    onChange(selected.includes(id) ? selected.filter((value) => value !== id) : [...selected, id]);
+  const toggle = (project: ProjectOption) =>
+    onChange(
+      selected.some(({ id }) => id === project.id)
+        ? selected.filter(({ id }) => id !== project.id)
+        : [...selected, project],
+    );
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      {selected.map((id) => (
-        <ProjectChip
-          key={id}
-          name={projects.find((project) => project.id === id)?.name ?? id}
-          onRemove={() => toggle(id)}
-        />
+      {selected.map((project) => (
+        <ProjectChip key={project.id} name={project.name} onRemove={() => toggle(project)} />
       ))}
-      {options.length > 0 && (
-        <Popover>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              aria-label={label}
-              className="inline-flex items-center gap-1 rounded-full border border-dashed px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary"
-            >
-              <Plus className="h-3 w-3" />
-              {selected.length ? "Add" : "Add project"}
-            </button>
-          </PopoverTrigger>
-          <PopoverContent align="start" className="w-60 p-1">
-            <p className="px-2 py-1.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-              Projects
-            </p>
-            {options.map((project) => {
-              const on = selected.includes(project.id);
-              return (
-                <button
-                  key={project.id}
-                  type="button"
-                  role="menuitemcheckbox"
-                  aria-checked={on}
-                  onClick={() => toggle(project.id)}
-                  className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted"
-                >
-                  <span
-                    className={cn(
-                      "flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border",
-                      on ? "border-primary bg-primary text-primary-foreground" : "border-input",
-                    )}
-                  >
-                    {on && <Check className="h-3 w-3" />}
-                  </span>
-                  <span className="truncate">{project.name}</span>
-                </button>
-              );
-            })}
-          </PopoverContent>
-        </Popover>
-      )}
-      {!selected.length && !options.length && (
-        <span className="text-xs text-muted-foreground">No projects</span>
-      )}
+      <Popover>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label={label}
+            className="inline-flex items-center gap-1 rounded-full border border-dashed px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary"
+          >
+            <Plus className="h-3 w-3" />
+            {selected.length ? "Add" : "Add project"}
+          </button>
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-60 p-1">
+          <ProjectSearch selected={selected} onToggle={toggle} />
+        </PopoverContent>
+      </Popover>
     </div>
+  );
+}
+
+/**
+ * The picker's list: searches as the admin types (by name prefix; empty
+ * lists every project) and loads the next page when its end scrolls into
+ * view. It mounts with the open popover, so a closed picker asks nothing.
+ */
+function ProjectSearch({
+  selected,
+  onToggle,
+}: {
+  selected: ProjectOption[];
+  onToggle: (project: ProjectOption) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const { data, error, loadMore } = useProjectSearch(query.trim());
+  const end = useRef<HTMLDivElement>(null);
+  const next = () => loadMore().catch(() => toast.error("Failed to load more projects."));
+
+  // A new observer reports the current state at once, so after each page it
+  // loads another while the end is still visible.
+  useEffect(() => {
+    const node = end.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) void next();
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [loadMore]);
+
+  return (
+    <>
+      <input
+        autoFocus
+        aria-label="Search projects"
+        placeholder="Search projects"
+        value={query}
+        maxLength={200}
+        onChange={(e) => setQuery(e.target.value)}
+        className="mb-1 w-full rounded-sm border bg-background px-2 py-1.5 text-sm outline-none focus:border-primary"
+      />
+      <div className="max-h-64 overflow-y-auto">
+        {data?.projects.map((project) => {
+          const on = selected.some(({ id }) => id === project.id);
+          return (
+            <button
+              key={project.id}
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={on}
+              onClick={() => onToggle(project)}
+              className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted"
+            >
+              <span
+                className={cn(
+                  "flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border",
+                  on ? "border-primary bg-primary text-primary-foreground" : "border-input",
+                )}
+              >
+                {on && <Check className="h-3 w-3" />}
+              </span>
+              <span className="truncate">{project.name}</span>
+            </button>
+          );
+        })}
+        {data?.projects.length === 0 && (
+          <p className="px-2 py-1.5 text-xs text-muted-foreground">No projects match</p>
+        )}
+        {error && (
+          <p role="alert" className="px-2 py-1.5 text-xs text-destructive">
+            {error}
+          </p>
+        )}
+        {data?.more && (
+          <div ref={end} className="flex justify-center py-1">
+            <Btn onClick={() => void next()}>More</Btn>
+          </div>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -117,12 +168,12 @@ const inputCls =
   "w-full rounded-md border bg-background px-2.5 py-1.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20";
 
 export default function PermissionsPage() {
-  const { projects, rules, grants, error, loading, reload } = usePermissions();
+  const { rules, grants, error, loading, reload } = usePermissions();
   const [userId, setUserId] = useState("");
   const [newIdentity, setNewIdentity] = useState("");
   const [newName, setNewName] = useState("");
   const [newOidc, setNewOidc] = useState("");
-  const [newProjects, setNewProjects] = useState<string[]>([]);
+  const [newProjects, setNewProjects] = useState<ProjectOption[]>([]);
   const [newCanWrite, setNewCanWrite] = useState(false);
   const [newEnabled, setNewEnabled] = useState(true);
   const [tried, setTried] = useState(false);
@@ -148,7 +199,10 @@ export default function PermissionsPage() {
   const selected = userOptions.find((user) => user.identityId === userId) ?? userOptions[0];
   const grant = grants.find((entry) => entry.identityId === selected?.identityId);
 
-  const updateRule = async (rule: PermissionRuleRecord, patch: Partial<PermissionRuleRecord>) => {
+  const updateRule = async (
+    rule: PermissionRuleRecord,
+    patch: ScopePatch<PermissionRuleRecord>,
+  ) => {
     try {
       await api.patch(`/api/permissions/rules/${rule.id}`, patch);
       reload();
@@ -157,7 +211,7 @@ export default function PermissionsPage() {
     }
   };
 
-  const saveGrant = async (patch: Partial<PermissionGrantRecord>) => {
+  const saveGrant = async (patch: ScopePatch<PermissionGrantRecord>) => {
     if (!selected) return;
     try {
       if (grant) {
@@ -206,7 +260,7 @@ export default function PermissionsPage() {
       await api.post("/api/permissions/rules", {
         name: newName.trim(),
         group: newOidc.trim(),
-        projectIds: newProjects,
+        projectIds: newProjects.map(({ id }) => id),
         isEnabled: newEnabled,
         canWrite: newCanWrite,
       });
@@ -248,9 +302,10 @@ export default function PermissionsPage() {
                 </div>
                 <ProjectPicker
                   label={`Add project to ${rule.name}`}
-                  selected={rule.projectIds}
-                  projects={projects}
-                  onChange={(ids) => void updateRule(rule, { projectIds: ids })}
+                  selected={rule.projects}
+                  onChange={(next) =>
+                    void updateRule(rule, { projectIds: next.map(({ id }) => id) })
+                  }
                 />
                 <div className="flex flex-wrap items-center gap-3">
                   <label className="flex items-center gap-2 text-xs font-medium">
@@ -342,7 +397,6 @@ export default function PermissionsPage() {
             <ProjectPicker
               label="Add project to new group"
               selected={newProjects}
-              projects={projects}
               onChange={setNewProjects}
             />
           </div>
@@ -404,9 +458,8 @@ export default function PermissionsPage() {
               <p className="text-xs font-medium text-muted-foreground">Allowed projects</p>
               <ProjectPicker
                 label={`Allow project for ${selected.name}`}
-                selected={grant?.projectIds ?? []}
-                projects={projects}
-                onChange={(ids) => void saveGrant({ projectIds: ids })}
+                selected={grant?.projects ?? []}
+                onChange={(next) => void saveGrant({ projectIds: next.map(({ id }) => id) })}
               />
             </div>
             <div className="flex flex-wrap items-center gap-4">

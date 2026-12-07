@@ -1005,6 +1005,46 @@ describe("Projects & Apps Management", () => {
   });
 });
 
+describe("Project search", () => {
+  const search = async (query: string) =>
+    (await (
+      await apiRequest("GET", `/api/projects/search?${query}`)
+    ).json()) as { id: string; name: string }[];
+
+  it("finds projects by name prefix, case-insensitive, in name order", async () => {
+    const prefix = `s${crypto.randomUUID().slice(0, 8)}`;
+    for (const name of ["Beta", "alpine", "Alpha"])
+      await projectDAO.create({ name: `${prefix}${name}` });
+
+    expect((await search(`q=${prefix}AL`)).map(({ name }) => name)).toEqual([
+      `${prefix}Alpha`,
+      `${prefix}alpine`,
+    ]);
+    // A wildcard is a plain character, not a pattern.
+    expect(await search(`q=${prefix}%25`)).toEqual([]);
+
+    // Page by page, the cursor being the last row's id and name.
+    const names: string[] = [];
+    let last: { id: string; name: string } | undefined;
+    for (let page = 0; page < 4; page++) {
+      const cursor = last
+        ? `&cursor=${last.id}&cursorName=${encodeURIComponent(last.name)}`
+        : "";
+      const rows = await search(`q=${prefix.toUpperCase()}&limit=1${cursor}`);
+      names.push(...rows.map(({ name }) => name));
+      last = rows.at(-1);
+    }
+    expect(names).toEqual([`${prefix}Alpha`, `${prefix}alpine`, `${prefix}Beta`]);
+  });
+
+  it("lists every project in name order for an empty search", async () => {
+    const rows = await search("limit=200");
+    expect(rows.length).toBeGreaterThan(0);
+    const keys = rows.map(({ name }) => name.toLowerCase());
+    expect(keys).toEqual(keys.toSorted());
+  });
+});
+
 describe("Versioned cache", () => {
   it("serves a filled value until the root is forgotten", async () => {
     const root = `test:${crypto.randomUUID()}`;

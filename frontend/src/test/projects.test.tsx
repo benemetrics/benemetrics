@@ -180,26 +180,39 @@ it("opens no form of the source project on its copy", async () => {
   expect(screen.queryByText("Edit alert channel")).toBeNull();
 });
 
-it("names a rule's project that sits past the first page of projects", async () => {
+const rule = {
+  id: "r",
+  name: "rule",
+  group: "g",
+  projects: [{ id: "old", name: "Oldest project" }],
+  isEnabled: true,
+  canWrite: false,
+  updatedAt: "",
+};
+
+it("names a rule's projects without loading every project", async () => {
   signIn(["admin"]);
-  const fillers = Array.from({ length: 100 }, (_, i) => ({ id: `f${i}`, name: `filler ${i}` }));
-  routes = {
-    "GET /api/projects?limit=100": fillers,
-    "GET /api/projects?limit=100&cursor=f99": [{ id: "old", name: "Oldest project" }],
-    "GET /api/permissions/rules?limit=100": [
-      {
-        id: "r",
-        name: "rule",
-        group: "g",
-        projectIds: ["old"],
-        isEnabled: true,
-        canWrite: false,
-        updatedAt: "",
-      },
-    ],
-  };
+  routes = { "GET /api/permissions/rules?limit=100": [rule] };
   show("/", "/", <SettingsPermissionsPage />);
   expect(await screen.findByText("Oldest project")).toBeTruthy();
+  expect(calls.some((call) => call.startsWith("GET /api/projects"))).toBe(false);
+});
+
+it("searches projects as the admin types and adds the one picked", async () => {
+  signIn(["admin"]);
+  routes = {
+    "GET /api/permissions/rules?limit=100": [rule],
+    "GET /api/projects/search?q=al&limit=50": [{ id: "a", name: "Alpha" }],
+  };
+  show("/", "/", <SettingsPermissionsPage />);
+  fireEvent.click(await screen.findByLabelText("Add project to rule"));
+  fireEvent.change(await screen.findByLabelText("Search projects"), {
+    target: { value: " al" },
+  });
+  fireEvent.click(await screen.findByText("Alpha"));
+  await waitFor(() => expect(calls).toContain("PATCH /api/permissions/rules/r"));
+  // The empty search came first: it lists every project.
+  expect(calls).toContain("GET /api/projects/search?q=&limit=50");
 });
 
 it("renders Not Found for a malformed project or app id", async () => {

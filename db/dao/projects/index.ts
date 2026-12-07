@@ -7,7 +7,7 @@ import {
 import { apps, appKeyFields, type AppKeys } from "db/schema/apps";
 import { adminRuleId, permissionsRulesProjects } from "db/schema/permissions";
 import { eq, desc, inArray, sql } from "drizzle-orm";
-import { MAX_LIMIT } from "../cursor";
+import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { one } from "db/utils";
 import type { Scope } from "../permissions/scope";
 
@@ -19,7 +19,9 @@ import type { Scope } from "../permissions/scope";
 const overviewFields = {
   ...projectPublicFields,
   flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = projects.id)`,
-  apps: sql<{ id: string; name: string; platform: string; openIssues: number }[]>`coalesce((
+  apps: sql<
+    { id: string; name: string; platform: string; openIssues: number }[]
+  >`coalesce((
     select jsonb_agg(jsonb_build_object('id', a.id, 'name', a.name, 'platform', a.platform, 'openIssues',
       (select count(*)::int from issues i where i.app_id = a.id and i.status = 'unresolved')) order by a.id)
     from (select id, name, platform from apps where project_id = projects.id order by id limit 200) a
@@ -45,11 +47,7 @@ export const projectDAO = {
           .from(project),
       ),
     );
-    return db
-      .with(project, adminLink)
-      .select()
-      .from(project)
-      .then(one);
+    return db.with(project, adminLink).select().from(project).then(one);
   },
 
   duplicate: (
@@ -149,6 +147,32 @@ export const projectDAO = {
       .innerJoin(projects, eq(projects.id, scope.projectId))
       .orderBy(desc(projects.id))
       .limit(MAX_LIMIT),
+
+  /**
+   * Every project whose name starts with `prefix` (case-insensitive; empty
+   * matches all), in name order, a page at a time from the search index.
+   * The cursor is the last row's id and name. The prefix is a range of the
+   * index, not a `^@` filter: a cached generic plan cannot turn `^@ $1` into
+   * index bounds and filters the whole index instead. The scan starts at the
+   * greater of the prefix and the cursor (one row comparison, so btree seeks
+   * straight to it) and ends below the prefix followed by the highest code
+   * point. Without a cursor it starts at the prefix (names are never empty).
+   */
+  search: (
+    prefix: string,
+    page: { cursor?: string; cursorName?: string; limit?: number },
+  ) =>
+    db
+      .select({ id: projects.id, name: projects.name })
+      .from(projects)
+      .where(
+        sql`(lower(${projects.name}) collate "C", ${projects.id})
+            > (greatest(lower(${prefix}), lower(${page.cursorName ?? ""})) collate "C",
+               ${page.cursor ?? "00000000-0000-0000-0000-000000000000"}::uuid)
+          and lower(${projects.name}) collate "C" < lower(${prefix}) || chr(1114111)`,
+      )
+      .orderBy(sql`lower(${projects.name}) collate "C"`, projects.id)
+      .limit(cursorLimit(page.limit)),
 
   /** A project's page. */
   overview: (id: string) =>

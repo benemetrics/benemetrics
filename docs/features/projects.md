@@ -50,7 +50,8 @@ An id outside the caller's scope is a 404, a write without write access a
 
 ## Overviews
 
-Each page loads in one request:
+Each page loads its projects in one request (a project's page loads its
+alert channels on its own):
 
 - `GET /api/projects/overview`, the projects page: a page of the projects in
   the caller's scope (cursor and limit as for the plain list).

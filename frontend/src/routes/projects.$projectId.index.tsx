@@ -126,7 +126,12 @@ export default function ProjectPage() {
         <div className="mb-3 flex items-center justify-between">
           <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Apps</h2>
           {p.canWrite && (
-            <Btn variant="primary" onClick={() => setForm(form === "app" ? null : "app")}>
+            <Btn
+              variant="primary"
+              disabled={p.apps.length >= 200}
+              title={p.apps.length >= 200 ? "A project holds at most 200 apps" : undefined}
+              onClick={() => setForm(form === "app" ? null : "app")}
+            >
               <Plus className="h-4 w-4" />
               New app
             </Btn>

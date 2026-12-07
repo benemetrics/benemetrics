@@ -73,7 +73,7 @@ export default function Index() {
 
       {!loading && !error && projects?.length === 0 && (
         <div className="panel p-6 text-center text-sm text-muted-foreground">
-          No projects yet — create one to get started.
+          No projects yet{currentUser().isAdmin && " — create one to get started"}.
         </div>
       )}
 

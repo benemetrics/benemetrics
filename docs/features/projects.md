@@ -17,7 +17,9 @@ Apps are described in [apps.md](apps.md).
 Permission grants and rules link identities and IdP groups to projects, each
 link read-only or writable. A user reads a project when any enabled link
 reaches it and writes when any of those links can write. Admins (the
-`OIDC_ADMIN_GROUP` claim) read and write every project.
+`OIDC_ADMIN_GROUP` claim) read and write every project: their group has a
+built-in writable rule linked to every project, which the permission
+routes neither list nor change.
 
 | Route                                | Who                   |
 | ------------------------------------ | --------------------- |
@@ -36,10 +38,11 @@ An id outside the caller's scope is a 404, a write without write access a
 ## Lifecycle
 
 - **Edit:** `PATCH` changes `name` and `description`; an empty body is a 400.
+- **Apps:** a project holds at most 200 apps; creating one more is a 409.
 - **Duplicate:** copies the description and the apps' names and platforms.
   The copy is named `<name> (copy)`, with the source name cut to 193
   characters so the result stays within 200; a `name` in the body replaces
-  it. Keys, setups, flags, channels and data are not copied (see
+  it. It copies at most 200 apps, the oldest. Keys, setups, flags, channels and data are not copied (see
   [apps.md](apps.md#lifecycle)). A missing source is a 404.
 - **Delete:** removes the project with its apps, flags, segments, channels
   and the grant and rule links to it. `purge=true` also queues each app's stored data for deletion,
@@ -65,12 +68,44 @@ read it on every load for the name and `canWrite`, and need no counts.
 
 ## Implementation notes
 
+- Access is resolved in two steps (`db/dao/permissions/scope.ts`), the same
+  for admins and everyone else. `scopeDAO.sources` reads the caller's
+  sources: their enabled grant and the enabled rules of their groups.
+  Then the projects come from the two link tables only: `scopeDAO.check`
+  probes one project, and `scopeDAO.page` builds a page of `(projectId,
+  writable)` as a CTE that `projectDAO.list` and `projectDAO.overviews`
+  join. Each source reads at most a page of its own links, newest first, so
+  a page costs sources × limit index entries however many projects exist.
+- Admins are data, not a code path: a migration seeds the admin rule
+  (`adminRuleId`, named "OIDC administrators") and links it to every
+  project; `create` and `duplicate` link each new project in the statement
+  that inserts it. The server sets the rule's group from `OIDC_ADMIN_GROUP`
+  at startup. The rule routes exclude its id in their `WHERE`, so it can be
+  neither listed, edited nor deleted through them.
+- The link tables are indexed on `(source, project_id)`, the order the page
+  reads. There is deliberately no index on `project_id` alone: with one, the
+  planner walks every project newest first and probes each against the
+  sources, which reads the whole table for a caller who reaches few or none.
+- `accessFor(user)` caches in the `scopes` tree: the sources under
+  `<owner>` (the user id and sorted groups) and each project's answer
+  (`{ writable }`) under `<owner>:<projectId>`. A listed page writes the
+  answer of every project on it, so opening one of them needs no query. A
+  user has at most 200 sources (`MAX_LIMIT`).
+- A project holds at most 200 apps, kept by `projects.app_count`. The app
+  create is one statement: a CTE adds 1 to the count where it is below 200,
+  and the insert selects from it, so a full project returns no row (the
+  409) and two concurrent creates cannot both take the last slot. The app
+  delete lowers the count in the statement that deletes the app.
+- Every list is capped at 200: the overview's apps and open issue counts,
+  the duplicate's app copies, the delete's app list and `projectStats`
+  (`LIMIT 200 BY projectId`).
 - The duplicate is one statement: a CTE inserts the project from the source
-  row, a second inserts the apps from it, and an empty result is the 404.
-- Both overviews are `projectDAO.overview`, one Postgres query over the
-  project rows (scalar subqueries for the flags, open issues and apps), and
-  one ClickHouse query for all of them (`projectStats` takes a list of
-  project ids). A project's overview is that query scoped to its id. The
+  row, a second inserts the apps from it, a third links the admin rule, and
+  an empty result is the 404.
+- The overviews are one Postgres query over the project rows (scalar
+  subqueries for the flags, open issues and apps: `projectDAO.overviews` for
+  a page, `projectDAO.overview` for one project), and one ClickHouse query
+  for all of them (`projectStats` takes a list of project ids). The
   subqueries name their tables with aliases: Drizzle drops table names from
   columns in a single-table select, which makes correlated references
   ambiguous.
@@ -80,5 +115,7 @@ read it on every load for the name and `canWrite`, and need no counts.
   concurrently would be removed by the cascade without being returned, so
   its cached key and purge would be missed. The lock makes that app's insert
   wait and then fail its foreign key (409).
-- Every project or app write calls `forget(keys.scopes)`; a delete also
-  forgets each app's cache roots (`forgetApps`).
+- Creating a project or an app forgets nothing: the new links reach every
+  cached source, and no cached answer is for a project that did not exist.
+  A grant or rule write and a project delete call `forget(keys.scopes)`; a
+  delete also forgets each app's cache roots (`forgetApps`).

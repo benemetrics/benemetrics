@@ -208,7 +208,7 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
         app.id,
         () => query.purge === "true" && queueAppPurge(app.projectId, app.id),
       );
-      await Promise.all([forgetApps(gone), forget(keys.scopes)]);
+      await forgetApps(gone);
     },
     { query: arktype({ purge: "'true' | 'false'?" }) },
   )

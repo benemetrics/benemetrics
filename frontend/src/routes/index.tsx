@@ -1,5 +1,6 @@
 import { Link, useNavigate } from "@/components/app-link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { ArrowRight, Boxes, Plus } from "lucide-react";
 import { compact } from "@/lib/data";
 import { api } from "@/lib/api";
@@ -11,7 +12,24 @@ import { currentUser } from "@/lib/oidc";
 export default function Index() {
   const [creating, setCreating] = useState(false);
   const navigate = useNavigate();
-  const { data: projects, error, loading, reload } = useProjectsOverview();
+  const { data, error, loading, reload, loadMore } = useProjectsOverview();
+  const projects = data?.projects;
+  const more = useRef<HTMLDivElement>(null);
+
+  // Loads the next page when the end of the list scrolls into view. A new
+  // observer reports the current state at once, so after each page it loads
+  // another while the end is still visible.
+  useEffect(() => {
+    const end = more.current;
+    if (!end) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) {
+        loadMore().catch(() => toast.error("Failed to load more projects."));
+      }
+    });
+    observer.observe(end);
+    return () => observer.disconnect();
+  }, [loadMore]);
 
   return (
     <div className="space-y-6">
@@ -93,6 +111,14 @@ export default function Index() {
           </Link>
         ))}
       </div>
+
+      {data?.more && (
+        <div ref={more} className="flex justify-center">
+          <Btn onClick={() => loadMore().catch(() => toast.error("Failed to load more projects."))}>
+            Load more projects
+          </Btn>
+        </div>
+      )}
     </div>
   );
 }

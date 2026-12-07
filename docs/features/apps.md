@@ -265,12 +265,10 @@ live here.
   hash (`appKeyFields`), which `forgetApps` forgets.
 - Permissions are resolved once per request by the resolver of
   `routes/authenticated/index.ts`, through `accessFor(user)`
-  (`backend/access.ts`). Per user and sorted IdP groups, two Redis sets
-  under `scopes:<v>:<user>:<groups>` hold the readable ids (`<id>`) and the
-  writable ones (`<id>:w`) of apps and projects; `*` marks a loaded set.
-  Admins (the `OIDC_ADMIN_GROUP` claim) share one pair holding every
-  project and app. A check is one `SMISMEMBER`. Any grant, rule, project or
-  app write calls `forget(keys.scopes)`.
+  (`backend/access.ts`). An app's access is its project's: the app's
+  project id comes from the app's cache root, and the project's answer from
+  the scope cache described in
+  [projects.md](projects.md#implementation-notes).
 - The `/apps/:appId` and `/projects/:projectId` resolvers answer 404 for an
   id outside the caller's scope, 403 for a mutation without write access,
   and 200 with no body for a DELETE outside the scope (the delete is

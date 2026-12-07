@@ -16,11 +16,7 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
 })
   .post(
     "/",
-    async ({ body }) => {
-      const project = await projectDAO.create(body);
-      await forget(keys.scopes);
-      return project;
-    },
+    ({ body }) => projectDAO.create(body),
     {
       body: arktype({
         name: displayName,
@@ -50,13 +46,8 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
         )
         .post(
           "/duplicate",
-          async ({ params: { projectId }, body }) => {
-            const project = await assertFound(
-              projectDAO.duplicate(projectId, body),
-            );
-            await forget(keys.scopes);
-            return project;
-          },
+          ({ params: { projectId }, body }) =>
+            assertFound(projectDAO.duplicate(projectId, body)),
           {
             body: arktype({
               "name?": displayName,

@@ -31,7 +31,7 @@ async function makeApp(projectId: string) {
     projectId,
     name: `App-${uniq()}`,
     platform: "frontend",
-  });
+  }).then((app) => app!);
 }
 
 describe("uniqueViolationConstraint", () => {
@@ -233,11 +233,11 @@ describe("DAO scoping and bookkeeping", () => {
 
   it("mints no token for a service app", async () => {
     const project = await makeProject();
-    const app = await appDAO.create({
+    const app = (await appDAO.create({
       projectId: project.id,
       name: `Svc-${uniq()}`,
       platform: "service",
-    });
+    }))!;
 
     expect(await appSdkDAO.rotateToken(app.id)).toBeUndefined();
     expect(await appSdkDAO.findToken(app.id)).toBeUndefined();

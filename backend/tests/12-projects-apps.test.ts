@@ -5,6 +5,8 @@ import { appDAO, appServiceDAO } from "db/dao/apps";
 import { db } from "db";
 import { issues } from "db/schema/issues";
 import { featureFlags } from "db/schema/feature-flags";
+import { projects } from "db/schema/project";
+import { eq } from "drizzle-orm";
 import { eventsDAO } from "clickhouse/dao/events";
 import { cached, forget, keys, version } from "../cache";
 import { FLAG_PING, nats, natsStream, TOPICS } from "../nats";
@@ -732,13 +734,12 @@ describe("Projects & Apps Management", () => {
       })
     ).json()) as AppResponse;
     expect((await apiRequest("GET", `/api/apps/${seen.id}`)).status).toBe(200);
-    const unseen = await appDAO.create({
+    const unseen = (await appDAO.create({
       projectId: project.id,
       name: "unseen",
       platform: "service",
-    });
-    // A write outside the API leaves the cached scopes stale until dropped.
-    await forget(keys.scopes);
+    }))!;
+    // Access is asked per project, so a new app needs no cache reset.
     expect((await apiRequest("GET", `/api/apps/${unseen.id}`)).status).toBe(
       200,
     );
@@ -909,16 +910,16 @@ describe("Projects & Apps Management", () => {
     const other = (await (
       await apiRequest("POST", "/api/projects", { name: "Other" })
     ).json()) as { id: string };
-    const app = await appDAO.create({
+    const app = (await appDAO.create({
       projectId: project.id,
       name: "a",
       platform: "backend",
-    });
-    const otherApp = await appDAO.create({
+    }))!;
+    const otherApp = (await appDAO.create({
       projectId: other.id,
       name: "b",
       platform: "backend",
-    });
+    }))!;
     const lastSeen = new Date().toISOString();
     await db.insert(issues).values([
       { appId: app.id, fingerprint: "1", lastSeen },
@@ -970,8 +971,31 @@ describe("Projects & Apps Management", () => {
       flags: 1,
       openIssues: [{ appId: app.id, count: 2 }],
       apps: [{ id: app.id, name: "a", platform: "backend" }],
+      canWrite: true,
       events: [events[0]],
     });
+  });
+
+  it("caps a project at 200 apps", async () => {
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "Full" })
+    ).json()) as { id: string };
+    await db
+      .update(projects)
+      .set({ appCount: 199 })
+      .where(eq(projects.id, project.id));
+    const create = () =>
+      apiRequest("POST", `/api/projects/${project.id}/apps`, {
+        name: "app",
+        platform: "service",
+      });
+    const last = await create();
+    expect(last.status).toBe(200);
+    expect((await create()).status).toBe(409);
+    // A delete frees the slot.
+    const { id } = (await last.json()) as AppResponse;
+    expect((await apiRequest("DELETE", `/api/apps/${id}`)).status).toBe(200);
+    expect((await create()).status).toBe(200);
   });
 
   it("reads per-app event stats for several projects from ClickHouse", async () => {

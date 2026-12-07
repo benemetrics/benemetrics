@@ -8,10 +8,17 @@
 
 import { describe, it, expect, beforeAll } from "bun:test";
 import { permissionGrantDAO } from "db/dao/permissions/grants";
+import { scopeDAO } from "db/dao/permissions/scope";
+import { accessFor } from "../access";
 import { permissionRuleDAO } from "db/dao/permissions/rules";
 import { forget, keys } from "../cache";
 import { db } from "db";
-import { permissionRules } from "db/schema/permissions";
+import {
+  adminRuleId,
+  permissionRules,
+  permissionsRulesProjects,
+} from "db/schema/permissions";
+import { eq } from "drizzle-orm";
 import { projectDAO } from "db/dao/projects";
 import { appDAO } from "db/dao/apps";
 import { oidcProvider } from "e2e/oidc-provider";
@@ -21,10 +28,21 @@ import { handleFetch, TEST_ORIGIN, uniq } from "./test-helpers";
 let projectId = "";
 let otherProjectId = "";
 
-type Scope = Awaited<ReturnType<typeof permissionGrantDAO.scope>>;
-const readable = (scope: Scope) => new Set(scope.projects.map(({ id }) => id));
+// The first page of an identity's projects, by id, with whether it can write.
+const scopeOf = async (identityId: string, groups: string[]) =>
+  new Map(
+    (
+      await projectDAO.list(
+        scopeDAO.page(await scopeDAO.sources(identityId, groups), {
+          limit: 200,
+        }),
+      )
+    ).map(({ id, canWrite }) => [id, canWrite]),
+  );
+type Scope = Awaited<ReturnType<typeof scopeOf>>;
+const readable = (scope: Scope) => new Set(scope.keys());
 const writable = (scope: Scope) =>
-  new Set(scope.projects.filter((p) => p.writable).map(({ id }) => id));
+  new Set([...scope].filter(([, canWrite]) => canWrite).map(([id]) => id));
 
 // A group rule: the group it applies to. Project links are added via the
 // join table (see the route tests below for the API surface).
@@ -65,15 +83,15 @@ describe("Permission scope engine", () => {
       isEnabled: true,
     });
 
-    const both = await permissionGrantDAO.scope("group-user", [teamA, teamB]);
+    const both = await scopeOf("group-user", [teamA, teamB]);
     expect(readable(both)).toEqual(new Set([projectId, otherProjectId]));
-    const one = await permissionGrantDAO.scope("group-user", [teamA]);
+    const one = await scopeOf("group-user", [teamA]);
     expect(readable(one)).toEqual(new Set([projectId]));
   });
 
   it("returns empty when nothing matches", async () => {
-    const scope = await permissionGrantDAO.scope("nobody", ["unknown"]);
-    expect(scope).toEqual({ projects: [], apps: [] });
+    const scope = await scopeOf("nobody", ["unknown"]);
+    expect(scope.size).toBe(0);
   });
 
   it("ignores disabled rules and grants", async () => {
@@ -89,10 +107,10 @@ describe("Permission scope engine", () => {
       isEnabled: false,
     });
 
-    const scope = await permissionGrantDAO.scope(disabledGrant.identityId, [
+    const scope = await scopeOf(disabledGrant.identityId, [
       "disabled-team",
     ]);
-    expect(scope.projects).toEqual([]);
+    expect(scope.size).toBe(0);
 
     // Enabling both brings their scopes back.
     await permissionRuleDAO.update(disabledRule.id, {
@@ -101,7 +119,7 @@ describe("Permission scope engine", () => {
     await permissionGrantDAO.update(disabledGrant.id, {
       isEnabled: true,
     });
-    const enabled = await permissionGrantDAO.scope(disabledGrant.identityId, [
+    const enabled = await scopeOf(disabledGrant.identityId, [
       "disabled-team",
     ]);
     expect(readable(enabled)).toEqual(new Set([projectId, otherProjectId]));
@@ -125,14 +143,13 @@ describe("Permission scope engine", () => {
       canWrite: true,
     });
 
-    const scope = await permissionGrantDAO.scope(identity, ["writers"]);
+    const scope = await scopeOf(identity, ["writers"]);
     expect(writable(scope)).toEqual(new Set([projectId, otherProjectId]));
 
     await permissionRuleDAO.update(rule.id, { canWrite: false });
     await permissionGrantDAO.update(grant.id, { canWrite: false });
-    const readOnly = await permissionGrantDAO.scope(identity, ["writers"]);
+    const readOnly = await scopeOf(identity, ["writers"]);
     expect(writable(readOnly)).toEqual(new Set());
-    expect(readOnly.apps.some((app) => app.writable)).toBe(false);
     // Read scope survives the write removal.
     expect(readable(readOnly)).toEqual(new Set([projectId, otherProjectId]));
   });
@@ -154,7 +171,7 @@ describe("Permission scope engine", () => {
       canWrite: true,
     });
 
-    const scope = await permissionGrantDAO.scope(identity, [group]);
+    const scope = await scopeOf(identity, [group]);
     // Readable everywhere linked, writable only where a write link exists.
     expect(readable(scope)).toEqual(new Set([projectId, otherProjectId]));
     expect(writable(scope)).toEqual(new Set([otherProjectId]));
@@ -292,12 +309,12 @@ describe("Permission scope engine", () => {
     }
   });
 
-  it("expands the scoped projects into their apps", async () => {
-    const app = await appDAO.create({
+  it("reaches the apps of the scoped projects", async () => {
+    const app = (await appDAO.create({
       projectId,
       name: `PermApp-${uniq()}`,
       platform: "frontend",
-    });
+    }))!;
     const group = `apps-${uniq()}`;
     await permissionRuleDAO.create({
       name: group,
@@ -307,19 +324,40 @@ describe("Permission scope engine", () => {
       canWrite: true,
     });
 
-    const scope = await permissionGrantDAO.scope(`apps-${uniq()}`, [group]);
-    expect(scope.apps).toContainEqual({
+    const access = accessFor({ id: `apps-${uniq()}`, groups: new Set([group]) });
+    expect(await access.app(app.id)).toEqual({
       id: app.id,
       projectId: app.projectId,
       writable: true,
     });
+    const outsider = accessFor({ id: `out-${uniq()}`, groups: new Set() });
+    expect(await outsider.app(app.id)).toBeUndefined();
   });
 
-  it("gives an administrator every project and app", async () => {
-    const scope = await permissionGrantDAO.adminScope();
-    expect(readable(scope)).toContain(projectId);
-    expect(readable(scope)).toContain(otherProjectId);
+  it("gives an administrator every project, through the admin rule", async () => {
+    const sources = await scopeDAO.sources(`root-${uniq()}`, ["admin"]);
+    for (const id of [projectId, otherProjectId])
+      expect(await scopeDAO.check(sources, id)).toEqual({ writable: true });
+    const scope = await scopeOf(`root-${uniq()}`, ["admin"]);
+    expect(scope.size).toBeGreaterThan(0);
     expect(writable(scope)).toEqual(readable(scope));
+    // A project created after the sources were read is reached too.
+    const late = await projectDAO.create({ name: `Late-${uniq()}` });
+    expect(await scopeDAO.check(sources, late.id)).toEqual({ writable: true });
+  });
+
+  it("keeps the admin rule out of the rule routes", async () => {
+    expect(
+      (await permissionRuleDAO.list({ limit: 200 })).some(
+        ({ id }) => id === adminRuleId,
+      ),
+    ).toBe(false);
+    expect(
+      await permissionRuleDAO.update(adminRuleId, { isEnabled: false }),
+    ).toBeUndefined();
+    await permissionRuleDAO.delete(adminRuleId);
+    const sources = await scopeDAO.sources(`root-${uniq()}`, ["admin"]);
+    expect(await scopeDAO.check(sources, projectId)).toEqual({ writable: true });
   });
 });
 
@@ -347,5 +385,41 @@ describe("Permission cache", () => {
     expect(await list([])).not.toContain(projectId);
     expect(await list([group])).toContain(projectId);
     expect(await list([])).not.toContain(projectId);
+  });
+});
+
+describe("Project scope pages", () => {
+  it("pages a user's projects in order, and caches each listed answer", async () => {
+    const group = `pager-${uniq()}`;
+    const ids: string[] = [];
+    for (const name of ["a", "b", "c"])
+      ids.push((await projectDAO.create({ name: `Pg-${name}-${uniq()}` })).id);
+    await permissionRuleDAO.create({
+      name: group,
+      group,
+      projectIds: ids,
+      isEnabled: true,
+      canWrite: true,
+    });
+    const access = accessFor({ id: `pager-${uniq()}`, groups: new Set([group]) });
+
+    const first = await access.list({ limit: 2 }, projectDAO.list);
+    const second = await access.list(
+      { limit: 2, cursor: first.at(-1)!.id },
+      projectDAO.list,
+    );
+    expect([...first, ...second].map(({ id }) => id)).toEqual(ids.toReversed());
+
+    // A listed project answers from the cache, even after its link is gone,
+    // until the scopes are forgotten.
+    await db
+      .delete(permissionsRulesProjects)
+      .where(eq(permissionsRulesProjects.projectId, ids[0]!));
+    expect(await access.project(ids[0]!)).toEqual({
+      id: ids[0]!,
+      writable: true,
+    });
+    await forget(keys.scopes);
+    expect(await access.project(ids[0]!)).toBeUndefined();
   });
 });

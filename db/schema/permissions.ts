@@ -1,4 +1,11 @@
-import { pgTable, text, uniqueIndex, uuid, boolean } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  index,
+  pgTable,
+  text,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
 import { projects } from "./project";
@@ -39,29 +46,49 @@ export const permissionGrants = pgTable(
   (table) => [uniqueIndex().on(table.identityId)],
 );
 
-export const permissionsGrantsProjects = pgTable("permission_grants_projects", {
-  id: uuid("id")
-    .default(sql`uuidv7()`)
-    .primaryKey(),
-  permissionGrantId: uuid("permission_grant_id")
-    .notNull()
-    .references(() => permissionGrants.id),
-  projectId: uuid("project_id")
-    .notNull()
-    .references(() => projects.id, { onDelete: "cascade" }),
-});
+// A user's projects are read source by source, each source's links in
+// project order a page at a time: the (source, project) index serves that
+// walk and the single-project probe. There is deliberately no project-only
+// index: the planner would walk it in project order filtering by source,
+// reading every link before it finds a user with few.
+export const permissionsGrantsProjects = pgTable(
+  "permission_grants_projects",
+  {
+    id: uuid("id")
+      .default(sql`uuidv7()`)
+      .primaryKey(),
+    permissionGrantId: uuid("permission_grant_id")
+      .notNull()
+      .references(() => permissionGrants.id),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+  },
+  (t) => [index().on(t.permissionGrantId, t.projectId)],
+);
 
-export const permissionsRulesProjects = pgTable("permission_rules_projects", {
-  id: uuid("id")
-    .default(sql`uuidv7()`)
-    .primaryKey(),
-  permissionRuleId: uuid("permission_rule_id")
-    .notNull()
-    .references(() => permissionRules.id),
-  projectId: uuid("project_id")
-    .notNull()
-    .references(() => projects.id, { onDelete: "cascade" }),
-});
+export const permissionsRulesProjects = pgTable(
+  "permission_rules_projects",
+  {
+    id: uuid("id")
+      .default(sql`uuidv7()`)
+      .primaryKey(),
+    permissionRuleId: uuid("permission_rule_id")
+      .notNull()
+      .references(() => permissionRules.id),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+  },
+  (t) => [index().on(t.permissionRuleId, t.projectId)],
+);
+
+// The admin group's rule: enabled, writable and linked to every project, so
+// admins reach projects through the permission tables like everyone else. A
+// migration seeds it and links the existing projects, project inserts link
+// it, the server sets its group from OIDC_ADMIN_GROUP on start, and the rule
+// routes neither list nor change it.
+export const adminRuleId = "00000000-0000-7000-8000-000000000001";
 
 export type PermissionGrantInsert = typeof permissionGrants.$inferInsert;
 

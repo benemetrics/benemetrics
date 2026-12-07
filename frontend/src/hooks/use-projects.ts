@@ -1,5 +1,5 @@
+import { useCallback } from "react";
 import { api } from "@/lib/api";
-import { fetchAllPages } from "@/lib/pagination";
 import type { AppRecord } from "./use-apps";
 import { useResource } from "./use-resource";
 
@@ -59,13 +59,34 @@ export function useProjectDetail(projectId: string | undefined) {
   );
 }
 
-export function useProjectsOverview() {
-  return useResource<ProjectDetail[]>(
-    async (signal) =>
-      (await fetchAllPages<ProjectOverview>("/api/projects/overview", signal, (p) => p.id)).map(
-        withStats,
-      ),
-    [],
-    { fallbackError: "Failed to load projects." },
+// 24 fills whole rows of the two- and three-column grids.
+const PAGE_SIZE = 24;
+
+async function overviewPage(cursor: string, signal?: AbortSignal) {
+  const rows = await api.get<ProjectOverview[]>(
+    `/api/projects/overview?limit=${PAGE_SIZE}${cursor && `&cursor=${cursor}`}`,
+    signal,
   );
+  return { projects: rows.map(withStats), more: rows.length === PAGE_SIZE };
+}
+
+/** The projects page, one page at a time: `loadMore` appends the next. */
+export function useProjectsOverview() {
+  const resource = useResource((signal) => overviewPage("", signal), [], {
+    fallbackError: "Failed to load projects.",
+  });
+  const { data, mutate } = resource;
+  const loadMore = useCallback(async () => {
+    const cursor = data?.more && data.projects.at(-1)?.id;
+    if (!cursor) return;
+    const next = await overviewPage(cursor);
+    // Appended only to the page it continues: a repeated call finds the list
+    // already grown and drops its copy.
+    mutate((current) =>
+      current.projects.at(-1)?.id === cursor
+        ? { projects: [...current.projects, ...next.projects], more: next.more }
+        : current,
+    );
+  }, [data, mutate]);
+  return { ...resource, loadMore };
 }

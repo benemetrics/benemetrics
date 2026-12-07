@@ -5,21 +5,63 @@ import {
   projectPublicFields,
 } from "db/schema/project";
 import { apps, appKeyFields, type AppKeys } from "db/schema/apps";
-import { eq, and, desc, inArray, lt, sql } from "drizzle-orm";
-import { cursorLimit } from "../cursor";
-import { one, whereNotNull } from "db/utils";
+import { adminRuleId, permissionsRulesProjects } from "db/schema/permissions";
+import { eq, desc, inArray, sql } from "drizzle-orm";
+import { MAX_LIMIT } from "../cursor";
+import { one } from "db/utils";
+import type { Scope } from "../permissions/scope";
 
-type Page = { cursor?: string; limit?: number };
+// A project's page: its apps, flag count and unresolved issues per app. A
+// project holds at most 200 apps (app_count), and each list is capped at that.
+// The subqueries alias their tables: Drizzle drops table names from columns in
+// a single-table select, which makes correlated references ambiguous.
+const overviewFields = {
+  ...projectPublicFields,
+  flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = projects.id)`,
+  openIssues: sql<{ appId: string; count: number }[]>`coalesce((
+    select jsonb_agg(jsonb_build_object('appId', counted.app_id, 'count', counted.count))
+    from (
+      select i.app_id, count(*)::int as count
+      from issues i
+      join apps a on a.id = i.app_id
+      where a.project_id = projects.id and i.status = 'unresolved'
+      group by i.app_id
+      limit 200
+    ) counted
+  ), '[]'::jsonb)`,
+  apps: sql<{ id: string; name: string; platform: string }[]>`coalesce((
+    select jsonb_agg(jsonb_build_object('id', a.id, 'name', a.name, 'platform', a.platform) order by a.id)
+    from (select id, name, platform from apps where project_id = projects.id order by id limit 200) a
+  ), '[]'::jsonb)`,
+};
 
-const inPage = (page: Page, projectIds?: string[]) =>
-  and(
-    projectIds && inArray(projects.id, projectIds),
-    whereNotNull(lt, projects.id, page.cursor),
+// Every new project is linked to the admin rule in the statement that
+// inserts it, so admins reach it like any other linked project.
+const linkAdminRule = (project: { id: unknown }) =>
+  db.$with("admin_link").as(
+    db.insert(permissionsRulesProjects).select(
+      db
+        .select({
+          permissionRuleId: sql<string>`${adminRuleId}::uuid`.as(
+            "permission_rule_id",
+          ),
+          projectId: sql<string>`${project.id}`.as("project_id"),
+        })
+        .from(project as never),
+    ),
   );
 
 export const projectDAO = {
-  create: (data: ProjectInsert) =>
-    db.insert(projects).values(data).returning(projectPublicFields).then(one),
+  create: (data: ProjectInsert) => {
+    const project = db
+      .$with("project")
+      .as(db.insert(projects).values(data).returning(projectPublicFields));
+    return db
+      .with(project, linkAdminRule(project))
+      .select()
+      .from(project)
+      .then(one);
+  },
 
   duplicate: (
     sourceId: string,
@@ -38,6 +80,9 @@ export const projectDAO = {
                 sql<string>`coalesce(${overrides.description ?? null}::text, ${projects.description})`.as(
                   "description",
                 ),
+              appCount: sql<number>`least(${projects.appCount}, 200)`.as(
+                "app_count",
+              ),
             })
             .from(projects)
             .where(eq(projects.id, sourceId)),
@@ -53,11 +98,13 @@ export const projectDAO = {
             platform: apps.platform,
           })
           .from(project)
-          .innerJoin(apps, eq(apps.projectId, sourceId)),
+          .innerJoin(apps, eq(apps.projectId, sourceId))
+          .orderBy(apps.id)
+          .limit(200),
       ),
     );
     return db
-      .with(project, copies)
+      .with(project, copies, linkAdminRule(project))
       .select()
       .from(project)
       .then(([row]) => row);
@@ -82,46 +129,42 @@ export const projectDAO = {
       .returning(projectPublicFields)
       .then(([row]) => row),
 
-  list: (page: Page, projectIds?: string[]) =>
+  /** The page of projects in the scope, with whether the caller can write each. */
+  list: (scope: Scope) =>
     db
-      .select(projectPublicFields)
-      .from(projects)
-      .where(inPage(page, projectIds))
+      .with(scope)
+      .select({ ...projectPublicFields, canWrite: scope.writable })
+      .from(scope)
+      .innerJoin(projects, eq(projects.id, scope.projectId))
       .orderBy(desc(projects.id))
-      .limit(cursorLimit(page.limit)),
+      .limit(MAX_LIMIT),
 
-  overview: (page: Page, projectIds?: string[]) =>
+  /** The projects page: the scope's page of projects with their overview. */
+  overviews: (scope: Scope) =>
     db
-      .select({
-        ...projectPublicFields,
-        flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = projects.id)`,
-        openIssues: sql<{ appId: string; count: number }[]>`coalesce((
-          select jsonb_agg(jsonb_build_object('appId', counted.app_id, 'count', counted.count))
-          from (
-            select i.app_id, count(*)::int as count
-            from issues i
-            join apps a on a.id = i.app_id
-            where a.project_id = projects.id and i.status = 'unresolved'
-            group by i.app_id
-          ) counted
-        ), '[]'::jsonb)`,
-        apps: sql<{ id: string; name: string; platform: string }[]>`coalesce((
-          select jsonb_agg(jsonb_build_object('id', a.id, 'name', a.name, 'platform', a.platform) order by a.id)
-          from apps a
-          where a.project_id = projects.id
-        ), '[]'::jsonb)`,
-      })
-      .from(projects)
-      .where(inPage(page, projectIds))
+      .with(scope)
+      .select({ ...overviewFields, canWrite: scope.writable })
+      .from(scope)
+      .innerJoin(projects, eq(projects.id, scope.projectId))
       .orderBy(desc(projects.id))
-      .limit(cursorLimit(page.limit)),
+      .limit(MAX_LIMIT),
+
+  /** A project's page. */
+  overview: (id: string) =>
+    db
+      .select(overviewFields)
+      .from(projects)
+      .where(eq(projects.id, id))
+      .limit(1)
+      .then(([row]) => row),
 
   delete: async (
     id: string,
     beforeCommit: (gone: AppKeys[]) => unknown = () => {},
   ) => {
     return db.transaction(async (tx) => {
-      // Locked first, so no app can be added between the two deletes.
+      // Locked first, so no app can be added between the two deletes. The
+      // lock also makes an app create's app_count update wait, then miss.
       await tx
         .select({ id: projects.id })
         .from(projects)
@@ -129,7 +172,16 @@ export const projectDAO = {
         .for("update");
       const gone = await tx
         .delete(apps)
-        .where(eq(apps.projectId, id))
+        .where(
+          inArray(
+            apps.id,
+            tx
+              .select({ id: apps.id })
+              .from(apps)
+              .where(eq(apps.projectId, id))
+              .limit(200),
+          ),
+        )
         .returning(appKeyFields);
       await tx.delete(projects).where(eq(projects.id, id));
       await beforeCommit(gone);

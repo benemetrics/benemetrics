@@ -19,7 +19,7 @@ async function makeApp(projectId: string) {
     projectId,
     name: `Cov App ${uniq()}`,
     platform: "frontend",
-  });
+  }).then((app) => app!);
 }
 
 describe("segmentDAO branches", () => {

@@ -1,0 +1,3 @@
+ALTER TABLE "projects" ADD COLUMN "app_count" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+CREATE INDEX "permission_grants_projects_permission_grant_id_project_id_index" ON "permission_grants_projects" ("permission_grant_id","project_id");--> statement-breakpoint
+CREATE INDEX "permission_rules_projects_permission_rule_id_project_id_index" ON "permission_rules_projects" ("permission_rule_id","project_id");

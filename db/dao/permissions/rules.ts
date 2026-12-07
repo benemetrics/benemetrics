@@ -1,10 +1,11 @@
 import { db, type DbConn } from "db";
 import {
+  adminRuleId,
   permissionRulePublicFields,
   permissionRules,
   permissionsRulesProjects,
 } from "db/schema/permissions";
-import { desc, eq, inArray, lt } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, ne } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
 
@@ -75,7 +76,12 @@ export const permissionRuleDAO = {
     const data = await db
       .select(permissionRulePublicFields)
       .from(permissionRules)
-      .where(whereNotNull(lt, permissionRules.id, options?.cursor))
+      .where(
+        and(
+          ne(permissionRules.id, adminRuleId),
+          whereNotNull(lt, permissionRules.id, options?.cursor),
+        ),
+      )
       .orderBy(desc(permissionRules.id))
       .limit(cursorLimit(options?.limit));
 
@@ -101,7 +107,7 @@ export const permissionRuleDAO = {
           ...(data.canWrite !== undefined ? { canWrite: data.canWrite } : {}),
           updatedAt: new Date().toISOString(),
         })
-        .where(eq(permissionRules.id, id))
+        .where(and(eq(permissionRules.id, id), ne(permissionRules.id, adminRuleId)))
         .returning(permissionRulePublicFields);
       if (row && data.projectIds !== undefined) {
         await setProjects(id, data.projectIds, tx);
@@ -119,7 +125,21 @@ export const permissionRuleDAO = {
     db.transaction(async (tx) => {
       await tx
         .delete(permissionsRulesProjects)
-        .where(eq(permissionsRulesProjects.permissionRuleId, id));
-      await tx.delete(permissionRules).where(eq(permissionRules.id, id));
+        .where(
+          and(
+            eq(permissionsRulesProjects.permissionRuleId, id),
+            ne(permissionsRulesProjects.permissionRuleId, adminRuleId),
+          ),
+        );
+      await tx
+        .delete(permissionRules)
+        .where(and(eq(permissionRules.id, id), ne(permissionRules.id, adminRuleId)));
     }),
+
+  // The admin rule follows OIDC_ADMIN_GROUP; the server sets it on start.
+  setAdminGroup: (group: string) =>
+    db
+      .update(permissionRules)
+      .set({ group: group.toLowerCase() })
+      .where(eq(permissionRules.id, adminRuleId)),
 };

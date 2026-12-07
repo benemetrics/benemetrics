@@ -11,6 +11,8 @@ import ui from "../frontend/public/index.html";
 import { startAlertSweeper } from "./alerting/sweeper";
 import { startMetricsScraper } from "./domain/prometheus";
 import { issueDAO } from "db/dao/issues";
+import { permissionRuleDAO } from "db/dao/permissions/rules";
+import { forget, keys } from "./cache";
 import { publicRoutes } from "./routes/public";
 import { authenticatedRoutes } from "./routes/authenticated";
 import { adminRoutes } from "./routes/admin";
@@ -21,6 +23,11 @@ import { openFeatureRoutes } from "./routes/public/ofrep";
 // consumer (see the Helm `consumer` Deployment, which must stay a singleton).
 
 const SERVER_PORT = Number(process.env.PORT) || 31337;
+
+// The admin rule follows the configured admin group; a changed group changes
+// whose sources include it, so the cached scopes are retired.
+await permissionRuleDAO.setAdminGroup(process.env.OIDC_ADMIN_GROUP ?? "admin");
+await forget(keys.scopes);
 
 export const api = new Elysia({ name: "api", prefix: "/api" })
   .use(publicRoutes)

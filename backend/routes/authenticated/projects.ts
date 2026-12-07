@@ -3,7 +3,6 @@ import { type as arktype } from "arktype";
 import { projectDAO } from "db/dao/projects";
 import { appDAO } from "db/dao/apps";
 import { eventsDAO } from "clickhouse";
-import { forget, keys } from "../../cache";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import { toChannelResponse } from "../../alert-channels/helpers";
 import { notifiers } from "../../alert-channels";
@@ -157,8 +156,8 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
     canWrite: project.writable,
   }))
   .get("/overview", async ({ params: { projectId: id }, project }) => {
-    const [[row], events] = await Promise.all([
-      projectDAO.overview({}, [id]),
+    const [row, events] = await Promise.all([
+      projectDAO.overview(id),
       eventsDAO.projectStats([id]).catch(() => []),
     ]);
     return { ...(await assertFound(row)), canWrite: project.writable, events };
@@ -176,11 +175,9 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
   )
   .post(
     "/apps",
-    async ({ params: { projectId: id }, body }) => {
-      const app = await appDAO.create({ projectId: id, ...body });
-      await forget(keys.scopes);
-      return app;
-    },
+    async ({ params: { projectId: id }, body }) =>
+      (await appDAO.create({ projectId: id, ...body })) ??
+      status(409, { error: "A project holds at most 200 apps" }),
     {
       body: arktype({
         name: displayName,
@@ -194,17 +191,13 @@ export const projectRoutes = new Elysia<"/projects", Authenticated>({
 })
   .get(
     "/",
-    async ({ query, access }) =>
-      projectDAO.list(query, await access.projectIds()),
+    ({ query, access }) => access.list(query, projectDAO.list),
     { query: idCursorQuery },
   )
   .get(
     "/overview",
     async ({ query, access }) => {
-      const projects = await projectDAO.overview(
-        query,
-        await access.projectIds(),
-      );
+      const projects = await access.list(query, projectDAO.overviews);
       const events = await eventsDAO
         .projectStats(projects.map(({ id }) => id))
         .catch(() => []);

@@ -136,7 +136,8 @@ export const eventsDAO = {
                             AND metric = 'session_total'
                           GROUP BY projectId, appId, release)
                   GROUP BY projectId, appId, release)
-          GROUP BY projectId, appId`,
+          GROUP BY projectId, appId
+          LIMIT 200 BY projectId`,
         { projectIds },
       ),
     ),

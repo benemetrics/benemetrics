@@ -29,11 +29,11 @@ async function makeArtifact(
   map = mapJson(),
 ) {
   const project = await projectDAO.create({ name: `SM-${uniq()}` });
-  const app = await appDAO.create({
+  const app = (await appDAO.create({
     projectId: project.id,
     name: `SM App ${uniq()}`,
     platform: "frontend",
-  });
+  }))!;
   await appSdkDAO.rotateToken(app.id);
   await sourceMapDAO.create({
     appId: app.id,

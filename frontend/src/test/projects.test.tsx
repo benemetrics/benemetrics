@@ -71,7 +71,7 @@ it("reads admin from the groups claim the way the backend does", () => {
 it("loads the project overview in one request", async () => {
   signIn(["admin"]);
   routes = {
-    "GET /api/projects/overview?limit=100": [
+    "GET /api/projects/overview?limit=24": [
       {
         id: "a",
         name: "Kept",
@@ -88,13 +88,35 @@ it("loads the project overview in one request", async () => {
   expect(await screen.findByText("Kept")).toBeTruthy();
   expect(screen.getByText("3 open issues")).toBeTruthy();
   expect(screen.getByText("7 events 24h")).toBeTruthy();
-  expect(calls).toEqual(["GET /api/projects/overview?limit=100"]);
+  expect(calls).toEqual(["GET /api/projects/overview?limit=24"]);
+});
+
+it("loads the next page of projects after the last one shown", async () => {
+  signIn(["dev"]);
+  const project = (id: string) => ({
+    id,
+    name: `Project ${id}`,
+    description: "",
+    updatedAt: "",
+    ...stats,
+  });
+  const first = Array.from({ length: 24 }, (_, i) => project(String(99 - i)));
+  routes = {
+    "GET /api/projects/overview?limit=24": first,
+    "GET /api/projects/overview?limit=24&cursor=76": [project("1")],
+  };
+  show("/", "/", <IndexPage />);
+  fireEvent.click(await screen.findByText("Load more projects"));
+  expect(await screen.findByText("Project 1")).toBeTruthy();
+  // A short page is the last: the button goes, and every project shows once.
+  await waitFor(() => expect(screen.queryByText("Load more projects")).toBeNull());
+  expect(screen.getAllByText(/^Project /)).toHaveLength(25);
 });
 
 it("shows New project, Duplicate and Delete to admins only", async () => {
   for (const isAdmin of [true, false]) {
     signIn(isAdmin ? ["admin"] : ["dev"]);
-    routes = { "GET /api/projects/overview?limit=100": [], ...projectRoutes(true) };
+    routes = { "GET /api/projects/overview?limit=24": [], ...projectRoutes(true) };
     show("/", "/", <IndexPage />);
     await screen.findByText(/No projects yet/);
     expect(!!screen.queryByText("New project")).toBe(isAdmin);

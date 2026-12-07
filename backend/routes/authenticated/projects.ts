@@ -198,13 +198,11 @@ export const projectRoutes = new Elysia<"/projects", Authenticated>({
     "/overview",
     async ({ query, access }) => {
       const projects = await access.list(query, projectDAO.overviews);
+      // The stats of every listed app, matched to its app by the browser.
       const events = await eventsDAO
         .projectStats(projects.map(({ id }) => id))
         .catch(() => []);
-      return projects.map((project) => ({
-        ...project,
-        events: events.filter(({ projectId }) => projectId === project.id),
-      }));
+      return { projects, events };
     },
     { query: idCursorQuery },
   )

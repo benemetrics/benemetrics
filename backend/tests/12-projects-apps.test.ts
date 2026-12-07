@@ -897,7 +897,6 @@ describe("Projects & Apps Management", () => {
     expect(overview.status).toBe(200);
     expect(await overview.json()).toMatchObject({
       flags: 0,
-      openIssues: [],
       apps: [],
       events: [],
     });
@@ -943,8 +942,7 @@ describe("Projects & Apps Management", () => {
       updatedAt: expect.any(String),
       canWrite: true,
       flags: 1,
-      openIssues: [{ appId: app.id, count: 2 }],
-      apps: [{ id: app.id, name: "a", platform: "backend" }],
+      apps: [{ id: app.id, name: "a", platform: "backend", openIssues: 2 }],
       events: [],
     });
     expect(
@@ -961,18 +959,19 @@ describe("Projects & Apps Management", () => {
     );
     const overview = (await (
       await apiRequest("GET", "/api/projects/overview?limit=200")
-    ).json()) as Record<string, unknown>[];
-    expect(statsOf).toHaveBeenLastCalledWith(overview.map(({ id }) => id));
-    expect(overview.find(({ id }) => id === project.id)).toEqual({
+    ).json()) as { projects: Record<string, unknown>[]; events: unknown };
+    expect(statsOf).toHaveBeenLastCalledWith(
+      overview.projects.map(({ id }) => id),
+    );
+    expect(overview.events).toEqual(events);
+    expect(overview.projects.find(({ id }) => id === project.id)).toEqual({
       id: project.id,
       name: "Counted",
       description: "",
       updatedAt: expect.any(String),
       flags: 1,
-      openIssues: [{ appId: app.id, count: 2 }],
-      apps: [{ id: app.id, name: "a", platform: "backend" }],
+      apps: [{ id: app.id, name: "a", platform: "backend", openIssues: 2 }],
       canWrite: true,
-      events: [events[0]],
     });
   });
 

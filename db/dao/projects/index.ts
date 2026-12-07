@@ -11,53 +11,42 @@ import { MAX_LIMIT } from "../cursor";
 import { one } from "db/utils";
 import type { Scope } from "../permissions/scope";
 
-// A project's page: its apps, flag count and unresolved issues per app. A
-// project holds at most 200 apps (app_count), and each list is capped at that.
-// The subqueries alias their tables: Drizzle drops table names from columns in
-// a single-table select, which makes correlated references ambiguous.
+// A project's page: its flag count and its apps, each with its unresolved
+// issue count. A project holds at most 200 apps (app_count), so the list is
+// capped at that. The subqueries alias their tables: Drizzle drops table
+// names from columns in a single-table select, which makes correlated
+// references ambiguous.
 const overviewFields = {
   ...projectPublicFields,
   flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = projects.id)`,
-  openIssues: sql<{ appId: string; count: number }[]>`coalesce((
-    select jsonb_agg(jsonb_build_object('appId', counted.app_id, 'count', counted.count))
-    from (
-      select i.app_id, count(*)::int as count
-      from issues i
-      join apps a on a.id = i.app_id
-      where a.project_id = projects.id and i.status = 'unresolved'
-      group by i.app_id
-      limit 200
-    ) counted
-  ), '[]'::jsonb)`,
-  apps: sql<{ id: string; name: string; platform: string }[]>`coalesce((
-    select jsonb_agg(jsonb_build_object('id', a.id, 'name', a.name, 'platform', a.platform) order by a.id)
+  apps: sql<{ id: string; name: string; platform: string; openIssues: number }[]>`coalesce((
+    select jsonb_agg(jsonb_build_object('id', a.id, 'name', a.name, 'platform', a.platform, 'openIssues',
+      (select count(*)::int from issues i where i.app_id = a.id and i.status = 'unresolved')) order by a.id)
     from (select id, name, platform from apps where project_id = projects.id order by id limit 200) a
   ), '[]'::jsonb)`,
 };
-
-// Every new project is linked to the admin rule in the statement that
-// inserts it, so admins reach it like any other linked project.
-const linkAdminRule = (project: { id: unknown }) =>
-  db.$with("admin_link").as(
-    db.insert(permissionsRulesProjects).select(
-      db
-        .select({
-          permissionRuleId: sql<string>`${adminRuleId}::uuid`.as(
-            "permission_rule_id",
-          ),
-          projectId: sql<string>`${project.id}`.as("project_id"),
-        })
-        .from(project as never),
-    ),
-  );
 
 export const projectDAO = {
   create: (data: ProjectInsert) => {
     const project = db
       .$with("project")
       .as(db.insert(projects).values(data).returning(projectPublicFields));
+    // Linked to the admin rule in the same statement, so admins reach the
+    // new project like any other linked project.
+    const adminLink = db.$with("admin_link").as(
+      db.insert(permissionsRulesProjects).select(
+        db
+          .select({
+            permissionRuleId: sql<string>`${adminRuleId}::uuid`.as(
+              "permission_rule_id",
+            ),
+            projectId: sql<string>`${project.id}`.as("project_id"),
+          })
+          .from(project),
+      ),
+    );
     return db
-      .with(project, linkAdminRule(project))
+      .with(project, adminLink)
       .select()
       .from(project)
       .then(one);
@@ -80,9 +69,7 @@ export const projectDAO = {
                 sql<string>`coalesce(${overrides.description ?? null}::text, ${projects.description})`.as(
                   "description",
                 ),
-              appCount: sql<number>`least(${projects.appCount}, 200)`.as(
-                "app_count",
-              ),
+              appCount: projects.appCount,
             })
             .from(projects)
             .where(eq(projects.id, sourceId)),
@@ -103,8 +90,22 @@ export const projectDAO = {
           .limit(200),
       ),
     );
+    // Linked to the admin rule in the same statement, so admins reach the
+    // new project like any other linked project.
+    const adminLink = db.$with("admin_link").as(
+      db.insert(permissionsRulesProjects).select(
+        db
+          .select({
+            permissionRuleId: sql<string>`${adminRuleId}::uuid`.as(
+              "permission_rule_id",
+            ),
+            projectId: sql<string>`${project.id}`.as("project_id"),
+          })
+          .from(project),
+      ),
+    );
     return db
-      .with(project, copies, linkAdminRule(project))
+      .with(project, copies, adminLink)
       .select()
       .from(project)
       .then(([row]) => row);

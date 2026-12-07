@@ -25,35 +25,44 @@ export interface ProjectDetail extends ProjectRecord {
 }
 
 interface ProjectOverview extends ProjectRecord {
-  apps: Pick<AppRecord, "id" | "name" | "platform">[];
+  apps: Pick<AppOverview, "id" | "name" | "platform" | "openIssues">[];
   flags: number;
-  openIssues: { appId: string; count: number }[];
-  events: { appId: string; events24h: number; release: string }[];
 }
 
-function withStats({ apps, flags, openIssues, events, ...record }: ProjectOverview): ProjectDetail {
-  const overviews = apps.map((app) => {
-    const stats = events.find((row) => row.appId === app.id);
-    return {
-      ...app,
-      openIssues: openIssues.find((row) => row.appId === app.id)?.count ?? 0,
-      events24h: stats?.events24h ?? 0,
-      release: stats?.release ?? "",
-    };
-  });
+/** An app's events in the last 24 hours and latest release, from ClickHouse. */
+interface AppStats {
+  appId: string;
+  events24h: number;
+  release: string;
+}
+
+/** Joins a project's apps to their stats (by app id) and sums them. */
+function withStats(
+  { apps, ...project }: ProjectOverview,
+  stats: Map<string, AppStats>,
+): ProjectDetail {
+  const overviews = apps.map((app) => ({
+    ...app,
+    events24h: stats.get(app.id)?.events24h ?? 0,
+    release: stats.get(app.id)?.release ?? "",
+  }));
   return {
-    ...record,
+    ...project,
     apps: overviews,
     openIssues: overviews.reduce((sum, app) => sum + app.openIssues, 0),
     events24h: overviews.reduce((sum, app) => sum + app.events24h, 0),
-    flags,
   };
 }
 
 export function useProjectDetail(projectId: string | undefined) {
   return useResource<ProjectDetail>(
-    async (signal) =>
-      withStats(await api.get<ProjectOverview>(`/api/projects/${projectId}/overview`, signal)),
+    async (signal) => {
+      const { events, ...project } = await api.get<ProjectOverview & { events: AppStats[] }>(
+        `/api/projects/${projectId}/overview`,
+        signal,
+      );
+      return withStats(project, new Map(events.map((row) => [row.appId, row])));
+    },
     [projectId],
     { enabled: !!projectId, fallbackError: "Failed to load project." },
   );
@@ -63,11 +72,15 @@ export function useProjectDetail(projectId: string | undefined) {
 const PAGE_SIZE = 24;
 
 async function overviewPage(cursor: string, signal?: AbortSignal) {
-  const rows = await api.get<ProjectOverview[]>(
+  const { projects, events } = await api.get<{ projects: ProjectOverview[]; events: AppStats[] }>(
     `/api/projects/overview?limit=${PAGE_SIZE}${cursor && `&cursor=${cursor}`}`,
     signal,
   );
-  return { projects: rows.map(withStats), more: rows.length === PAGE_SIZE };
+  const stats = new Map(events.map((row) => [row.appId, row]));
+  return {
+    projects: projects.map((project) => withStats(project, stats)),
+    more: projects.length === PAGE_SIZE,
+  };
 }
 
 /** The projects page, one page at a time: `loadMore` appends the next. */

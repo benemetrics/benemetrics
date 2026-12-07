@@ -57,11 +57,14 @@ Each page loads in one request:
 - `GET /api/projects/:id/overview`, a project's page: that project with
   `canWrite`.
 
-Each project carries its apps (`id`, `name`, `platform`), the number of
-feature flags, the unresolved issues per app (`openIssues: [{ appId, count
-}]`) and, from ClickHouse, each app's events in the last 24 hours and its
-latest release (`events`). The browser sums them per project. When
-ClickHouse fails, `events` is empty and the rest is still served.
+Each project carries the number of feature flags and its apps (`id`,
+`name`, `platform`, unresolved issues as `openIssues`). Beside them,
+`events` holds each app's events in the last 24 hours and its latest
+release, from ClickHouse: the list answers `{ projects, events }` with the
+stats of every listed app, a project's page adds `events` to the project.
+The browser matches the stats to their apps by id and sums them per
+project. When ClickHouse fails, `events` is empty and the rest is still
+served.
 
 `GET /api/projects/:id` stays a plain row: the app layout and the flags page
 read it on every load for the name and `canWrite`, and need no counts.
@@ -96,8 +99,8 @@ read it on every load for the name and `canWrite`, and need no counts.
   and the insert selects from it, so a full project returns no row (the
   409) and two concurrent creates cannot both take the last slot. The app
   delete lowers the count in the statement that deletes the app.
-- Every list is capped at 200: the overview's apps and open issue counts,
-  the duplicate's app copies, the delete's app list and `projectStats`
+- Every list is capped at 200: the overview's apps, the duplicate's app
+  copies, the delete's app list and `projectStats`
   (`LIMIT 200 BY projectId`).
 - The duplicate is one statement: a CTE inserts the project from the source
   row, a second inserts the apps from it, a third links the admin rule, and

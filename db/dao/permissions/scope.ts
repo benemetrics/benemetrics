@@ -6,10 +6,6 @@ import { cursorLimit, MAX_LIMIT } from "../cursor";
 /** A grant or rule that reaches a user, and whether it can write. */
 export type Source = { id: string; canWrite: boolean };
 
-// The sources as two parallel arrays, unnested into rows `s(id, can_write)`.
-const unnested = (sources: Source[]) =>
-  sql`unnest(${sql.param(sources.map(({ id }) => id))}::uuid[], ${sql.param(sources.map(({ canWrite }) => canWrite))}::boolean[]) s(id, can_write)`;
-
 // Access is resolved in two steps. First the user's sources: their grant and
 // the rules of their groups (the admin group has a rule like any other, see
 // adminRuleId). Then the projects those sources link to, read from the two
@@ -44,7 +40,7 @@ export const scopeDAO = {
     db
       .select({ writable: sql<boolean>`bool_or(s.can_write)` })
       .from(
-        sql`${unnested(sources)}
+        sql`unnest(${sql.param(sources.map(({ id }) => id))}::uuid[], ${sql.param(sources.map(({ canWrite }) => canWrite))}::boolean[]) s(id, can_write)
         where exists (select 1 from permission_grants_projects l where l.permission_grant_id = s.id and l.project_id = ${projectId})
            or exists (select 1 from permission_rules_projects l where l.permission_rule_id = s.id and l.project_id = ${projectId})`,
       )
@@ -67,7 +63,7 @@ export const scopeDAO = {
           writable: sql<boolean>`bool_or(s.can_write)`.as("writable"),
         })
         .from(
-          sql`${unnested(sources)} cross join lateral (
+          sql`unnest(${sql.param(sources.map(({ id }) => id))}::uuid[], ${sql.param(sources.map(({ canWrite }) => canWrite))}::boolean[]) s(id, can_write) cross join lateral (
             (select project_id from permission_grants_projects
               where permission_grant_id = s.id and project_id < ${before}
               order by project_id desc limit ${limit})

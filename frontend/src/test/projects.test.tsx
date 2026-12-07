@@ -33,7 +33,7 @@ const show = (path: string, pattern: string, element: ReactNode) =>
       router={createMemoryRouter([{ path: pattern, element }], { initialEntries: [path] })}
     />,
   );
-const stats = { flags: 0, openIssues: [], apps: [], events: [] };
+const stats = { flags: 0, apps: [], events: [] };
 const projectRoutes = (canWrite: boolean) => ({
   "GET /api/projects/p/overview": {
     id: "p",
@@ -71,18 +71,19 @@ it("reads admin from the groups claim the way the backend does", () => {
 it("loads the project overview in one request", async () => {
   signIn(["admin"]);
   routes = {
-    "GET /api/projects/overview?limit=24": [
-      {
-        id: "a",
-        name: "Kept",
-        description: "",
-        updatedAt: "",
-        flags: 1,
-        apps: [{ id: "x", name: "web", platform: "frontend" }],
-        openIssues: [{ appId: "x", count: 3 }],
-        events: [{ appId: "x", events24h: 7, release: "1.0" }],
-      },
-    ],
+    "GET /api/projects/overview?limit=24": {
+      projects: [
+        {
+          id: "a",
+          name: "Kept",
+          description: "",
+          updatedAt: "",
+          flags: 1,
+          apps: [{ id: "x", name: "web", platform: "frontend", openIssues: 3 }],
+        },
+      ],
+      events: [{ projectId: "a", appId: "x", events24h: 7, release: "1.0" }],
+    },
   };
   show("/", "/", <IndexPage />);
   expect(await screen.findByText("Kept")).toBeTruthy();
@@ -102,8 +103,8 @@ it("loads the next page of projects after the last one shown", async () => {
   });
   const first = Array.from({ length: 24 }, (_, i) => project(String(99 - i)));
   routes = {
-    "GET /api/projects/overview?limit=24": first,
-    "GET /api/projects/overview?limit=24&cursor=76": [project("1")],
+    "GET /api/projects/overview?limit=24": { projects: first, events: [] },
+    "GET /api/projects/overview?limit=24&cursor=76": { projects: [project("1")], events: [] },
   };
   show("/", "/", <IndexPage />);
   fireEvent.click(await screen.findByText("Load more projects"));
@@ -116,7 +117,10 @@ it("loads the next page of projects after the last one shown", async () => {
 it("shows New project, Duplicate and Delete to admins only", async () => {
   for (const isAdmin of [true, false]) {
     signIn(isAdmin ? ["admin"] : ["dev"]);
-    routes = { "GET /api/projects/overview?limit=24": [], ...projectRoutes(true) };
+    routes = {
+      "GET /api/projects/overview?limit=24": { projects: [], events: [] },
+      ...projectRoutes(true),
+    };
     show("/", "/", <IndexPage />);
     await screen.findByText(/No projects yet/);
     expect(!!screen.queryByText("New project")).toBe(isAdmin);

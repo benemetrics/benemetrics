@@ -15,6 +15,7 @@ export default function Index() {
   const { data, error, loading, reload, loadMore } = useProjectsOverview();
   const projects = data?.projects;
   const more = useRef<HTMLDivElement>(null);
+  const next = () => loadMore().catch(() => toast.error("Failed to load more projects."));
 
   // Loads the next page when the end of the list scrolls into view. A new
   // observer reports the current state at once, so after each page it loads
@@ -23,9 +24,7 @@ export default function Index() {
     const end = more.current;
     if (!end) return;
     const observer = new IntersectionObserver(([entry]) => {
-      if (entry?.isIntersecting) {
-        loadMore().catch(() => toast.error("Failed to load more projects."));
-      }
+      if (entry?.isIntersecting) void next();
     });
     observer.observe(end);
     return () => observer.disconnect();
@@ -114,9 +113,7 @@ export default function Index() {
 
       {data?.more && (
         <div ref={more} className="flex justify-center">
-          <Btn onClick={() => loadMore().catch(() => toast.error("Failed to load more projects."))}>
-            Load more projects
-          </Btn>
+          <Btn onClick={() => void next()}>Load more projects</Btn>
         </div>
       )}
     </div>

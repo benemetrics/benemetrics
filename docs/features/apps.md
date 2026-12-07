@@ -265,9 +265,8 @@ live here.
   hash (`appKeyFields`), which `forgetApps` forgets.
 - Permissions are resolved once per request by the resolver of
   `routes/authenticated/index.ts`, through `accessFor(user)`
-  (`backend/access.ts`). An app's access is its project's: the app's
-  project id comes from the app's cache root, and the project's answer from
-  the scope cache described in
+  (`backend/access.ts`). An app's access is its project's, cached with its
+  project id in the scope cache described in
   [projects.md](projects.md#implementation-notes).
 - The `/apps/:appId` and `/projects/:projectId` resolvers answer 404 for an
   id outside the caller's scope, 403 for a mutation without write access,

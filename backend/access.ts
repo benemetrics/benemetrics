@@ -1,5 +1,4 @@
 import { redis } from "bun";
-import { appDAO } from "db/dao/apps";
 import { scopeDAO, type Scope } from "db/dao/permissions/scope";
 import { cached, keys, version } from "./cache";
 import type { User } from "./auth";
@@ -8,10 +7,12 @@ export type Access = ReturnType<typeof accessFor>;
 
 // What a user may reach, the same way for every user (admins reach projects
 // through the admin rule). Under the `scopes` version, per user and IdP
-// groups (`owner`), Redis holds the user's sources (`<owner>`) and the answer
-// for each project asked about or listed (`<owner>:<projectId>`); a grant,
-// rule or project delete retires them all with one `forget(keys.scopes)`.
-// A project out of reach is a miss, never stored.
+// groups (`owner`), Redis holds the user's sources (`<owner>`), the answer for
+// each project asked about or listed (`<owner>:<projectId>`) and for each app
+// (`<owner>:app:<appId>`, with its project: an app never moves). A grant,
+// rule, project or app delete retires them all with one `forget(keys.scopes)`,
+// so every check is two round trips on a hit. Out of reach is a miss, never
+// stored.
 export function accessFor(user: User) {
   const owner = JSON.stringify([user.id, ...[...user.groups].sort()]);
   const sources = async () =>
@@ -34,15 +35,13 @@ export function accessFor(user: User) {
       return access && { id: projectId, writable: access.writable };
     },
     app: async (appId: string) => {
-      // An app never moves project, so the mapping is cached for all users.
-      const { project: projectId } = await cached(keys.apps.byId(appId), {
-        project: () => appDAO.findProjectId(appId),
-      });
-      const access = projectId && (await project(projectId));
-      return (
-        (access && { id: appId, projectId, writable: access.writable }) ||
-        undefined
-      );
+      const access = (
+        await cached(keys.scopes, {
+          [`${owner}:app:${appId}`]: async () =>
+            scopeDAO.app(await sources(), appId),
+        })
+      )[`${owner}:app:${appId}`] ?? undefined;
+      return access && { id: appId, ...access };
     },
     /**
      * Runs a project list over a page of the user's scope and stores each

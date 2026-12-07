@@ -1,7 +1,6 @@
 import { Elysia } from "elysia";
 import { type as arktype } from "arktype";
 import { projectDAO } from "db/dao/projects";
-import { forget, keys } from "../../cache";
 import { forgetApps } from "../../auth";
 import {
   displayName,
@@ -40,7 +39,7 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
                   gone.map((app) => queueAppPurge(projectId, app.id)),
                 ),
             );
-            await Promise.all([forgetApps(gone), forget(keys.scopes)]);
+            await forgetApps(gone);
           },
           { query: arktype({ purge: "'true' | 'false'?" }) },
         )

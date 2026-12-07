@@ -47,6 +47,22 @@ export const scopeDAO = {
       .having(sql`count(*) > 0`)
       .then(([row]) => row),
 
+  /** The app's project, if the sources reach it, and whether one can write it. */
+  app: (sources: Source[], appId: string) =>
+    db
+      .select({
+        projectId: sql<string>`a.project_id`,
+        writable: sql<boolean>`bool_or(s.can_write)`,
+      })
+      .from(
+        sql`apps a cross join unnest(${sql.param(sources.map(({ id }) => id))}::uuid[], ${sql.param(sources.map(({ canWrite }) => canWrite))}::boolean[]) s(id, can_write)
+        where a.id = ${appId}
+          and (exists (select 1 from permission_grants_projects l where l.permission_grant_id = s.id and l.project_id = a.project_id)
+            or exists (select 1 from permission_rules_projects l where l.permission_rule_id = s.id and l.project_id = a.project_id))`,
+      )
+      .groupBy(sql`a.project_id`)
+      .then(([row]) => row),
+
   /**
    * A page of the projects the sources reach, newest first, as a CTE of
    * `(projectId, writable)` for a project query to join. Each source reads at

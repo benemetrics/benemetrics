@@ -422,4 +422,31 @@ describe("Project scope pages", () => {
     await forget(keys.scopes);
     expect(await access.project(ids[0]!)).toBeUndefined();
   });
+
+  it("caches an app's answer with its project, until the scopes are forgotten", async () => {
+    const group = `app-cache-${uniq()}`;
+    const project = await projectDAO.create({ name: `Ac-${uniq()}` });
+    const app = (await appDAO.create({
+      projectId: project.id,
+      name: "cached",
+      platform: "service",
+    }))!;
+    await permissionRuleDAO.create({
+      name: group,
+      group,
+      projectIds: [project.id],
+      isEnabled: true,
+      canWrite: false,
+    });
+    const access = accessFor({ id: `app-cache-${uniq()}`, groups: new Set([group]) });
+    const answer = { id: app.id, projectId: project.id, writable: false };
+    expect(await access.app(app.id)).toEqual(answer);
+
+    await db
+      .delete(permissionsRulesProjects)
+      .where(eq(permissionsRulesProjects.projectId, project.id));
+    expect(await access.app(app.id)).toEqual(answer);
+    await forget(keys.scopes);
+    expect(await access.app(app.id)).toBeUndefined();
+  });
 });

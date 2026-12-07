@@ -90,10 +90,14 @@ read it on every load for the name and `canWrite`, and need no counts.
   planner walks every project newest first and probes each against the
   sources, which reads the whole table for a caller who reaches few or none.
 - `accessFor(user)` caches in the `scopes` tree: the sources under
-  `<owner>` (the user id and sorted groups) and each project's answer
-  (`{ writable }`) under `<owner>:<projectId>`. A listed page writes the
-  answer of every project on it, so opening one of them needs no query. A
-  user has at most 200 sources (`MAX_LIMIT`).
+  `<owner>` (the user id and sorted groups), each project's answer
+  (`{ writable }`) under `<owner>:<projectId>`, and each app's answer with
+  its project (`{ projectId, writable }`) under `<owner>:app:<appId>`. An
+  app never moves project, so its answer depends only on the scopes, and
+  every check is two round trips on a hit (the version, then the value). On
+  a miss `scopeDAO.app` finds the app's project and checks it in one query.
+  A listed page writes the answer of every project on it, so opening one of
+  them needs no query. A user has at most 200 sources (`MAX_LIMIT`).
 - A project holds at most 200 apps, kept by `projects.app_count`. The app
   create is one statement: a CTE adds 1 to the count where it is below 200,
   and the insert selects from it, so a full project returns no row (the
@@ -120,5 +124,6 @@ read it on every load for the name and `canWrite`, and need no counts.
   wait and then fail its foreign key (409).
 - Creating a project or an app forgets nothing: the new links reach every
   cached source, and no cached answer is for a project that did not exist.
-  A grant or rule write and a project delete call `forget(keys.scopes)`; a
-  delete also forgets each app's cache roots (`forgetApps`).
+  A grant or rule write calls `forget(keys.scopes)`. A project or app
+  delete calls `forgetApps`, which forgets the scopes (the app answers live
+  there) and each app's cache roots.

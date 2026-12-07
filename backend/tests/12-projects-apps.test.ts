@@ -705,7 +705,7 @@ describe("Projects & Apps Management", () => {
     }
   });
 
-  it("forgets a deleted app's project", async () => {
+  it("forgets a deleted app's access", async () => {
     const project = (await (
       await apiRequest("POST", "/api/projects", { name: "Forget" })
     ).json()) as { id: string };
@@ -716,10 +716,10 @@ describe("Projects & Apps Management", () => {
       })
     ).json()) as AppResponse;
     expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(200);
-    const root = keys.apps.byId(app.id);
-    expect(await cachedValue(root, "project")).toBe(JSON.stringify(project.id));
+    // The access answer lives in the scopes tree: the delete retires it.
+    const before = await version(keys.scopes);
     await apiRequest("DELETE", `/api/apps/${app.id}`);
-    expect(await cachedValue(root, "project")).toBeNull();
+    expect(await version(keys.scopes)).not.toBe(before);
     expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(404);
   });
 

@@ -44,13 +44,6 @@ export const appDAO = {
       .then(([row]) => row);
   },
 
-  findProjectId: (id: string) =>
-    db
-      .select({ projectId: apps.projectId })
-      .from(apps)
-      .where(eq(apps.id, id))
-      .then(([row]) => row?.projectId),
-
   findById: (id: string) =>
     db
       .select({ ...appPublicFields, ...appServiceFields })

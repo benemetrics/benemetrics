@@ -69,11 +69,14 @@ export function isMutation(request: Request): boolean {
   return !["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase());
 }
 
-/** Retires every cached value of the apps; call after the commit. */
+/**
+ * Retires every cached value of the apps, the access answers included (they
+ * live in the scopes tree); call after the commit.
+ */
 export const forgetApps = (gone: AppKeys[]) =>
   forget(
-    ...gone.flatMap(({ id, publicKey, tokenHash }) => [
-      keys.apps.byId(id),
+    keys.scopes,
+    ...gone.flatMap(({ publicKey, tokenHash }) => [
       keys.apps.byPublicKey(publicKey),
       ...(tokenHash ? [keys.apps.byToken(tokenHash)] : []),
     ]),

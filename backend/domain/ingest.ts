@@ -1,4 +1,4 @@
-import { events, metrics, nats, TOPICS } from "../nats";
+import { events, metrics, TOPICS } from "../nats";
 import { extractMetricSamples } from "./metrics-samples";
 import type { BenemetricsEventMessage } from "../protocol/events";
 import type { ItemHeader } from "../protocol/item-header";
@@ -114,6 +114,11 @@ export async function dispatchIngestedEvent(
   message: BenemetricsEventMessage,
 ): Promise<void> {
   events.push(`${TOPICS.EVENTS}.${app.projectId}.${app.id}`, message);
+  events.push(`${TOPICS.LIVE}.events.${app.id}`, {
+    id: message.id,
+    receivedAt: message.receivedAt,
+    envelopeItems: message.envelopeItems,
+  });
   const samples = extractMetricSamples({
     projectId: app.projectId,
     appId: app.id,
@@ -122,9 +127,6 @@ export async function dispatchIngestedEvent(
     receivedAt: message.receivedAt,
   });
   metrics.push(TOPICS.METRICS, samples);
-  if (samples.some((sample) => !sample.metric.startsWith("session_"))) {
-    void nats.publish(`${TOPICS.METRICS}.${app.projectId}.${app.id}`);
-  }
 }
 
 export function objectStore(): S3Client {

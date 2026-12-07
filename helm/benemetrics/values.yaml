@@ -157,21 +157,11 @@ nats:
   servers: ""
   existingSecret: ""
   existingSecretKey: "servers"
-  # The browser opens the live feed straight to NATS over WebSocket. The UI
-  # reads `globalThis.__NATS_WS_URL__` and falls back to
-  # `ws://<ui-host>:9222`, so the WebSocket listener has to be reachable
-  # under that name.
-  websocketPort: 9222
   streamMaxBytes: 1073741824
-  # Auth callout: every non-config-user connection is
-  # authorized by the backend. `issuerSeed` is the account NKey seed that
-  # signs the verdicts (kept in the Secret); `issuer` is its public key —
-  # generate the pair with `scripts/nats-auth-keys.ts`.
+  # The backend's NATS user.
   auth:
     user: sentries-auth
     password: ""
-    issuerSeed: ""
-    issuer: ""
 
 # --- Valkey (permission cache, alerting lock/version) -----------------------
 # Redis-compatible cache used by auth and alerting. Leave `url` empty to use
@@ -268,16 +258,6 @@ dependencies:
     # The JetStream file store is bounded; a flood fills the stream and the
     # publish answers 503 instead of growing the disk.
     maxFileStore: 2GB
-    # Expose the WebSocket listener for the browser live feed.
-    websocket:
-      enabled: true
-      # LoadBalancer/NodePort publish port 9222 on the node, so the UI can
-      # reach `ws://<ui-host>:9222`.
-      service:
-        type: ClusterIP
-        annotations: {}
-        loadBalancerIP: ""
-        nodePort: null
 
   valkey:
     enabled: true

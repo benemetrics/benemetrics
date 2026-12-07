@@ -4,8 +4,6 @@
  * Requests go straight through `app.handle(new Request(...))`: no listener,
  * no port, no teardown. Suites that need a real HTTP listener or a browser
  * — SDK-driven tests, WebView UI tests — keep using `e2e/test-helpers.ts`.
- * (The live-feed hop drives a real WebSocket client from here; it needs no
- * listener, only the NATS broker.)
  *
  * Authentication is OIDC. `e2e/preload.ts` boots the identity provider stub
  * and sets `OIDC_ISSUER` / `OIDC_CLIENT_ID` before any backend module loads,

@@ -1,8 +1,10 @@
 import { connect } from "@nats-io/transport-node";
 import {
   AckPolicy,
+  DeliverPolicy,
   jetstreamManager,
   RetentionPolicy,
+  StorageType,
 } from "@nats-io/jetstream";
 import { env } from "bun";
 import { STREAM_CONSUMERS } from "./stream-consumers";
@@ -40,16 +42,17 @@ class Bucket {
     this.buffers = new Map();
     for (const [subject, batch] of pending) {
       if (batch.length === 0) continue;
-      // JSONEachRow: one object per line. Samples arrive batched per
-      // ingest (arrays), so flatten first — otherwise two ingests
-      // sharing a tick merge into an unparsable multi-line array
+      // JSONEachRow: one object per line, each ending in a newline, so the
+      // messages of a live stream concatenate into lines too. Samples arrive
+      // batched per ingest (arrays), so flatten first — otherwise two
+      // ingests sharing a tick merge into an unparsable multi-line array
       // batch that ClickHouse drops.
       await natsStream.publish(
         subject,
         batch
           .flatMap((event) => (Array.isArray(event) ? event : [event]))
-          .map((row) => JSON.stringify(row))
-          .join("\n"),
+          .map((row) => `${JSON.stringify(row)}\n`)
+          .join(""),
       );
     }
   };
@@ -63,7 +66,7 @@ class Bucket {
 
 export const TOPICS = {
   EVENTS: "benemetrics.events",
-  ISSUES: "benemetrics.issues",
+  LIVE: "benemetrics.live",
   METRICS: "benemetrics.metrics",
   FLAGS_CHANGED: "flags.changed",
   FLAGS_PING: "flags.ping",
@@ -143,7 +146,46 @@ await ensureStream({
   max_age: YEAR_NS,
 });
 
+// LIVE: what the browser's live views read, per app, as JSON lines: the
+// issue tracker's batches on `benemetrics.live.issues.<appId>` and the
+// ingested events (as the event routes return them) on
+// `benemetrics.live.events.<appId>`. A reader that reconnects resumes from
+// the last line it saw, so it is kept 5 minutes; past the byte cap the
+// oldest messages go, since live views are best effort.
+await ensureStream({
+  name: "LIVE",
+  subjects: [`${TOPICS.LIVE}.*.*`],
+  retention: RetentionPolicy.Limits,
+  storage: StorageType.Memory,
+  max_age: 5 * 60 * 1_000_000_000,
+  max_bytes: 256 * 1024 * 1024,
+});
+
 export const natsStream = manager.jetstream();
+
+/**
+ * A live stream: the LIVE messages on `subject` from `since` (or now), each
+ * a run of JSON lines, yielded as stored. Its own ordered consumer reads
+ * them as the response is pulled, so a slow reader slows only itself. The
+ * first line, `{ receivedAt }`, is the start time, sent at once (Elysia sends
+ * the headers with the first chunk): a client whose stream ends before any
+ * message resumes from there. A reconnect passes the receivedAt of the last
+ * line it read and gets everything since, a repeat included. Each stream
+ * ends after 5 minutes, so the reconnect passes the token and access checks
+ * again.
+ */
+export async function* live(subject: string, since = new Date().toISOString()) {
+  const messages = await (
+    await natsStream.consumers.get("LIVE", {
+      filter_subjects: subject,
+      deliver_policy: DeliverPolicy.StartTime,
+      opt_start_time: since,
+    })
+  ).consume();
+  setTimeout(() => messages.stop(), 300_000);
+  yield new TextEncoder().encode(`${JSON.stringify({ receivedAt: since })}\n`);
+  for await (const message of messages) yield message.data;
+}
 
 // Durable consumers for backend consumers (consumer.ts). JetStream validates
 // that stream and consumer names do not contain dots, so these names are

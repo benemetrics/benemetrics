@@ -1,6 +1,6 @@
 import { db } from "db";
 import { issueDAO } from "db/dao/issues";
-import { nats, TOPICS } from "../nats";
+import { natsStream, TOPICS } from "../nats";
 import { fireIssueTriggerRules } from "../alerting/evaluation";
 import type { IssueDigest } from "../domain/issue-digest";
 import type { TrackedIssue } from "../protocol/issues";
@@ -13,7 +13,7 @@ export async function applyIngestedEvent(
 ): Promise<void> {
   if (digests.length === 0) return;
   const scope = { appId, projectId, receivedAt };
-  const issues = await db.transaction(async (tx) => {
+  const { newIssues, regressions } = await db.transaction(async (tx) => {
     const groups = new Map<string, IssueDigest[]>();
     for (const digest of digests) {
       const list = groups.get(digest.fingerprint);
@@ -42,13 +42,17 @@ export async function applyIngestedEvent(
       await fireIssueTriggerRules(tx, scope, "new_issue", newIssues);
     if (regressions.length > 0)
       await fireIssueTriggerRules(tx, scope, "regression", regressions);
-    return [...newIssues, ...regressions];
+    return { newIssues, regressions };
   });
 
-  if (issues.length > 0) {
-    void nats.publish(
-      `${TOPICS.ISSUES}.${projectId}.${appId}`,
-      JSON.stringify({ issues, receivedAt }),
-    );
-  }
+  // The live issue streams forward this line as is (one JSON line each):
+  // the issues the batch opened or reopened, and its digests, from which the
+  // page updates counts and last seen without asking for the issues again.
+  // Live updates are best effort, so a failed publish is dropped.
+  void natsStream
+    .publish(
+      `${TOPICS.LIVE}.issues.${appId}`,
+      `${JSON.stringify({ receivedAt, newIssues, regressions, digests })}\n`,
+    )
+    .catch(() => {});
 }

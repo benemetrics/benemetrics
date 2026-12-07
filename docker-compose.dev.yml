@@ -4,7 +4,6 @@
 # Usage:
 #   docker compose -f docker-compose.dev.yml up -d
 #   # API: http://localhost:31337   UI: http://localhost:31337
-#   # NATS WebSocket (live feed): ws://localhost:9222
 #   # Keycloak (OIDC provider): http://localhost:8080 (admin/admin)
 #
 # Authentication is OIDC only. It is wired to Keycloak:
@@ -16,11 +15,9 @@ x-app-environment: &app-environment
   REDIS_URL: redis://valkey:6379
   NATS_SERVERS: nats://nats:4222
   NATS_STREAM_MAX_BYTES: "1073741824"
-  # The backend's NATS config user (AUTH account; also the auth-callout
-  # service) and the issuer seed that signs the admission verdicts.
+  # The backend's NATS user.
   NATS_AUTH_USER: ${NATS_AUTH_USER:-sentries-auth}
   NATS_AUTH_PASSWORD: ${NATS_AUTH_PASSWORD:-sentries-dev-auth-pass}
-  NATS_AUTH_KEY_SEED: ${NATS_AUTH_KEY_SEED:-SAAICRLV2CKHUW4DJ4UWKWWZOXS7K4AZ7F3DWLXHXA5FUVBM2OUZ3O3ITM}
   CLICKHOUSE_NATS_USER: ${CLICKHOUSE_NATS_USER:-sentries-internal}
   CLICKHOUSE_NATS_PASSWORD: ${CLICKHOUSE_NATS_PASSWORD:-sentries-dev-internal-pass}
   CLICKHOUSE_HOST: clickhouse
@@ -79,22 +76,18 @@ services:
         soft: 262144
         hard: 262144
 
-  # JetStream buffers ingested events until ClickHouse consumes them; its
-  # WebSocket port (9222) is what the UI live feed subscribes to directly.
+  # JetStream buffers ingested events until ClickHouse consumes them.
   nats:
     image: nats:latest
     environment:
       NATS_CLIENT_PORT: "4222"
       NATS_MONITOR_PORT: "8222"
-      NATS_WEBSOCKET_PORT: "9222"
       NATS_STORE_DIR: /data
       NATS_MAX_FILE_STORE: 4GB
-      # Auth callout — dev mirrors production.
       NATS_AUTH_USER: ${NATS_AUTH_USER:-sentries-auth}
       NATS_AUTH_PASSWORD: ${NATS_AUTH_PASSWORD:-sentries-dev-auth-pass}
       NATS_INTERNAL_USER: ${CLICKHOUSE_NATS_USER:-sentries-internal}
       NATS_INTERNAL_PASSWORD: ${CLICKHOUSE_NATS_PASSWORD:-sentries-dev-internal-pass}
-      NATS_AUTH_ISSUER: ${NATS_AUTH_ISSUER:-ABXKA3OBISZQTV5R2PFJ32RIYZAWKGFEKODJ76RMD7JGMGVGL6D6HT3W}
     configs:
       - source: nats-server
         target: /etc/nats/nats-server.conf
@@ -102,7 +95,6 @@ services:
     ports:
       - "4222:4222"
       - "8222:8222"
-      - "9222:9222"
     volumes:
       - nats_data:/data
 
@@ -211,24 +203,14 @@ configs:
         max_file_store: $$NATS_MAX_FILE_STORE
       }
 
-      websocket {
-        port: $$NATS_WEBSOCKET_PORT
-        no_tls: true
-      }
-
-      # Everything shares the global account; the isolation is the callout's
-      # per-user claim (sub-only, app shards). The config
-      # users bypass the callout: the backend is the auth service itself and
-      # the ClickHouse engine is a deployment-internal consumer.
+      # Only the deployment connects: the backend, and the ClickHouse engine
+      # consuming the streams. Browsers never do (live issues are streamed by
+      # the API).
       authorization {
         users: [
           { user: $$NATS_AUTH_USER, password: $$NATS_AUTH_PASSWORD }
           { user: $$NATS_INTERNAL_USER, password: $$NATS_INTERNAL_PASSWORD }
         ]
-        auth_callout {
-          issuer: $$NATS_AUTH_ISSUER
-          auth_users: [ $$NATS_AUTH_USER, $$NATS_INTERNAL_USER ]
-        }
       }
 
   keycloak-realm:

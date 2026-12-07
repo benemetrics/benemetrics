@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import type { AppOutlet } from "@/hooks/use-apps";
 import { Btn, Pill, Stat } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
-import { useAppPerformance, useLiveMetrics } from "@/hooks/use-performance";
+import { useAppPerformance } from "@/hooks/use-performance";
+import { useLive } from "@/hooks/use-live";
 
 function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | null)[] }) {
   const [hover, setHover] = useState<number | null>(null);
@@ -125,7 +126,16 @@ function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | nul
 export default function PerformancePage() {
   const { app } = useOutletContext<AppOutlet>();
   const { transactions, vitals, loading, error, reload } = useAppPerformance(app.id);
-  const live = useLiveMetrics(app.projectId, app.id, reload);
+  // New events reload the page, throttled rather than debounced: under steady
+  // traffic a debounce would keep postponing the reload forever.
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const live = useLive(`/api/apps/${app.id}/events/live`, () => {
+    timer.current ??= setTimeout(() => {
+      timer.current = undefined;
+      reload();
+    }, 2000);
+  });
   const [selected, setSelected] = useState<string | null>(null);
 
   if (loading) {

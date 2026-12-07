@@ -76,11 +76,6 @@ spec:
                 secretKeyRef:
                   name: {{ include "benemetrics.secretName" . }}
                   key: database-url
-            - name: NATS_AUTH_KEY_SEED
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "benemetrics.secretName" . }}
-                  key: nats-auth-key-seed
             - name: REDIS_URL
               value: {{ include "benemetrics.valkeyUrl" . | quote }}
             - name: NATS_SERVERS

@@ -21,8 +21,6 @@ const PUBLIC_ENV = [
   // A public flag, not a secret: lets the browser's discovery read a
   // plain-HTTP issuer when the deployment opted in.
   "OIDC_ALLOW_INSECURE_HTTP",
-  // Public NATS WebSocket origin for the live feed (e.g. wss://host:9222).
-  "NATS_WS_URL",
 ] as const;
 
 export default {

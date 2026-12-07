@@ -77,6 +77,7 @@ export function useAppEvents(appId: string | undefined, filter: string, enabled 
     }
   }, [appId, filter, events, hasMore, loadingMore]);
 
+  // Adds a live event on top, once.
   const prepend = useCallback((record: StoredEventRecord) => {
     setEvents((current) =>
       current.some((event) => event.id === record.id) ? current : [record, ...current],

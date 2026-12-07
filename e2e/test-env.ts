@@ -19,13 +19,10 @@ process.env.S3_ACCESS_KEY_ID ??= "rustfsadmin";
 process.env.S3_SECRET_ACCESS_KEY ??= "rustfsadmin";
 process.env.S3_REGION ??= "us-east-1";
 // The compose defaults: the suite talks to the same NATS the dev deployment
-// uses, and the auth callout in backend/consumer.ts hard-requires the signing
-// key (it runs in-process here, subscription included).
+// uses.
 process.env.NATS_SERVERS ??= "nats://localhost:4222";
 process.env.NATS_AUTH_USER ??= "sentries-auth";
 process.env.NATS_AUTH_PASSWORD ??= "sentries-dev-auth-pass";
-process.env.NATS_AUTH_KEY_SEED ??=
-  "SAAICRLV2CKHUW4DJ4UWKWWZOXS7K4AZ7F3DWLXHXA5FUVBM2OUZ3O3ITM";
 process.env.REDIS_URL ??= "redis://localhost:6379/15";
 
 // Serialize concurrent test processes before touching the shared Redis +

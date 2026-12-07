@@ -281,8 +281,25 @@ live here.
 - A cached project id can outlive its app for a request already past the
   access check, so every write scopes itself to the app id and returns
   `undefined` for a missing row, and the routes answer 404.
-- The NATS live feed allows a user the subjects of the projects in their
-  scope.
+- The live views read two streams of JSON lines, behind the same `/:appId`
+  access check as every app route: `GET /api/apps/:appId/issues/live`, one
+  line per ingest batch from the issue tracker (`receivedAt`, new issues,
+  regressions, digests), and `GET /api/apps/:appId/events/live`, each
+  ingested event as `/events` returns it (`id`, `receivedAt`,
+  `envelopeItems`). Both are published to the `LIVE` stream (memory, 5
+  minutes, 256 MB, oldest out) on `benemetrics.live.issues.<appId>` and
+  `benemetrics.live.events.<appId>`; events go through the same 100 ms
+  batches as the ClickHouse stream, and every row of a batch ends in a
+  newline, so messages concatenate into lines.
+- Both routes yield from `live` (`backend/nats.ts`): its own ordered
+  consumer from `since` (or now), the stored bytes as they are. Elysia
+  writes them as they are pulled, so a slow reader slows its own consumer
+  only. The first line, `{ receivedAt }`, is the start time, which gives the
+  browser the point to resume from even when nothing arrives. The server
+  ends a stream after 5 minutes, so access is checked again on the
+  reconnect; the browser reconnects with `?since=<receivedAt>` of the last
+  line it read and applies a repeated line idempotently. Browsers never
+  connect to NATS.
 - Nothing filters by retention at read time. ClickHouse drops expired rows
   when it merges them away, a few hours late at most, and the daily issue
   cleanup deletes Postgres issues whose last event is older than retention.
@@ -307,9 +324,6 @@ live here.
   issue query language (`release:"…"`).
 - Source maps are applied before issues are grouped, and grouping uses the
   original frame positions.
-- Each ingested event pings the browser live feed on the app's own subject.
-  The ping is empty: the page refetches, and sample tag values never reach
-  browsers. Session counts alone do not ping, since no live view shows them.
 - Some SDKs send an item with `length: 0` and put its payload on the next
   line. The parser looks ahead: another item header there means the item was
   an empty placeholder.
@@ -373,9 +387,15 @@ resolved.
 - The Events tab takes a preset's start time when the preset is picked: a
   fresh `Date.now()` on every render would change the query and refetch in a
   loop. A live event is newer than any closed range, so it is added only when
-  the range is open-ended.
+  the range is open-ended, and once (by id).
+- The Issues tab adds a live batch's new issues only while the filter is a
+  status alone (another filter could exclude them).
+- The Performance tab reloads on live events, throttled to one reload in 2
+  seconds: under steady traffic a debounce would never fire.
+- `useLive` reads a live stream with a reader loop: Safari does not iterate a
+  `ReadableStream`.
 - The event routes return stored rows as they are (`id`, `receivedAt`,
-  `envelopeItems`), the same shape the live feed carries. The browser parses
+  `envelopeItems`). The browser parses
   them with `lib/event-view.ts` for the list, the event page and an issue's
   latest event; the server never parses a stored event to read it.
 - The Events level filter mirrors the ClickHouse `level` column: `debug`

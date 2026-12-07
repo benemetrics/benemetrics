@@ -3,11 +3,61 @@ import { api } from "@/lib/api";
 import { issueFilterParams, parseIssueFilters } from "@/lib/issue-query";
 import { useResource } from "./use-resource";
 import type { BackendIssue, IssueOccurrenceRecord } from "@/lib/issue-view";
-import type { LiveIssueDigest } from "@/lib/live-events";
 import type { IssueStatus } from "@/lib/data";
 import { mainPayload, type StoredEventRecord } from "@/lib/event-view";
 
 const ISSUE_PAGE_SIZE = 20;
+
+export interface LiveIssueDigest {
+  eventId: string;
+  fingerprint: string;
+  title: string;
+  culprit: string | null;
+  level: string;
+  type: "error" | "message";
+  release: string | null;
+  environment: string | null;
+  user: string | null;
+  tags: Record<string, string>;
+}
+
+export interface LiveTrackedIssue {
+  id: string;
+  fingerprint: string;
+  title: string;
+}
+
+/** One ingest batch as the issue tracker saw it. */
+export interface LiveIssueBatch {
+  receivedAt: string;
+  newIssues: LiveTrackedIssue[];
+  regressions: LiveTrackedIssue[];
+  digests: LiveIssueDigest[];
+}
+
+/** An issue the batch opened, as a list row built from the batch's digests. */
+function newIssueRow(appId: string, issue: LiveTrackedIssue, batch: LiveIssueBatch): BackendIssue {
+  const digests = batch.digests.filter(({ fingerprint }) => fingerprint === issue.fingerprint);
+  const first = digests[0];
+  return {
+    id: issue.id,
+    appId,
+    fingerprint: issue.fingerprint,
+    title: issue.title,
+    culprit: first?.culprit ?? null,
+    level: first?.level ?? "error",
+    type: first?.type ?? "error",
+    firstRelease: first?.release ?? null,
+    lastRelease: digests.at(-1)?.release ?? null,
+    status: "unresolved",
+    eventCount: digests.length,
+    userCount: new Set(digests.flatMap(({ user }) => (user ? [user] : []))).size,
+    tags: JSON.stringify(first?.tags ?? {}),
+    firstSeen: batch.receivedAt,
+    lastSeen: batch.receivedAt,
+    latestEventId: first?.eventId ?? null,
+  };
+}
 
 function sortIssues(rows: BackendIssue[], sort: string): BackendIssue[] {
   return [...rows].sort((a, b) => {
@@ -144,27 +194,38 @@ export function useAppIssues(appId: string | undefined, query: string, sort: str
     [sort],
   );
 
-  const applyLiveIssues = useCallback(
-    (rows: BackendIssue[]) => {
-      if (rows.length === 0) return;
+  // A live batch, built into rows here rather than fetched: its new issues
+  // join the list (when it is filtered by status only), its regressions turn
+  // unresolved, and its digests update the counts. A new row's latest event
+  // is the batch's first, so the digests skip it, and a batch applied twice
+  // (a reconnect repeats the last one) changes nothing.
+  const applyLiveBatch = useCallback(
+    (batch: LiveIssueBatch) => {
+      const regressed = new Set(batch.regressions.map(({ id }) => id));
       setIssues((current) => {
-        const existingIds = new Set(current.map((issue) => issue.id));
-        const byId = new Map(current.map((issue) => [issue.id, issue]));
         if (!filters) return current;
         const simple = Object.keys(filters).every(
           (key) => key === "statuses" || key === "excludedStatuses",
         );
-        for (const row of rows) {
-          if (!existingIds.has(row.id) && !simple) continue;
-          byId.set(row.id, row);
-        }
+        const known = new Set(current.map(({ id }) => id));
+        const added = batch.newIssues
+          .filter(({ id }) => simple && !known.has(id))
+          .map((issue) => newIssueRow(appId!, issue, batch));
         const status = filters.statuses?.length === 1 ? filters.statuses[0] : undefined;
-        let next = [...byId.values()];
-        if (status) next = next.filter((issue) => issue.status === status);
-        return sortIssues(next, sort);
+        const next = [
+          ...current.map((issue) =>
+            regressed.has(issue.id) ? { ...issue, status: "unresolved" as IssueStatus } : issue,
+          ),
+          ...added,
+        ];
+        return sortIssues(
+          next.filter((issue) => !status || issue.status === status),
+          sort,
+        );
       });
+      applyEventDigests(batch.digests, batch.receivedAt);
     },
-    [filters, sort],
+    [appId, filters, sort, applyEventDigests],
   );
 
   return {
@@ -175,8 +236,7 @@ export function useAppIssues(appId: string | undefined, query: string, sort: str
     hasMore,
     reload,
     loadMore,
-    applyEventDigests,
-    applyLiveIssues,
+    applyLiveBatch,
   };
 }
 

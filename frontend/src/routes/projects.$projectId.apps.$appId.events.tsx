@@ -8,8 +8,8 @@ import { cn } from "@/lib/utils";
 import { useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
 import { useAppEvents } from "@/hooks/use-events";
-import { useAppLiveFeed } from "@/hooks/use-live-feed";
-import { toEventView, type EventView } from "@/lib/event-view";
+import { useLive } from "@/hooks/use-live";
+import { toEventView, type EventView, type StoredEventRecord } from "@/lib/event-view";
 
 const LEVELS: Array<Level | "all"> = ["all", "fatal", "error", "warning", "info"];
 
@@ -54,13 +54,14 @@ export default function EventsPage() {
     loadMore,
     prepend,
   } = useAppEvents(params.appId, filter, !invalid);
-  const live = useAppLiveFeed({
-    projectId: params.projectId,
-    appId: params.appId,
-    onEvent: (item) => {
-      if (!until && (level === "all" || toEventView(item).level === level)) prepend(item);
+  // A live event is newer than any closed range: it is added only when the
+  // range is open-ended and the level matches.
+  const live = useLive<StoredEventRecord>(
+    params.appId && `/api/apps/${params.appId}/events/live`,
+    (record) => {
+      if (!until && (level === "all" || toEventView(record).level === level)) prepend(record);
     },
-  });
+  );
 
   const visible = useMemo(() => events.map(toEventView), [events]);
 

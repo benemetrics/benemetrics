@@ -118,7 +118,8 @@ export interface ApiRequestInit {
   signal?: AbortSignal;
 }
 
-export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Promise<T> {
+/** A request with the session's bearer token, sent again once after a refresh on 401. */
+export async function authorizedFetch(path: string, init: ApiRequestInit = {}): Promise<Response> {
   const request = async (): Promise<Response> => {
     const headers = new Headers(init.headers);
     if (init.body !== undefined && !headers.has("content-type")) {
@@ -136,10 +137,14 @@ export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Prom
     });
   };
 
-  let response = await request();
-  if (response.status === 401 && unauthorizedHandler && (await unauthorizedHandler()))
-    response = await request();
+  const response = await request();
+  return response.status === 401 && unauthorizedHandler && (await unauthorizedHandler())
+    ? request()
+    : response;
+}
 
+export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Promise<T> {
+  const response = await authorizedFetch(path, init);
   const body =
     response.status === 204
       ? undefined

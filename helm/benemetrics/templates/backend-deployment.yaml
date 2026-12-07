@@ -76,11 +76,6 @@ spec:
                 secretKeyRef:
                   name: {{ include "benemetrics.secretName" . }}
                   key: nats-auth-password
-            - name: NATS_AUTH_KEY_SEED
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "benemetrics.secretName" . }}
-                  key: nats-auth-key-seed
             - name: CLICKHOUSE_NATS_USER
               value: {{ .Values.clickhouse.natsUser | quote }}
             - name: CLICKHOUSE_NATS_PASSWORD

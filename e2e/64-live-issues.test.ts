@@ -1,9 +1,9 @@
 /**
- * E2E Test: the browser live feed.
+ * E2E Test: live issues in the browser.
  *
- * The SPA subscribes to the app's NATS shard over the WebSocket listener
- * (the auth callout admits the stored credential). This test asserts the
- * feed connects in the real browser and that a newly ingested event makes
+ * The issues page reads the app's live issue stream
+ * (`GET /api/apps/:appId/issues/live`, JSON lines). This test asserts the
+ * stream connects in the real browser and that a newly ingested event makes
  * the issue list update in place, without navigating.
  */
 
@@ -17,13 +17,13 @@ import {
 } from "./test-helpers";
 import { waitForTextInUI } from "./ui-helpers";
 
-const MESSAGE = `Live feed issue ${Date.now()}`;
+const MESSAGE = `Live issue ${Date.now()}`;
 
 let testServer: TestServer;
 let view: Bun.WebView;
 let issuesUrl = "";
 
-describe("Live feed UI", () => {
+describe("Live issues UI", () => {
   beforeAll(async () => {
     testServer = await startTestServer();
     issuesUrl = `${testServer.baseUrl}/projects/${testServer.projectId}/apps/${testServer.appId}`;
@@ -39,8 +39,8 @@ describe("Live feed UI", () => {
     testServer?.stop();
   });
 
-  it("connects the live feed in the browser", async () => {
-    // The issue list shows a "live" pill once the feed is subscribed.
+  it("connects the live issue stream in the browser", async () => {
+    // The issue list shows a "live" pill once the stream is connected.
     await waitFor(
       async () =>
         view.evaluate(`Array.from(document.querySelectorAll("span"))

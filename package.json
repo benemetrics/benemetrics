@@ -22,7 +22,6 @@
     "@elysiajs/static": "^1.4.12",
     "@jridgewell/trace-mapping": "^0.3.31",
     "@nats-io/jetstream": "^3.4.0",
-    "@nats-io/jwt": "^0.0.10-5",
     "@nats-io/transport-node": "^3.4.0",
     "@sentry/bun": "^8.0.0",
     "@types/react": "^19.3.0",

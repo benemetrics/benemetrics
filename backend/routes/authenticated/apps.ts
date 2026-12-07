@@ -24,6 +24,7 @@ import {
 } from "../../domain/route-schemas";
 import { logConfigSchema, scrapeConfigSchema } from "shared/apps";
 import { queueAppPurge } from "../../domain/app-purge";
+import { live, TOPICS } from "../../nats";
 import type { Authenticated } from ".";
 import { issueRoutes } from "./issues";
 import { metricsRoutes } from "./metrics";
@@ -235,6 +236,16 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
         level: "'fatal' | 'error' | 'warning' | 'info'?",
       }),
     },
+  )
+  // The app's live events, as `/events` returns them (see `live`).
+  .get(
+    "/events/live",
+    async function* ({ app, query: { since }, request, server, set }) {
+      set.headers["content-type"] = "application/x-ndjson";
+      server?.timeout(request, 0);
+      yield* live(`${TOPICS.LIVE}.events.${app.id}`, since);
+    },
+    { query: arktype({ "since?": "string.date.iso" }) },
   )
   .get(
     "/events/:eventId",

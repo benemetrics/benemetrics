@@ -1,7 +1,3 @@
-import {
-  encodeAuthorizationResponse,
-  encodeUser,
-} from "node_modules/@nats-io/jwt/lib/jwt";
 import { applyIngestedEvent } from "./issues/tracking";
 import { foreignKeyViolationConstraint } from "db/pg-errors";
 import type { IssueDigest } from "./domain/issue-digest";
@@ -9,10 +5,7 @@ import { alertChannelDAO } from "db/dao/alerts/channels";
 import { closeNats, nats, natsStream, STREAMS } from "./nats";
 import { STREAM_CONSUMERS } from "./stream-consumers";
 import type { BenemetricsEventMessage } from "./protocol/events";
-import { env } from "bun";
 import { notifiers } from "./alert-channels";
-import { verifyWithIdP } from "./auth";
-import { accessFor } from "./access";
 import type { NotificationDelivery } from "./protocol/notifications";
 import type { ConsumerMessages } from "@nats-io/jetstream";
 import type { AppPurge } from "./protocol/app-purge";
@@ -52,12 +45,9 @@ let stopped = false;
 let eventsMessages: ConsumerMessages | null = null;
 let notificationsMessages: ConsumerMessages | null = null;
 let appPurgesMessages: ConsumerMessages | null = null;
-let authSubscription: { unsubscribe(): void } | null = null;
 
 export async function stopConsumers(): Promise<void> {
   stopped = true;
-  authSubscription?.unsubscribe();
-  authSubscription = null;
   for (const messages of [
     eventsMessages,
     notificationsMessages,
@@ -224,98 +214,6 @@ export async function stopConsumers(): Promise<void> {
         err instanceof Error ? err.message : err,
       );
       message.nak(60_000);
-    }
-  }
-})();
-
-interface AuthorizationRequest {
-  serverId: string;
-  userNkey: string;
-  authToken: string;
-}
-
-function decode(
-  msg: { data: unknown } & Record<string, unknown>,
-): AuthorizationRequest {
-  const text = (
-    Buffer.isBuffer(msg.data) ? msg.data : (msg.data as Uint8Array)
-  ).toString("utf8");
-  const parts = text.split(".");
-  if (parts.length === 3) {
-    const nats =
-      (
-        JSON.parse(
-          Buffer.from(parts[1] as string, "base64url").toString("utf8"),
-        ) as { nats?: any }
-      ).nats ?? {};
-    if (nats.type !== "authorization_request") {
-      throw "authorization request without nats claims";
-    }
-    return {
-      serverId: nats.server_id?.id ?? nats.server_id,
-      userNkey: nats.user_nkey,
-      authToken: nats.connect_opts?.auth_token ?? nats.auth_token,
-    };
-  }
-  const json = JSON.parse(text) as {
-    server_id: string;
-    nats: { user_nkey: string; auth_token: string };
-  };
-  return {
-    serverId: json.server_id,
-    userNkey: json.nats.user_nkey,
-    authToken: json.nats.auth_token,
-  };
-}
-
-(async () => {
-  if (!env.NATS_AUTH_KEY_SEED) throw "SET NATS AUTH KEY SEED";
-  const subscription = nats.subscribe("$SYS.REQ.USER.AUTH", {
-    queue: "auth-callout",
-  });
-  authSubscription = subscription;
-  for await (const msg of subscription) {
-    try {
-      const request = decode(msg as never);
-      if (!request?.authToken) continue;
-      const user = await verifyWithIdP(request.authToken);
-      if (!user) continue;
-      const projectIds = await accessFor(user).projectIds();
-
-      msg.respond(
-        await encodeAuthorizationResponse(
-          request.userNkey,
-          request.serverId,
-          env.NATS_AUTH_KEY_SEED!,
-          {
-            jwt: await encodeUser(
-              "live-feed",
-              request.userNkey,
-              env.NATS_AUTH_KEY_SEED!,
-              {
-                sub: {
-                  allow: projectIds.flatMap((pId) => [
-                    `benemetrics.events.${pId}.*`,
-                    `benemetrics.issues.${pId}.*`,
-                    `benemetrics.metrics.${pId}.*`,
-                  ]),
-                },
-                pub: { allow: [] },
-                subs: -1,
-                data: -1,
-                payload: -1,
-              },
-              { aud: "$G", exp: Math.floor(Date.now() / 1000) + 300 },
-            ),
-          },
-          {},
-        ),
-      );
-    } catch (error) {
-      console.error(
-        "[auth-callout] Failed to answer an authorization request:",
-        error instanceof Error ? error.message : error,
-      );
     }
   }
 })();

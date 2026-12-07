@@ -1,4 +1,4 @@
-// Side-effects worker: the issue/alert consumers and the NATS auth callout.
+// Side-effects worker: the issue/alert consumers.
 // The API (`backend/index.ts`) never starts these; run this file as its own
 // process (Helm `consumer` Deployment, `bun backend/consumer-entry.ts` in
 // dev). Importing `./consumer` attaches the loops; the open NATS

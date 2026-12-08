@@ -184,18 +184,12 @@ export const projectDAO = {
       .limit(1)
       .then(([row]) => row),
 
-  delete: async (
-    id: string,
-    beforeCommit: (gone: AppKeys[]) => unknown,
-  ) => {
-    return db.transaction(async (tx) => {
-      // Locked first, so no app can be added between the two deletes. The
-      // lock also makes an app create's app_count update wait, then miss.
-      await tx
-        .select({ id: projects.id })
-        .from(projects)
-        .where(eq(projects.id, id))
-        .for("update");
+  delete: (id: string, beforeCommit: (gone: AppKeys[]) => unknown) =>
+    db.transaction(async (tx) => {
+      // The apps first, then the project: the lock order of an app delete,
+      // so the two never deadlock. Apps do not cascade with their project,
+      // so an app created between the two statements fails the project
+      // delete (a foreign key 409) instead of vanishing unreturned.
       const gone = await tx
         .delete(apps)
         .where(
@@ -212,6 +206,5 @@ export const projectDAO = {
       await tx.delete(projects).where(eq(projects.id, id));
       await beforeCommit(gone);
       return gone;
-    });
-  },
+    }),
 };

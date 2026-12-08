@@ -996,6 +996,26 @@ describe("Projects & Apps Management", () => {
     expect((await create()).status).toBe(200);
   });
 
+  it("never deletes a project's apps by cascade", async () => {
+    // The project delete returns every app it deletes (cache and purge);
+    // one it did not see must fail the delete, not vanish with the project.
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "Kept apps" })
+    ).json()) as { id: string };
+    const app = await appDAO.create({
+      projectId: project.id,
+      name: "a",
+      platform: "service",
+    });
+    await expect(
+      db
+        .delete(projects)
+        .where(eq(projects.id, project.id))
+        .then(() => {}),
+    ).rejects.toThrow();
+    expect(await appDAO.findById(app!.id)).toBeDefined();
+  });
+
   it("returns each app once when apps and their project are deleted together", async () => {
     for (let round = 0; round < 10; round += 1) {
       const project = (await (

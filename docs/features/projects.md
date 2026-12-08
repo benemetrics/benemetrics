@@ -147,12 +147,16 @@ name them. Create and update still take and return `projectIds`.
   subqueries name their tables with aliases: Drizzle drops table names from
   columns in a single-table select, which makes correlated references
   ambiguous.
-- The delete runs three statements in one transaction, the one exception to
-  one query per route: it locks the project row, deletes and returns the
-  apps, then deletes the project. In a single statement, an app created
-  concurrently would be removed by the cascade without being returned, so
-  its cached key and purge would be missed. The lock makes that app's insert
-  wait and then fail its foreign key (409).
+- The delete runs two statements in one transaction, the one exception to
+  one query per route: it deletes and returns the apps, then deletes the
+  project. Apps do not cascade with their project (flags, segments,
+  channels and links do), so an app created between the two statements
+  makes the project delete fail its foreign key: a 409, with nothing
+  deleted, instead of an app removed unseen, whose cached key and purge
+  would be missed. A retry deletes it too. No lock is needed, and the
+  order (apps, then the project) is the one an app delete locks in, so
+  the two never deadlock. A single statement would need a contrived
+  reference to the apps delete to fix that order.
 - Creating a project or an app forgets nothing: the new links reach every
   cached source, and no cached answer is for a project that did not exist.
   A grant or rule write calls `forget(keys.scopes)`. A project or app

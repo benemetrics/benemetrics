@@ -19,9 +19,12 @@ export const apps = pgTable(
     id: uuid("id")
       .default(sql`uuidv7()`)
       .primaryKey(),
+    // No cascade: the project delete deletes the apps itself, returning
+    // their keys, and an app it missed (created meanwhile) fails the
+    // project's delete instead of vanishing unseen.
     projectId: uuid("project_id")
       .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
+      .references(() => projects.id),
     name: text("name").notNull(),
     platform: text("platform").notNull(),
     publicKey: uuid("public_key")

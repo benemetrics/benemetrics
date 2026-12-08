@@ -2,7 +2,6 @@ import { permissionGrantDAO } from "db/dao/permissions/grants";
 import { Elysia } from "elysia";
 import { permissionRuleDAO } from "db/dao/permissions/rules";
 import {
-  normalizeScopeList,
   permissionGrantBodySchema,
   permissionGrantPatchSchema,
   permissionRuleBodySchema,
@@ -11,39 +10,23 @@ import {
 import { cursorQuery, idParams } from "../../domain/route-schemas";
 import { forget, keys } from "../../cache";
 
+// The bodies arrive trimmed and validated (see protocol/permissions). Every
+// write retires the cached scopes after its commit.
 export const permissionRoutes = new Elysia({ prefix: "/permissions" })
-  .get(
-    "/rules",
-    ({ query }) =>
-      permissionRuleDAO.list({
-        cursor: query.cursor,
-        limit: query.limit,
-      }),
-    {
-      query: cursorQuery,
-    },
-  )
-  .get(
-    "/grants",
-    ({ query }) =>
-      permissionGrantDAO.list({
-        cursor: query.cursor,
-        limit: query.limit,
-      }),
-    {
-      query: cursorQuery,
-    },
-  )
+  .get("/rules", ({ query }) => permissionRuleDAO.list(query), {
+    query: cursorQuery,
+  })
+  .get("/grants", ({ query }) => permissionGrantDAO.list(query), {
+    query: cursorQuery,
+  })
   .post(
     "/rules",
     async ({ body }) => {
+      // A rule matches the provider group it names; without an explicit
+      // group the rule's own name is the claim value.
       const created = await permissionRuleDAO.create({
         ...body,
-        name: body.name.trim(),
-        // A rule matches the provider group it names; without an explicit
-        // group the rule's own name is the claim value.
-        group: (body.group ?? body.name).trim(),
-        projectIds: normalizeScopeList(body.projectIds ?? [], "projectIds"),
+        group: body.group ?? body.name,
       });
       await forget(keys.scopes);
       return created;
@@ -53,15 +36,7 @@ export const permissionRoutes = new Elysia({ prefix: "/permissions" })
   .patch(
     "/rules/:id",
     async ({ params: { id }, body }) => {
-      const { name, group, projectIds, ...passthrough } = body;
-      const updated = await permissionRuleDAO.update(id, {
-        ...passthrough,
-        ...(name !== undefined ? { name: name.trim() } : {}),
-        ...(group !== undefined ? { group } : {}),
-        ...(projectIds !== undefined
-          ? { projectIds: normalizeScopeList(projectIds, "projectIds") }
-          : {}),
-      });
+      const updated = await permissionRuleDAO.update(id, body);
       await forget(keys.scopes);
       return updated;
     },
@@ -78,12 +53,7 @@ export const permissionRoutes = new Elysia({ prefix: "/permissions" })
   .post(
     "/grants",
     async ({ body }) => {
-      const created = await permissionGrantDAO.create({
-        ...body,
-        identityId: body.identityId.trim(),
-        label: body.label?.trim() ?? null,
-        projectIds: normalizeScopeList(body.projectIds ?? [], "projectIds"),
-      });
+      const created = await permissionGrantDAO.create(body);
       await forget(keys.scopes);
       return created;
     },
@@ -92,22 +62,11 @@ export const permissionRoutes = new Elysia({ prefix: "/permissions" })
   .patch(
     "/grants/:id",
     async ({ params: { id }, body }) => {
-      const { identityId, label, projectIds, ...passthrough } = body;
-      const updated = await permissionGrantDAO.update(id, {
-        ...passthrough,
-        ...(identityId !== undefined ? { identityId: identityId.trim() } : {}),
-        ...(label !== undefined ? { label: label?.trim() ?? null } : {}),
-        ...(projectIds !== undefined
-          ? { projectIds: normalizeScopeList(projectIds, "projectIds") }
-          : {}),
-      });
+      const updated = await permissionGrantDAO.update(id, body);
       await forget(keys.scopes);
       return updated;
     },
-    {
-      params: idParams,
-      body: permissionGrantPatchSchema,
-    },
+    { params: idParams, body: permissionGrantPatchSchema },
   )
   .delete(
     "/grants/:id",

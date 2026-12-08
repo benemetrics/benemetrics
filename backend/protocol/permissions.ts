@@ -1,61 +1,44 @@
 import { type as arktype } from "arktype";
-import { status } from "elysia";
 
-const MAX_SCOPE_ENTRIES = 100;
-const MAX_SCOPE_ENTRY_LENGTH = 128;
+// Text fields arrive trimmed; the required ones must not be empty after it.
+const required = arktype("string.trim").to("string >= 1");
+
+// A rule's or grant's projects: at most 100 UUIDs, lowercased and
+// deduplicated, so the links are written once each.
+const projectIds = arktype("string.trim")
+  .to("string.uuid")
+  .array()
+  .atMostLength(100)
+  .pipe((ids) => [...new Set(ids.map((id) => id.toLowerCase()))]);
 
 export const permissionRuleBodySchema = arktype({
-  name: "string >= 1",
-  group: "string >= 1?",
-  projectIds: "string[]?",
-  isEnabled: "boolean?",
-  canWrite: "boolean?",
+  name: required,
+  "group?": required,
+  "projectIds?": projectIds,
+  "isEnabled?": "boolean",
+  "canWrite?": "boolean",
 });
 
 export const permissionGrantBodySchema = arktype({
-  identityId: "string >= 1",
-  label: "string?",
-  projectIds: "string[]?",
-  isEnabled: "boolean?",
-  canWrite: "boolean?",
+  identityId: required,
+  "label?": "string.trim",
+  "projectIds?": projectIds,
+  "isEnabled?": "boolean",
+  "canWrite?": "boolean",
 });
 
 export const permissionRulePatchSchema = arktype({
-  name: "string >= 1?",
-  group: "string >= 1?",
-  projectIds: "string[]?",
-  isEnabled: "boolean?",
-  canWrite: "boolean?",
+  "name?": required,
+  "group?": required,
+  "projectIds?": projectIds,
+  "isEnabled?": "boolean",
+  "canWrite?": "boolean",
 });
 
 export const permissionGrantPatchSchema = arktype({
-  identityId: "string >= 1?",
-  label: "string?",
-  projectIds: "string[]?",
-  isEnabled: "boolean?",
-  canWrite: "boolean?",
+  "identityId?": required,
+  "label?": "string.trim",
+  "projectIds?": projectIds,
+  "isEnabled?": "boolean",
+  "canWrite?": "boolean",
 });
-
-export function normalizeScopeList(values: string[], field: string): string[] {
-  if (values.length > MAX_SCOPE_ENTRIES) {
-    throw status(400, {
-      error: `"${field}" accepts at most ${MAX_SCOPE_ENTRIES} entries`,
-    });
-  }
-  const seen = new Set<string>();
-  const normalized: string[] = [];
-  for (const value of values) {
-    const trimmed = value.trim();
-    if (trimmed.length === 0) continue;
-    if (trimmed.length > MAX_SCOPE_ENTRY_LENGTH) {
-      throw status(400, {
-        error: `"${field}" entries are at most ${MAX_SCOPE_ENTRY_LENGTH} characters`,
-      });
-    }
-    const key = trimmed.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    normalized.push(trimmed);
-  }
-  return normalized;
-}

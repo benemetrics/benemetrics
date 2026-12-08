@@ -1,11 +1,4 @@
-import {
-  boolean,
-  index,
-  pgTable,
-  text,
-  uniqueIndex,
-  uuid,
-} from "drizzle-orm/pg-core";
+import { boolean, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
 import { projects } from "./project";
@@ -47,10 +40,12 @@ export const permissionGrants = pgTable(
 );
 
 // A user's projects are read source by source, each source's links in
-// project order a page at a time: the (source, project) index serves that
-// walk and the single-project probe. There is deliberately no project-only
-// index: the planner would walk it in project order filtering by source,
-// reading every link before it finds a user with few.
+// project order a page at a time: the unique (source, project) index serves
+// that walk and the single-project probe, and keeps a project linked once
+// per source (the updates add links with ON CONFLICT DO NOTHING). There is
+// deliberately no project-only index: the planner would walk it in project
+// order filtering by source, reading every link before it finds a user with
+// few. Links go with their source and with their project (cascade).
 export const permissionsGrantsProjects = pgTable(
   "permission_grants_projects",
   {
@@ -59,12 +54,12 @@ export const permissionsGrantsProjects = pgTable(
       .primaryKey(),
     permissionGrantId: uuid("permission_grant_id")
       .notNull()
-      .references(() => permissionGrants.id),
+      .references(() => permissionGrants.id, { onDelete: "cascade" }),
     projectId: uuid("project_id")
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
   },
-  (t) => [index().on(t.permissionGrantId, t.projectId)],
+  (t) => [uniqueIndex().on(t.permissionGrantId, t.projectId)],
 );
 
 export const permissionsRulesProjects = pgTable(
@@ -75,12 +70,12 @@ export const permissionsRulesProjects = pgTable(
       .primaryKey(),
     permissionRuleId: uuid("permission_rule_id")
       .notNull()
-      .references(() => permissionRules.id),
+      .references(() => permissionRules.id, { onDelete: "cascade" }),
     projectId: uuid("project_id")
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
   },
-  (t) => [index().on(t.permissionRuleId, t.projectId)],
+  (t) => [uniqueIndex().on(t.permissionRuleId, t.projectId)],
 );
 
 // The admin group's rule: enabled, writable and linked to every project, so

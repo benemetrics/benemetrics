@@ -1,117 +1,143 @@
-import { db, type DbConn } from "db";
-import { projects } from "db/schema/project";
+import { db } from "db";
 import {
   permissionGrantPublicFields,
   permissionGrants,
   permissionsGrantsProjects,
   type PermissionGrantInsert,
 } from "db/schema/permissions";
-import { desc, eq, inArray, lt } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
 
-async function projectsByGrant(
-  grantIds: string[],
-  conn: DbConn = db,
-): Promise<Map<string, { id: string; name: string }[]>> {
-  const byGrant = new Map<string, { id: string; name: string }[]>();
-  if (grantIds.length === 0) return byGrant;
-  for (const row of await conn
-    .select({
-      grantId: permissionsGrantsProjects.permissionGrantId,
-      project: { id: projects.id, name: projects.name },
-    })
-    .from(permissionsGrantsProjects)
-    .innerJoin(projects, eq(projects.id, permissionsGrantsProjects.projectId))
-    .where(inArray(permissionsGrantsProjects.permissionGrantId, grantIds))) {
-    const list = byGrant.get(row.grantId);
-    if (list) list.push(row.project);
-    else byGrant.set(row.grantId, [row.project]);
-  }
-  return byGrant;
-}
-
-async function setProjects(
-  grantId: string,
-  projectIds: string[],
-  conn: DbConn = db,
-): Promise<void> {
-  await conn
-    .delete(permissionsGrantsProjects)
-    .where(eq(permissionsGrantsProjects.permissionGrantId, grantId));
-  if (projectIds.length === 0) return;
-  await conn.insert(permissionsGrantsProjects).values(
-    projectIds.map((projectId) => ({
-      permissionGrantId: grantId,
-      projectId,
-    })),
-  );
-}
-
 export const permissionGrantDAO = {
-  create: async (input: PermissionGrantInsert & { projectIds?: string[] }) =>
-    db.transaction(async (tx) => {
-      const { projectIds, ...values } = input;
-      const row = one(
-        await tx
+  // The grant and its links in one statement; a missing project fails the
+  // link's foreign key (409).
+  create: (input: PermissionGrantInsert & { projectIds?: string[] }) => {
+    const { projectIds = [], ...values } = input;
+    const grant = db
+      .$with("saved")
+      .as(
+        db
           .insert(permissionGrants)
           .values(values)
           .returning(permissionGrantPublicFields),
       );
-      const ids = projectIds ?? [];
-      await setProjects(row.id, ids, tx);
-      return { ...row, projectIds: ids };
-    }),
+    const links = db.$with("links").as(
+      db.insert(permissionsGrantsProjects).select(
+        db
+          .select({
+            permissionGrantId: sql<string>`${grant.id}`.as(
+              "permission_grant_id",
+            ),
+            projectId: sql<string>`unnest(${sql.param(projectIds)}::uuid[])`.as(
+              "project_id",
+            ),
+          })
+          .from(grant),
+      ),
+    );
+    return db
+      .with(grant, links)
+      .select()
+      .from(grant)
+      .then((rows) => ({ ...one(rows), projectIds }));
+  },
 
-  list: async (options?: { cursor?: string; limit?: number }) => {
-    const data = await db
-      .select(permissionGrantPublicFields)
+  // A page of grants, each with its linked projects named (at most 200).
+  // Raw names in the subquery: Drizzle drops table names from columns in a
+  // single-table select, which makes correlated references ambiguous.
+  list: (options?: { cursor?: string; limit?: number }) =>
+    db
+      .select({
+        ...permissionGrantPublicFields,
+        projects: sql<{ id: string; name: string }[]>`coalesce((
+          select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.name, p.id)
+          from (
+            select p.id, p.name from permission_grants_projects l
+            join projects p on p.id = l.project_id
+            where l.permission_grant_id = permission_grants.id
+            order by p.name, p.id limit 200
+          ) p
+        ), '[]'::jsonb)`,
+      })
       .from(permissionGrants)
       .where(whereNotNull(lt, permissionGrants.id, options?.cursor))
       .orderBy(desc(permissionGrants.id))
-      .limit(cursorLimit(options?.limit));
+      .limit(cursorLimit(options?.limit)),
 
-    const linked = await projectsByGrant(data.map((row) => row.id));
-    return data.map((row) => ({
-      ...row,
-      projects: linked.get(row.id) ?? [],
-    }));
-  },
-
-  update: async (
+  // One statement: the row, then, when `projectIds` is given, the links it
+  // drops and the ones it adds (links already there are kept). Undefined
+  // fields are left as they are. An unknown grant changes nothing.
+  update: (
     id: string,
     data: Partial<PermissionGrantInsert> & { projectIds?: string[] },
-  ) =>
-    db.transaction(async (tx) => {
-      const { projectIds, ...values } = data;
-      const [row] = await tx
-        .update(permissionGrants)
-        .set({
-          ...values,
-          updatedAt: new Date().toISOString(),
-        })
-        .where(eq(permissionGrants.id, id))
-        .returning(permissionGrantPublicFields);
-      if (row && projectIds !== undefined) {
-        await setProjects(id, projectIds, tx);
-      }
-      return (
-        row && {
-          ...row,
-          projectIds:
-            projectIds ??
-            ((await projectsByGrant([id], tx)).get(id) ?? []).map(
-              ({ id }) => id,
-            ),
-        }
+  ) => {
+    const { projectIds = null, ...values } = data;
+    const grant = db
+      .$with("saved")
+      .as(
+        db
+          .update(permissionGrants)
+          // updatedAt is always set, so a patch of the projects alone still
+          // returns the row the link writes hang off.
+          .set({ ...values, updatedAt: sql`now()` })
+          .where(eq(permissionGrants.id, id))
+          .returning(permissionGrantPublicFields),
       );
-    }),
+    const dropped = db
+      .$with("dropped")
+      .as(
+        db
+          .delete(permissionsGrantsProjects)
+          .where(
+            and(
+              inArray(
+                permissionsGrantsProjects.permissionGrantId,
+                db.select({ id: grant.id }).from(grant),
+              ),
+              sql`${permissionsGrantsProjects.projectId} <> all(${sql.param(projectIds)}::uuid[])`,
+            ),
+          ),
+      );
+    const added = db.$with("added").as(
+      db
+        .insert(permissionsGrantsProjects)
+        .select(
+          db
+            .select({
+              permissionGrantId: sql<string>`${grant.id}`.as(
+                "permission_grant_id",
+              ),
+              projectId:
+                sql<string>`unnest(${sql.param(projectIds)}::uuid[])`.as(
+                  "project_id",
+                ),
+            })
+            .from(grant),
+        )
+        .onConflictDoNothing(),
+    );
+    return db
+      .with(grant, dropped, added)
+      .select({
+        id: grant.id,
+        identityId: grant.identityId,
+        label: grant.label,
+        isEnabled: grant.isEnabled,
+        canWrite: grant.canWrite,
+        updatedAt: grant.updatedAt,
+        // The links as written, or as they were when `projectIds` is absent.
+        projectIds: sql<
+          string[]
+        >`coalesce(${sql.param(projectIds)}::uuid[], array(
+          select l.project_id from permission_grants_projects l
+          where l.permission_grant_id = "saved"."id" limit 200))`,
+      })
+      .from(grant)
+      .then(([row]) => row);
+  },
 
-  delete: async (id: string) =>
-    db.transaction(async (tx) => {
-      await tx
-        .delete(permissionsGrantsProjects)
-        .where(eq(permissionsGrantsProjects.permissionGrantId, id));
-      await tx.delete(permissionGrants).where(eq(permissionGrants.id, id));
-    }),
+  // The links cascade with the grant.
+  delete: (id: string) =>
+    db.delete(permissionGrants).where(eq(permissionGrants.id, id)),
 };

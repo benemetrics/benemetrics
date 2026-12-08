@@ -87,7 +87,7 @@ describe("Permission rules API", () => {
     const name = `  Team Alpha ${uniq()}  `;
     const response = await api("POST", "/api/permissions/rules", {
       name,
-      projectIds: [`  ${projectA}  `, projectA.toUpperCase(), projectB, ""],
+      projectIds: [`  ${projectA}  `, projectA.toUpperCase(), projectB],
     });
 
     expect(response.status).toBe(200);
@@ -99,7 +99,7 @@ describe("Permission rules API", () => {
     expect(rule.group).toBe(name.trim().toLowerCase());
     expect(rule.isEnabled).toBe(false);
     expect(rule.canWrite).toBe(false);
-    // Trimmed, deduplicated case-insensitively and emptied entries dropped.
+    // Trimmed and deduplicated case-insensitively.
     expect(rule.projectIds).toEqual([projectA, projectB]);
     expect(await ruleProjectIds(rule.id)).toEqual([projectA, projectB]);
   });
@@ -248,6 +248,27 @@ describe("Permission rules API", () => {
     expect(await ruleProjectIds(created.id)).toEqual([projectB]);
   });
 
+  it("keeps a link the patch repeats, adds the new and drops the rest", async () => {
+    const created = await json<RuleDto>(
+      await api("POST", "/api/permissions/rules", {
+        name: `Grow Rule ${uniq()}`,
+        projectIds: [projectA],
+      }),
+    );
+    const patch = (projectIds: string[]) =>
+      api("PATCH", `/api/permissions/rules/${created.id}`, { projectIds });
+
+    expect((await patch([projectA, projectB])).status).toBe(200);
+    expect((await ruleProjectIds(created.id)).toSorted()).toEqual(
+      [projectA, projectB].toSorted(),
+    );
+    // Repeating the same scope is idempotent.
+    expect((await patch([projectA, projectB])).status).toBe(200);
+    expect(await ruleProjectIds(created.id)).toHaveLength(2);
+    expect((await patch([])).status).toBe(200);
+    expect(await ruleProjectIds(created.id)).toEqual([]);
+  });
+
   it("patches a rule without touching its project scope", async () => {
     const created = await json<RuleDto>(
       await api("POST", "/api/permissions/rules", {
@@ -350,18 +371,15 @@ describe("Permission rules API", () => {
     ).toBe(400);
   });
 
-  // BUG: a non-UUID project id passes the body schema and fails in
-  // Postgres as an unmapped error: 500 instead of 400.
-  it.failing(
-    "rejects a non-UUID project id in a rule scope (400)",
-    async () => {
+  it("rejects a non-UUID or empty project id in a rule scope (400)", async () => {
+    for (const projectId of ["not-a-uuid", ""]) {
       const response = await api("POST", "/api/permissions/rules", {
         name: `bad-scope-${uniq()}`,
-        projectIds: ["not-a-uuid"],
+        projectIds: [projectId],
       });
       expect(response.status).toBe(400);
-    },
-  );
+    }
+  });
 
   it("maps a duplicate rule name on create to 409", async () => {
     const name = `Duplicate Create ${uniq()}`;

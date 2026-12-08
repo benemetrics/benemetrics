@@ -232,7 +232,8 @@ describe("Permission rules API", () => {
       {
         name: `  Renamed Rule ${uniq()}  `,
         group: "OPS",
-        projectIds: [projectB, ` ${projectB} `],
+        addProjectIds: [projectB, ` ${projectB} `],
+        removeProjectIds: [projectA],
         isEnabled: true,
         canWrite: true,
       },
@@ -242,31 +243,70 @@ describe("Permission rules API", () => {
     const updated = await json<RuleDto>(response);
     expect(updated.name.startsWith("Renamed Rule")).toBe(true);
     expect(updated.group).toBe("ops");
-    expect(updated.projectIds).toEqual([projectB]);
     expect(updated.isEnabled).toBe(true);
     expect(updated.canWrite).toBe(true);
     expect(await ruleProjectIds(created.id)).toEqual([projectB]);
   });
 
-  it("keeps a link the patch repeats, adds the new and drops the rest", async () => {
+  it("adds and removes links, leaving the others as they are", async () => {
     const created = await json<RuleDto>(
       await api("POST", "/api/permissions/rules", {
         name: `Grow Rule ${uniq()}`,
         projectIds: [projectA],
       }),
     );
-    const patch = (projectIds: string[]) =>
-      api("PATCH", `/api/permissions/rules/${created.id}`, { projectIds });
+    const patch = (body: {
+      addProjectIds?: string[];
+      removeProjectIds?: string[];
+    }) => api("PATCH", `/api/permissions/rules/${created.id}`, body);
 
-    expect((await patch([projectA, projectB])).status).toBe(200);
+    expect((await patch({ addProjectIds: [projectA, projectB] })).status).toBe(
+      200,
+    );
     expect((await ruleProjectIds(created.id)).toSorted()).toEqual(
       [projectA, projectB].toSorted(),
     );
-    // Repeating the same scope is idempotent.
-    expect((await patch([projectA, projectB])).status).toBe(200);
+    // Repeating the same change is idempotent.
+    expect((await patch({ addProjectIds: [projectB] })).status).toBe(200);
     expect(await ruleProjectIds(created.id)).toHaveLength(2);
-    expect((await patch([])).status).toBe(200);
-    expect(await ruleProjectIds(created.id)).toEqual([]);
+    expect((await patch({ removeProjectIds: [projectA] })).status).toBe(200);
+    expect(await ruleProjectIds(created.id)).toEqual([projectB]);
+    expect((await patch({ removeProjectIds: [projectA] })).status).toBe(200);
+    expect(await ruleProjectIds(created.id)).toEqual([projectB]);
+    // A project in both lists is removed.
+    expect(
+      (
+        await patch({
+          addProjectIds: [projectA, projectB],
+          removeProjectIds: [projectB],
+        })
+      ).status,
+    ).toBe(200);
+    expect(await ruleProjectIds(created.id)).toEqual([projectA]);
+  });
+
+  it("links more projects than one patch body holds", async () => {
+    const created = await json<RuleDto>(
+      await api("POST", "/api/permissions/rules", { name: `Wide ${uniq()}` }),
+    );
+    const many = await Promise.all(
+      Array.from({ length: 101 }, async (_, i) =>
+        (
+          await json<{ id: string }>(
+            await api("POST", "/api/projects", { name: `wide-${i}-${uniq()}` }),
+          )
+        ).id,
+      ),
+    );
+    for (const ids of [many.slice(0, 100), many.slice(100)])
+      expect(
+        (
+          await api("PATCH", `/api/permissions/rules/${created.id}`, {
+            addProjectIds: ids,
+          })
+        ).status,
+      ).toBe(200);
+    expect(await ruleProjectIds(created.id)).toHaveLength(101);
   });
 
   it("patches a rule without touching its project scope", async () => {
@@ -286,7 +326,6 @@ describe("Permission rules API", () => {
     expect(response.status).toBe(200);
     const updated = await json<RuleDto>(response);
     expect(updated.isEnabled).toBe(true);
-    expect(updated.projectIds).toEqual([projectA]);
     expect(await ruleProjectIds(created.id)).toEqual([projectA]);
   });
 
@@ -473,7 +512,7 @@ describe("Permission grants API", () => {
     expect(next[0]!.id).not.toBe(cursor);
   });
 
-  it("patches the grant, replacing the project scope and the label", async () => {
+  it("patches the grant: its projects, identity and label", async () => {
     const created = await json<GrantDto>(
       await api("POST", "/api/permissions/grants", {
         identityId: `patch-${uniq()}`,
@@ -488,7 +527,8 @@ describe("Permission grants API", () => {
       {
         identityId: `  ${created.identityId}-renamed  `,
         label: "  after  ",
-        projectIds: [projectB],
+        addProjectIds: [projectB],
+        removeProjectIds: [projectA],
         isEnabled: true,
         canWrite: true,
       },
@@ -500,7 +540,6 @@ describe("Permission grants API", () => {
     expect(updated.label).toBe("after");
     expect(updated.isEnabled).toBe(true);
     expect(updated.canWrite).toBe(true);
-    expect(updated.projectIds).toEqual([projectB]);
     expect(await grantProjectIds(created.id)).toEqual([projectB]);
   });
 
@@ -520,7 +559,6 @@ describe("Permission grants API", () => {
     expect(response.status).toBe(200);
     const updated = await json<GrantDto>(response);
     expect(updated.isEnabled).toBe(true);
-    expect(updated.projectIds).toEqual([projectA]);
     expect(await grantProjectIds(created.id)).toEqual([projectA]);
   });
 

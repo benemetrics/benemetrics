@@ -46,8 +46,10 @@ An id outside the caller's scope is a 404, a write without write access a
   it. It copies at most 200 apps, the oldest. Keys, setups, flags, channels and data are not copied (see
   [apps.md](apps.md#lifecycle)). A missing source is a 404.
 - **Delete:** removes the project with its apps, flags, segments, channels
-  and the grant and rule links to it. `purge=true` also queues each app's stored data for deletion,
-  as for an app delete.
+  and the grant and rule links to it. `purge=true` also queues each app's
+  stored data for deletion, as for an app delete. An app created while the
+  delete runs makes it a 409 with nothing deleted; a retry deletes that app
+  too.
 
 ## Overviews
 
@@ -80,7 +82,14 @@ the last row: `cursor` (its id) and `cursorName` (its name). The permission
 pickers use it, so an admin scrolls through every project or narrows them
 from the first letter. The rule and grant lists return each linked project
 named (`projects: [{ id, name }]`), so the page never loads every project to
-name them. Create and update still take and return `projectIds`.
+name them (at most 200 per rule or grant). Create takes `projectIds` (at
+most 100). An update takes the change instead of the whole list:
+`addProjectIds` and `removeProjectIds` (at most 100 each; a project in
+both is removed), so a picker toggle sends one id and a rule or grant can
+link any number of projects. An update returns the row without its links.
+With `source` (a rule or grant id) the search marks each project it links
+(`linked`), so a picker checks every link, including those past the 200
+the list names.
 
 ## Implementation notes
 
@@ -134,8 +143,11 @@ name them. Create and update still take and return `projectIds`.
 - The overviews are one Postgres query over the project rows (scalar
   subqueries for the open issues and apps, and the flags on a project's
   page: `projectDAO.overviews` for a page, `projectDAO.overview` for one
-  project), and one ClickHouse query
-  for all of them (`projectStats` takes a list of project ids). That query
+  project), then one ClickHouse query for all of them. `projectStats` takes
+  the Postgres rows and reads only the apps they list: a deleted app's
+  events stay until retention expires them (unless purged), and must not
+  take one of a project's 200 rows from a live app. So the ClickHouse
+  query waits for the Postgres one, on a project's page too. That query
   does not read every stored event or session: each release's first event
   and first session come from the `releases` projections on
   `benemetrics_events` and `benemetrics_metrics` (ClickHouse migration

@@ -15,8 +15,14 @@ import {
   type ProjectOption,
 } from "@/hooks/use-permissions";
 
-/** A rule or grant write: the project scope goes as ids. */
-type ScopePatch<T> = Partial<Omit<T, "projects">> & { projectIds?: string[] };
+/** A rule or grant write: the projects it adds and removes, not the whole list. */
+type ScopePatch<T> = Partial<Omit<T, "projects">> & {
+  addProjectIds?: string[];
+  removeProjectIds?: string[];
+};
+
+const toggled = (project: ProjectOption, on: boolean) =>
+  on ? { addProjectIds: [project.id] } : { removeProjectIds: [project.id] };
 
 function ProjectChip({ name, onRemove }: { name: string; onRemove?: () => void }) {
   return (
@@ -45,23 +51,25 @@ function ProjectChip({ name, onRemove }: { name: string; onRemove?: () => void }
 
 function ProjectPicker({
   selected,
-  onChange,
+  source,
+  onToggle,
   label,
 }: {
   selected: ProjectOption[];
-  onChange: (next: ProjectOption[]) => void;
+  /** The rule or grant being edited, whose links the search marks. */
+  source?: string | undefined;
+  /** Resolves false when the change was not saved. */
+  onToggle: (project: ProjectOption, on: boolean) => void | Promise<boolean>;
   label: string;
 }) {
-  const toggle = (project: ProjectOption) =>
-    onChange(
-      selected.some(({ id }) => id === project.id)
-        ? selected.filter(({ id }) => id !== project.id)
-        : [...selected, project],
-    );
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {selected.map((project) => (
-        <ProjectChip key={project.id} name={project.name} onRemove={() => toggle(project)} />
+        <ProjectChip
+          key={project.id}
+          name={project.name}
+          onRemove={() => onToggle(project, false)}
+        />
       ))}
       <Popover>
         <PopoverTrigger asChild>
@@ -75,7 +83,7 @@ function ProjectPicker({
           </button>
         </PopoverTrigger>
         <PopoverContent align="start" className="w-60 p-1">
-          <ProjectSearch selected={selected} onToggle={toggle} />
+          <ProjectSearch selected={selected} source={source} onToggle={onToggle} />
         </PopoverContent>
       </Popover>
     </div>
@@ -89,13 +97,15 @@ function ProjectPicker({
  */
 function ProjectSearch({
   selected,
+  source,
   onToggle,
 }: {
   selected: ProjectOption[];
-  onToggle: (project: ProjectOption) => void;
+  source?: string | undefined;
+  onToggle: (project: ProjectOption, on: boolean) => void | Promise<boolean>;
 }) {
   const [query, setQuery] = useState("");
-  const { data, error, loadMore } = useProjectSearch(query.trim());
+  const { data, error, loadMore, mutate } = useProjectSearch(query.trim(), source);
   const end = useRef<HTMLDivElement>(null);
   const next = () => loadMore().catch(() => toast.error("Failed to load more projects."));
 
@@ -124,14 +134,28 @@ function ProjectSearch({
       />
       <div className="max-h-64 overflow-y-auto">
         {data?.projects.map((project) => {
-          const on = selected.some(({ id }) => id === project.id);
+          // The server's mark when the search names a source (it sees every
+          // link, not only the 200 the list names), else the selection.
+          const on = project.linked ?? selected.some(({ id }) => id === project.id);
           return (
             <button
               key={project.id}
               type="button"
               role="menuitemcheckbox"
               aria-checked={on}
-              onClick={() => onToggle(project)}
+              onClick={async () => {
+                if (project.linked === undefined) return void onToggle(project, !on);
+                // Marked at once, and unmarked again if the save fails.
+                const mark = (linked: boolean) =>
+                  mutate((current) => ({
+                    ...current,
+                    projects: current.projects.map((row) =>
+                      row.id === project.id ? { ...row, linked } : row,
+                    ),
+                  }));
+                mark(!on);
+                if ((await onToggle(project, !on)) === false) mark(on);
+              }}
               className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted"
             >
               <span
@@ -206,29 +230,25 @@ export default function PermissionsPage() {
     try {
       await api.patch(`/api/permissions/rules/${rule.id}`, patch);
       reload();
+      return true;
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not update the group");
+      return false;
     }
   };
 
+  // The users listed are the grants' identities, so the selected one always
+  // has a grant; "Add grant" creates them.
   const saveGrant = async (patch: ScopePatch<PermissionGrantRecord>) => {
-    if (!selected) return;
+    if (!grant) return false;
     try {
-      if (grant) {
-        await api.patch(`/api/permissions/grants/${grant.id}`, patch);
-      } else {
-        await api.post("/api/permissions/grants", {
-          identityId: selected.identityId,
-          label: selected.name,
-          projectIds: [],
-          isEnabled: true,
-          ...patch,
-        });
-      }
+      await api.patch(`/api/permissions/grants/${grant.id}`, patch);
       reload();
       toast.success("Access updated");
+      return true;
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not update access");
+      return false;
     }
   };
 
@@ -303,9 +323,8 @@ export default function PermissionsPage() {
                 <ProjectPicker
                   label={`Add project to ${rule.name}`}
                   selected={rule.projects}
-                  onChange={(next) =>
-                    void updateRule(rule, { projectIds: next.map(({ id }) => id) })
-                  }
+                  source={rule.id}
+                  onToggle={(project, on) => updateRule(rule, toggled(project, on))}
                 />
                 <div className="flex flex-wrap items-center gap-3">
                   <label className="flex items-center gap-2 text-xs font-medium">
@@ -397,7 +416,16 @@ export default function PermissionsPage() {
             <ProjectPicker
               label="Add project to new group"
               selected={newProjects}
-              onChange={setNewProjects}
+              onToggle={(project, on) => {
+                // A create takes at most 100 projects; the group's picker adds more.
+                if (on && newProjects.length >= 100) {
+                  toast.error("A new group starts with at most 100 projects; add more once it exists.");
+                  return;
+                }
+                setNewProjects((current) =>
+                  on ? [...current, project] : current.filter(({ id }) => id !== project.id),
+                );
+              }}
             />
           </div>
           <div className="flex flex-wrap gap-4">
@@ -459,7 +487,8 @@ export default function PermissionsPage() {
               <ProjectPicker
                 label={`Allow project for ${selected.name}`}
                 selected={grant?.projects ?? []}
-                onChange={(next) => void saveGrant({ projectIds: next.map(({ id }) => id) })}
+                source={grant?.id}
+                onToggle={(project, on) => saveGrant(toggled(project, on))}
               />
             </div>
             <div className="flex flex-wrap items-center gap-4">

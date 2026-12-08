@@ -65,14 +65,21 @@ export const permissionGrantDAO = {
       .orderBy(desc(permissionGrants.id))
       .limit(cursorLimit(options?.limit)),
 
-  // One statement: the row, then, when `projectIds` is given, the links it
-  // drops and the ones it adds (links already there are kept). Undefined
-  // fields are left as they are. An unknown grant changes nothing.
+  // One statement: the row, the links it removes and the ones it adds
+  // (already there: kept). A change, not the whole list, so a grant can
+  // link any number of projects. A project in both lists is removed.
+  // Undefined fields are left as they are. An unknown grant changes nothing.
   update: (
     id: string,
-    data: Partial<PermissionGrantInsert> & { projectIds?: string[] },
+    data: Partial<PermissionGrantInsert> & {
+      addProjectIds?: string[];
+      removeProjectIds?: string[];
+    },
   ) => {
-    const { projectIds = null, ...values } = data;
+    const { addProjectIds = [], removeProjectIds = [], ...values } = data;
+    const added = addProjectIds.filter(
+      (projectId) => !removeProjectIds.includes(projectId),
+    );
     const grant = db
       .$with("saved")
       .as(
@@ -95,11 +102,11 @@ export const permissionGrantDAO = {
                 permissionsGrantsProjects.permissionGrantId,
                 db.select({ id: grant.id }).from(grant),
               ),
-              sql`${permissionsGrantsProjects.projectId} <> all(${sql.param(projectIds)}::uuid[])`,
+              sql`${permissionsGrantsProjects.projectId} = any(${sql.param(removeProjectIds)}::uuid[])`,
             ),
           ),
       );
-    const added = db.$with("added").as(
+    const links = db.$with("links").as(
       db
         .insert(permissionsGrantsProjects)
         .select(
@@ -109,7 +116,7 @@ export const permissionGrantDAO = {
                 "permission_grant_id",
               ),
               projectId:
-                sql<string>`unnest(${sql.param(projectIds)}::uuid[])`.as(
+                sql<string>`unnest(${sql.param(added)}::uuid[])`.as(
                   "project_id",
                 ),
             })
@@ -118,21 +125,8 @@ export const permissionGrantDAO = {
         .onConflictDoNothing(),
     );
     return db
-      .with(grant, dropped, added)
-      .select({
-        id: grant.id,
-        identityId: grant.identityId,
-        label: grant.label,
-        isEnabled: grant.isEnabled,
-        canWrite: grant.canWrite,
-        updatedAt: grant.updatedAt,
-        // The links as written, or as they were when `projectIds` is absent.
-        projectIds: sql<
-          string[]
-        >`coalesce(${sql.param(projectIds)}::uuid[], array(
-          select l.project_id from permission_grants_projects l
-          where l.permission_grant_id = "saved"."id" limit 200))`,
-      })
+      .with(grant, dropped, links)
+      .select()
       .from(grant)
       .then(([row]) => row);
   },

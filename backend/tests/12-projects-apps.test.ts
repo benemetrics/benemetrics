@@ -6,6 +6,7 @@ import { db } from "db";
 import { issues } from "db/schema/issues";
 import { featureFlags } from "db/schema/feature-flags";
 import { projects } from "db/schema/project";
+import { apps } from "db/schema/apps";
 import { eq } from "drizzle-orm";
 import { eventsDAO } from "clickhouse/dao/events";
 import { cached, forget, keys, version } from "../cache";
@@ -394,6 +395,11 @@ describe("Projects & Apps Management", () => {
       flags: 0,
       events: [{ appId: appData.id, events24h: 1, release: "1.2.0" }],
     });
+    // An app the project no longer lists (deleted, its events kept until
+    // retention) is not read.
+    expect(
+      await eventsDAO.projectStats([{ id: projectData.id, apps: [] }]),
+    ).toEqual([]);
   });
 
   it("rotates the DSN public key and invalidates the old key", async () => {
@@ -960,8 +966,9 @@ describe("Projects & Apps Management", () => {
     const overview = (await (
       await apiRequest("GET", "/api/projects/overview?limit=200")
     ).json()) as { projects: Record<string, unknown>[]; events: unknown };
-    expect(statsOf).toHaveBeenLastCalledWith(
-      overview.projects.map(({ id }) => id),
+    // The listed rows, whose apps bound the stats.
+    expect(statsOf.mock.lastCall![0].map(({ id }) => id)).toEqual(
+      overview.projects.map(({ id }) => id as string),
     );
     expect(overview.events).toEqual(events);
     expect(overview.projects.find(({ id }) => id === project.id)).toEqual({
@@ -1014,6 +1021,31 @@ describe("Projects & Apps Management", () => {
         .then(() => {}),
     ).rejects.toThrow();
     expect(await appDAO.findById(app!.id)).toBeDefined();
+  });
+
+  it("answers 409 and deletes nothing when the project delete misses an app", async () => {
+    // 201 apps, written past the 200-app cap: the delete takes 200, and the
+    // one left fails the project's foreign key, as an app created during
+    // the delete would.
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "Overfull" })
+    ).json()) as { id: string };
+    await db.insert(apps).values(
+      Array.from({ length: 201 }, (_, i) => ({
+        projectId: project.id,
+        name: `app-${i}`,
+        platform: "service",
+      })),
+    );
+    expect(
+      (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
+    ).toBe(409);
+    expect(
+      (await apiRequest("GET", `/api/projects/${project.id}`)).status,
+    ).toBe(200);
+    expect(
+      await db.$count(apps, eq(apps.projectId, project.id)),
+    ).toBe(201);
   });
 
   it("returns each app once when apps and their project are deleted together", async () => {
@@ -1075,7 +1107,10 @@ describe("Projects & Apps Management", () => {
   it("reads per-app event stats for several projects from ClickHouse", async () => {
     expect(await eventsDAO.projectStats([])).toEqual([]);
     expect(
-      await eventsDAO.projectStats([crypto.randomUUID(), crypto.randomUUID()]),
+      await eventsDAO.projectStats([
+        { id: crypto.randomUUID(), apps: [{ id: crypto.randomUUID() }] },
+        { id: crypto.randomUUID(), apps: [] },
+      ]),
     ).toEqual([]);
   });
 });
@@ -1084,7 +1119,7 @@ describe("Project search", () => {
   const search = async (query: string) =>
     (await (
       await apiRequest("GET", `/api/projects/search?${query}`)
-    ).json()) as { id: string; name: string }[];
+    ).json()) as { id: string; name: string; linked?: boolean }[];
 
   it("finds projects by name prefix, case-insensitive, in name order", async () => {
     const prefix = `s${crypto.randomUUID().slice(0, 8)}`;
@@ -1110,6 +1145,51 @@ describe("Project search", () => {
       last = rows.at(-1);
     }
     expect(names).toEqual([`${prefix}Alpha`, `${prefix}alpine`, `${prefix}Beta`]);
+  });
+
+  it("marks the projects a rule or grant links, past the 200 its list names", async () => {
+    const prefix = `m${crypto.randomUUID().slice(0, 8)}`;
+    const ids: string[] = [];
+    for (let i = 0; i < 201; i++)
+      ids.push((await projectDAO.create({ name: `${prefix}${String(i).padStart(3, "0")}` })).id);
+    const linkedOf = async (source: string) =>
+      (await search(`q=${prefix}&limit=200&source=${source}`)).map(
+        ({ linked }) => linked,
+      );
+
+    // The rule links every project; the 201st is still marked.
+    const rule = (await (
+      await apiRequest("POST", "/api/permissions/rules", {
+        name: `marks-${prefix}`,
+        projectIds: ids.slice(0, 100),
+      })
+    ).json()) as { id: string };
+    for (const chunk of [ids.slice(100, 200), ids.slice(200)]) {
+      const patched = await apiRequest(
+        "PATCH",
+        `/api/permissions/rules/${rule.id}`,
+        { addProjectIds: chunk },
+      );
+      expect(patched.status, await patched.clone().text()).toBe(200);
+    }
+    expect(
+      (
+        await search(
+          `q=${prefix}200&source=${rule.id}`,
+        )
+      )[0],
+    ).toMatchObject({ id: ids[200], linked: true });
+    expect((await linkedOf(rule.id)).every(Boolean)).toBe(true);
+
+    // A grant links one; without a source nothing is marked.
+    const grant = (await (
+      await apiRequest("POST", "/api/permissions/grants", {
+        identityId: `marks-${prefix}`,
+        projectIds: [ids[0]],
+      })
+    ).json()) as { id: string };
+    expect((await linkedOf(grant.id)).filter(Boolean)).toHaveLength(1);
+    expect((await search(`q=${prefix}000`))[0]).not.toHaveProperty("linked");
   });
 
   it("lists every project in name order for an empty search", async () => {

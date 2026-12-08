@@ -11,10 +11,10 @@ import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { one } from "db/utils";
 import type { Scope } from "../permissions/scope";
 
-// A project's apps, each with its unresolved issue count. A project holds at most 200 apps (app_count), so the list is
-// capped at that. The subqueries alias their tables: Drizzle drops table
-// names from columns in a single-table select, which makes correlated
-// references ambiguous.
+// A project's apps, each with its unresolved issue count. A project holds at
+// most 200 apps (app_count), so the list is capped at that. The subqueries
+// alias their tables: Drizzle drops table names from columns in a
+// single-table select, which makes correlated references ambiguous.
 const overviewFields = {
   ...projectPublicFields,
   apps: sql<
@@ -155,17 +155,38 @@ export const projectDAO = {
    * greater of the prefix and the cursor (one row comparison, so btree seeks
    * straight to it) and ends below the prefix followed by the highest code
    * point. Without a cursor it starts at the prefix (names are never empty).
+   * With a `source` (a rule or grant id), each row says whether it links the
+   * project, so a picker shows every link checked, not only the 200 its
+   * list names. A source's links sit in one of the two tables; the probe of
+   * the other finds nothing. The probes name `projects.id` raw: Drizzle
+   * drops table names in a single-table select, and a bare `id` would be
+   * the link table's own.
    */
   search: (
     prefix: string,
-    page: { cursor?: string; cursorName?: string; limit?: number },
+    page: {
+      cursor?: string;
+      cursorName?: string;
+      limit?: number;
+      source?: string;
+    },
   ) =>
     db
-      .select({ id: projects.id, name: projects.name })
+      .select({
+        id: projects.id,
+        name: projects.name,
+        ...(page.source && {
+          linked: sql<boolean>`(
+            exists (select 1 from permission_rules_projects l
+                     where l.permission_rule_id = ${page.source} and l.project_id = projects.id)
+            or exists (select 1 from permission_grants_projects l
+                     where l.permission_grant_id = ${page.source} and l.project_id = projects.id))`,
+        }),
+      })
       .from(projects)
       .where(
         sql`(lower(${projects.name}) collate "C", ${projects.id})
-            > (greatest(lower(${prefix}), lower(${page.cursorName ?? ""})) collate "C",
+            > (greatest(lower(${prefix}) collate "C", lower(${page.cursorName ?? ""}) collate "C"),
                ${page.cursor ?? "00000000-0000-0000-0000-000000000000"}::uuid)
           and lower(${projects.name}) collate "C" < lower(${prefix}) || chr(1114111)`,
       )

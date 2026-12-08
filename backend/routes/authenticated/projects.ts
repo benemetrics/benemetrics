@@ -156,11 +156,10 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
     canWrite: project.writable,
   }))
   .get("/overview", async ({ params: { projectId: id }, project }) => {
-    const [row, events] = await Promise.all([
-      projectDAO.overview(id),
-      eventsDAO.projectStats([id]).catch(() => []),
-    ]);
-    return { ...(await assertFound(row)), canWrite: project.writable, events };
+    const row = await assertFound(projectDAO.overview(id));
+    // After the row: the stats read only the apps it lists.
+    const events = await eventsDAO.projectStats([row]).catch(() => []);
+    return { ...row, canWrite: project.writable, events };
   })
   .patch(
     "/",
@@ -199,9 +198,7 @@ export const projectRoutes = new Elysia<"/projects", Authenticated>({
     async ({ query, access }) => {
       const projects = await access.list(query, projectDAO.overviews);
       // The stats of every listed app, matched to its app by the browser.
-      const events = await eventsDAO
-        .projectStats(projects.map(({ id }) => id))
-        .catch(() => []);
+      const events = await eventsDAO.projectStats(projects).catch(() => []);
       return { projects, events };
     },
     { query: idCursorQuery },

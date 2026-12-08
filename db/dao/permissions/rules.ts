@@ -81,11 +81,21 @@ export const permissionRuleDAO = {
       .orderBy(desc(permissionRules.id))
       .limit(cursorLimit(options?.limit)),
 
-  // One statement: the row, then, when `projectIds` is given, the links it
-  // drops and the ones it adds (links already there are kept). Undefined
+  // One statement: the row, the links it removes and the ones it adds
+  // (already there: kept). A change, not the whole list, so a rule can link
+  // any number of projects. A project in both lists is removed. Undefined
   // fields are left as they are. An unknown or admin rule changes nothing.
-  update: (id: string, data: Partial<PermissionRuleInput>) => {
-    const projectIds = data.projectIds ?? null;
+  update: (
+    id: string,
+    data: Partial<Omit<PermissionRuleInput, "projectIds">> & {
+      addProjectIds?: string[];
+      removeProjectIds?: string[];
+    },
+  ) => {
+    const { removeProjectIds = [] } = data;
+    const addProjectIds = (data.addProjectIds ?? []).filter(
+      (projectId) => !removeProjectIds.includes(projectId),
+    );
     const rule = db.$with("rule").as(
       db
         .update(permissionRules)
@@ -114,7 +124,7 @@ export const permissionRuleDAO = {
                 permissionsRulesProjects.permissionRuleId,
                 db.select({ id: rule.id }).from(rule),
               ),
-              sql`${permissionsRulesProjects.projectId} <> all(${sql.param(projectIds)}::uuid[])`,
+              sql`${permissionsRulesProjects.projectId} = any(${sql.param(removeProjectIds)}::uuid[])`,
             ),
           ),
       );
@@ -128,7 +138,7 @@ export const permissionRuleDAO = {
                 "permission_rule_id",
               ),
               projectId:
-                sql<string>`unnest(${sql.param(projectIds)}::uuid[])`.as(
+                sql<string>`unnest(${sql.param(addProjectIds)}::uuid[])`.as(
                   "project_id",
                 ),
             })
@@ -138,20 +148,7 @@ export const permissionRuleDAO = {
     );
     return db
       .with(rule, dropped, added)
-      .select({
-        id: rule.id,
-        name: rule.name,
-        group: rule.group,
-        isEnabled: rule.isEnabled,
-        canWrite: rule.canWrite,
-        updatedAt: rule.updatedAt,
-        // The links as written, or as they were when `projectIds` is absent.
-        projectIds: sql<
-          string[]
-        >`coalesce(${sql.param(projectIds)}::uuid[], array(
-          select l.project_id from permission_rules_projects l
-          where l.permission_rule_id = "rule"."id" limit 200))`,
-      })
+      .select()
       .from(rule)
       .then(([row]) => row);
   },

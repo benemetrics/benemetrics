@@ -27,10 +27,14 @@ export const permissionGrantBodySchema = arktype({
   "canWrite?": "boolean",
 });
 
+// A patch changes the links (projects to add and to remove) instead of
+// replacing them, so a rule or grant can link more projects than one body
+// or one list page holds.
 export const permissionRulePatchSchema = arktype({
   "name?": required,
   "group?": required,
-  "projectIds?": projectIds,
+  "addProjectIds?": projectIds,
+  "removeProjectIds?": projectIds,
   "isEnabled?": "boolean",
   "canWrite?": "boolean",
 });
@@ -38,7 +42,8 @@ export const permissionRulePatchSchema = arktype({
 export const permissionGrantPatchSchema = arktype({
   "identityId?": required,
   "label?": "string.trim",
-  "projectIds?": projectIds,
+  "addProjectIds?": projectIds,
+  "removeProjectIds?": projectIds,
   "isEnabled?": "boolean",
   "canWrite?": "boolean",
 });

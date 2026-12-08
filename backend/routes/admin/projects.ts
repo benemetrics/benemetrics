@@ -19,7 +19,8 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
       "description?": projectDescription,
     }),
   })
-  // Every project, searched by name prefix, for the permission pickers.
+  // Every project, searched by name prefix, for the permission pickers;
+  // `source` (a rule or grant) marks the projects it links.
   .get(
     "/search",
     ({ query: { q, ...page } }) => projectDAO.search(q ?? "", page),
@@ -29,6 +30,7 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
         "cursor?": "string.uuid",
         "cursorName?": "string <= 200",
         "limit?": "string.integer.parse",
+        "source?": "string.uuid",
       }),
     },
   )

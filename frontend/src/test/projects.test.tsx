@@ -201,7 +201,9 @@ it("searches projects as the admin types and adds the one picked", async () => {
   signIn(["admin"]);
   routes = {
     "GET /api/permissions/rules?limit=100": [rule],
-    "GET /api/projects/search?q=al&limit=50": [{ id: "a", name: "Alpha" }],
+    "GET /api/projects/search?q=al&limit=50&source=r": [
+      { id: "a", name: "Alpha", linked: false },
+    ],
   };
   show("/", "/", <SettingsPermissionsPage />);
   fireEvent.click(await screen.findByLabelText("Add project to rule"));
@@ -210,8 +212,44 @@ it("searches projects as the admin types and adds the one picked", async () => {
   });
   fireEvent.click(await screen.findByText("Alpha"));
   await waitFor(() => expect(calls).toContain("PATCH /api/permissions/rules/r"));
-  // The empty search came first: it lists every project.
-  expect(calls).toContain("GET /api/projects/search?q=&limit=50");
+  // The empty search came first: it lists every project, marking the rule's.
+  expect(calls).toContain("GET /api/projects/search?q=&limit=50&source=r");
+});
+
+it("keeps the picker open across a save and its reload", async () => {
+  signIn(["admin"]);
+  routes = {
+    "GET /api/permissions/rules?limit=100": [rule],
+    "GET /api/projects/search?q=&limit=50&source=r": [
+      { id: "a", name: "Alpha", linked: false },
+    ],
+    "PATCH /api/permissions/rules/r": {},
+  };
+  show("/", "/", <SettingsPermissionsPage />);
+  fireEvent.click(await screen.findByLabelText("Add project to rule"));
+  fireEvent.click(await screen.findByText("Alpha"));
+  await waitFor(() =>
+    expect(calls.filter((call) => call.startsWith("GET /api/permissions/rules"))).toHaveLength(2),
+  );
+  expect(screen.queryByText("Loading permissions…")).toBeNull();
+  expect(screen.getByLabelText("Search projects")).toBeTruthy();
+});
+
+it("unmarks a picked project again when the save fails", async () => {
+  signIn(["admin"]);
+  routes = {
+    "GET /api/permissions/rules?limit=100": [rule],
+    "GET /api/projects/search?q=&limit=50&source=r": [
+      { id: "a", name: "Alpha", linked: false },
+    ],
+    "PATCH /api/permissions/rules/r": Response.json({ error: "down" }, { status: 500 }),
+  };
+  show("/", "/", <SettingsPermissionsPage />);
+  fireEvent.click(await screen.findByLabelText("Add project to rule"));
+  const alpha = (await screen.findByText("Alpha")).closest("button")!;
+  fireEvent.click(alpha);
+  await waitFor(() => expect(calls).toContain("PATCH /api/permissions/rules/r"));
+  await waitFor(() => expect(alpha.getAttribute("aria-checked")).toBe("false"));
 });
 
 it("renders Not Found for a malformed project or app id", async () => {

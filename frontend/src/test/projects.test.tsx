@@ -78,7 +78,6 @@ it("loads the project overview in one request", async () => {
           name: "Kept",
           description: "",
           updatedAt: "",
-          flags: 1,
           apps: [{ id: "x", name: "web", platform: "frontend", openIssues: 3 }],
         },
       ],

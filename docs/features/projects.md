@@ -59,8 +59,9 @@ alert channels on its own):
 - `GET /api/projects/:id/overview`, a project's page: that project with
   `canWrite`.
 
-Each project carries the number of feature flags and its apps (`id`,
-`name`, `platform`, unresolved issues as `openIssues`). Beside them,
+Each project carries its apps (`id`, `name`, `platform`, unresolved issues
+as `openIssues`); a project's page adds its number of feature flags, which
+the projects page does not show. Beside them,
 `events` holds each app's events in the last 24 hours and its latest
 release, from ClickHouse: the list answers `{ projects, events }` with the
 stats of every listed app, a project's page adds `events` to the project.
@@ -131,9 +132,18 @@ name them. Create and update still take and return `projectIds`.
   row, a second inserts the apps from it, a third links the admin rule, and
   an empty result is the 404.
 - The overviews are one Postgres query over the project rows (scalar
-  subqueries for the flags, open issues and apps: `projectDAO.overviews` for
-  a page, `projectDAO.overview` for one project), and one ClickHouse query
-  for all of them (`projectStats` takes a list of project ids). The
+  subqueries for the open issues and apps, and the flags on a project's
+  page: `projectDAO.overviews` for a page, `projectDAO.overview` for one
+  project), and one ClickHouse query
+  for all of them (`projectStats` takes a list of project ids). That query
+  does not read every stored event or session: each release's first event
+  and first session come from the `releases` projections on
+  `benemetrics_events` and `benemetrics_metrics` (ClickHouse migration
+  0014, one row per project, app and release or metric dimension), and the
+  24h count reads only the last day, which the `(projectId, receivedAt)`
+  sort key bounds. The projections need `deduplicate_merge_projection_mode` and
+  `lightweight_mutation_projection_mode` set to `rebuild`: the tables are
+  ReplacingMergeTree and `purgeApp` uses a lightweight `DELETE`. The
   subqueries name their tables with aliases: Drizzle drops table names from
   columns in a single-table select, which makes correlated references
   ambiguous.

@@ -104,9 +104,10 @@ export const eventsDAO = {
 
   // The apps of the given projects: each app's 24h event count and its
   // latest release, the newest by first event or session, as on the
-  // releases page. No FINAL: redelivered rows share an
-  // id, so uniqExact dedups the count, and duplicates never change a
-  // release's first appearance.
+  // releases page. The first events come from the `releases` projection
+  // (0014); the count reads only the last day, which the sort key bounds.
+  // No FINAL: redelivered rows share an id, so uniqExact dedups the count,
+  // and duplicates never change a release's first appearance.
   projectStats: (projectIds: string[]) =>
     chQuery<{
       projectId: string;
@@ -122,11 +123,20 @@ export const eventsDAO = {
                         sum(recent) AS recent,
                         min(first_seen) AS first_seen
                    FROM (SELECT projectId, appId, release,
-                                uniqExactIf(id, receivedAt >= now64(3) - INTERVAL 1 DAY) AS recent,
+                                toUInt64(0) AS recent,
                                 min(receivedAt) AS first_seen
                            FROM ${events.qualifiedName}
                           WHERE projectId IN {projectIds:Array(String)}
                           GROUP BY projectId, appId, release
+                         UNION ALL
+                         -- release '' never wins the argMaxIf below.
+                         SELECT projectId, appId, '' AS release,
+                                uniqExact(id) AS recent,
+                                min(receivedAt) AS first_seen
+                           FROM ${events.qualifiedName}
+                          WHERE projectId IN {projectIds:Array(String)}
+                            AND receivedAt >= now64(3) - INTERVAL 1 DAY
+                          GROUP BY projectId, appId
                          UNION ALL
                          SELECT projectId, appId, dimension AS release,
                                 toUInt64(0) AS recent,

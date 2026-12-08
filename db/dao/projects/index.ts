@@ -11,14 +11,12 @@ import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { one } from "db/utils";
 import type { Scope } from "../permissions/scope";
 
-// A project's page: its flag count and its apps, each with its unresolved
-// issue count. A project holds at most 200 apps (app_count), so the list is
+// A project's apps, each with its unresolved issue count. A project holds at most 200 apps (app_count), so the list is
 // capped at that. The subqueries alias their tables: Drizzle drops table
 // names from columns in a single-table select, which makes correlated
 // references ambiguous.
 const overviewFields = {
   ...projectPublicFields,
-  flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = projects.id)`,
   apps: sql<
     { id: string; name: string; platform: string; openIssues: number }[]
   >`coalesce((
@@ -174,10 +172,13 @@ export const projectDAO = {
       .orderBy(sql`lower(${projects.name}) collate "C"`, projects.id)
       .limit(cursorLimit(page.limit)),
 
-  /** A project's page. */
+  /** A project's page: its overview and its flag count. */
   overview: (id: string) =>
     db
-      .select(overviewFields)
+      .select({
+        ...overviewFields,
+        flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = projects.id)`,
+      })
       .from(projects)
       .where(eq(projects.id, id))
       .limit(1)
@@ -185,7 +186,7 @@ export const projectDAO = {
 
   delete: async (
     id: string,
-    beforeCommit: (gone: AppKeys[]) => unknown = () => {},
+    beforeCommit: (gone: AppKeys[]) => unknown,
   ) => {
     return db.transaction(async (tx) => {
       // Locked first, so no app can be added between the two deletes. The

@@ -17,16 +17,8 @@ export interface AppOverview extends Pick<AppRecord, "id" | "name" | "platform">
   release: string;
 }
 
-export interface ProjectDetail extends ProjectRecord {
-  apps: AppOverview[];
-  openIssues: number;
-  events24h: number;
-  flags: number;
-}
-
 interface ProjectOverview extends ProjectRecord {
   apps: Pick<AppOverview, "id" | "name" | "platform" | "openIssues">[];
-  flags: number;
 }
 
 /** An app's events in the last 24 hours and latest release, from ClickHouse. */
@@ -37,10 +29,10 @@ interface AppStats {
 }
 
 /** Joins a project's apps to their stats (by app id) and sums them. */
-function withStats(
-  { apps, ...project }: ProjectOverview,
+function withStats<P extends ProjectOverview>(
+  { apps, ...project }: P,
   stats: Map<string, AppStats>,
-): ProjectDetail {
+) {
   const overviews = apps.map((app) => ({
     ...app,
     events24h: stats.get(app.id)?.events24h ?? 0,
@@ -55,9 +47,11 @@ function withStats(
 }
 
 export function useProjectDetail(projectId: string | undefined) {
-  return useResource<ProjectDetail>(
+  return useResource(
     async (signal) => {
-      const { events, ...project } = await api.get<ProjectOverview & { events: AppStats[] }>(
+      const { events, ...project } = await api.get<
+        ProjectOverview & { flags: number; events: AppStats[] }
+      >(
         `/api/projects/${projectId}/overview`,
         signal,
       );

@@ -969,7 +969,6 @@ describe("Projects & Apps Management", () => {
       name: "Counted",
       description: "",
       updatedAt: expect.any(String),
-      flags: 1,
       apps: [{ id: app.id, name: "a", platform: "backend", openIssues: 2 }],
       canWrite: true,
     });

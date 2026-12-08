@@ -103,8 +103,10 @@ export const appDAO = {
       })
       .then(([row]) => row),
 
-  // Frees the app's slot in its project in the same statement.
-  delete: (id: string, beforeCommit: (gone: AppKeys[]) => unknown = () => {}) =>
+  // Frees the app's slot in its project in the same statement. It locks the
+  // app, then the project: the reverse of the project delete, so the two can
+  // deadlock. Postgres then aborts one (a 500), and a retry finds nothing.
+  delete: (id: string, beforeCommit: (gone: AppKeys[]) => unknown) =>
     db.transaction(async (tx) => {
       const deleted = tx.$with("deleted").as(
         tx

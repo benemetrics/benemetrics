@@ -756,7 +756,7 @@ describe("Projects & Apps Management", () => {
       })
     ).json()) as AppResponse;
     expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(200);
-    await appDAO.delete(app.id);
+    await appDAO.delete(app.id, () => {});
     for (const [method, path, body] of [
       ["PATCH", "", { name: "renamed" }],
       ["POST", "/rotate-key", undefined],
@@ -994,6 +994,62 @@ describe("Projects & Apps Management", () => {
     const { id } = (await last.json()) as AppResponse;
     expect((await apiRequest("DELETE", `/api/apps/${id}`)).status).toBe(200);
     expect((await create()).status).toBe(200);
+  });
+
+  it("returns each app once when apps and their project are deleted together", async () => {
+    for (let round = 0; round < 10; round += 1) {
+      const project = (await (
+        await apiRequest("POST", "/api/projects", { name: "Racing" })
+      ).json()) as { id: string };
+      const created = await Promise.all(
+        [1, 2, 3].map(() =>
+          appDAO.create({ projectId: project.id, name: "a", platform: "service" }),
+        ),
+      );
+      const ids = created.map((app) => app!.id);
+      const [first] = ids;
+      const deleted = await Promise.all([
+        appDAO.delete(first!, () => {}),
+        appDAO.delete(first!, () => {}),
+        ...ids.slice(1).map((id) => appDAO.delete(id, () => {})),
+        projectDAO.delete(project.id, () => {}),
+      ]);
+      // Each app is returned by exactly one of the deletes.
+      expect(
+        deleted
+          .flat()
+          .map(({ id }) => id)
+          .sort(),
+      ).toEqual([...ids].sort());
+    }
+    // Two deletes of one app free one slot.
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "Counted twice" })
+    ).json()) as { id: string };
+    const [kept, gone] = await Promise.all(
+      [1, 2].map(() =>
+        appDAO.create({ projectId: project.id, name: "a", platform: "service" }),
+      ),
+    );
+    await Promise.all([
+      appDAO.delete(gone!.id, () => {}),
+      appDAO.delete(gone!.id, () => {}),
+    ]);
+    const [row] = await db
+      .select({ appCount: projects.appCount })
+      .from(projects)
+      .where(eq(projects.id, project.id));
+    expect(row?.appCount).toBe(1);
+    expect(kept).toBeDefined();
+  });
+
+  it("rejects an empty project patch (400)", async () => {
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "Unchanged" })
+    ).json()) as { id: string };
+    expect(
+      (await apiRequest("PATCH", `/api/projects/${project.id}`, {})).status,
+    ).toBe(400);
   });
 
   it("reads per-app event stats for several projects from ClickHouse", async () => {

@@ -299,7 +299,7 @@ describe("flag segments join table", () => {
     expect(flag.segments).toEqual([only.id]);
 
     expect(await segmentDAO.delete(only.id, project.id)).toBe(true);
-    const after = await featureFlagDAO.findById(flag.id);
+    const after = await featureFlagDAO.findById(flag.id, project.id);
     expect(after!.segments).toEqual([]);
     // Deleting the segment moved the flag's version (its audience changed).
     expect(after!.updatedAt > flag.updatedAt).toBe(true);
@@ -321,15 +321,18 @@ describe("flag segments join table", () => {
       segments: [segment.id],
     });
 
-    await segmentDAO.update(segment.id, { name: "renamed", description: "d" });
-    expect((await featureFlagDAO.findById(flag.id))!.updatedAt).toBe(
-      flag.updatedAt,
-    );
+    await segmentDAO.update(segment.id, project.id, {
+      name: "renamed",
+      description: "d",
+    });
+    expect(
+      (await featureFlagDAO.findById(flag.id, project.id))!.updatedAt,
+    ).toBe(flag.updatedAt);
 
-    await segmentDAO.update(segment.id, { match: "any" });
-    expect((await featureFlagDAO.findById(flag.id))!.updatedAt).not.toBe(
-      flag.updatedAt,
-    );
+    await segmentDAO.update(segment.id, project.id, { match: "any" });
+    expect(
+      (await featureFlagDAO.findById(flag.id, project.id))!.updatedAt,
+    ).not.toBe(flag.updatedAt);
   });
 });
 

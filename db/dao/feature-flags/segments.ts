@@ -99,11 +99,6 @@ export const segmentDAO = {
       return one(await selectSegments(eq(segments.id, created.id), tx));
     }),
 
-  findById: (id: string) =>
-    selectSegments(eq(segments.id, id))
-      .limit(1)
-      .then(([row]) => row),
-
   idsInProject: async (ids: string[], projectId: string, conn: DbConn = db) =>
     (
       await conn
@@ -114,12 +109,14 @@ export const segmentDAO = {
         )
     ).map((row) => row.id),
 
-  update: (id: string, patch: SegmentPatch) =>
+  // The lock is scoped to the project: a segment of another project is not
+  // found (undefined), the same as a missing one.
+  update: (id: string, projectId: string, patch: SegmentPatch) =>
     db.transaction(async (tx) => {
       const [locked] = await tx
         .select({ id: segments.id })
         .from(segments)
-        .where(eq(segments.id, id))
+        .where(and(eq(segments.id, id), eq(segments.projectId, projectId)))
         .for("update");
       if (!locked) return;
       const { rules, ...values } = patch;

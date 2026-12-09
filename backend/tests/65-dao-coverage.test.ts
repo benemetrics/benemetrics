@@ -32,16 +32,25 @@ describe("segmentDAO branches", () => {
       rules: [],
     });
 
-    const merged = await segmentDAO.update(segment.id, { name: "merged" });
+    const merged = await segmentDAO.update(segment.id, project.id, {
+      name: "merged",
+    });
     expect(merged?.name).toBe("merged");
     // Empty patch returns the current row untouched.
-    expect((await segmentDAO.update(segment.id, {}))?.name).toBe("merged");
+    expect((await segmentDAO.update(segment.id, project.id, {}))?.name).toBe(
+      "merged",
+    );
 
-    // Missing rows are a no-op.
+    // Missing rows, and rows of another project, are not found.
     expect(
-      await segmentDAO.update(crypto.randomUUID(), { name: "nope" }),
+      await segmentDAO.update(crypto.randomUUID(), project.id, {
+        name: "nope",
+      }),
     ).toBeUndefined();
-    expect(await segmentDAO.findById(crypto.randomUUID())).toBeUndefined();
+    const other = await makeProject();
+    expect(
+      await segmentDAO.update(segment.id, other.id, { name: "nope" }),
+    ).toBeUndefined();
   });
 
   it("lists by project, scope and cursor", async () => {
@@ -115,21 +124,32 @@ describe("featureFlagDAO branches", () => {
       type: "boolean",
     });
 
-    const updated = await featureFlagDAO.updateMerged(flag.id, () => ({
-      description: "Updated",
-      segments: [segment.id],
-      variants: [
-        { key: "control", name: "Control", value: false, weight: 100 },
-      ],
-    }));
+    // Another project's id finds nothing to update.
+    expect(
+      await featureFlagDAO.updateMerged(flag.id, other.id, () => ({
+        description: "Nope",
+      })),
+    ).toBeUndefined();
+    const updated = await featureFlagDAO.updateMerged(
+      flag.id,
+      project.id,
+      () => ({
+        description: "Updated",
+        segments: [segment.id],
+        variants: [
+          { key: "control", name: "Control", value: false, weight: 100 },
+        ],
+      }),
+    );
     expect(updated!.description).toBe("Updated");
     expect(updated!.segments).toEqual([segment.id]);
     expect(updated!.variants[0]?.key).toBe("control");
 
     await featureFlagDAO.delete(flag.id, other.id);
-    expect(await featureFlagDAO.findById(flag.id)).toBeDefined();
+    expect(await featureFlagDAO.findById(flag.id, project.id)).toBeDefined();
+    expect(await featureFlagDAO.findById(flag.id, other.id)).toBeUndefined();
     await featureFlagDAO.delete(flag.id, project.id);
-    expect(await featureFlagDAO.findById(flag.id)).toBeUndefined();
+    expect(await featureFlagDAO.findById(flag.id, project.id)).toBeUndefined();
   });
 });
 

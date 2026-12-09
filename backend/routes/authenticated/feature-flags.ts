@@ -57,33 +57,26 @@ export const segmentRoutes = new Elysia<
       }),
     { query: cursorQuery },
   )
-  .group("/:id", { params: idParams }, (group) =>
-    group
-      .resolve(async ({ params: { id }, project }) => {
-        const segment = await assertFound(segmentDAO.findById(id));
-        if (segment.projectId !== project.id) return status(404, "");
-        return { segment };
-      })
-      .patch(
-        "/",
-        async ({ segment, body }) => {
-          if (body.rules !== undefined) assertTargetingRules(body.rules);
-          const updated = await assertFound(
-            segmentDAO.update(segment.id, body),
-          );
-          if (body.rules !== undefined || body.match !== undefined)
-            await publishFlagChange(segment.projectId);
-          return updated;
-        },
-        {
-          body: arktype({
-            name: "string >= 1?",
-            description: "string?",
-            match: "'all' | 'any'?",
-            rules: targetingRuleSchema.array().optional(),
-          }),
-        },
-      ),
+  .patch(
+    "/:id",
+    async ({ params: { id }, project, body }) => {
+      if (body.rules !== undefined) assertTargetingRules(body.rules);
+      const updated = await assertFound(
+        segmentDAO.update(id, project.id, body),
+      );
+      if (body.rules !== undefined || body.match !== undefined)
+        await publishFlagChange(project.id);
+      return updated;
+    },
+    {
+      params: idParams,
+      body: arktype({
+        name: "string >= 1?",
+        description: "string?",
+        match: "'all' | 'any'?",
+        rules: targetingRuleSchema.array().optional(),
+      }),
+    },
   )
   .delete(
     "/:id",
@@ -164,16 +157,13 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
   )
   .group("/:id", { params: idParams }, (group) =>
     group
-      .resolve(async ({ params: { id }, project }) => {
-        const flag = await assertFound(featureFlagDAO.findById(id));
-        if (flag.projectId !== project.id) return status(404, "");
-        return { flag };
-      })
+      // The writes read the flag under their own row lock, scoped to the
+      // project, so they need no lookup first.
       .patch(
         "/",
-        async ({ flag, body }) => {
+        async ({ params: { id }, project, body }) => {
           const updated = await assertFound(
-            featureFlagDAO.updateMerged(flag.id, async (current, tx) => {
+            featureFlagDAO.updateMerged(id, project.id, async (current, tx) => {
               if (body.variants !== undefined)
                 assertVariants(body.variants, current.type);
               if (body.value !== undefined)
@@ -194,7 +184,7 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
               };
             }),
           );
-          await publishFlagChange(flag.projectId);
+          await publishFlagChange(project.id);
           return updated;
         },
         {
@@ -210,9 +200,9 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
       )
       .post(
         "/status",
-        async ({ flag, body }) => {
+        async ({ params: { id }, project, body }) => {
           const updated = await assertFound(
-            featureFlagDAO.updateMerged(flag.id, (current) => {
+            featureFlagDAO.updateMerged(id, project.id, (current) => {
               if (current.status === "archived" && body.status !== "archived") {
                 throw status(400, {
                   error: "Archived flags cannot change status",
@@ -221,13 +211,17 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
               return { status: body.status };
             }),
           );
-          await publishFlagChange(flag.projectId);
+          await publishFlagChange(project.id);
           return updated;
         },
         {
           body: arktype({ status: flagStatusSchema }),
         },
       )
+      // Dry-run and promote need the flag before anything else.
+      .resolve(async ({ params: { id }, project }) => ({
+        flag: await assertFound(featureFlagDAO.findById(id, project.id)),
+      }))
       // A preview shows what the flag would serve once active, so status is
       // ignored. It never logs an exposure.
       .post(
@@ -288,7 +282,7 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
         if (!results?.variants.find((v) => v.key === winnerKey)?.isSignificant)
           throw noWinner;
         const updated = await assertFound(
-          featureFlagDAO.updateMerged(flag.id, (current) => {
+          featureFlagDAO.updateMerged(flag.id, flag.projectId, (current) => {
             const winner = current.variants.find((v) => v.key === winnerKey);
             if (!winner) throw noWinner;
             return {

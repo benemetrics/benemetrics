@@ -131,8 +131,12 @@ export const featureFlagDAO = {
     });
   },
 
-  findById: (id: string) =>
-    selectFlags(eq(featureFlags.id, id))
+  // Scoped to the project in the WHERE: a flag of another project is not
+  // found, the same as a missing one.
+  findById: (id: string, projectId: string) =>
+    selectFlags(
+      and(eq(featureFlags.id, id), eq(featureFlags.projectId, projectId)),
+    )
       .limit(1)
       .then(([row]) => row),
 
@@ -203,9 +207,11 @@ export const featureFlagDAO = {
 
   // Serialises a read-merge-write under a row lock. Two concurrent PATCHes
   // queue on `FOR UPDATE`, so the second merges onto the first's result
-  // instead of overwriting it.
+  // instead of overwriting it. The lock is scoped to the project: a flag of
+  // another project is not found (undefined), the same as a missing one.
   updateMerged: async (
     id: string,
+    projectId: string,
     build: (
       current: FeatureFlagRow,
       tx: DbConn,
@@ -216,7 +222,9 @@ export const featureFlagDAO = {
       const [locked] = await tx
         .select({ id: featureFlags.id })
         .from(featureFlags)
-        .where(eq(featureFlags.id, id))
+        .where(
+          and(eq(featureFlags.id, id), eq(featureFlags.projectId, projectId)),
+        )
         .for("update");
       if (!locked) return;
       const { segments, variants, ...values } = await build(
@@ -251,7 +259,8 @@ export const featureFlagDAO = {
     if (options.type) filters.push(eq(featureFlags.type, options.type));
     if (options.search)
       filters.push(
-        sql`lower(${featureFlags.key}) like ${`%${options.search.toLowerCase()}%`}`,
+        // LIKE's own wildcards in the search are matched literally.
+        sql`lower(${featureFlags.key}) like ${`%${options.search.toLowerCase().replace(/[\\%_]/g, "\\$&")}%`}`,
       );
 
     // The cursor row is read in the same statement; a cursor outside the

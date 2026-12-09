@@ -17,8 +17,12 @@ import {
 } from "../../domain/flag-validation";
 import { computeResults } from "../../domain/flag-stats";
 import { assertFound, cursorQuery } from "../../domain/route-schemas";
-import { FLAG_CHANGE_SUBJECT, nats } from "../../nats";
-import { evaluateFlag, matchedSegmentIds } from "../../domain/flag-evaluation";
+import {
+  evaluateFlag,
+  flagConfig,
+  matchedSegmentIds,
+  publishFlagChange,
+} from "../../domain/flag-evaluation";
 
 // "+": "ignore" keeps the parent's projectId: ArkType cannot delete keys from
 // Bun's non-configurable router params.
@@ -68,7 +72,7 @@ export const segmentRoutes = new Elysia<
             segmentDAO.update(segment.id, body),
           );
           if (body.rules !== undefined || body.match !== undefined)
-            await nats.publish(FLAG_CHANGE_SUBJECT);
+            await publishFlagChange(segment.projectId);
           return updated;
         },
         {
@@ -86,7 +90,7 @@ export const segmentRoutes = new Elysia<
     async ({ params: { id }, project }) => {
       // A segment of another project, or a missing one, is a no-op 200.
       await segmentDAO.delete(id, project.id);
-      await nats.publish(FLAG_CHANGE_SUBJECT);
+      await publishFlagChange(project.id);
     },
     { params: idParams },
   );
@@ -118,7 +122,7 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
         variants,
         segments: await resolveSegments(project.id, body.segments),
       });
-      await nats.publish(FLAG_CHANGE_SUBJECT);
+      await publishFlagChange(project.id);
       return created;
     },
     {
@@ -190,7 +194,7 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
               };
             }),
           );
-          await nats.publish(FLAG_CHANGE_SUBJECT);
+          await publishFlagChange(flag.projectId);
           return updated;
         },
         {
@@ -217,7 +221,7 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
               return { status: body.status };
             }),
           );
-          await nats.publish(FLAG_CHANGE_SUBJECT);
+          await publishFlagChange(flag.projectId);
           return updated;
         },
         {
@@ -232,17 +236,24 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
           if (body.variants !== undefined)
             assertVariants(body.variants, flag.type);
           const targetingKey = body.targetingKey ?? "";
+          const segments =
+            body.segments !== undefined
+              ? await resolveSegments(flag.projectId, body.segments)
+              : flag.segments;
           const result = evaluateFlag(
             {
               ...flag,
               variants: body.variants ?? flag.variants,
-              segments:
-                body.segments !== undefined
-                  ? await resolveSegments(flag.projectId, body.segments)
-                  : flag.segments,
+              segments,
             },
             targetingKey,
-            await matchedSegmentIds(flag.projectId, targetingKey, body.context),
+            matchedSegmentIds(
+              (await flagConfig(flag.projectId)).segments.filter((segment) =>
+                segments.includes(segment.id),
+              ),
+              targetingKey,
+              body.context,
+            ),
           );
           return {
             key: flag.key,
@@ -292,7 +303,7 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
             };
           }),
         );
-        await nats.publish(FLAG_CHANGE_SUBJECT);
+        await publishFlagChange(flag.projectId);
         return updated;
       }),
   )
@@ -306,7 +317,7 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
       // flags are retired by archiving.
       if (!result.deleted)
         throw status(400, { error: "Only draft flags can be deleted" });
-      await nats.publish(FLAG_CHANGE_SUBJECT);
+      await publishFlagChange(project.id);
     },
     {
       params: idParams,

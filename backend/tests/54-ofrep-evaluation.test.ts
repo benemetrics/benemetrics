@@ -10,7 +10,7 @@
 import { describe, it, expect, beforeAll } from "bun:test";
 import { segmentDAO } from "db/dao/feature-flags/segments";
 import { projectDAO } from "db/dao/projects";
-import type { FeatureFlagRow } from "db/dao/feature-flags";
+import { featureFlagDAO, type FeatureFlagRow } from "db/dao/feature-flags";
 import {
   evaluateFlag,
   isSegmentMatch,
@@ -31,6 +31,11 @@ let sharedApp: Promise<TestApp> | null = null;
 function testApp(): Promise<TestApp> {
   sharedApp ??= startTestApp();
   return sharedApp;
+}
+
+// Straight from the database: these tests add segments between evaluations.
+async function projectSegments(projectId: string) {
+  return (await featureFlagDAO.servingConfig(projectId))!.segments;
 }
 
 function makeFlag(overrides: Partial<FeatureFlagRow> = {}): FeatureFlagRow {
@@ -338,7 +343,9 @@ describe("Segments", () => {
     const hit = await evaluateFlag(
       flag,
       "u",
-      await matchedSegmentIds(project.id, "u", { plan: "pro" }),
+      matchedSegmentIds(await projectSegments(project.id), "u", {
+        plan: "pro",
+      }),
     );
     expect(hit.reason).toBe("SPLIT");
     expect(hit.variantKey).toBe("treatment");
@@ -347,7 +354,9 @@ describe("Segments", () => {
     const miss = await evaluateFlag(
       flag,
       "u",
-      await matchedSegmentIds(project.id, "u", { plan: "free" }),
+      matchedSegmentIds(await projectSegments(project.id), "u", {
+        plan: "free",
+      }),
     );
     expect(miss.reason).toBe("DEFAULT");
     expect(miss.variantKey).toBe("default");
@@ -357,7 +366,7 @@ describe("Segments", () => {
     const missing = await evaluateFlag(
       makeFlag({ projectId: project.id, segments: [crypto.randomUUID()] }),
       "u",
-      await matchedSegmentIds(project.id, "u"),
+      matchedSegmentIds(await projectSegments(project.id), "u"),
     );
     expect(missing.reason).toBe("DEFAULT");
     expect(missing.variantKey).toBe("default");
@@ -377,7 +386,9 @@ describe("Segments", () => {
     const foreignResult = await evaluateFlag(
       foreignFlag,
       "u",
-      await matchedSegmentIds(project.id, "u", { plan: "pro" }),
+      matchedSegmentIds(await projectSegments(project.id), "u", {
+        plan: "pro",
+      }),
     );
     expect(foreignResult.reason).toBe("DEFAULT");
     expect(foreignResult.variantKey).toBe("default");
@@ -399,7 +410,7 @@ describe("Segments", () => {
         ],
       }),
       "u",
-      await matchedSegmentIds(project.id, "u"),
+      matchedSegmentIds(await projectSegments(project.id), "u"),
     );
     expect(emptyResult.reason).toBe("SPLIT");
     expect(emptyResult.variantKey).toBe("treatment");
@@ -414,7 +425,9 @@ describe("Segments", () => {
         rules: [],
       });
     }
-    expect((await matchedSegmentIds(project.id, "u")).size).toBe(25);
+    expect(matchedSegmentIds(await projectSegments(project.id), "u").size).toBe(
+      25,
+    );
   });
 
   it("matches any condition when the group uses match any", async () => {
@@ -452,7 +465,9 @@ describe("Segments", () => {
     const hit = await evaluateFlag(
       flag,
       "u",
-      await matchedSegmentIds(project.id, "u", { plan: "beta" }),
+      matchedSegmentIds(await projectSegments(project.id), "u", {
+        plan: "beta",
+      }),
     );
     expect(hit.reason).toBe("SPLIT");
     expect(hit.variantKey).toBe("treatment");
@@ -460,7 +475,9 @@ describe("Segments", () => {
     const miss = await evaluateFlag(
       flag,
       "u",
-      await matchedSegmentIds(project.id, "u", { plan: "free" }),
+      matchedSegmentIds(await projectSegments(project.id), "u", {
+        plan: "free",
+      }),
     );
     expect(miss.reason).toBe("DEFAULT");
     expect(miss.variantKey).toBe("default");

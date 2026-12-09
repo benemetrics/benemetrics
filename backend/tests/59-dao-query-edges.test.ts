@@ -51,7 +51,7 @@ describe("feature-flag list filters", () => {
 });
 
 describe("scoped flag lookup", () => {
-  it("narrows findByKeyForScope/listForScope to the project", async () => {
+  it("narrows servingConfig/listForScope to the project", async () => {
     const first = await projectDAO.create({ name: `Scope-${uniq()}` });
     const second = await projectDAO.create({ name: `Scope-${uniq()}` });
     const key = `scoped-${uniq()}`;
@@ -66,13 +66,11 @@ describe("scoped flag lookup", () => {
       type: "boolean",
     });
 
-    const scoped = await featureFlagDAO.findByKeyForScope(key, first.id);
-    expect(scoped?.id).toBe(flag.id);
+    const config = await featureFlagDAO.servingConfig(first.id);
+    expect(config!.flags.map((entry) => entry.id)).toEqual([flag.id]);
+    expect(config!.etag).toMatch(/^"[0-9a-f]{32}"$/);
 
-    const none = await featureFlagDAO.findByKeyForScope(
-      key,
-      crypto.randomUUID(),
-    );
+    const none = await featureFlagDAO.servingConfig(crypto.randomUUID());
     expect(none).toBeUndefined();
 
     const listed = await featureFlagDAO.listForScope(first.id);

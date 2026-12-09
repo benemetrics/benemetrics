@@ -7,16 +7,34 @@ import {
   featureFlags,
   flagSegments,
   flagVariants,
+  segmentRules,
+  segments,
 } from "db/schema/feature-flags";
+import { projects } from "db/schema/project";
 import { and, desc, eq, getColumns, sql, type SQL } from "drizzle-orm";
 import { alias, type PgInsertValue } from "drizzle-orm/pg-core";
 import { cursorLimit } from "../cursor";
 import { one } from "db/utils";
+import type { SegmentRow } from "./segments";
 
 export type FeatureFlagRow = typeof featureFlags.$inferSelect & {
   segments: string[];
   variants: FeatureFlagVariant[];
 };
+
+// The fields evaluation reads; OFREP serves them from the cache.
+export type ServingFlag = Pick<
+  FeatureFlagRow,
+  | "id"
+  | "key"
+  | "type"
+  | "value"
+  | "status"
+  | "projectId"
+  | "segments"
+  | "variants"
+>;
+export type ServingSegment = Pick<SegmentRow, "id" | "match" | "rules">;
 
 export type FeatureFlagPatch = Partial<
   Omit<PgInsertValue<typeof featureFlags>, "id">
@@ -118,26 +136,69 @@ export const featureFlagDAO = {
       .limit(1)
       .then(([row]) => row),
 
-  findByKeyForScope: async (key: string, projectId: string) => {
-    const [row] = await selectFlags(
-      and(eq(featureFlags.key, key), eq(featureFlags.projectId, projectId)),
-    ).limit(1);
-    return row;
-  },
-
   listForScope: async (projectId: string) =>
     selectFlags(eq(featureFlags.projectId, projectId)),
 
-  // The configuration version (the OFREP ETag): a digest of every flag's
-  // id, status and updatedAt. Segment and variant edits bump updatedAt.
-  configVersion: async (projectId: string) => {
+  // Everything OFREP serves for a project, read in one statement so the
+  // flags, segments and ETag come from the same snapshot. The ETag is a
+  // digest of every flag's id, status and updatedAt; segment and variant
+  // edits bump updatedAt. No row means the project is gone.
+  servingConfig: async (projectId: string) => {
     const [row] = await db
       .select({
-        version: sql<string>`md5(coalesce(string_agg(${featureFlags.id}::text || ':' || ${featureFlags.status} || ':' || ${featureFlags.updatedAt}::text, '|' order by ${featureFlags.id}), ''))`,
+        flags: sql<ServingFlag[]>`coalesce((
+          select jsonb_agg(jsonb_build_object(
+            'id', ${featureFlags.id},
+            'key', ${featureFlags.key},
+            'type', ${featureFlags.type},
+            'value', ${featureFlags.value},
+            'status', ${featureFlags.status},
+            'projectId', ${featureFlags.projectId},
+            'segments', coalesce((
+              select jsonb_agg(${flagSegments.segmentId} order by ${flagSegments.position}, ${flagSegments.segmentId})
+              from ${flagSegments}
+              where ${flagSegments.flagId} = ${featureFlags.id}
+            ), '[]'::jsonb),
+            'variants', coalesce((
+              select jsonb_agg(jsonb_build_object(
+                'key', ${flagVariants.key},
+                'name', ${flagVariants.name},
+                'value', ${flagVariants.value},
+                'weight', ${flagVariants.weight}
+              ) order by ${flagVariants.position})
+              from ${flagVariants}
+              where ${flagVariants.flagId} = ${featureFlags.id}
+            ), '[]'::jsonb)
+          ) order by ${featureFlags.id})
+          from ${featureFlags}
+          where ${featureFlags.projectId} = ${projectId}
+        ), '[]'::jsonb)`,
+        segments: sql<ServingSegment[]>`coalesce((
+          select jsonb_agg(jsonb_build_object(
+            'id', ${segments.id},
+            'match', ${segments.match},
+            'rules', coalesce((
+              select jsonb_agg(jsonb_build_object(
+                'attribute', ${segmentRules.attribute},
+                'operator', ${segmentRules.operator},
+                'value', ${segmentRules.value}
+              ) order by ${segmentRules.position})
+              from ${segmentRules}
+              where ${segmentRules.segmentId} = ${segments.id}
+            ), '[]'::jsonb)
+          ))
+          from ${segments}
+          where ${segments.projectId} = ${projectId}
+        ), '[]'::jsonb)`,
+        etag: sql<string>`(
+          select '"' || md5(coalesce(string_agg(${featureFlags.id}::text || ':' || ${featureFlags.status} || ':' || ${featureFlags.updatedAt}::text, '|' order by ${featureFlags.id}), '')) || '"'
+          from ${featureFlags}
+          where ${featureFlags.projectId} = ${projectId}
+        )`,
       })
-      .from(featureFlags)
-      .where(eq(featureFlags.projectId, projectId));
-    return `"${row!.version}"`;
+      .from(projects)
+      .where(eq(projects.id, projectId));
+    return row;
   },
 
   // Serialises a read-merge-write under a row lock. Two concurrent PATCHes

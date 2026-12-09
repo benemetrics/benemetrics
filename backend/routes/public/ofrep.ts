@@ -1,15 +1,15 @@
 import { Elysia, sse, status } from "elysia";
 import { type as arktype } from "arktype";
 import { cron } from "@elysia/cron";
-import { FLAG_CHANGE_SUBJECT, FLAG_PING, nats } from "../../nats";
-import { assertFound } from "../../domain/route-schemas";
-import { featureFlagDAO } from "db/dao/feature-flags";
+import { FLAG_PING, nats, TOPICS } from "../../nats";
 import { flagExposureDAO } from "clickhouse/dao/flag-exposures";
 import { flagMetricDAO } from "clickhouse/dao/flag-metrics";
 import { authorizedApp } from "../../auth";
+import { assertFound } from "../../domain/route-schemas";
 import {
   evaluateFlag,
   evaluateMany,
+  flagConfig,
   matchedSegmentIds,
 } from "../../domain/flag-evaluation";
 
@@ -29,7 +29,8 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
   .post(
     "/evaluate/flags/:key",
     async ({ params: { key }, body, app: { projectId } }) => {
-      const row = await featureFlagDAO.findByKeyForScope(key, projectId);
+      const { flags, segments } = await flagConfig(projectId);
+      const row = flags.find((flag) => flag.key === key);
       if (!row) {
         return Response.json(
           {
@@ -43,10 +44,15 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
       const context = body.context ?? {};
       const targetingKey =
         typeof context.targetingKey === "string" ? context.targetingKey : "";
+      // Only the flag's own segments can change its result.
       const [entry] = await evaluateMany(
         [row],
         targetingKey,
-        await matchedSegmentIds(projectId, targetingKey, context),
+        matchedSegmentIds(
+          segments.filter((segment) => row.segments.includes(segment.id)),
+          targetingKey,
+          context,
+        ),
       );
       return entry;
     },
@@ -61,7 +67,7 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
       const context = body.context;
       const targetingKey =
         typeof context?.targetingKey === "string" ? context.targetingKey : "";
-      const etag = await featureFlagDAO.configVersion(projectId);
+      const { flags: rows, segments, etag } = await flagConfig(projectId);
       set.headers["ETag"] = etag;
       if (
         (query.flagConfigEtag ?? request.headers.get("If-None-Match"))
@@ -71,11 +77,11 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
         set.status = 304;
         return;
       }
-      const [rows, matched] = await Promise.all([
-        featureFlagDAO.listForScope(projectId),
-        matchedSegmentIds(projectId, targetingKey, context),
-      ]);
-      const flags = await evaluateMany(rows, targetingKey, matched);
+      const flags = await evaluateMany(
+        rows,
+        targetingKey,
+        matchedSegmentIds(segments, targetingKey, context),
+      );
       set.headers["Cache-Control"] = "no-cache";
       const events = new URL("/ofrep/v1/events", request.url);
       events.searchParams.set("sentry_key", publicKey);
@@ -102,10 +108,11 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
     "/events",
     async function* ({ request, app: { projectId } }) {
       const pingSub = nats.subscribe(FLAG_PING);
-      const changeSub = nats.subscribe(FLAG_CHANGE_SUBJECT);
+      const changeSub = nats.subscribe(`${TOPICS.FLAGS_CHANGED}.${projectId}`);
       // Both subscriptions run concurrently: PING is the keepalive (every
-      // 20s), FLAG_CHANGE_SUBJECT fires on every flag mutation. Whichever
-      // message arrives first is yielded; the loop never exits.
+      // 20s), the change subject fires on every mutation of this project's
+      // flags and carries the new ETag. Whichever message arrives first is
+      // yielded; the loop never exits.
       // Unsubscribe on the way out so a disconnected client leaves no
       // server-side subscription behind.
       try {
@@ -130,7 +137,7 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
               event: "message",
               data: {
                 type: "refetchEvaluation",
-                etag: await featureFlagDAO.configVersion(projectId),
+                etag: winner.result.value.string(),
               },
             });
           }
@@ -148,8 +155,9 @@ export const trackRoutes = new Elysia({ prefix: "/benemetrics/flags" })
   .post(
     "/track",
     async ({ body, app: { projectId } }) => {
+      const { flags, segments } = await flagConfig(projectId);
       const flag = await assertFound(
-        featureFlagDAO.findByKeyForScope(body.flagKey, projectId),
+        flags.find((row) => row.key === body.flagKey),
       );
       if (flag.status !== "active") {
         return status(400, {
@@ -164,7 +172,11 @@ export const trackRoutes = new Elysia({ prefix: "/benemetrics/flags" })
       const result = evaluateFlag(
         flag,
         body.userId,
-        await matchedSegmentIds(projectId, body.userId, body.context),
+        matchedSegmentIds(
+          segments.filter((segment) => flag.segments.includes(segment.id)),
+          body.userId,
+          body.context,
+        ),
       );
       const recordedAt = new Date().toISOString();
       await Promise.all([

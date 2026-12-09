@@ -71,7 +71,6 @@ export const TOPICS = {
   APP_PURGE: "benemetrics.apps.purge",
 };
 
-export const FLAG_CHANGE_SUBJECT = TOPICS.FLAGS_CHANGED;
 export const FLAG_PING = TOPICS.FLAGS_PING;
 
 export { STREAM_CONSUMERS as CONSUMERS };

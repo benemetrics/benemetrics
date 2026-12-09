@@ -10,6 +10,7 @@ export const keys = {
     byPublicKey: (publicKey: string) => `apps:${publicKey}`,
     byToken: (tokenHash: string) => `apps:upload:${tokenHash}`,
   },
+  flags: (projectId: string) => `flags:${projectId}`,
   scopes: "scopes",
   alerts: { sweeperLock: "alerts:sweeper:lock" },
 };

@@ -1,7 +1,13 @@
 import { flagExposureDAO } from "clickhouse/dao/flag-exposures";
-import { segmentDAO } from "db/dao/feature-flags/segments";
 import type { OfrepEvaluationSuccess } from "shared/feature-flags";
-import type { FeatureFlagRow } from "db/dao/feature-flags";
+import {
+  featureFlagDAO,
+  type ServingFlag,
+  type ServingSegment,
+} from "db/dao/feature-flags";
+import { cached, forget, keys } from "../cache";
+import { nats, TOPICS } from "../nats";
+import { assertFound } from "./route-schemas";
 
 type EvaluationResult = {
   variantKey: string;
@@ -89,7 +95,7 @@ function bucketFor(flagKey: string, targetingKey: string): number {
 // flag default under the system "default" key. Keys are opaque user input,
 // so the default is identified by the flag — never by matching a variant key.
 export function defaultResult(
-  flag: FeatureFlagRow,
+  flag: ServingFlag,
   reason: EvaluationResult["reason"],
 ): EvaluationResult {
   // The stored default is text, so it is decoded back to the flag type
@@ -134,13 +140,13 @@ export function isSegmentMatch(
   return match === "any" ? rules.some(hit) : rules.every(hit);
 }
 
-export async function matchedSegmentIds(
-  projectId: string,
+export function matchedSegmentIds(
+  segments: ServingSegment[],
   targetingKey: string,
   context?: Record<string, unknown>,
-): Promise<Set<string>> {
+): Set<string> {
   return new Set(
-    (await segmentDAO.listForScope(projectId))
+    segments
       .filter((segment) =>
         isSegmentMatch(
           segment.rules,
@@ -158,7 +164,7 @@ export async function matchedSegmentIds(
  * client's job (e.g. fetch once at startup). Audience lives in groups only:
  * a flag with no matched group serves the default. */
 export function evaluateFlag(
-  flag: FeatureFlagRow,
+  flag: ServingFlag,
   targetingKey: string,
   matched: Set<string>,
 ): EvaluationResult {
@@ -183,7 +189,7 @@ export function evaluateFlag(
  * so stats has a denominator for every arm. Inactive flags never touch the
  * table, and previews (dry-run) never reach this path. */
 export async function evaluateMany(
-  rows: FeatureFlagRow[],
+  rows: ServingFlag[],
   targetingKey: string,
   matched: Set<string>,
 ): Promise<OfrepEvaluationSuccess[]> {
@@ -213,4 +219,25 @@ export async function evaluateMany(
   }
   await flagExposureDAO.record(exposures);
   return entries;
+}
+
+/** A project's serving config from the cache; a miss loads it in one query. */
+export async function flagConfig(projectId: string) {
+  const { config } = await cached(keys.flags(projectId), {
+    config: () => featureFlagDAO.servingConfig(projectId),
+  });
+  // Only a project deleted under a still-cached app has no config.
+  return assertFound(config);
+}
+
+/**
+ * Call after a commit that changes what a project serves. The writer fills
+ * the new cache version before telling the project's SSE clients, so their
+ * refetches all hit the cache instead of loading it at once. The message
+ * carries the new ETag, so a stream forwards it without reading anything.
+ */
+export async function publishFlagChange(projectId: string): Promise<void> {
+  await forget(keys.flags(projectId));
+  const { etag } = await flagConfig(projectId);
+  nats.publish(`${TOPICS.FLAGS_CHANGED}.${projectId}`, etag);
 }

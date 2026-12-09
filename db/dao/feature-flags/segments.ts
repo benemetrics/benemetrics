@@ -114,9 +114,6 @@ export const segmentDAO = {
         )
     ).map((row) => row.id),
 
-  listForScope: (projectId: string) =>
-    selectSegments(eq(segments.projectId, projectId)),
-
   update: (id: string, patch: SegmentPatch) =>
     db.transaction(async (tx) => {
       const [locked] = await tx

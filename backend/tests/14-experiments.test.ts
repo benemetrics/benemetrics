@@ -503,9 +503,25 @@ describe("Flag measurement / A/B testing", () => {
       if (buffer.includes('"type":"refetchEvaluation"')) break;
     }
     expect(buffer).toContain('"type":"refetchEvaluation"');
-    expect(buffer).toContain('"etag"');
-
     await reader.cancel();
+
+    // The event carries the ETag the writer filled the cache under, so it
+    // is the one evaluation now serves.
+    const event = JSON.parse(
+      buffer
+        .split("\n")
+        .find((line) => line.includes('"type":"refetchEvaluation"'))!
+        .replace(/^data:\s*/, ""),
+    ) as { etag: string };
+    const evaluated = await fetch(
+      `${baseUrl}/ofrep/v1/evaluate/flags?sentry_key=${encodeURIComponent((await benemetricsApp()).publicKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ context: { targetingKey: "sse-user" } }),
+      },
+    );
+    expect(evaluated.headers.get("etag")).toBe(event.etag);
   }, 30000);
 
   describe("OFREP single-flag evaluation", () => {

@@ -12,4 +12,5 @@ export const STREAM_CONSUMERS = {
   events: `${prefix}benemetrics-backend-consumer-events`,
   notifications: `${prefix}benemetrics-backend-consumer-notifications`,
   appPurges: `${prefix}benemetrics-backend-consumer-app-purges`,
+  projectDeletes: `${prefix}benemetrics-backend-consumer-project-deletes`,
 } as const;

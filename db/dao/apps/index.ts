@@ -10,39 +10,16 @@ import {
   type AppInsert,
   type AppKeys,
 } from "db/schema/apps";
-import { projects } from "db/schema/project";
 import type { ScrapeConfig } from "shared/apps";
-import { eq, and, asc, gt, isNotNull, lt, ne, sql } from "drizzle-orm";
+import { eq, and, asc, gt, isNotNull, ne, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
 
 export const appDAO = {
-  // Takes one of the project's 200 app slots in the same statement: no row
-  // back means the project is full or gone. The update's row lock orders
-  // concurrent creates, so the count never passes 200.
-  create: (data: Pick<AppInsert, "projectId" | "name" | "platform">) => {
-    const slot = db.$with("slot").as(
-      db
-        .update(projects)
-        .set({ appCount: sql`${projects.appCount} + 1` })
-        .where(and(eq(projects.id, data.projectId), lt(projects.appCount, 200)))
-        .returning({ projectId: projects.id }),
-    );
-    return db
-      .with(slot)
-      .insert(apps)
-      .select(
-        db
-          .select({
-            projectId: slot.projectId,
-            name: sql<string>`${data.name}`.as("name"),
-            platform: sql<string>`${data.platform}`.as("platform"),
-          })
-          .from(slot),
-      )
-      .returning(appPublicFields)
-      .then(([row]) => row);
-  },
+  // A project holds any number of apps. A missing project fails the
+  // foreign key (409).
+  create: (data: Pick<AppInsert, "projectId" | "name" | "platform">) =>
+    db.insert(apps).values(data).returning(appPublicFields).then(one),
 
   findById: (id: string) =>
     db
@@ -76,6 +53,30 @@ export const appDAO = {
       .returning(appPublicFields)
       .then(([row]) => row),
 
+  /** A page of the project's apps, oldest first, with their unresolved issues. */
+  overviews: (
+    projectId: string,
+    options?: { cursor?: string; limit?: number },
+  ) =>
+    db
+      .select({
+        id: apps.id,
+        name: apps.name,
+        platform: apps.platform,
+        // Counted up to 1000 (shown as "1,000+").
+        openIssues: sql<number>`(select count(*)::int from (select 1 from issues i
+          where i.app_id = apps.id and i.status = 'unresolved' limit 1000) i)`,
+      })
+      .from(apps)
+      .where(
+        and(
+          eq(apps.projectId, projectId),
+          whereNotNull(gt, apps.id, options?.cursor),
+        ),
+      )
+      .orderBy(asc(apps.id))
+      .limit(cursorLimit(options?.limit)),
+
   listByProject: (
     projectId: string,
     options?: { cursor?: string; limit?: number },
@@ -103,31 +104,12 @@ export const appDAO = {
       })
       .then(([row]) => row),
 
-  // Frees the app's slot in its project in the same statement.
   delete: (id: string, beforeCommit: (gone: AppKeys[]) => unknown) =>
     db.transaction(async (tx) => {
-      const deleted = tx.$with("deleted").as(
-        tx
-          .delete(apps)
-          .where(eq(apps.id, id))
-          .returning({
-            id: apps.id,
-            projectId: apps.projectId,
-            publicKey: appKeyFields.publicKey.as("public_key"),
-            tokenHash: appKeyFields.tokenHash.as("token_hash"),
-          }),
-      );
       const gone = await tx
-        .with(deleted)
-        .update(projects)
-        .set({ appCount: sql`${projects.appCount} - 1` })
-        .from(deleted)
-        .where(eq(projects.id, deleted.projectId))
-        .returning({
-          id: deleted.id,
-          publicKey: deleted.publicKey,
-          tokenHash: deleted.tokenHash,
-        });
+        .delete(apps)
+        .where(eq(apps.id, id))
+        .returning(appKeyFields);
       await beforeCommit(gone);
       return gone;
     }),

@@ -354,11 +354,11 @@ describe("Releases (auto-created from ingestion)", () => {
       // Listed from its sessions alone: it sent no events.
       eventCount: 0,
     });
-    // The project overview agrees on the app's latest release.
-    const stats = await json<{
-      events: Array<{ appId: string; release: string }>;
-    }>(await apiRequest("GET", `/api/projects/${projectId}/overview`));
-    expect(stats.events.find((row) => row.appId === appId)?.release).toBe(
+    // The project's apps page agrees on the app's latest release.
+    const page = await json<{
+      releases: Array<{ appId: string; release: string }>;
+    }>(await apiRequest("GET", `/api/projects/${projectId}/overview/apps`));
+    expect(page.releases.find((row) => row.appId === appId)?.release).toBe(
       "7.0.0",
     );
   });

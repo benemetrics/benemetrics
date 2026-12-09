@@ -2,7 +2,7 @@ import { Link, useNavigate } from "@/components/app-link";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ArrowRight, Boxes, Plus } from "lucide-react";
-import { compact } from "@/lib/data";
+import { compact, issueCount } from "@/lib/data";
 import { api } from "@/lib/api";
 import { useProjectsOverview, type ProjectRecord } from "@/hooks/use-projects";
 import { Btn, Crumbs, Pill } from "@/components/ui-kit";
@@ -96,8 +96,8 @@ export default function Index() {
               <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-x-1 group-hover:text-primary" />
             </div>
             <div className="mt-4 flex flex-wrap gap-2">
-              <Pill>{p.apps.length} apps</Pill>
-              <Pill tone="destructive">{p.openIssues} open issues</Pill>
+              <Pill>{p.appCount} apps</Pill>
+              <Pill tone="destructive">{issueCount(p.openIssues)} open issues</Pill>
               <Pill>{compact(p.events24h)} events 24h</Pill>
             </div>
             <div className="mt-4 flex min-w-0 flex-wrap gap-1 break-all font-mono text-[11px] text-muted-foreground">
@@ -106,6 +106,9 @@ export default function Index() {
                   {a.name}
                 </span>
               ))}
+              {p.appCount > p.apps.length && (
+                <span className="px-1.5 py-0.5">+{p.appCount - p.apps.length} more</span>
+              )}
             </div>
           </Link>
         ))}

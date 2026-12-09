@@ -19,9 +19,9 @@ export const apps = pgTable(
     id: uuid("id")
       .default(sql`uuidv7()`)
       .primaryKey(),
-    // No cascade: the project delete deletes the apps itself, returning
-    // their keys, and an app it missed (created meanwhile) fails the
-    // project's delete instead of vanishing unseen.
+    // No cascade: the project delete job deletes the apps itself, a page at
+    // a time, returning their keys, and an app it missed (created
+    // meanwhile) fails the project's delete instead of vanishing unseen.
     projectId: uuid("project_id")
       .notNull()
       .references(() => projects.id),
@@ -37,7 +37,8 @@ export const apps = pgTable(
       .$onUpdate(() => sql`now()`),
   },
   (t) => [
-    index().on(t.projectId),
+    // A project's apps a page at a time, oldest first.
+    index().on(t.projectId, t.id),
     unique().on(t.id, t.platform),
     check(
       "apps_platform",

@@ -72,12 +72,16 @@ export const retentionDAO = {
     return readTtl();
   },
 
-  /** Deletes an app's rows from the three store tables now, not at expiry. */
+  /**
+   * Deletes an app's rows from the three store tables now, not at expiry.
+   * A mutation, not a lightweight DELETE: it rewrites the parts, so their
+   * projections stay mergeable (0014). It runs in the background.
+   */
   async purgeApp(projectId: string, appId: string): Promise<void> {
     for (const table of [events, metrics, issueEvents]) {
       await chCommand(
         raw(
-          `DELETE FROM ${table.qualifiedName}
+          `ALTER TABLE ${table.qualifiedName} DELETE
             WHERE projectId = {projectId:String} AND appId = {appId:String}`,
           { projectId, appId },
         ),

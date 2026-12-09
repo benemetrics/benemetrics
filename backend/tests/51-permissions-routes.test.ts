@@ -124,7 +124,7 @@ describe("Permission rules API", () => {
     const deleted = await api("DELETE", `/api/projects/${project.id}`);
     expect(deleted.status).toBe(200);
 
-    // The project-scope rows cascade away with the project.
+    // The route unlinks the project at once; the queued job deletes it.
     expect(await ruleProjectIds(rule.id)).toEqual([]);
     expect(await grantProjectIds(grant.id)).toEqual([]);
   });

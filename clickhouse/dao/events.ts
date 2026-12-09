@@ -102,62 +102,51 @@ export const eventsDAO = {
     )[0];
   },
 
-  // The apps of the given projects: each app's 24h event count and its
-  // latest release, the newest by first event or session, as on the
-  // releases page. The first events come from the `releases` projection
-  // (0014); the count reads only the last day, which the sort key bounds.
-  // No FINAL: redelivered rows share an id, so uniqExact dedups the count,
-  // and duplicates never change a release's first appearance. Only the
-  // projects' live apps (as Postgres listed them) are read: a deleted app's
-  // events stay until retention expires them, and must not take one of a
-  // project's 200 rows from a live app.
-  projectStats: (projects: { id: string; apps: { id: string }[] }[]) =>
-    chQuery<{
-      projectId: string;
-      appId: string;
-      events24h: number;
-      release: string;
-    }>(
+  // Each project's events in the last 24 hours, for the projects page: one
+  // row per project, read from the last day only, which the
+  // (projectId, receivedAt) sort key bounds. No FINAL: redelivered rows
+  // share an id, so uniqExact dedups the count. It counts every app of the
+  // project, a deleted one's last day included.
+  projectEvents: (projectIds: string[]) =>
+    chQuery<{ projectId: string; events24h: number }>(
       raw(
-        `SELECT projectId, appId,
-                toUInt32(sum(recent)) AS events24h,
-                argMaxIf(release, first_seen, release != '') AS release
+        `SELECT projectId, toUInt32(uniqExact(id)) AS events24h
+           FROM ${events.qualifiedName}
+          WHERE projectId IN {projectIds:Array(String)}
+            AND receivedAt >= now64(3) - INTERVAL 1 DAY
+          GROUP BY projectId`,
+        { projectIds },
+      ),
+    ),
+
+  // A page of a project's apps: each app's latest release, the newest by
+  // first event or session, as on the releases page. The first events come
+  // from the `releases` projections (0014). No FINAL: duplicates never change
+  // a release's first appearance. One row per app given, at most a page.
+  appReleases: (projectId: string, appIds: string[]) =>
+    chQuery<{ appId: string; release: string }>(
+      raw(
+        `SELECT appId, argMaxIf(release, first_seen, release != '') AS release
            FROM (SELECT projectId, appId, release,
-                        sum(recent) AS recent,
                         min(first_seen) AS first_seen
                    FROM (SELECT projectId, appId, release,
-                                toUInt64(0) AS recent,
                                 min(receivedAt) AS first_seen
                            FROM ${events.qualifiedName}
-                          WHERE projectId IN {projectIds:Array(String)}
+                          WHERE projectId = {projectId:String}
                             AND appId IN {appIds:Array(String)}
                           GROUP BY projectId, appId, release
                          UNION ALL
-                         -- release '' never wins the argMaxIf below.
-                         SELECT projectId, appId, '' AS release,
-                                uniqExact(id) AS recent,
-                                min(receivedAt) AS first_seen
-                           FROM ${events.qualifiedName}
-                          WHERE projectId IN {projectIds:Array(String)}
-                            AND appId IN {appIds:Array(String)}
-                            AND receivedAt >= now64(3) - INTERVAL 1 DAY
-                          GROUP BY projectId, appId
-                         UNION ALL
                          SELECT projectId, appId, dimension AS release,
-                                toUInt64(0) AS recent,
                                 min(receivedAt) AS first_seen
                            FROM ${metrics.qualifiedName}
-                          WHERE projectId IN {projectIds:Array(String)}
+                          WHERE projectId = {projectId:String}
                             AND appId IN {appIds:Array(String)}
                             AND metric = 'session_total'
                           GROUP BY projectId, appId, release)
                   GROUP BY projectId, appId, release)
           GROUP BY projectId, appId
-          LIMIT 200 BY projectId`,
-        {
-          projectIds: projects.map(({ id }) => id),
-          appIds: projects.flatMap(({ apps }) => apps.map(({ id }) => id)),
-        },
+          LIMIT 200`,
+        { projectId, appIds },
       ),
     ),
 

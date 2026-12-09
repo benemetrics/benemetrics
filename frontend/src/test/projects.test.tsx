@@ -33,7 +33,7 @@ const show = (path: string, pattern: string, element: ReactNode) =>
       router={createMemoryRouter([{ path: pattern, element }], { initialEntries: [path] })}
     />,
   );
-const stats = { flags: 0, apps: [], events: [] };
+const stats = { appCount: 0, openIssues: 0, flags: 0, apps: [] };
 const projectRoutes = (canWrite: boolean) => ({
   "GET /api/projects/p/overview": {
     id: "p",
@@ -78,17 +78,52 @@ it("loads the project overview in one request", async () => {
           name: "Kept",
           description: "",
           updatedAt: "",
-          apps: [{ id: "x", name: "web", platform: "frontend", openIssues: 3 }],
+          appCount: 10,
+          openIssues: 3,
+          apps: [{ id: "x", name: "web" }],
         },
       ],
-      events: [{ projectId: "a", appId: "x", events24h: 7, release: "1.0" }],
+      events: [{ projectId: "a", events24h: 7 }],
     },
   };
   show("/", "/", <IndexPage />);
   expect(await screen.findByText("Kept")).toBeTruthy();
+  expect(screen.getByText("10 apps")).toBeTruthy();
   expect(screen.getByText("3 open issues")).toBeTruthy();
   expect(screen.getByText("7 events 24h")).toBeTruthy();
+  // A card names the first apps and counts the rest.
+  expect(screen.getByText("web")).toBeTruthy();
+  expect(screen.getByText("+9 more")).toBeTruthy();
   expect(calls).toEqual(["GET /api/projects/overview?limit=24"]);
+});
+
+it("loads a project's apps a page at a time, with their releases", async () => {
+  signIn(["dev"]);
+  const app = (id: string) => ({
+    id,
+    name: `App ${id}`,
+    platform: "web",
+    openIssues: id === "100" ? 1000 : 0,
+  });
+  const first = Array.from({ length: 48 }, (_, i) => app(String(100 + i)));
+  routes = {
+    ...projectRoutes(false),
+    "GET /api/projects/p/overview/apps?limit=48": {
+      apps: first,
+      releases: [{ appId: "100", release: "2.0" }],
+    },
+    "GET /api/projects/p/overview/apps?limit=48&cursor=147": {
+      apps: [app("200")],
+      releases: [],
+    },
+  };
+  show("/projects/p", "/projects/:projectId", <ProjectPage />);
+  expect(await screen.findByText("2.0")).toBeTruthy();
+  expect(screen.getByText("1,000+")).toBeTruthy();
+  fireEvent.click(await screen.findByText("Load more apps"));
+  expect(await screen.findByText("App 200")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText("Load more apps")).toBeNull());
+  expect(screen.getAllByText(/^App /)).toHaveLength(49);
 });
 
 it("loads the next page of projects after the last one shown", async () => {

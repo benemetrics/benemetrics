@@ -21,6 +21,7 @@ import {
   connectTestNats,
   makeEventPublisher,
   waitForConsumerAck,
+  waitFor,
 } from "./test-helpers";
 const apiRequest = makeApiRequest(() => TEST_ORIGIN);
 
@@ -69,8 +70,19 @@ describe("Projects & Apps Management", () => {
     const deleted = await apiRequest("DELETE", `/api/projects/${data.id}`);
     expect(deleted.status).toBe(200);
 
+    // Unlinked at once, so no one reaches it; the queued job deletes it.
     const gone = await apiRequest("GET", `/api/projects/${data.id}`);
     expect(gone.status).toBe(404);
+    expect(
+      await waitFor(
+        () => projectDAO.findById(data.id),
+        (row) => row === undefined,
+      ),
+    ).toBeUndefined();
+    // A repeat is still 200.
+    expect(
+      (await apiRequest("DELETE", `/api/projects/${data.id}`)).status,
+    ).toBe(200);
   });
 
   it("paginates the project list newest-first without repeating", async () => {
@@ -258,8 +270,8 @@ describe("Projects & Apps Management", () => {
         platform: "backend",
       })
     ).json()) as AppResponse;
-    const remove = projectDAO.delete;
-    const spy = spyOn(projectDAO, "delete").mockImplementationOnce((async (
+    const remove = projectDAO.deleteApps;
+    const spy = spyOn(projectDAO, "deleteApps").mockImplementationOnce((async (
       ...args: Parameters<typeof remove>
     ) => {
       await cached(keys.apps.byPublicKey(app.publicKey), {
@@ -270,6 +282,10 @@ describe("Projects & Apps Management", () => {
     expect(
       (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
     ).toBe(200);
+    await waitFor(
+      () => projectDAO.findById(project.id),
+      (row) => row === undefined,
+    );
     spy.mockRestore();
     expect(
       await cachedValue(keys.apps.byPublicKey(app.publicKey), "app"),
@@ -393,13 +409,17 @@ describe("Projects & Apps Management", () => {
     expect(stats.status).toBe(200);
     expect(await stats.json()).toMatchObject({
       flags: 0,
-      events: [{ appId: appData.id, events24h: 1, release: "1.2.0" }],
+      appCount: 1,
+      events24h: 1,
     });
-    // An app the project no longer lists (deleted, its events kept until
-    // retention) is not read.
-    expect(
-      await eventsDAO.projectStats([{ id: projectData.id, apps: [] }]),
-    ).toEqual([]);
+    const page = await apiRequest(
+      "GET",
+      `/api/projects/${projectData.id}/overview/apps`,
+    );
+    expect(await page.json()).toMatchObject({
+      apps: [{ id: appData.id }],
+      releases: [{ appId: appData.id, release: "1.2.0" }],
+    });
   });
 
   it("rotates the DSN public key and invalidates the old key", async () => {
@@ -697,11 +717,12 @@ describe("Projects & Apps Management", () => {
       `/api/apps/${app.id}?purge=true`,
       `/api/projects/${project.id}?purge=true`,
     ]) {
-      // Only the purge fails: other in-process publishes must go through.
+      // Only the app purge and the project delete job fail: other
+      // in-process publishes must go through.
       const publish = natsStream.publish.bind(natsStream);
       const spy = spyOn(natsStream, "publish").mockImplementation(
         (subject, ...rest) =>
-          subject === TOPICS.APP_PURGE
+          subject === TOPICS.APP_PURGE || subject === TOPICS.PROJECT_DELETE
             ? Promise.reject(new Error("NATS down"))
             : publish(subject, ...rest),
       );
@@ -709,6 +730,10 @@ describe("Projects & Apps Management", () => {
       spy.mockRestore();
       expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(200);
     }
+    // A failed project delete unlinks nothing either.
+    expect(
+      (await apiRequest("GET", `/api/projects/${project.id}`)).status,
+    ).toBe(200);
   });
 
   it("forgets a deleted app's access", async () => {
@@ -895,7 +920,7 @@ describe("Projects & Apps Management", () => {
     const project = (await (
       await apiRequest("POST", "/api/projects", { name: "No CH" })
     ).json()) as { id: string };
-    spyOn(eventsDAO, "projectStats").mockRejectedValueOnce(new Error("down"));
+    spyOn(eventsDAO, "projectEvents").mockRejectedValueOnce(new Error("down"));
     const overview = await apiRequest(
       "GET",
       `/api/projects/${project.id}/overview`,
@@ -903,12 +928,56 @@ describe("Projects & Apps Management", () => {
     expect(overview.status).toBe(200);
     expect(await overview.json()).toMatchObject({
       flags: 0,
-      apps: [],
-      events: [],
+      appCount: 0,
+      events24h: 0,
+    });
+    await appDAO.create({ projectId: project.id, name: "a", platform: "frontend" });
+    spyOn(eventsDAO, "appReleases").mockRejectedValueOnce(new Error("down"));
+    const page = await apiRequest(
+      "GET",
+      `/api/projects/${project.id}/overview/apps`,
+    );
+    expect(page.status).toBe(200);
+    expect(await page.json()).toMatchObject({
+      apps: [{ name: "a" }],
+      releases: [],
     });
   });
 
-  it("counts a project's flags and open issues per app", async () => {
+  it("stops counting open issues at 1000", async () => {
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "Noisy" })
+    ).json()) as { id: string };
+    const app = (await appDAO.create({
+      projectId: project.id,
+      name: "a",
+      platform: "backend",
+    }))!;
+    const lastSeen = new Date().toISOString();
+    await db.insert(issues).values(
+      Array.from({ length: 1001 }, (_, i) => ({
+        appId: app.id,
+        fingerprint: String(i),
+        lastSeen,
+      })),
+    );
+    expect(
+      await (await apiRequest("GET", `/api/projects/${project.id}/overview`)).json(),
+    ).toMatchObject({ openIssues: 1000 });
+    expect(
+      await (
+        await apiRequest("GET", `/api/projects/${project.id}/overview/apps`)
+      ).json(),
+    ).toMatchObject({ apps: [{ id: app.id, openIssues: 1000 }] });
+    const card = (
+      (await (
+        await apiRequest("GET", "/api/projects/overview?limit=200")
+      ).json()) as { projects: { id: string }[] }
+    ).projects.find(({ id }) => id === project.id);
+    expect(card).toMatchObject({ openIssues: 1000 });
+  });
+
+  it("counts a project's apps, flags and open issues", async () => {
     const project = (await (
       await apiRequest("POST", "/api/projects", { name: "Counted" })
     ).json()) as { id: string };
@@ -936,7 +1005,9 @@ describe("Projects & Apps Management", () => {
       { projectId: project.id, key: "a", type: "boolean" },
       { projectId: other.id, key: "a", type: "boolean" },
     ]);
-    spyOn(eventsDAO, "projectStats").mockResolvedValueOnce([]);
+    spyOn(eventsDAO, "projectEvents").mockResolvedValueOnce([
+      { projectId: project.id, events24h: 5 },
+    ]);
     const detail = await apiRequest(
       "GET",
       `/api/projects/${project.id}/overview`,
@@ -947,27 +1018,42 @@ describe("Projects & Apps Management", () => {
       description: "",
       updatedAt: expect.any(String),
       canWrite: true,
+      appCount: 1,
+      openIssues: 2,
       flags: 1,
-      apps: [{ id: app.id, name: "a", platform: "backend", openIssues: 2 }],
-      events: [],
+      events24h: 5,
     });
+    const releases = [{ appId: app.id, release: "1.0" }];
+    const releasesOf = spyOn(eventsDAO, "appReleases").mockResolvedValueOnce(
+      releases,
+    );
+    expect(
+      await (
+        await apiRequest("GET", `/api/projects/${project.id}/overview/apps`)
+      ).json(),
+    ).toEqual({
+      apps: [{ id: app.id, name: "a", platform: "backend", openIssues: 2 }],
+      releases,
+    });
+    // Read for the page's apps only.
+    expect(releasesOf.mock.lastCall).toEqual([project.id, [app.id]]);
     expect(
       (await apiRequest("GET", `/api/projects/${crypto.randomUUID()}/overview`))
         .status,
     ).toBe(404);
 
     const events = [
-      { projectId: project.id, appId: app.id, events24h: 5, release: "1.0" },
-      { projectId: other.id, appId: otherApp.id, events24h: 9, release: "" },
+      { projectId: project.id, events24h: 5 },
+      { projectId: other.id, events24h: 9 },
     ];
-    const statsOf = spyOn(eventsDAO, "projectStats").mockResolvedValueOnce(
+    const eventsOf = spyOn(eventsDAO, "projectEvents").mockResolvedValueOnce(
       events,
     );
     const overview = (await (
       await apiRequest("GET", "/api/projects/overview?limit=200")
     ).json()) as { projects: Record<string, unknown>[]; events: unknown };
-    // The listed rows, whose apps bound the stats.
-    expect(statsOf.mock.lastCall![0].map(({ id }) => id)).toEqual(
+    // Read for the listed projects only.
+    expect(eventsOf.mock.lastCall![0]).toEqual(
       overview.projects.map(({ id }) => id as string),
     );
     expect(overview.events).toEqual(events);
@@ -976,36 +1062,64 @@ describe("Projects & Apps Management", () => {
       name: "Counted",
       description: "",
       updatedAt: expect.any(String),
-      apps: [{ id: app.id, name: "a", platform: "backend", openIssues: 2 }],
+      appCount: 1,
+      openIssues: 2,
+      apps: [{ id: app.id, name: "a" }],
       canWrite: true,
     });
   });
 
-  it("caps a project at 200 apps", async () => {
+  it("lists any number of a project's apps a page at a time", async () => {
     const project = (await (
-      await apiRequest("POST", "/api/projects", { name: "Full" })
+      await apiRequest("POST", "/api/projects", { name: "Many apps" })
     ).json()) as { id: string };
-    await db
-      .update(projects)
-      .set({ appCount: 199 })
-      .where(eq(projects.id, project.id));
-    const create = () =>
-      apiRequest("POST", `/api/projects/${project.id}/apps`, {
-        name: "app",
+    await db.insert(apps).values(
+      Array.from({ length: 250 }, (_, i) => ({
+        projectId: project.id,
+        name: `app-${i}`,
         platform: "service",
-      });
-    const last = await create();
-    expect(last.status).toBe(200);
-    expect((await create()).status).toBe(409);
-    // A delete frees the slot.
-    const { id } = (await last.json()) as AppResponse;
-    expect((await apiRequest("DELETE", `/api/apps/${id}`)).status).toBe(200);
-    expect((await create()).status).toBe(200);
+      })),
+    );
+    // No cap: the API still creates one more.
+    expect(
+      (
+        await apiRequest("POST", `/api/projects/${project.id}/apps`, {
+          name: "last",
+          platform: "service",
+        })
+      ).status,
+    ).toBe(200);
+    const seen: string[] = [];
+    let cursor = "";
+    for (;;) {
+      const { apps: page } = (await (
+        await apiRequest(
+          "GET",
+          `/api/projects/${project.id}/overview/apps?limit=200${cursor && `&cursor=${cursor}`}`,
+        )
+      ).json()) as { apps: { id: string }[] };
+      seen.push(...page.map(({ id }) => id));
+      if (page.length < 200) break;
+      cursor = page.at(-1)!.id;
+    }
+    expect(seen).toHaveLength(251);
+    expect(seen).toEqual([...new Set(seen)].sort());
+    expect(
+      await (await apiRequest("GET", `/api/projects/${project.id}/overview`)).json(),
+    ).toMatchObject({ appCount: 251 });
+    const card = (
+      (await (
+        await apiRequest("GET", "/api/projects/overview?limit=200")
+      ).json()) as { projects: { id: string; apps: { id: string }[] }[] }
+    ).projects.find(({ id }) => id === project.id);
+    // A card names the first 8 apps.
+    expect(card).toMatchObject({ appCount: 251 });
+    expect(card!.apps.map(({ id }) => id)).toEqual(seen.slice(0, 8));
   });
 
   it("never deletes a project's apps by cascade", async () => {
-    // The project delete returns every app it deletes (cache and purge);
-    // one it did not see must fail the delete, not vanish with the project.
+    // The delete job deletes every app itself (cache and purge); one it did
+    // not see must fail the project's delete, not vanish with the project.
     const project = (await (
       await apiRequest("POST", "/api/projects", { name: "Kept apps" })
     ).json()) as { id: string };
@@ -1023,15 +1137,12 @@ describe("Projects & Apps Management", () => {
     expect(await appDAO.findById(app!.id)).toBeDefined();
   });
 
-  it("answers 409 and deletes nothing when the project delete misses an app", async () => {
-    // 201 apps, written past the 200-app cap: the delete takes 200, and the
-    // one left fails the project's foreign key, as an app created during
-    // the delete would.
+  it("deletes a project's apps a page at a time, then the project", async () => {
     const project = (await (
       await apiRequest("POST", "/api/projects", { name: "Overfull" })
     ).json()) as { id: string };
     await db.insert(apps).values(
-      Array.from({ length: 201 }, (_, i) => ({
+      Array.from({ length: 450 }, (_, i) => ({
         projectId: project.id,
         name: `app-${i}`,
         platform: "service",
@@ -1039,60 +1150,70 @@ describe("Projects & Apps Management", () => {
     );
     expect(
       (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
-    ).toBe(409);
-    expect(
-      (await apiRequest("GET", `/api/projects/${project.id}`)).status,
     ).toBe(200);
-    expect(
-      await db.$count(apps, eq(apps.projectId, project.id)),
-    ).toBe(201);
+    await waitFor(
+      () => projectDAO.findById(project.id),
+      (row) => row === undefined,
+    );
+    expect(await db.$count(apps, eq(apps.projectId, project.id))).toBe(0);
   });
 
-  it("returns each app once when apps and their project are deleted together", async () => {
-    for (let round = 0; round < 10; round += 1) {
-      const project = (await (
-        await apiRequest("POST", "/api/projects", { name: "Racing" })
-      ).json()) as { id: string };
-      const created = await Promise.all(
-        [1, 2, 3].map(() =>
-          appDAO.create({ projectId: project.id, name: "a", platform: "service" }),
-        ),
-      );
-      const ids = created.map((app) => app!.id);
-      const [first] = ids;
-      const deleted = await Promise.all([
-        appDAO.delete(first!, () => {}),
-        appDAO.delete(first!, () => {}),
-        ...ids.slice(1).map((id) => appDAO.delete(id, () => {})),
-        projectDAO.delete(project.id, () => {}),
-      ]);
-      // Each app is returned by exactly one of the deletes.
-      expect(
-        deleted
-          .flat()
-          .map(({ id }) => id)
-          .sort(),
-      ).toEqual([...ids].sort());
-    }
-    // Two deletes of one app free one slot.
+  it("retries a project delete that an app created meanwhile failed", async () => {
     const project = (await (
-      await apiRequest("POST", "/api/projects", { name: "Counted twice" })
+      await apiRequest("POST", "/api/projects", { name: "Late app" })
     ).json()) as { id: string };
-    const [kept, gone] = await Promise.all(
-      [1, 2].map(() =>
+    // An app created after the last page: the project's foreign key fails
+    // the delete, and the redelivered job deletes the app and the project.
+    const remove = projectDAO.delete;
+    const spy = spyOn(projectDAO, "delete").mockImplementationOnce((async (
+      ...args: Parameters<typeof remove>
+    ) => {
+      await appDAO.create({ projectId: project.id, name: "late", platform: "frontend" });
+      return remove(...args);
+    }) as never);
+    try {
+      expect(
+        (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
+      ).toBe(200);
+      expect(
+        await waitFor(
+          () => projectDAO.findById(project.id),
+          (row) => row === undefined,
+        ),
+      ).toBeUndefined();
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await db.$count(apps, eq(apps.projectId, project.id))).toBe(0);
+  }, 20000);
+
+  it("deletes each app once across app and page deletes", async () => {
+    // PGlite has one connection, so these run one after another: this checks
+    // the results, not lock interplay (see projects.md).
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "Racing" })
+    ).json()) as { id: string };
+    const created = await Promise.all(
+      [1, 2, 3].map(() =>
         appDAO.create({ projectId: project.id, name: "a", platform: "service" }),
       ),
     );
-    await Promise.all([
-      appDAO.delete(gone!.id, () => {}),
-      appDAO.delete(gone!.id, () => {}),
+    const ids = created.map((app) => app!.id);
+    const [first] = ids;
+    const deleted = await Promise.all([
+      appDAO.delete(first!, () => {}),
+      appDAO.delete(first!, () => {}),
+      ...ids.slice(1).map((id) => appDAO.delete(id, () => {})),
+      projectDAO.deleteApps(project.id, () => {}),
     ]);
-    const [row] = await db
-      .select({ appCount: projects.appCount })
-      .from(projects)
-      .where(eq(projects.id, project.id));
-    expect(row?.appCount).toBe(1);
-    expect(kept).toBeDefined();
+    // Each app is returned by exactly one of the deletes.
+    expect(
+      deleted
+        .flat()
+        .map(({ id }) => id)
+        .sort(),
+    ).toEqual([...ids].sort());
   });
 
   it("rejects an empty project patch (400)", async () => {
@@ -1104,13 +1225,14 @@ describe("Projects & Apps Management", () => {
     ).toBe(400);
   });
 
-  it("reads per-app event stats for several projects from ClickHouse", async () => {
-    expect(await eventsDAO.projectStats([])).toEqual([]);
+  it("reads project events and app releases from ClickHouse", async () => {
+    expect(await eventsDAO.projectEvents([])).toEqual([]);
     expect(
-      await eventsDAO.projectStats([
-        { id: crypto.randomUUID(), apps: [{ id: crypto.randomUUID() }] },
-        { id: crypto.randomUUID(), apps: [] },
-      ]),
+      await eventsDAO.projectEvents([crypto.randomUUID(), crypto.randomUUID()]),
+    ).toEqual([]);
+    expect(await eventsDAO.appReleases(crypto.randomUUID(), [])).toEqual([]);
+    expect(
+      await eventsDAO.appReleases(crypto.randomUUID(), [crypto.randomUUID()]),
     ).toEqual([]);
   });
 });

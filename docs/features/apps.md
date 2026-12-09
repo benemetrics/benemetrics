@@ -179,11 +179,12 @@ of them.
   metrics, issue events and replays after `APP_PURGE_DELAY_MS`
   (default 1 hour). The delay lets events already in flight land first.
   The job is published inside the delete's transaction, before the commit
-  (`beforeCommit` of `appDAO.delete` and `projectDAO.delete`): a publish
+  (`beforeCommit` of `appDAO.delete` and `projectDAO.deleteApps`): a publish
   that fails rolls the delete back, and a commit that fails after the
   publish leaves a job that purges nothing, since it skips an app that
   still exists. The delay must therefore outlast the commit. Deleting a
-  project with `purge=true` queues this for each of its apps.
+  project with `purge=true` queues this for each of its apps, from the
+  project delete job ([projects.md](projects.md#lifecycle)).
 - **Duplicate project:** copies app names and platforms only. New keys are
   generated, and log setup, metrics setup, rules and data are not copied.
   This is by design: a duplicate starts unconfigured.
@@ -228,6 +229,14 @@ live here.
   ClickHouse sort key.
 - A purge job's NATS message id is `app-purge:<appId>`, so repeated deletes
   queue one purge.
+- `purgeApp` deletes with `ALTER TABLE … DELETE`, a background mutation,
+  never a lightweight `DELETE`: `benemetrics_events` and
+  `benemetrics_metrics` carry the `releases` projection, a lightweight
+  delete that removes every row of a part drops the part's projection, and
+  ClickHouse never merges parts whose projections differ, so parts pile up
+  and every later delete slows. The mutation rewrites the parts it touches,
+  and a part left empty is removed. The tables keep lightweight deletes
+  refused (the default `lightweight_mutation_projection_mode`).
 
 ### Ingest
 

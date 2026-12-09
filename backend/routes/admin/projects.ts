@@ -1,13 +1,14 @@
 import { Elysia } from "elysia";
 import { type as arktype } from "arktype";
 import { projectDAO } from "db/dao/projects";
-import { forgetApps } from "../../auth";
+import { forget, keys } from "../../cache";
+import { natsStream, TOPICS } from "../../nats";
+import type { ProjectDelete } from "../../protocol/project-delete";
 import {
   displayName,
   assertFound,
   projectDescription,
 } from "../../domain/route-schemas";
-import { queueAppPurge } from "../../domain/app-purge";
 import type { Admin } from ".";
 
 export const adminProjectRoutes = new Elysia<"/projects", Admin>({
@@ -39,18 +40,23 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
     { params: arktype({ projectId: "string.uuid" }) },
     (project) =>
       project
+        // Queued, then unlinked: from the unlink on nobody reaches the
+        // project, and the job (consumer.ts) deletes its apps a page at a
+        // time, then the project, whatever its size. Queued first, so a
+        // failed publish changes nothing and a failed unlink still leaves
+        // the job to delete it. A repeat within the duplicate window is
+        // dropped by its message id.
         .delete(
           "/",
           async ({ params: { projectId }, query }) => {
-            const gone = await projectDAO.delete(
-              projectId,
-              (gone) =>
-                query.purge === "true" &&
-                Promise.all(
-                  gone.map((app) => queueAppPurge(projectId, app.id)),
-                ),
+            const purge = query.purge === "true";
+            await natsStream.publish(
+              TOPICS.PROJECT_DELETE,
+              JSON.stringify({ projectId, purge } satisfies ProjectDelete),
+              { msgID: `project-delete:${projectId}:${purge}` },
             );
-            await forgetApps(gone);
+            await projectDAO.unlink(projectId);
+            await forget(keys.scopes);
           },
           { query: arktype({ purge: "'true' | 'false'?" }) },
         )

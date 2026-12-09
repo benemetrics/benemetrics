@@ -101,6 +101,11 @@ export type ChannelType =
 export type AlertMetric =
   "event_count" | "error_count" | "fatal_count" | "new_issue_count" | "latency";
 
+/** An unresolved issue count: the server stops counting at 1000. */
+export function issueCount(n: number) {
+  return n >= 1000 ? "1,000+" : `${n}`;
+}
+
 export function compact(n: number) {
   return n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : `${n}`;
 }

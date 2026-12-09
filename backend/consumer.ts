@@ -9,7 +9,11 @@ import { notifiers } from "./alert-channels";
 import type { NotificationDelivery } from "./protocol/notifications";
 import type { ConsumerMessages } from "@nats-io/jetstream";
 import type { AppPurge } from "./protocol/app-purge";
+import type { ProjectDelete } from "./protocol/project-delete";
 import { appDAO } from "db/dao/apps";
+import { projectDAO } from "db/dao/projects";
+import { queueAppPurge } from "./domain/app-purge";
+import { forgetApps } from "./auth";
 import { retentionDAO } from "clickhouse";
 import { purgeAppReplays } from "./domain/ingest";
 
@@ -45,6 +49,7 @@ let stopped = false;
 let eventsMessages: ConsumerMessages | null = null;
 let notificationsMessages: ConsumerMessages | null = null;
 let appPurgesMessages: ConsumerMessages | null = null;
+let projectDeletesMessages: ConsumerMessages | null = null;
 
 export async function stopConsumers(): Promise<void> {
   stopped = true;
@@ -52,6 +57,7 @@ export async function stopConsumers(): Promise<void> {
     eventsMessages,
     notificationsMessages,
     appPurgesMessages,
+    projectDeletesMessages,
   ]) {
     try {
       await messages?.close();
@@ -60,6 +66,7 @@ export async function stopConsumers(): Promise<void> {
   eventsMessages = null;
   notificationsMessages = null;
   appPurgesMessages = null;
+  projectDeletesMessages = null;
   try {
     // Closing the connection also cancels the pull requests still in flight,
     // so the next file's consumer is the only receiver.
@@ -214,6 +221,56 @@ export async function stopConsumers(): Promise<void> {
         err instanceof Error ? err.message : err,
       );
       message.nak(60_000);
+    }
+  }
+})();
+
+// Deleted projects. The route unlinked the project (nobody reaches it) and
+// queued this job, which deletes its apps a page at a time, forgetting each
+// page's cached keys and, when asked, queueing their purges in the page's
+// transaction; then the project. Each page commits on its own, so a
+// redelivery resumes where a failure stopped, and an app created meanwhile
+// fails the project's foreign key, so the job runs again and takes it too.
+(async () => {
+  const sub = await subscribe(STREAMS.QUEUE, STREAM_CONSUMERS.projectDeletes);
+  if (!sub) return;
+  projectDeletesMessages = sub;
+  if (stopped) {
+    await sub.close();
+    return;
+  }
+  for await (const message of sub) {
+    let job: ProjectDelete;
+    try {
+      job = message.json() as ProjectDelete;
+    } catch {
+      console.error("[project-delete] Dropping unparsable message");
+      message.ack();
+      continue;
+    }
+    try {
+      for (;;) {
+        const gone = await projectDAO.deleteApps(
+          job.projectId,
+          (gone) =>
+            job.purge &&
+            Promise.all(
+              gone.map((app) => queueAppPurge(job.projectId, app.id)),
+            ),
+        );
+        if (gone.length === 0) break;
+        await forgetApps(gone);
+        // A large project takes many pages: keep the message ours.
+        message.working();
+      }
+      await projectDAO.delete(job.projectId);
+      message.ack();
+    } catch (err) {
+      console.error(
+        `[project-delete] Delete of project ${job.projectId} failed:`,
+        err instanceof Error ? err.message : err,
+      );
+      message.nak(5_000);
     }
   }
 })();

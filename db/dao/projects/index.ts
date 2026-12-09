@@ -5,26 +5,15 @@ import {
   projectPublicFields,
 } from "db/schema/project";
 import { apps, appKeyFields, type AppKeys } from "db/schema/apps";
-import { adminRuleId, permissionsRulesProjects } from "db/schema/permissions";
+import {
+  adminRuleId,
+  permissionsGrantsProjects,
+  permissionsRulesProjects,
+} from "db/schema/permissions";
 import { eq, desc, inArray, sql } from "drizzle-orm";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { one } from "db/utils";
 import type { Scope } from "../permissions/scope";
-
-// A project's apps, each with its unresolved issue count. A project holds at
-// most 200 apps (app_count), so the list is capped at that. The subqueries
-// alias their tables: Drizzle drops table names from columns in a
-// single-table select, which makes correlated references ambiguous.
-const overviewFields = {
-  ...projectPublicFields,
-  apps: sql<
-    { id: string; name: string; platform: string; openIssues: number }[]
-  >`coalesce((
-    select jsonb_agg(jsonb_build_object('id', a.id, 'name', a.name, 'platform', a.platform, 'openIssues',
-      (select count(*)::int from issues i where i.app_id = a.id and i.status = 'unresolved')) order by a.id)
-    from (select id, name, platform from apps where project_id = projects.id order by id limit 200) a
-  ), '[]'::jsonb)`,
-};
 
 export const projectDAO = {
   create: (data: ProjectInsert) => {
@@ -65,7 +54,6 @@ export const projectDAO = {
                 sql<string>`coalesce(${overrides.description ?? null}::text, ${projects.description})`.as(
                   "description",
                 ),
-              appCount: projects.appCount,
             })
             .from(projects)
             .where(eq(projects.id, sourceId)),
@@ -81,9 +69,7 @@ export const projectDAO = {
             platform: apps.platform,
           })
           .from(project)
-          .innerJoin(apps, eq(apps.projectId, sourceId))
-          .orderBy(apps.id)
-          .limit(200),
+          .innerJoin(apps, eq(apps.projectId, sourceId)),
       ),
     );
     // Linked to the admin rule in the same statement, so admins reach the
@@ -136,11 +122,28 @@ export const projectDAO = {
       .orderBy(desc(projects.id))
       .limit(MAX_LIMIT),
 
-  /** The projects page: the scope's page of projects with their overview. */
+  /**
+   * The projects page: the scope's page of projects, each with its app
+   * count, its unresolved issues and the names of its first 8 apps (a
+   * project holds any number). The subqueries alias their tables: Drizzle
+   * drops table names from columns in a single-table select, which makes
+   * correlated references ambiguous.
+   */
   overviews: (scope: Scope) =>
     db
       .with(scope)
-      .select({ ...overviewFields, canWrite: scope.writable })
+      .select({
+        ...projectPublicFields,
+        appCount: sql<number>`(select count(*)::int from apps a where a.project_id = projects.id)`,
+        // Counted up to 1000 (shown as "1,000+").
+        openIssues: sql<number>`(select count(*)::int from (select 1 from apps a join issues i on i.app_id = a.id
+          where a.project_id = projects.id and i.status = 'unresolved' limit 1000) i)`,
+        apps: sql<{ id: string; name: string }[]>`coalesce((
+          select jsonb_agg(jsonb_build_object('id', a.id, 'name', a.name) order by a.id)
+          from (select id, name from apps where project_id = projects.id order by id limit 8) a
+        ), '[]'::jsonb)`,
+        canWrite: scope.writable,
+      })
       .from(scope)
       .innerJoin(projects, eq(projects.id, scope.projectId))
       .orderBy(desc(projects.id))
@@ -193,11 +196,18 @@ export const projectDAO = {
       .orderBy(sql`lower(${projects.name}) collate "C"`, projects.id)
       .limit(cursorLimit(page.limit)),
 
-  /** A project's page: its overview and its flag count. */
+  /**
+   * A project's page: its app count, unresolved issues and flag count; its
+   * apps come a page at a time (appDAO.overviews).
+   */
   overview: (id: string) =>
     db
       .select({
-        ...overviewFields,
+        ...projectPublicFields,
+        appCount: sql<number>`(select count(*)::int from apps a where a.project_id = projects.id)`,
+        // Counted up to 1000 (shown as "1,000+").
+        openIssues: sql<number>`(select count(*)::int from (select 1 from apps a join issues i on i.app_id = a.id
+          where a.project_id = projects.id and i.status = 'unresolved' limit 1000) i)`,
         flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = projects.id)`,
       })
       .from(projects)
@@ -205,12 +215,29 @@ export const projectDAO = {
       .limit(1)
       .then(([row]) => row),
 
-  delete: (id: string, beforeCommit: (gone: AppKeys[]) => unknown) =>
+  // The project delete, step one (the route): every grant and rule link to
+  // the project goes, admins' included, so nobody reaches it or its apps.
+  // The links' tables hold one row per (source, project), so the delete is
+  // bounded by the number of sources.
+  unlink: (id: string) => {
+    const rules = db
+      .$with("rules")
+      .as(
+        db
+          .delete(permissionsRulesProjects)
+          .where(eq(permissionsRulesProjects.projectId, id)),
+      );
+    return db
+      .with(rules)
+      .delete(permissionsGrantsProjects)
+      .where(eq(permissionsGrantsProjects.projectId, id));
+  },
+
+  // The project delete job: a page of the project's apps (up to 200),
+  // returning their keys. The job repeats it until none are left;
+  // `beforeCommit` queues their purges in the same transaction.
+  deleteApps: (id: string, beforeCommit: (gone: AppKeys[]) => unknown) =>
     db.transaction(async (tx) => {
-      // The apps first, then the project: the lock order of an app delete,
-      // so the two never deadlock. Apps do not cascade with their project,
-      // so an app created between the two statements fails the project
-      // delete (a foreign key 409) instead of vanishing unreturned.
       const gone = await tx
         .delete(apps)
         .where(
@@ -220,12 +247,17 @@ export const projectDAO = {
               .select({ id: apps.id })
               .from(apps)
               .where(eq(apps.projectId, id))
+              .orderBy(apps.id)
               .limit(200),
           ),
         )
         .returning(appKeyFields);
-      await tx.delete(projects).where(eq(projects.id, id));
       await beforeCommit(gone);
       return gone;
     }),
+
+  // The project delete job, last: the project, once it has no apps. Apps do
+  // not cascade, so one created after the last page fails the foreign key
+  // and the job runs again. Flags, segments and channels cascade.
+  delete: (id: string) => db.delete(projects).where(eq(projects.id, id)),
 };

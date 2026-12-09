@@ -1,5 +1,5 @@
 import { Link, useNavigate, useParams } from "@/components/app-link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Code2, Copy, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { AppForm, ProjectForm, type AppFormResult } from "@/components/create-forms";
@@ -7,10 +7,10 @@ import { ConfirmAction } from "@/components/confirm-action";
 import { ProjectChannels } from "@/components/project-channels";
 import { NotFoundPage } from "@/components/not-found";
 import { Btn, Crumbs, Pill, Stat } from "@/components/ui-kit";
-import { compact } from "@/lib/data";
+import { compact, issueCount } from "@/lib/data";
 import { api } from "@/lib/api";
 import { currentUser } from "@/lib/oidc";
-import { useProjectDetail, type ProjectRecord } from "@/hooks/use-projects";
+import { useProjectApps, useProjectDetail, type ProjectRecord } from "@/hooks/use-projects";
 
 export default function ProjectPage() {
   const { projectId } = useParams();
@@ -110,8 +110,8 @@ export default function ProjectPage() {
       )}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Stat label="Apps" value={p.apps.length} />
-        <Stat label="Open issues" value={p.openIssues} />
+        <Stat label="Apps" value={p.appCount} />
+        <Stat label="Open issues" value={issueCount(p.openIssues)} />
         <Stat label="Events 24h" value={compact(p.events24h)} />
         <Link
           to="/projects/$projectId/flags"
@@ -126,12 +126,7 @@ export default function ProjectPage() {
         <div className="mb-3 flex items-center justify-between">
           <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Apps</h2>
           {p.canWrite && (
-            <Btn
-              variant="primary"
-              disabled={p.apps.length >= 200}
-              title={p.apps.length >= 200 ? "A project holds at most 200 apps" : undefined}
-              onClick={() => setForm(form === "app" ? null : "app")}
-            >
+            <Btn variant="primary" onClick={() => setForm(form === "app" ? null : "app")}>
               <Plus className="h-4 w-4" />
               New app
             </Btn>
@@ -152,37 +147,12 @@ export default function ProjectPage() {
             />
           </div>
         )}
-        {p.apps.length === 0 && form !== "app" && (
+        {p.appCount === 0 && form !== "app" && (
           <div className="panel p-6 text-center text-sm text-muted-foreground">
             No apps yet{p.canWrite && " — create one to get a DSN"}.
           </div>
         )}
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-          {p.apps.map((a) => (
-            <Link
-              key={a.id}
-              to="/projects/$projectId/apps/$appId"
-              params={{ projectId: p.id, appId: a.id }}
-              className="panel panel-hover block p-4"
-            >
-              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
-                <div className="flex min-w-0 items-center gap-2 font-semibold">
-                  <Code2 className="h-4 w-4 shrink-0 text-primary" />
-                  <span className="truncate">{a.name}</span>
-                </div>
-                <Pill>{a.platform}</Pill>
-              </div>
-              <div className="mt-3 flex items-end justify-between">
-                <div className="space-y-1 text-xs text-muted-foreground">
-                  <div>
-                    <span className="text-destructive">{a.openIssues}</span> unresolved
-                  </div>
-                  <div className="font-mono">{a.release || "no releases"}</div>
-                </div>
-              </div>
-            </Link>
-          ))}
-        </div>
+        <ProjectApps projectId={p.id} />
       </section>
 
       <ProjectChannels projectId={p.id} canWrite={!!p.canWrite} />
@@ -216,5 +186,71 @@ export default function ProjectPage() {
         </label>
       </ConfirmAction>
     </div>
+  );
+}
+
+/**
+ * The project's apps, oldest first, a page at a time: the next page loads
+ * when the end of the list scrolls into view. A project holds any number.
+ */
+function ProjectApps({ projectId }: { projectId: string }) {
+  const { data, error, reload, loadMore } = useProjectApps(projectId);
+  const end = useRef<HTMLDivElement>(null);
+  const next = () => loadMore().catch(() => toast.error("Failed to load more apps."));
+
+  // A new observer reports the current state at once, so after each page it
+  // loads another while the end is still visible.
+  useEffect(() => {
+    const node = end.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) void next();
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [loadMore]);
+
+  if (error) {
+    return (
+      <div role="alert" className="panel space-y-3 p-4 text-sm text-destructive">
+        <p>{error}</p>
+        <Btn onClick={reload}>Retry</Btn>
+      </div>
+    );
+  }
+  return (
+    <>
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+        {data?.apps.map((a) => (
+          <Link
+            key={a.id}
+            to="/projects/$projectId/apps/$appId"
+            params={{ projectId, appId: a.id }}
+            className="panel panel-hover block p-4"
+          >
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+              <div className="flex min-w-0 items-center gap-2 font-semibold">
+                <Code2 className="h-4 w-4 shrink-0 text-primary" />
+                <span className="truncate">{a.name}</span>
+              </div>
+              <Pill>{a.platform}</Pill>
+            </div>
+            <div className="mt-3 flex items-end justify-between">
+              <div className="space-y-1 text-xs text-muted-foreground">
+                <div>
+                  <span className="text-destructive">{issueCount(a.openIssues)}</span> unresolved
+                </div>
+                <div className="font-mono">{a.release || "no releases"}</div>
+              </div>
+            </div>
+          </Link>
+        ))}
+      </div>
+      {data?.more && (
+        <div ref={end} className="mt-3 flex justify-center">
+          <Btn onClick={() => void next()}>Load more apps</Btn>
+        </div>
+      )}
+    </>
   );
 }

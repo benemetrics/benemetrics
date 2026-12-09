@@ -26,6 +26,7 @@ routes neither list nor change.
 | `GET /api/projects`                  | Any user: their scope |
 | `GET /api/projects/overview`         | Any user: their scope |
 | `GET /api/projects/:id`, `/overview` | Readers               |
+| `GET /api/projects/:id/overview/apps`| Readers               |
 | `PATCH /api/projects/:id`            | Writers               |
 | `POST /api/projects/:id/apps`        | Writers               |
 | `POST /api/projects`                 | Admins                |
@@ -39,36 +40,42 @@ An id outside the caller's scope is a 404, a write without write access a
 ## Lifecycle
 
 - **Edit:** `PATCH` changes `name` and `description`; an empty body is a 400.
-- **Apps:** a project holds at most 200 apps; creating one more is a 409.
+- **Apps:** a project holds any number of apps. Its page lists them a page
+  at a time, oldest first, and loads the next page as the list scrolls.
 - **Duplicate:** copies the description and the apps' names and platforms.
   The copy is named `<name> (copy)`, with the source name cut to 193
   characters so the result stays within 200; a `name` in the body replaces
-  it. It copies at most 200 apps, the oldest. Keys, setups, flags, channels and data are not copied (see
+  it. It copies every app. Keys, setups, flags, channels and data are not copied (see
   [apps.md](apps.md#lifecycle)). A missing source is a 404.
-- **Delete:** removes the project with its apps, flags, segments, channels
-  and the grant and rule links to it. `purge=true` also queues each app's
-  stored data for deletion, as for an app delete. An app created while the
-  delete runs makes it a 409 with nothing deleted; a retry deletes that app
-  too.
+- **Delete:** queues a job and unlinks the project from every grant and
+  rule, the admin rule included, so no one reaches it from the 200 on. The
+  job then deletes the apps a page at a time, and the project with its
+  flags, segments and channels. `purge=true` also queues each app's stored
+  data for deletion, as for an app delete. The job retries until it
+  succeeds, so an app created while it runs is deleted too.
 
 ## Overviews
 
-Each page loads its projects in one request (a project's page loads its
-alert channels on its own):
+The projects page loads its projects in one request; a project's page
+loads the project, its apps and its alert channels in a request each:
 
 - `GET /api/projects/overview`, the projects page: a page of the projects in
   the caller's scope (cursor and limit as for the plain list).
 - `GET /api/projects/:id/overview`, a project's page: that project with
   `canWrite`.
+- `GET /api/projects/:id/overview/apps`, a page of the project's apps,
+  oldest first (cursor and limit as for the plain list).
 
-Each project carries its apps (`id`, `name`, `platform`, unresolved issues
-as `openIssues`); a project's page adds its number of feature flags, which
-the projects page does not show. Beside them,
-`events` holds each app's events in the last 24 hours and its latest
-release, from ClickHouse: the list answers `{ projects, events }` with the
-stats of every listed app, a project's page adds `events` to the project.
-The browser matches the stats to their apps by id and sums them per
-project. When ClickHouse fails, `events` is empty and the rest is still
+Each project carries its totals: `appCount` and unresolved issues as
+`openIssues` (counted up to 1000, shown as "1,000+"). A project's page adds its number of feature flags and its
+events in the last 24 hours as `events24h`; the projects page adds the
+names of its first 8 apps (`apps: [{ id, name }]`), and the card counts
+the rest, and answers `{ projects, events }`, with `events` holding each
+listed project's events in the last 24 hours. The apps page answers
+`{ apps, releases }`: each app's `id`, `name`, `platform` and
+`openIssues`, and each one's latest release from ClickHouse. The browser
+matches `events` and `releases` to their rows by id. When ClickHouse
+fails they are empty (or `events24h` is 0) and the rest is still
 served.
 
 `GET /api/projects/:id` stays a plain row: the app layout and the flags page
@@ -129,46 +136,61 @@ the list names.
   a miss `scopeDAO.app` finds the app's project and checks it in one query.
   A listed page writes the answer of every project on it, so opening one of
   them needs no query. A user has at most 200 sources (`MAX_LIMIT`).
-- A project holds at most 200 apps, kept by `projects.app_count`. The app
-  create is one statement: a CTE adds 1 to the count where it is below 200,
-  and the insert selects from it, so a full project returns no row (the
-  409) and two concurrent creates cannot both take the last slot. The app
-  delete lowers the count in the statement that deletes the app.
-- Every list is capped at 200: the overview's apps, the duplicate's app
-  copies, the delete's app list and `projectStats`
-  (`LIMIT 200 BY projectId`).
+- A project has no app limit and no app counter: the totals are counted
+  when read (`apps` is indexed on `(project_id, id)`, which also serves
+  the apps page), so an app create or delete is one plain statement.
+- `appCount` is exact: an index count, and the cards need it for "+N
+  more". `openIssues` stops counting at 1000, shown as "1,000+": past that
+  the number changes nothing, and each count reads at most 1000 entries of
+  the issues index (which `last_seen` updates keep churning). Both are
+  counted when read: a stored counter would add a write to every ingested
+  issue and status change.
 - The duplicate is one statement: a CTE inserts the project from the source
-  row, a second inserts the apps from it, a third links the admin rule, and
-  an empty result is the 404.
-- The overviews are one Postgres query over the project rows (scalar
-  subqueries for the open issues and apps, and the flags on a project's
-  page: `projectDAO.overviews` for a page, `projectDAO.overview` for one
-  project), then one ClickHouse query for all of them. `projectStats` takes
-  the Postgres rows and reads only the apps they list: a deleted app's
-  events stay until retention expires them (unless purged), and must not
-  take one of a project's 200 rows from a live app. So the ClickHouse
-  query waits for the Postgres one, on a project's page too. That query
-  does not read every stored event or session: each release's first event
-  and first session come from the `releases` projections on
+  row, a second inserts all its apps from it, a third links the admin
+  rule, and an empty result is the 404.
+- The overviews are one Postgres query each: scalar subqueries for the
+  counts and the first 8 app names (`projectDAO.overviews` for a page of
+  projects, `projectDAO.overview` for one, `appDAO.overviews` for a page
+  of apps). Then one ClickHouse query: `projectEvents` counts the listed
+  projects' last day, which the `(projectId, receivedAt)` sort key bounds.
+  It counts a deleted app's last day too, until it ages out. `appReleases`
+  reads only the page's apps, so it waits for the Postgres query, and does
+  not read every stored event or session: each release's first event and
+  first session come from the `releases` projections on
   `benemetrics_events` and `benemetrics_metrics` (ClickHouse migration
-  0014, one row per project, app and release or metric dimension), and the
-  24h count reads only the last day, which the `(projectId, receivedAt)`
-  sort key bounds. The projections need `deduplicate_merge_projection_mode` and
-  `lightweight_mutation_projection_mode` set to `rebuild`: the tables are
-  ReplacingMergeTree and `purgeApp` uses a lightweight `DELETE`. The
+  0014, one row per project, app and release or metric dimension). The
+  projections need `deduplicate_merge_projection_mode` set to `rebuild`
+  (the tables are ReplacingMergeTree), and `purgeApp` must use `ALTER
+  TABLE … DELETE`, not a lightweight `DELETE` (see apps.md). The
   subqueries name their tables with aliases: Drizzle drops table names from
   columns in a single-table select, which makes correlated references
   ambiguous.
-- The delete runs two statements in one transaction, the one exception to
-  one query per route: it deletes and returns the apps, then deletes the
-  project. Apps do not cascade with their project (flags, segments,
-  channels and links do), so an app created between the two statements
-  makes the project delete fail its foreign key: a 409, with nothing
-  deleted, instead of an app removed unseen, whose cached key and purge
-  would be missed. A retry deletes it too. No lock is needed, and the
-  order (apps, then the project) is the one an app delete locks in, so
-  the two never deadlock. A single statement would need a contrived
-  reference to the apps delete to fix that order.
+- The delete is a NATS job (`benemetrics.projects.delete` on the QUEUE
+  stream), since a project's apps are unbounded and each needs its cache
+  forgotten and, with `purge`, its purge queued. The route publishes
+  `{ projectId, purge }` with message id
+  `project-delete:<projectId>:<purge>`, so a repeat within the duplicate
+  window is dropped. Then it unlinks the project (`projectDAO.unlink`, one
+  statement) and forgets the scopes. In that order: a failed publish
+  changes nothing, and a failed unlink still leaves the job to delete it.
+  Once unlinked, a repeat DELETE is the out-of-scope 200.
+- The job (`backend/consumer.ts`) deletes 200 apps per transaction
+  (`projectDAO.deleteApps`), queueing their purges before the commit,
+  calls `forgetApps` after it and `working()` to extend the ack deadline,
+  until none is left; then it deletes the project. Apps do not cascade
+  with their project (flags, segments, channels and links do), so an app
+  created after the last page fails the project's foreign key instead of
+  vanishing unseen with its cached key and purge. The job then naks with a
+  5 s delay, and the redelivery deletes that app too. No lock is needed:
+  an app delete racing a page skips the row the other deleted (Read
+  Committed re-checks it), so each app is returned once. Two overlapping
+  pages (a redelivery while the first still runs) can deadlock; Postgres
+  aborts one, and its job naks and retries.
+- The tests run on PGlite, a single connection, so they cannot interleave
+  transactions: they check the results of the deletes, not their locks.
+  The app-created-after-the-last-page race is tested by forcing it with a
+  spy. The lock interplay was checked by hand on Postgres, with two
+  sessions.
 - Creating a project or an app forgets nothing: the new links reach every
   cached source, and no cached answer is for a project that did not exist.
   A grant or rule write calls `forget(keys.scopes)`. A project or app

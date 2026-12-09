@@ -155,12 +155,37 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
     ...(await assertFound(projectDAO.findById(id))),
     canWrite: project.writable,
   }))
+  // The project's counts, and its events of the last day from ClickHouse
+  // (0 when ClickHouse fails). Its apps come a page at a time from
+  // /overview/apps.
   .get("/overview", async ({ params: { projectId: id }, project }) => {
-    const row = await assertFound(projectDAO.overview(id));
-    // After the row: the stats read only the apps it lists.
-    const events = await eventsDAO.projectStats([row]).catch(() => []);
-    return { ...row, canWrite: project.writable, events };
+    const [row, events] = await Promise.all([
+      projectDAO.overview(id),
+      eventsDAO.projectEvents([id]).catch(() => []),
+    ]);
+    return {
+      ...(await assertFound(row)),
+      canWrite: project.writable,
+      events24h: events[0]?.events24h ?? 0,
+    };
   })
+  // A page of the project's apps, and their latest releases from ClickHouse
+  // (empty when it fails), matched to the apps by the browser. After the
+  // page: the releases read only its apps.
+  .get(
+    "/overview/apps",
+    async ({ params: { projectId: id }, query }) => {
+      const apps = await appDAO.overviews(id, query);
+      const releases = await eventsDAO
+        .appReleases(
+          id,
+          apps.map((app) => app.id),
+        )
+        .catch(() => []);
+      return { apps, releases };
+    },
+    { query: idCursorQuery },
+  )
   .patch(
     "/",
     ({ params: { projectId: id }, body }) =>
@@ -174,9 +199,8 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
   )
   .post(
     "/apps",
-    async ({ params: { projectId: id }, body }) =>
-      (await appDAO.create({ projectId: id, ...body })) ??
-      status(409, { error: "A project holds at most 200 apps" }),
+    ({ params: { projectId: id }, body }) =>
+      appDAO.create({ projectId: id, ...body }),
     {
       body: arktype({
         name: displayName,
@@ -197,8 +221,11 @@ export const projectRoutes = new Elysia<"/projects", Authenticated>({
     "/overview",
     async ({ query, access }) => {
       const projects = await access.list(query, projectDAO.overviews);
-      // The stats of every listed app, matched to its app by the browser.
-      const events = await eventsDAO.projectStats(projects).catch(() => []);
+      // Each listed project's events of the last day, matched by the
+      // browser; empty when ClickHouse fails.
+      const events = await eventsDAO
+        .projectEvents(projects.map(({ id }) => id))
+        .catch(() => []);
       return { projects, events };
     },
     { query: idCursorQuery },

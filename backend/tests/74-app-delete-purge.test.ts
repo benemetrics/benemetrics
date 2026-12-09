@@ -5,6 +5,7 @@ import { raw } from "clickhouse/params";
 import { events, issueEvents } from "clickhouse/schema/events";
 import { metrics } from "clickhouse/schema/metrics";
 import { objectStore, replayObjectPrefix } from "../domain/ingest";
+import { projectDAO } from "db/dao/projects";
 import { natsStream, TOPICS } from "../nats";
 import {
   ADMIN_HEADERS,
@@ -165,6 +166,11 @@ describe("App delete", () => {
           )
         ).status,
       ).toBe(200);
+      // The queued delete job queues the purges, with this delay.
+      await waitFor(
+        () => projectDAO.findById(app.projectId),
+        (row) => row === undefined,
+      );
     } finally {
       delete process.env.APP_PURGE_DELAY_MS;
     }

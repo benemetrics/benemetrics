@@ -1,9 +1,9 @@
 import { Elysia, sse, status } from "elysia";
 import { type as arktype } from "arktype";
 import { env } from "bun";
-import { nats, TOPICS } from "../../nats";
-import { flagExposureDAO } from "clickhouse/dao/flag-exposures";
-import { flagMetricDAO } from "clickhouse/dao/flag-metrics";
+import { metrics, nats, TOPICS } from "../../nats";
+import type { FlagExposureEvent } from "clickhouse/schema/flag-exposures";
+import type { FlagMetricEvent } from "clickhouse/schema/flag-metrics";
 import { authorizedApp } from "../../auth";
 import { assertFound } from "../../domain/route-schemas";
 import {
@@ -34,7 +34,7 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
       const targetingKey =
         typeof context.targetingKey === "string" ? context.targetingKey : "";
       // Only the flag's own segments can change its result.
-      const [entry] = await evaluateMany(
+      const [entry] = evaluateMany(
         [row],
         targetingKey,
         matchedSegmentIds(
@@ -66,7 +66,7 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
         set.status = 304;
         return;
       }
-      const flags = await evaluateMany(
+      const flags = evaluateMany(
         rows,
         targetingKey,
         matchedSegmentIds(segments, targetingKey, context),
@@ -172,27 +172,18 @@ export const trackRoutes = new Elysia({ prefix: "/benemetrics/flags" })
           body.context,
         ),
       );
-      const recordedAt = new Date().toISOString();
-      await Promise.all([
-        flagExposureDAO.record([
-          {
-            projectId,
-            flagId: flag.id,
-            variantKey: result.variantKey,
-            userId: body.userId,
-            recordedAt,
-          },
-        ]),
-        flagMetricDAO.record({
-          projectId,
-          flagId: flag.id,
-          variantKey: result.variantKey,
-          userId: body.userId,
-          metricName: body.metric,
-          value: body.value ?? 1,
-          recordedAt,
-        }),
-      ]);
+      const exposure = {
+        projectId,
+        flagId: flag.id,
+        variantKey: result.variantKey,
+        userId: body.userId,
+      } satisfies FlagExposureEvent;
+      metrics.push(TOPICS.FLAG_EXPOSURES, exposure);
+      metrics.push(TOPICS.FLAG_METRICS, {
+        ...exposure,
+        metricName: body.metric,
+        value: body.value ?? 1,
+      } satisfies FlagMetricEvent);
       return {
         flagKey: body.flagKey,
         variantKey: result.variantKey,

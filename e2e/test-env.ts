@@ -77,6 +77,8 @@ await redis.flushdb();
   for (const [stream, name, subject] of [
     ["CONSUMERS", "clickhouse-events", "benemetrics.events.*.*"],
     ["CONSUMERS", "clickhouse-metrics", "benemetrics.metrics"],
+    ["CONSUMERS", "clickhouse-flag-exposures", "benemetrics.flags.exposures"],
+    ["CONSUMERS", "clickhouse-flag-metrics", "benemetrics.flags.metrics"],
     ["CONSUMERS", STREAM_CONSUMERS.events, "benemetrics.events.*.*"],
     ["QUEUE", STREAM_CONSUMERS.notifications, "snotify.deliver"],
     ["QUEUE", STREAM_CONSUMERS.appPurges, "benemetrics.apps.purge"],

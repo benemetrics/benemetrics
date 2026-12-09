@@ -1,4 +1,4 @@
-import { flagExposureDAO } from "clickhouse/dao/flag-exposures";
+import type { FlagExposureEvent } from "clickhouse/schema/flag-exposures";
 import type { OfrepEvaluationSuccess } from "shared/feature-flags";
 import {
   featureFlagDAO,
@@ -6,7 +6,7 @@ import {
   type ServingSegment,
 } from "db/dao/feature-flags";
 import { cached, forget, keys } from "../cache";
-import { nats, TOPICS } from "../nats";
+import { metrics, nats, TOPICS } from "../nats";
 import { assertFound } from "./route-schemas";
 
 type EvaluationResult = {
@@ -184,17 +184,17 @@ export function evaluateFlag(
 }
 
 /** Evaluates flags in the OFREP wire shape. Exposures are logged for
- * measurement only, in one insert: every active serving is recorded — SPLIT
+ * measurement only, in one batch onto NATS (never awaited on ClickHouse):
+ * every active serving is recorded — SPLIT
  * results under their variant key, misses under the system "default" key —
  * so stats has a denominator for every arm. Inactive flags never touch the
  * table, and previews (dry-run) never reach this path. */
-export async function evaluateMany(
+export function evaluateMany(
   rows: ServingFlag[],
   targetingKey: string,
   matched: Set<string>,
-): Promise<OfrepEvaluationSuccess[]> {
-  const recordedAt = new Date().toISOString();
-  const exposures = [];
+): OfrepEvaluationSuccess[] {
+  const exposures: FlagExposureEvent[] = [];
   const entries: OfrepEvaluationSuccess[] = [];
   for (const flag of rows) {
     const active = flag.status === "active";
@@ -207,7 +207,6 @@ export async function evaluateMany(
         flagId: flag.id,
         variantKey: result.variantKey,
         userId: targetingKey,
-        recordedAt,
       });
     entries.push({
       key: flag.key,
@@ -217,7 +216,7 @@ export async function evaluateMany(
       metadata: { flagType: flag.type },
     });
   }
-  await flagExposureDAO.record(exposures);
+  if (exposures.length > 0) metrics.push(TOPICS.FLAG_EXPOSURES, exposures);
   return entries;
 }
 

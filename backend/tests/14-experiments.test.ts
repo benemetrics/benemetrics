@@ -14,6 +14,7 @@ import {
   TEST_ORIGIN,
   type TestApp,
   makeApiRequest,
+  waitFor,
 } from "./test-helpers";
 const adminRequest = makeApiRequest(() => TEST_ORIGIN);
 const baseUrl = TEST_ORIGIN;
@@ -81,6 +82,26 @@ async function batchResults(): Promise<Record<string, any>> {
   );
   expect(res.status).toBe(200);
   return (await res.json()) as Record<string, any>;
+}
+
+// Exposures and conversions reach ClickHouse through NATS, so the stats
+// catch up a moment after the requests: wait until a flag's totals settle.
+async function settledResults(
+  flagId: string,
+  participants: number,
+  conversions: number,
+): Promise<any> {
+  const total = (results: any, field: string) =>
+    (results?.variants ?? []).reduce(
+      (sum: number, variant: any) => sum + variant[field],
+      0,
+    );
+  return await waitFor(
+    async () => (await batchResults())[flagId],
+    (results) =>
+      total(results, "participants") === participants &&
+      total(results, "conversions") === conversions,
+  );
 }
 
 async function trackRequest(body: unknown): Promise<Response> {
@@ -233,10 +254,12 @@ describe("Flag measurement / A/B testing", () => {
       });
     }
 
+    let tracked = 0;
     for (const [i, evaluation] of evaluations.entries()) {
       const { userId, variant } = evaluation;
       const converts = variant === "treatment" ? true : i % 5 === 0;
       if (converts) {
+        tracked += 1;
         const res = await trackRequest({
           flagKey: flag.key,
           userId,
@@ -247,7 +270,7 @@ describe("Flag measurement / A/B testing", () => {
       }
     }
 
-    const results = (await batchResults())[flag.id] as any;
+    const results = await settledResults(flag.id, 200, tracked);
 
     expect(results.featureFlagId).toBe(flag.id);
     expect(results.primaryMetric).toBe("conversion");
@@ -290,7 +313,7 @@ describe("Flag measurement / A/B testing", () => {
       expect(res.status).toBe(200);
     }
 
-    const results = (await batchResults())[flag.id] as {
+    const results = (await settledResults(flag.id, 1, 1)) as {
       variants: Array<{ participants: number; conversions: number }>;
     };
     const conversions = results.variants.reduce(
@@ -320,7 +343,7 @@ describe("Flag measurement / A/B testing", () => {
       }
     }
 
-    const results = (await batchResults())[flag.id] as any;
+    const results = await settledResults(flag.id, 100, 50);
     const byKey = new Map<string, any>(
       results.variants.map((v: any) => [v.key, v]),
     );
@@ -336,7 +359,7 @@ describe("Flag measurement / A/B testing", () => {
       await evaluateUser(flag.key, `admin-results-user-${i}`);
     }
 
-    const results = (await batchResults())[flag.id] as {
+    const results = (await settledResults(flag.id, 20, 0)) as {
       variants: Array<{ participants: number }>;
     };
     expect(
@@ -352,10 +375,12 @@ describe("Flag measurement / A/B testing", () => {
   it("promotes the winning variant", async () => {
     const flag = await createActiveFlag(`promote-${Date.now()}`);
 
+    let tracked = 0;
     for (let i = 0; i < 100; i++) {
       const evaluation = await evaluateUser(flag.key, `promote-user-${i}`);
       const converts = evaluation.variant === "treatment" ? i % 2 === 0 : false;
       if (converts) {
+        tracked += 1;
         await trackRequest({
           flagKey: flag.key,
           userId: `promote-user-${i}`,
@@ -364,6 +389,7 @@ describe("Flag measurement / A/B testing", () => {
         });
       }
     }
+    await settledResults(flag.id, 100, tracked);
 
     const res = await adminRequest(
       "POST",
@@ -414,7 +440,7 @@ describe("Flag measurement / A/B testing", () => {
     const recorded = (await res.json()) as { variantKey: string };
     expect(["control", "treatment"]).toContain(recorded.variantKey);
 
-    const results = (await batchResults())[flag.id] as {
+    const results = (await settledResults(flag.id, 1, 1)) as {
       variants: Array<{ key: string; conversions: number }>;
     };
     const total = results.variants.reduce(

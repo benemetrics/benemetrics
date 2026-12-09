@@ -23,6 +23,7 @@ import {
   type TestApp,
   makeApiRequest,
   uniq,
+  waitFor,
 } from "./test-helpers";
 const admin = makeApiRequest(() => TEST_ORIGIN);
 
@@ -731,6 +732,27 @@ describe("Flag metric tracking", () => {
     );
   }
 
+  // Conversions reach ClickHouse through NATS, so the stats catch up a
+  // moment after /track: poll the flag's results until `settled` holds.
+  type Results = {
+    featureFlagId: string;
+    primaryMetric: string;
+    variants: Array<{ key: string; conversions: number }>;
+  };
+  async function settledResults(
+    flagId: string,
+    settled: (results: Results | undefined) => boolean,
+  ): Promise<Results> {
+    return (await waitFor(async () => {
+      const batch = await admin(
+        "GET",
+        `/api/projects/${app.projectId}/feature-flags/results`,
+      );
+      expect(batch.status).toBe(200);
+      return ((await batch.json()) as Record<string, Results>)[flagId];
+    }, settled))!;
+  }
+
   beforeAll(async () => {
     app = await testApp();
   });
@@ -744,21 +766,11 @@ describe("Flag metric tracking", () => {
     const tracked = await track(flag.key, userId, "conversion", 1);
     expect(tracked.status).toBe(200);
 
-    const batch = await admin(
-      "GET",
-      `/api/projects/${app.projectId}/feature-flags/results`,
+    const body = await settledResults(
+      flag.id,
+      (results) =>
+        results?.variants.some((variant) => variant.conversions > 0) ?? false,
     );
-    expect(batch.status).toBe(200);
-    const body = (
-      (await batch.json()) as Record<
-        string,
-        {
-          featureFlagId: string;
-          primaryMetric: string;
-          variants: Array<{ conversions: number }>;
-        }
-      >
-    )[flag.id]!;
     expect(body.featureFlagId).toBe(flag.id);
     expect(body.primaryMetric).toBe("conversion");
     expect(
@@ -775,17 +787,11 @@ describe("Flag metric tracking", () => {
     expect(response.status).toBe(200);
     const tracked = (await response.json()) as { variantKey: string };
     expect(tracked.variantKey).toBe("default");
-    const batch = await admin(
-      "GET",
-      `/api/projects/${app.projectId}/feature-flags/results`,
+    const results = await settledResults(
+      flag.id,
+      (results) =>
+        results?.variants.some((variant) => variant.conversions > 0) ?? false,
     );
-    expect(batch.status).toBe(200);
-    const results = (
-      (await batch.json()) as Record<
-        string,
-        { variants: Array<{ key: string; conversions: number }> }
-      >
-    )[flag.id]!;
     expect(
       results.variants.find((variant) => variant.key === "default")
         ?.conversions,

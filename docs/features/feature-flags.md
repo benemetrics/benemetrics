@@ -1,0 +1,84 @@
+# Feature flags
+
+A feature flag is a value an SDK reads at runtime: `boolean`, `string`,
+`number` or `json`. It belongs to one project and is served over
+[OFREP](https://openfeature.dev/specification/appendix-c) to any app of that
+project. Every active flag is also an experiment: its variant weights are the
+split, and the results page measures the arms against each other.
+
+## What a flag is
+
+| Field           | Notes                                                                                                  |
+| --------------- | ------------------------------------------------------------------------------------------------------ |
+| `key`           | The identity SDKs ask for. Unique per project; no whitespace or `/`. Fixed at creation.                |
+| `type`          | Fixed at creation. The default `value` is stored as text and decoded back to the type.                 |
+| `value`         | The default: served to everyone outside the audience, in the unweighted remainder, or when not active. |
+| `status`        | `draft`, `active`, `paused` or `archived`. Only `active` serves variants. Archived is final.           |
+| `variants`      | Keyed arms with a value and a weight (0–100, at most 1 decimal, summing to at most 100).               |
+| `segments`      | The audience: the user must match at least one. No segment means nobody gets a variant.                |
+| `primaryMetric` | The conversion metric the results compare (default `conversion`).                                      |
+
+Only drafts can be deleted; a served flag is retired by archiving, so SDKs
+never get `FLAG_NOT_FOUND` for a flag that was live.
+
+A **segment** is a reusable audience: rules on the targeting key (`id`) or
+context attributes (`user.` / `context.` prefixes optional), matched `all` or
+`any`. No rules means everyone. Rule values are text from the UI, so `"42"`
+equals `42` and `"true"` equals `true`.
+
+## Serving
+
+The SDK surface is `/ofrep/v1` plus `/api/benemetrics/flags/track`,
+authorized by the app's DSN key.
+
+- **Bucketing** is stateless: a hash of `flagKey:targetingKey` into 1000
+  buckets, walked against the weights. The same user gets the same arm for
+  the same config; nothing is stored per user.
+- **Config cache**: a project's flags, segments and ETag load in one query
+  into Redis (`flags:<projectId>`). Every OFREP route serves from it, so an
+  SDK request costs two Redis round trips and no Postgres query. Each write
+  `forget()`s the tree after its commit.
+- **ETag**: a digest of every flag's id, status and `updatedAt`. Segment
+  edits bump the `updatedAt` of the flags that use them. A bulk evaluate with
+  a matching `If-None-Match` (or `flagConfigEtag`) gets a 304.
+- **Live updates** (`/ofrep/v1/events`, SSE): after a write commits, the
+  writer refills the cache and publishes the new ETag on
+  `flags.changed.<projectId>`. Each stream forwards it as
+  `refetchEvaluation` without touching the database, and only streams of
+  that project wake up. Refetching clients hit the warm cache. Each stream
+  also pings itself every 20s (`OFREP_PING_INTERVAL_MS`), which keeps
+  proxies from closing it and re-checks the DSN key: a deleted app or
+  project ends the stream.
+
+## Measurement
+
+Results compare each arm's conversion rate against the baseline (the arm
+whose value equals the flag default) with a two-sided z-test at 95%.
+
+- **Participants** are distinct users with an exposure on the arm.
+- **Conversions** are distinct users tracked on the flag's primary metric,
+  so repeat `track` calls never push a rate above 100%.
+- **Attribution** is stateless: `track` recomputes the user's current arm
+  and logs an exposure with the conversion, so a convert-without-evaluate
+  still has a denominator.
+- **Promote** sets the winner's value as the default and zeroes every
+  weight. The winner must be significant.
+
+Exposures and conversions never block a request: they are batched onto NATS
+(`benemetrics.flags.exposures`, `benemetrics.flags.metrics`) and ClickHouse
+loads them through NATS engine tables, like metrics. The results lag by a
+few seconds, and a ClickHouse outage does not affect serving. The stores
+keep one row per user per arm (no timestamp in the key), so repeat
+evaluations collapse on merge.
+
+## To think about
+
+- **What counts as an exposure.** A bulk evaluate logs an exposure for
+  every active flag it returns, because the server cannot see which flags
+  the SDK actually reads. A user who never reaches the code behind a flag
+  still counts as a participant. Assignment is random, so neither arm is
+  favored, but rates are diluted: the measured effect shrinks and
+  significance takes longer. The alternatives are logging only single-flag
+  evaluations and `track` (accurate, but bulk-mode SDKs would record no
+  exposures), or having the SDK report real reads (an OpenFeature hook
+  calling a track endpoint; needs SDK work).

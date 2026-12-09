@@ -6,6 +6,8 @@ import {
 } from "@nats-io/jetstream";
 import { env } from "bun";
 import { STREAM_CONSUMERS } from "./stream-consumers";
+import { natsFlagExposures } from "clickhouse/schema/flag-exposures";
+import { natsFlagMetrics } from "clickhouse/schema/flag-metrics";
 
 class Bucket {
   private buffers = new Map<string, unknown[]>();
@@ -65,6 +67,8 @@ export const TOPICS = {
   EVENTS: "benemetrics.events",
   ISSUES: "benemetrics.issues",
   METRICS: "benemetrics.metrics",
+  FLAG_EXPOSURES: natsFlagExposures.spec.subject,
+  FLAG_METRICS: natsFlagMetrics.spec.subject,
   FLAGS_CHANGED: "flags.changed",
   NOTIFY: "snotify.deliver",
   APP_PURGE: "benemetrics.apps.purge",
@@ -107,7 +111,12 @@ async function ensureStream(
 
 await ensureStream({
   name: "CONSUMERS",
-  subjects: [`${TOPICS.EVENTS}.*.*`, TOPICS.METRICS],
+  subjects: [
+    `${TOPICS.EVENTS}.*.*`,
+    TOPICS.METRICS,
+    TOPICS.FLAG_EXPOSURES,
+    TOPICS.FLAG_METRICS,
+  ],
   allow_batched: true,
   retention: RetentionPolicy.Interest,
 });
@@ -162,6 +171,18 @@ const consumerConfigs = [
     stream: STREAMS.QUEUE,
     name: STREAM_CONSUMERS.appPurges,
     subject: TOPICS.APP_PURGE,
+  },
+  // The flag tables' NATS engine tables pull from these; ClickHouse does not
+  // create its consumer, so it must exist before the engine table attaches.
+  {
+    stream: STREAMS.CONSUMERS,
+    name: natsFlagExposures.spec.consumer,
+    subject: natsFlagExposures.spec.subject,
+  },
+  {
+    stream: STREAMS.CONSUMERS,
+    name: natsFlagMetrics.spec.consumer,
+    subject: natsFlagMetrics.spec.subject,
   },
 ];
 for (const { stream, name, subject, maxDeliver } of consumerConfigs) {

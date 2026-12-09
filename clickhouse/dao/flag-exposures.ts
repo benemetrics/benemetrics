@@ -1,14 +1,10 @@
-import { chInsert, chQuery } from "../client";
+import { chQuery } from "../client";
 import { raw } from "../params";
 import { flagExposures } from "../schema/flag-exposures";
-import type { FlagExposureEvent } from "../schema/flag-exposures";
 import type { VariantCount } from "./flag-metrics";
 
+// Writes go through NATS (TOPICS.FLAG_EXPOSURES), not this DAO.
 export const flagExposureDAO = {
-  record: async (events: FlagExposureEvent[]): Promise<void> => {
-    if (events.length > 0) await chInsert(flagExposures, events);
-  },
-
   countByFlags: async (
     projectId: string,
     flagIds: string[],

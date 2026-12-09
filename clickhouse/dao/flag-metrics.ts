@@ -1,7 +1,6 @@
-import { chInsert, chQuery } from "../client";
+import { chQuery } from "../client";
 import { raw } from "../params";
 import { flagMetrics } from "../schema/flag-metrics";
-import type { FlagMetricEvent } from "../schema/flag-metrics";
 
 export interface VariantCount {
   variantKey: string;
@@ -13,12 +12,10 @@ export interface FlagMetricCount extends VariantCount {
   metricName: string;
 }
 
+// Writes go through NATS (TOPICS.FLAG_METRICS), not this DAO.
 export const flagMetricDAO = {
   // A conversion is a distinct user: repeated track calls for the same user
   // must not inflate the conversion rate above 100%.
-  record: (event: FlagMetricEvent): Promise<void> =>
-    chInsert(flagMetrics, [event]),
-
   countByFlags: async (
     projectId: string,
     flagIds: string[],

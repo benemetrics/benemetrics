@@ -89,8 +89,8 @@ export const segmentRoutes = new Elysia<
     "/:id",
     async ({ params: { id }, project }) => {
       // A segment of another project, or a missing one, is a no-op 200.
-      await segmentDAO.delete(id, project.id);
-      await publishFlagChange(project.id);
+      if (await segmentDAO.delete(id, project.id))
+        await publishFlagChange(project.id);
     },
     { params: idParams },
   );

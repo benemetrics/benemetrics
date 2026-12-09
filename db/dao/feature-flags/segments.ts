@@ -131,19 +131,43 @@ export const segmentDAO = {
       return one(await selectSegments(eq(segments.id, id), tx));
     }),
 
-  delete: (id: string, projectId: string) =>
-    db.transaction(async (tx) => {
-      const [target] = await tx
-        .select({ id: segments.id })
-        .from(segments)
+  // One statement deletes the segment and touches every linked flag: its
+  // audience changes, so its version must move even when another segment
+  // remains. The touch reads flag_segments as it stood before the delete
+  // cascades. Returns whether the segment was in the project and went.
+  delete: async (id: string, projectId: string) => {
+    const deleted = db.$with("deleted").as(
+      db
+        .delete(segments)
         .where(and(eq(segments.id, id), eq(segments.projectId, projectId)))
-        .limit(1);
-      if (!target) return;
-      // Every linked flag changes audience, so its version must move even
-      // when another segment remains.
-      await touchFlagsForSegment(id, tx);
-      await tx.delete(segments).where(eq(segments.id, id));
-    }),
+        .returning({ id: segments.id }),
+    );
+    const touched = db.$with("touched").as(
+      db
+        .update(featureFlags)
+        .set({ updatedAt: sql`now()` })
+        .where(
+          inArray(
+            featureFlags.id,
+            db
+              .select({ id: flagSegments.flagId })
+              .from(flagSegments)
+              .where(
+                inArray(
+                  flagSegments.segmentId,
+                  db.select({ id: deleted.id }).from(deleted),
+                ),
+              ),
+          ),
+        )
+        .returning({ id: featureFlags.id }),
+    );
+    const rows = await db
+      .with(deleted, touched)
+      .select({ id: deleted.id })
+      .from(deleted);
+    return rows.length > 0;
+  },
 
   list: (options: { projectId: string; cursor?: string; limit?: number }) =>
     selectSegments(

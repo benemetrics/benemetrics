@@ -298,9 +298,13 @@ describe("flag segments join table", () => {
     });
     expect(flag.segments).toEqual([only.id]);
 
-    await segmentDAO.delete(only.id, project.id);
+    expect(await segmentDAO.delete(only.id, project.id)).toBe(true);
     const after = await featureFlagDAO.findById(flag.id);
     expect(after!.segments).toEqual([]);
+    // Deleting the segment moved the flag's version (its audience changed).
+    expect(after!.updatedAt > flag.updatedAt).toBe(true);
+    // Already gone: nothing deleted, so the route publishes no change.
+    expect(await segmentDAO.delete(only.id, project.id)).toBe(false);
   });
 
   it("bumps linked flags only when the audience changes", async () => {

@@ -97,9 +97,13 @@ describe("project routes", () => {
     const app = { id: projectId, name: "web", platform: "frontend" };
     const create = spyOn(appDAO, "create").mockResolvedValue(app as never);
 
+    // Undeclared keys are dropped: the path names the project, the server
+    // mints the key.
     const added = await call("POST", `/api/projects/${projectId}/apps`, {
       name: " web ",
       platform: "frontend",
+      projectId: crypto.randomUUID(),
+      publicKey: "f".repeat(32),
     });
     expect(added.status).toBe(200);
     expect(create).toHaveBeenCalledWith({
@@ -117,6 +121,26 @@ describe("project routes", () => {
         })
       ).status,
     ).toBe(404);
+  });
+
+  it("lists a project's apps a page at a time, 404 out of reach", async () => {
+    signIn();
+    reach(false);
+    const list = spyOn(appDAO, "listByProject").mockResolvedValue([]);
+
+    const response = await call(
+      "GET",
+      `/api/projects/${projectId}/apps?limit=1&cursor=${projectId}`,
+    );
+    expect(response.status).toBe(200);
+    expect(list).toHaveBeenCalledWith(projectId, {
+      limit: 1,
+      cursor: projectId,
+    });
+    spyOn(scopeDAO, "check").mockResolvedValue(undefined);
+    expect((await call("GET", `/api/projects/${projectId}/apps`)).status).toBe(
+      404,
+    );
   });
 
   it("rejects a malformed cursor, patch or app (400)", async () => {

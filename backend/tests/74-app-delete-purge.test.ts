@@ -82,10 +82,7 @@ async function stored(app: { projectId: string; appId: string }, key: string) {
   return { counts, replay: await objectStore().exists(key) };
 }
 
-const deleteApp = (
-  app: { projectId: string; appId: string },
-  query = "",
-) =>
+const deleteApp = (app: { projectId: string; appId: string }, query = "") =>
   handleFetch(
     `${TEST_ORIGIN}/api/projects/${app.projectId}/apps/${app.appId}${query}`,
     { method: "DELETE", headers: ADMIN_HEADERS },
@@ -234,10 +231,5 @@ describe("App delete", () => {
     } finally {
       delete process.env.APP_PURGE_DELAY_MS;
     }
-  });
-
-  it("rejects an unknown purge value", async () => {
-    const app = await startTestApp();
-    expect((await deleteApp(app, "?purge=yes")).status).toBe(400);
   });
 });

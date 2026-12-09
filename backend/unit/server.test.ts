@@ -1,0 +1,77 @@
+import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
+import { permissionRuleDAO } from "db/dao/permissions/rules";
+import { projectDAO } from "db/dao/projects";
+import { scopeDAO } from "db/dao/permissions/scope";
+import * as cache from "../cache";
+import { call, signIn } from "./helpers";
+
+// The server module sets the admin group and retires the scopes on import.
+let server: typeof import("../index").app;
+let origin = "";
+
+beforeAll(async () => {
+  spyOn(permissionRuleDAO, "setAdminGroup").mockResolvedValue(
+    undefined as never,
+  );
+  spyOn(cache, "forget").mockResolvedValue();
+  server = (await import("../index")).app;
+  server.listen(0);
+  origin = `http://localhost:${server.server!.port}`;
+});
+
+afterAll(() => {
+  server.stop();
+});
+
+describe("server", () => {
+  it("loads the ArkType config before anything else", async () => {
+    const source = await Bun.file(
+      new URL("../index.ts", import.meta.url),
+    ).text();
+    expect(source.match(/^import .*$/m)?.[0]).toBe(
+      'import "./arktype-config";',
+    );
+  });
+
+  it("serves the SPA at the root and for deep links", async () => {
+    for (const path of ["/", "/projects/example/apps/example"]) {
+      const response = await fetch(`${origin}${path}`);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain("text/html");
+    }
+  });
+
+  it("serves favicon.ico and robots.txt", async () => {
+    for (const [path, type] of [
+      ["/favicon.ico", "image/x-icon"],
+      ["/robots.txt", "text/plain"],
+    ]) {
+      const response = await server.handle(new Request(`http://unit${path}`));
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toStartWith(type!);
+      expect((await response.arrayBuffer()).byteLength).toBeGreaterThan(0);
+    }
+  });
+
+  it("answers an unknown API route with a JSON 404", async () => {
+    const response = await fetch(`${origin}/api/definitely-not-a-route`);
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "Not found" });
+  });
+
+  it("maps an unexpected error to a generic 500, hiding its detail", async () => {
+    signIn();
+    spyOn(scopeDAO, "check").mockResolvedValue({ writable: true });
+    spyOn(projectDAO, "findById").mockRejectedValue(
+      new Error("connection reset: secret detail"),
+    );
+    spyOn(console, "error").mockReturnValue();
+
+    const response = await call(
+      "GET",
+      "/api/projects/0190f5a0-0000-7000-8000-000000000001",
+    );
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "Internal Server Error" });
+  });
+});

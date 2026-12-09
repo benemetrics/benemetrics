@@ -3,6 +3,8 @@ import { appDAO, appSdkDAO, appServiceDAO } from "db/dao/apps";
 import { scopeDAO } from "db/dao/permissions/scope";
 import * as cache from "../cache";
 import { natsStream, TOPICS } from "../nats";
+import { alertRuleDAO } from "db/dao/alerts/rules";
+import { api } from "../api";
 import { call, signIn } from "./helpers";
 
 const appId = "0190f5a0-0000-7000-8000-00000000000a";
@@ -58,6 +60,94 @@ describe("app routes", () => {
       ).status,
     ).toBe(400);
     expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it("trims app and rule names to 1-200 characters, and refuses a body that is not JSON (400)", async () => {
+    signIn();
+    reach();
+    const update = spyOn(appDAO, "update").mockResolvedValue(app);
+    const create = spyOn(alertRuleDAO, "create").mockResolvedValue({} as never);
+
+    for (const name of ["   ", "x".repeat(201)]) {
+      expect((await call("PATCH", `/api/apps/${appId}`, { name })).status).toBe(
+        400,
+      );
+      expect(
+        (
+          await call("POST", `/api/apps/${appId}/rules`, {
+            name,
+            trigger: "new_issue",
+          })
+        ).status,
+      ).toBe(400);
+    }
+    const notJson = await api.handle(
+      new Request(`http://unit/api/apps/${appId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: "not json",
+      }),
+    );
+    expect(notJson.status).toBe(400);
+    expect(update).not.toHaveBeenCalled();
+
+    await call("POST", `/api/apps/${appId}/rules`, {
+      name: "  On new issue ",
+      trigger: "new_issue",
+    });
+    expect(create.mock.calls[0]![0].name).toBe("On new issue");
+  });
+
+  it("rejects a malformed issue or rule cursor and non-ISO event bounds (400)", async () => {
+    signIn();
+    reach();
+    const cursor = (value: unknown) =>
+      encodeURIComponent(Buffer.from(JSON.stringify(value)).toString("base64"));
+
+    for (const path of [
+      ...(
+        [
+          [{}, "new"],
+          [5, "new"],
+          [{ value: "not-a-date", fingerprint: "x" }, "new"],
+          [{ value: "abc", fingerprint: "x" }, "frequent"],
+        ] as const
+      ).map(([value, sort]) => `issues?sort=${sort}&cursor=${cursor(value)}`),
+      "rules?cursor=x",
+      "events?since=garbage",
+      "events?until=garbage",
+    ])
+      expect((await call("GET", `/api/apps/${appId}/${path}`)).status).toBe(
+        400,
+      );
+  });
+
+  it("bounds a service setup to 100 log mappings or scrape prefixes (400)", async () => {
+    signIn();
+    reach();
+    spyOn(appServiceDAO, "set").mockResolvedValue({ publicKey } as never);
+    const mappings = (count: number) => ({
+      ...logConfig,
+      mappings: Array.from({ length: count }, () => ({
+        target: "message",
+        kind: "field",
+        source: "msg",
+      })),
+    });
+    const prefixes = (count: number) => ({
+      ...scrapeConfig,
+      prefixes: Array.from({ length: count }, (_, i) => `p${i}`),
+    });
+
+    for (const [path, body, status] of [
+      ["log-config", mappings(100), 200],
+      ["log-config", mappings(101), 400],
+      ["scrape-config", prefixes(100), 200],
+      ["scrape-config", prefixes(101), 400],
+    ] as const)
+      expect(
+        (await call("PUT", `/api/apps/${appId}/${path}`, body)).status,
+      ).toBe(status);
   });
 
   it("answers 404 when the app is gone after the access check", async () => {
@@ -262,6 +352,15 @@ describe("app routes", () => {
     expect((await call("DELETE", appPath)).status).toBe(403);
     check.mockResolvedValue(undefined);
     expect((await call("DELETE", appPath)).status).toBe(200);
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unknown purge value (400)", async () => {
+    signIn();
+    reachProject();
+    const publish = spyOn(natsStream, "publish");
+
+    expect((await call("DELETE", `${appPath}?purge=yes`)).status).toBe(400);
     expect(publish).not.toHaveBeenCalled();
   });
 

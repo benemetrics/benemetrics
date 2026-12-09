@@ -333,6 +333,14 @@ describe("rule routes", () => {
     expect(
       (await call("PATCH", rulePath, { trigger: "threshold" })).status,
     ).toBe(400);
+    expect(
+      (
+        await call("PATCH", rulePath, {
+          trigger: "new_issue",
+          metric: "error_count",
+        })
+      ).status,
+    ).toBe(400);
     const back = await call("PATCH", rulePath, {
       ...threshold,
       trigger: "threshold",

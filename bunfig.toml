@@ -9,3 +9,8 @@ coveragePathIgnorePatterns = [
   "frontend/**",
   "db/schema/**",
 ]
+
+[install]
+# bun-plugin-tailwind names `bun` as a peer: auto-installed, it put an
+# older Bun first on the PATH of every `bun run` script.
+peer = false

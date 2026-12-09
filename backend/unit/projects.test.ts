@@ -108,6 +108,83 @@ describe("project routes", () => {
     ).toBe(404);
   });
 
+  it("rejects a malformed cursor, patch or app (400)", async () => {
+    signIn();
+    reach(true);
+    const create = spyOn(appDAO, "create");
+    spyOn(projectDAO, "update").mockRejectedValue(
+      new Error("No values to set"),
+    );
+
+    expect((await call("GET", "/api/projects?cursor=not-a-uuid")).status).toBe(
+      400,
+    );
+    for (const body of [{}, { description: "d".repeat(1001) }])
+      expect(
+        (await call("PATCH", `/api/projects/${projectId}`, body)).status,
+      ).toBe(400);
+    for (const body of [{ name: "web" }, { name: "web", platform: "javascript" }])
+      expect(
+        (await call("POST", `/api/projects/${projectId}/apps`, body)).status,
+      ).toBe(400);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("answers 404 when the project is gone after the access check", async () => {
+    signIn();
+    reach(true);
+    spyOn(projectDAO, "update").mockResolvedValue(undefined);
+    spyOn(projectDAO, "overview").mockResolvedValue(undefined);
+    spyOn(eventsDAO, "projectEvents").mockResolvedValue([]);
+
+    expect(
+      (await call("PATCH", `/api/projects/${projectId}`, { name: "x" })).status,
+    ).toBe(404);
+    expect(
+      (await call("GET", `/api/projects/${projectId}/overview`)).status,
+    ).toBe(404);
+  });
+
+  it("reads the releases of the page's apps only, none when ClickHouse fails", async () => {
+    signIn();
+    reach(true);
+    const apps = [
+      { id: projectId, name: "a", platform: "backend", openIssues: 2 },
+    ];
+    const overviews = spyOn(appDAO, "overviews").mockResolvedValue(apps);
+    const releases = [{ appId: projectId, release: "1.0" }];
+    const appReleases = spyOn(eventsDAO, "appReleases").mockResolvedValue(
+      releases,
+    );
+    const page = () =>
+      call("GET", `/api/projects/${projectId}/overview/apps?limit=20`);
+
+    expect(await (await page()).json()).toEqual({ apps, releases });
+    expect(overviews).toHaveBeenCalledWith(projectId, { limit: 20 });
+    expect(appReleases).toHaveBeenCalledWith(projectId, [projectId]);
+    appReleases.mockRejectedValue(new Error("down"));
+    expect(await (await page()).json()).toEqual({ apps, releases: [] });
+  });
+
+  it("reads the events of the listed projects only, none when ClickHouse fails", async () => {
+    signIn();
+    spyOn(scopeDAO, "page").mockReturnValue(
+      {} as ReturnType<typeof scopeDAO.page>,
+    );
+    const projects = [{ ...project, appCount: 1, openIssues: 0, apps: [] }];
+    spyOn(projectDAO, "overviews").mockResolvedValue(projects as never);
+    const events = [{ projectId, events24h: 5 }];
+    const projectEvents = spyOn(eventsDAO, "projectEvents").mockResolvedValue(
+      events,
+    );
+    const list = () => call("GET", "/api/projects/overview");
+
+    expect(await (await list()).json()).toEqual({ projects, events });
+    expect(projectEvents).toHaveBeenCalledWith([projectId]);
+    projectEvents.mockRejectedValue(new Error("down"));
+    expect(await (await list()).json()).toEqual({ projects, events: [] });
+  });
+
   it("serves the overview with 0 events when ClickHouse fails", async () => {
     signIn();
     reach(true);
@@ -130,6 +207,36 @@ describe("project routes", () => {
 });
 
 describe("admin project routes", () => {
+  it("creates a project, refusing a missing name or long description (400)", async () => {
+    signIn({ groups: ["admin"] });
+    const create = spyOn(projectDAO, "create").mockResolvedValue(project);
+
+    expect(
+      await (
+        await call("POST", "/api/projects", {
+          name: " Shop ",
+          description: "d".repeat(1000),
+        })
+      ).json(),
+    ).toEqual(project);
+    expect(create).toHaveBeenCalledWith({
+      name: "Shop",
+      description: "d".repeat(1000),
+    });
+    for (const body of [{}, { name: "Shop", description: "d".repeat(1001) }])
+      expect((await call("POST", "/api/projects", body)).status).toBe(400);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("creates nothing without a user (401)", async () => {
+    const create = spyOn(projectDAO, "create");
+
+    expect((await call("POST", "/api/projects", { name: "x" })).status).toBe(
+      401,
+    );
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it("refuses anyone outside the admin group (403)", async () => {
     signIn({ groups: ["ops"] });
     const remove = spyOn(projectDAO, "delete");

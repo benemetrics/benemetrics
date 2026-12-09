@@ -18,7 +18,8 @@
 - Always check for dead code, and for code that does not belong in that file or feature.
 - Never prompt for approval to remove dead code. Remove it and always state exactly what was removed.
 - Always reason about every piece of code and justify to yourself why it exists and where it belongs.
-- Do not run the e2e suite on every change. Run the backend unit/integration tests for fast feedback; reserve e2e for large refactors.
+- Do not run the e2e suite on every change. Run `bun run test:unit` (routes and jobs, every service mocked) and `bun run test:dao` (the SQL, a Postgres database per file) for fast feedback, `bun run test:integration` for cross-service flows; reserve `bun run test:e2e` for large refactors.
+- Test each piece in the lowest layer that can show it: route logic and validation in `backend/unit/`, queries in `db/tests/`, and only flows that cross services (Redis, NATS jobs, ClickHouse, S3, ingest) in `backend/tests/`.
 - Create database migrations with `bunx drizzle-kit generate`; do not hand-write migration files.
 - Do CPU work on the frontend whenever possible: parsing, formatting, validation, query construction and other client-side concerns. The backend should own data access, authorization, business invariants and SQL. Do not spend server CPU on work the client can do.
 - Every API response except POST must be idempotent: repeating a request returns the same success status. POST creates something new on every call, so it is the exception. A delete of something already gone still returns 200, not 404.

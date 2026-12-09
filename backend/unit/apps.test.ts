@@ -1,0 +1,304 @@
+import { describe, expect, it, spyOn } from "bun:test";
+import { appDAO, appSdkDAO, appServiceDAO } from "db/dao/apps";
+import { scopeDAO } from "db/dao/permissions/scope";
+import * as cache from "../cache";
+import { natsStream, TOPICS } from "../nats";
+import { call, signIn } from "./helpers";
+
+const appId = "0190f5a0-0000-7000-8000-00000000000a";
+const projectId = "0190f5a0-0000-7000-8000-000000000001";
+const publicKey = "0".repeat(32);
+const app = {
+  id: appId,
+  projectId,
+  name: "web",
+  platform: "service",
+  publicKey,
+  updatedAt: "2026-12-09T00:00:00.000Z",
+};
+const logConfig = {
+  format: "json",
+  regex: "",
+  mappings: [],
+  unmapped: "drop",
+  version: 1,
+};
+const scrapeConfig = {
+  url: "https://metrics.example.com/metrics",
+  frequency: 60,
+  prefixes: [],
+};
+const reach = (writable = true) =>
+  spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable });
+// A foreign key violation as Bun SQL reports it.
+const foreignKeyViolation = Object.assign(new Error("violates"), {
+  errno: "23503",
+  constraint: "app_services_app_id_platform_apps_id_platform_fkey",
+});
+
+describe("app routes", () => {
+  it("renames an app, refusing any other field (400)", async () => {
+    signIn();
+    reach();
+    const update = spyOn(appDAO, "update").mockResolvedValue(app);
+
+    expect(
+      (await call("PATCH", `/api/apps/${appId}`, { name: " web " })).status,
+    ).toBe(200);
+    expect(update).toHaveBeenCalledWith(appId, { name: "web" });
+    expect(
+      (
+        await call("PATCH", `/api/apps/${appId}`, {
+          name: "web",
+          platform: "frontend",
+        })
+      ).status,
+    ).toBe(400);
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers 404 when the app is gone after the access check", async () => {
+    signIn();
+    reach();
+    spyOn(appDAO, "update").mockResolvedValue(undefined);
+    spyOn(appDAO, "rotatePublicKey").mockResolvedValue(undefined);
+    spyOn(appDAO, "findById").mockResolvedValue(undefined);
+
+    for (const [method, path, body] of [
+      ["GET", "", undefined],
+      ["PATCH", "", { name: "renamed" }],
+      ["POST", "/rotate-key", undefined],
+    ] as const)
+      expect(
+        (await call(method, `/api/apps/${appId}${path}`, body)).status,
+      ).toBe(404);
+  });
+
+  it("forgets the old key's cached app on a key rotation", async () => {
+    signIn();
+    reach();
+    const rotated = { ...app, publicKey: "1".repeat(32) };
+    spyOn(appDAO, "rotatePublicKey").mockResolvedValue({
+      ...rotated,
+      oldPublicKey: publicKey,
+    });
+    const forget = spyOn(cache, "forget");
+
+    const response = await call("POST", `/api/apps/${appId}/rotate-key`);
+
+    expect(await response.json()).toEqual(rotated);
+    expect(forget).toHaveBeenCalledWith(cache.keys.apps.byPublicKey(publicKey));
+  });
+
+  it("saves a log setup and forgets the ingest app's cached value", async () => {
+    signIn();
+    reach();
+    const set = spyOn(appServiceDAO, "set").mockResolvedValue({
+      logConfig,
+      scrapeConfig: null,
+      publicKey,
+    } as never);
+    const forget = spyOn(cache, "forget");
+
+    const response = await call("PUT", `/api/apps/${appId}/log-config`, {
+      ...logConfig,
+      format: "regex",
+      regex: "^(?<ts>\\S+) (?<level>\\w+) (?<msg>.*)$",
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ logConfig, scrapeConfig: null });
+    expect(set.mock.calls[0]![1].logConfig!.regex).toContain("(?<msg>");
+    expect(forget).toHaveBeenCalledWith(cache.keys.apps.byPublicKey(publicKey));
+  });
+
+  it("rejects a malformed log setup or unsupported regex (400)", async () => {
+    signIn();
+    reach();
+    const set = spyOn(appServiceDAO, "set");
+
+    for (const body of [
+      { format: "xml" },
+      { mappings: [{ target: "message", kind: "magic" }] },
+      { version: 0 },
+      { format: "regex", regex: "(?<m>a(?=b))" },
+    ])
+      expect(
+        (
+          await call("PUT", `/api/apps/${appId}/log-config`, {
+            ...logConfig,
+            ...body,
+          })
+        ).status,
+      ).toBe(400);
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it("answers 409 for a setup on an app that is not a service app", async () => {
+    signIn();
+    reach();
+    spyOn(appServiceDAO, "set").mockRejectedValue(
+      new Error("Failed query", { cause: foreignKeyViolation }),
+    );
+
+    expect(
+      (await call("PUT", `/api/apps/${appId}/log-config`, logConfig)).status,
+    ).toBe(409);
+    expect(
+      (await call("PUT", `/api/apps/${appId}/scrape-config`, scrapeConfig))
+        .status,
+    ).toBe(409);
+  });
+
+  it("saves a scrape target as never scraped, and clears it", async () => {
+    signIn();
+    reach();
+    const set = spyOn(appServiceDAO, "set").mockResolvedValue({
+      logConfig: null,
+      scrapeConfig,
+      publicKey,
+    } as never);
+    const clear = spyOn(appServiceDAO, "clearScrapeConfig").mockResolvedValue(
+      [] as never,
+    );
+
+    const saved = await call(
+      "PUT",
+      `/api/apps/${appId}/scrape-config`,
+      scrapeConfig,
+    );
+    expect(await saved.json()).toEqual({ logConfig: null, scrapeConfig });
+    expect(set).toHaveBeenCalledWith(appId, { scrapeConfig, scrapedAt: null });
+    expect(
+      (await call("DELETE", `/api/apps/${appId}/scrape-config`)).status,
+    ).toBe(200);
+    expect(clear).toHaveBeenCalledWith(appId);
+  });
+
+  it("rejects a malformed or disallowed scrape target (400)", async () => {
+    signIn();
+    reach();
+    const set = spyOn(appServiceDAO, "set");
+
+    for (const body of [
+      { url: "http://" },
+      { url: "https:///metrics" },
+      { url: "http://169.254.169.254/latest/meta-data" },
+      { frequency: 30 },
+      { frequency: 7200 },
+      { frequency: 60.5 },
+    ])
+      expect(
+        (
+          await call("PUT", `/api/apps/${appId}/scrape-config`, {
+            ...scrapeConfig,
+            ...body,
+          })
+        ).status,
+      ).toBe(400);
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it("queues an app's delete job, then deletes it and forgets its keys", async () => {
+    signIn();
+    reach();
+    const publish = spyOn(natsStream, "publish").mockResolvedValue(
+      {} as never,
+    );
+    const remove = spyOn(appDAO, "delete").mockResolvedValue([
+      { id: appId, publicKey, tokenHash: "h" },
+    ]);
+    const forget = spyOn(cache, "forget");
+
+    expect(
+      (await call("DELETE", `/api/apps/${appId}?purge=true`)).status,
+    ).toBe(200);
+    expect(publish).toHaveBeenCalledWith(
+      TOPICS.APP_DELETE,
+      JSON.stringify({ projectId, appId, purge: true }),
+      { msgID: `app-delete:${appId}:true` },
+    );
+    expect(remove).toHaveBeenCalledWith(appId);
+    expect(forget).toHaveBeenCalledWith(
+      cache.keys.scopes,
+      cache.keys.apps.byPublicKey(publicKey),
+      cache.keys.apps.byToken("h"),
+    );
+  });
+
+  it("keeps an app whose delete job cannot be queued (500)", async () => {
+    signIn();
+    reach();
+    spyOn(natsStream, "publish").mockRejectedValue(new Error("NATS down"));
+    const remove = spyOn(appDAO, "delete");
+
+    expect((await call("DELETE", `/api/apps/${appId}`)).status).toBe(500);
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("answers an app out of reach with 404, and its delete with 200", async () => {
+    signIn();
+    spyOn(scopeDAO, "app").mockResolvedValue(undefined);
+    const publish = spyOn(natsStream, "publish");
+
+    expect((await call("GET", `/api/apps/${appId}`)).status).toBe(404);
+    expect((await call("DELETE", `/api/apps/${appId}`)).status).toBe(200);
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("refuses logs for an app without a log setup (400)", async () => {
+    spyOn(appDAO, "findByPublicKey").mockResolvedValue({
+      ...app,
+      platform: "backend",
+      logConfig: null,
+    });
+
+    const response = await call(
+      "POST",
+      `/api/${projectId}/logs?sentry_key=${publicKey}`,
+      { message: "x" },
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: "Logs need a service app with a saved log setup",
+    });
+  });
+});
+
+describe("admin source map token routes", () => {
+  it("rotates an SDK app's token and forgets the old one", async () => {
+    signIn({ groups: ["admin"] });
+    spyOn(appSdkDAO, "rotateToken").mockResolvedValue({
+      token: "smt_new",
+      tokenPrefix: "smt_new",
+      lastUsedAt: null,
+      oldTokenHash: "old",
+    });
+    const forget = spyOn(cache, "forget");
+
+    const response = await call(
+      "POST",
+      `/api/apps/${appId}/source-map-token/rotate`,
+    );
+
+    expect(await response.json()).toEqual({
+      token: "smt_new",
+      tokenPrefix: "smt_new",
+      lastUsedAt: null,
+    });
+    expect(forget).toHaveBeenCalledWith(cache.keys.apps.byToken("old"));
+  });
+
+  it("gives a service app no token (400), and a missing app 404", async () => {
+    signIn({ groups: ["admin"] });
+    spyOn(appSdkDAO, "rotateToken").mockResolvedValue(undefined);
+    const findById = spyOn(appDAO, "findById").mockResolvedValue(app as never);
+    const rotate = () =>
+      call("POST", `/api/apps/${appId}/source-map-token/rotate`);
+
+    expect((await rotate()).status).toBe(400);
+    findById.mockResolvedValue(undefined);
+    expect((await rotate()).status).toBe(404);
+  });
+});

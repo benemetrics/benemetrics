@@ -5,10 +5,11 @@
   "private": true,
   "scripts": {
     "typecheck": "bun check",
-    "test": "bun run test:unit && bun run test:dao && bun run test:integration",
+    "test": "bun run test:unit && bun run test:dao && bun run test:integration && bun run test:e2e",
     "test:unit": "bun test --parallel --preload ./backend/unit/preload.ts backend/unit/",
     "test:dao": "bun test --parallel --preload ./db/tests/preload.ts db/tests/",
-    "test:integration": "bun test --parallel=1 --timeout=30000 --preload ./e2e/preload.ts backend/tests/ e2e/",
+    "test:integration": "bun test --parallel=1 --timeout=30000 --preload ./e2e/preload.ts backend/tests/",
+    "test:e2e": "bun test --parallel=1 --timeout=30000 --preload ./e2e/preload.ts e2e/",
     "dev": "bun --hot backend/index.ts",
     "start": "bun backend/index.ts",
     "postinstall": "bun install --cwd frontend --silent",

@@ -1,0 +1,249 @@
+import { describe, expect, it } from "bun:test";
+import { db } from "db";
+import { projectDAO } from "db/dao/projects";
+import { appDAO, appSdkDAO, appServiceDAO } from "db/dao/apps";
+import { issueDAO } from "db/dao/issues";
+import { alertRuleDAO } from "db/dao/alerts/rules";
+import { sourceMapDAO } from "db/dao/source-maps";
+import { apps } from "db/schema/apps";
+import { issues } from "db/schema/issues";
+import { eq } from "drizzle-orm";
+
+const projectId = async () => (await projectDAO.create({ name: "p" })).id;
+
+const appOf = async (projectId: string, platform = "service") =>
+  (await appDAO.create({ projectId, name: "a", platform }))!;
+
+const issueOf = (appId: string, fingerprint = crypto.randomUUID()) =>
+  issueDAO.insert({
+    appId,
+    fingerprint,
+    firstRelease: null,
+    receivedAt: new Date().toISOString(),
+  });
+
+const logConfig = {
+  format: "json" as const,
+  regex: "",
+  mappings: [],
+  unmapped: "drop" as const,
+  version: 1,
+};
+
+describe("appDAO", () => {
+  it("creates, finds, renames and rotates the key of an app", async () => {
+    const project = await projectId();
+    const app = await appOf(project, "frontend");
+    expect(app).toMatchObject({ projectId: project, platform: "frontend" });
+    expect(app.publicKey).toMatch(/^[0-9a-f]{32}$/);
+    expect(await appDAO.findById(app.id)).toMatchObject({
+      ...app,
+      logConfig: null,
+      scrapeConfig: null,
+    });
+    expect(await appDAO.update(app.id, { name: "b" })).toMatchObject({
+      name: "b",
+    });
+    expect(
+      await appDAO.update(crypto.randomUUID(), { name: "b" }),
+    ).toBeUndefined();
+
+    const rotated = (await appDAO.rotatePublicKey(app.id))!;
+    expect(rotated.oldPublicKey).toBe(app.publicKey);
+    expect(rotated.publicKey).not.toBe(app.publicKey);
+    expect(await appDAO.findByPublicKey(app.publicKey)).toBeUndefined();
+    expect(await appDAO.findByPublicKey(rotated.publicKey)).toMatchObject({
+      id: app.id,
+      projectId: project,
+      logConfig: null,
+    });
+  });
+
+  it("lists any number of a project's apps a page at a time", async () => {
+    const project = await projectId();
+    await db.insert(apps).values(
+      Array.from({ length: 250 }, (_, i) => ({
+        projectId: project,
+        name: `app-${i}`,
+        platform: "service" as const,
+      })),
+    );
+    // No cap: one more still goes in.
+    await appOf(project);
+    for (const list of [appDAO.listByProject, appDAO.overviews]) {
+      const seen: string[] = [];
+      for (let cursor: string | undefined; ; ) {
+        const page = await list(project, { limit: 200, cursor });
+        seen.push(...page.map(({ id }) => id));
+        if (page.length < 200) break;
+        cursor = page.at(-1)!.id;
+      }
+      expect(seen).toHaveLength(251);
+      expect(seen).toEqual([...new Set(seen)].sort());
+    }
+  });
+
+  it("counts an app's open issues up to 1000", async () => {
+    const app = await appOf(await projectId());
+    await db.insert(issues).values(
+      Array.from({ length: 1001 }, (_, i) => ({
+        appId: app.id,
+        fingerprint: String(i),
+        lastSeen: new Date().toISOString(),
+      })),
+    );
+    await issueOf(app.id).then(() =>
+      db.update(issues).set({ status: "resolved" }).where(eq(issues.fingerprint, "0")),
+    );
+    expect(await appDAO.overviews(app.projectId)).toEqual([
+      { id: app.id, name: "a", platform: "service", openIssues: 1000 },
+    ]);
+  });
+
+  it("deletes each app once across concurrent deletes", async () => {
+    const project = await projectId();
+    const ids = (
+      await Promise.all([1, 2, 3].map(() => appOf(project, "frontend")))
+    ).map(({ id }) => id);
+    await appSdkDAO.rotateToken(ids[0]!);
+    const deleted = await Promise.all([
+      appDAO.delete(ids[0]!),
+      appDAO.delete(ids[0]!),
+      ...ids.slice(1).map((id) => appDAO.delete(id)),
+    ]);
+    expect(
+      deleted
+        .flat()
+        .map(({ id }) => id)
+        .sort(),
+    ).toEqual(ids.toSorted());
+    // The keys `forgetApps` retires, the SDK token's hash included.
+    expect(deleted.flat().find(({ id }) => id === ids[0])!.tokenHash).toMatch(
+      /^[0-9a-f]{64}$/,
+    );
+  });
+
+  it("deletes a deleted app's issues a page at a time, and gives it no more", async () => {
+    const app = await appOf(await projectId());
+    await db.insert(issues).values(
+      Array.from({ length: 1500 }, (_, i) => ({
+        appId: app.id,
+        fingerprint: `f${i}`,
+        lastSeen: new Date().toISOString(),
+      })),
+    );
+    await appDAO.delete(app.id);
+    expect(await appDAO.deleteIssues(app.id)).toHaveLength(1000);
+    expect(await appDAO.deleteIssues(app.id)).toHaveLength(500);
+    expect(await appDAO.deleteIssues(app.id)).toHaveLength(0);
+    expect(await issueOf(app.id)).toBeUndefined();
+  });
+
+  it("leaves a deleted project's apps dead until the job deletes them", async () => {
+    const project = await projectId();
+    const app = await appOf(project, "frontend");
+    const { token } = (await appSdkDAO.rotateToken(app.id))!;
+    const tokenHash = Bun.SHA256.hash(token, "hex");
+    await alertRuleDAO.create(
+      {
+        appId: app.id,
+        name: "errors",
+        trigger: "threshold",
+        metric: "error_count",
+        operator: ">",
+        threshold: 1,
+        windowSeconds: 60,
+      },
+      [],
+    );
+    expect(await appDAO.findByPublicKey(app.publicKey)).toBeDefined();
+    expect(await appSdkDAO.findByTokenHash(tokenHash)).toBeDefined();
+    expect(await alertRuleDAO.listEnabled(app.id, "threshold")).toHaveLength(1);
+
+    await projectDAO.delete(project, async () => {});
+
+    expect(await appDAO.findByPublicKey(app.publicKey)).toBeUndefined();
+    expect(await appSdkDAO.findByTokenHash(tokenHash)).toBeUndefined();
+    expect(await alertRuleDAO.listEnabled(app.id, "threshold")).toEqual([]);
+    expect(
+      await appDAO.create({ projectId: project, name: "b", platform: "service" }),
+    ).toBeUndefined();
+    expect((await appDAO.delete(app.id)).map(({ id }) => id)).toEqual([app.id]);
+  });
+});
+
+describe("appServiceDAO", () => {
+  it("keeps log and scrape setups to service apps", async () => {
+    const project = await projectId();
+    const service = await appOf(project);
+    const saved = await appServiceDAO.set(service.id, { logConfig });
+    expect(saved).toMatchObject({
+      logConfig,
+      scrapeConfig: null,
+      publicKey: service.publicKey,
+    });
+    expect(await appDAO.findByPublicKey(service.publicKey)).toMatchObject({
+      logConfig,
+    });
+
+    const sdk = await appOf(project, "backend");
+    await expect(appServiceDAO.set(sdk.id, { logConfig })).rejects.toThrow();
+    await expect(
+      appServiceDAO.set(crypto.randomUUID(), { logConfig }),
+    ).rejects.toThrow();
+  });
+
+  it("clears a scrape target, and nothing on an app without one", async () => {
+    const project = await projectId();
+    const app = await appOf(project);
+    await appServiceDAO.set(app.id, {
+      scrapeConfig: { url: "http://metrics.local/metrics", frequency: 60, prefixes: [] },
+    });
+    await appServiceDAO.clearScrapeConfig(app.id);
+    expect(await appDAO.findById(app.id)).toMatchObject({
+      logConfig: null,
+      scrapeConfig: null,
+    });
+    await appServiceDAO.clearScrapeConfig((await appOf(project, "backend")).id);
+  });
+});
+
+describe("appSdkDAO", () => {
+  it("rotates an SDK app's token, and gives a service app none", async () => {
+    const project = await projectId();
+    const app = await appOf(project, "frontend");
+    const first = (await appSdkDAO.rotateToken(app.id))!;
+    expect(first.oldTokenHash).toBeNull();
+    const second = (await appSdkDAO.rotateToken(app.id))!;
+    expect(second.oldTokenHash).toBe(Bun.SHA256.hash(first.token, "hex"));
+    expect(await appSdkDAO.findToken(app.id)).toEqual({
+      tokenPrefix: second.token.slice(0, 8),
+      lastUsedAt: null,
+    });
+    expect(
+      await appSdkDAO.rotateToken((await appOf(project)).id),
+    ).toBeUndefined();
+  });
+});
+
+describe("sourceMapDAO", () => {
+  it("stores maps for an SDK app, none once it is deleted, and deletes them a page at a time", async () => {
+    const app = await appOf(await projectId(), "frontend");
+    await appSdkDAO.rotateToken(app.id);
+    const map = (release: string) => ({
+      release,
+      dist: null,
+      filename: "a.js.map",
+      debugId: null,
+      checksum: "c",
+    });
+    expect(await sourceMapDAO.create(app.id, [map("1")])).toHaveLength(1);
+    expect(await sourceMapDAO.find(app.id, "1", [])).toHaveLength(1);
+
+    await appDAO.delete(app.id);
+    expect(await sourceMapDAO.create(app.id, [map("2")])).toEqual([]);
+    // The rows are left for the app delete job.
+    expect(await sourceMapDAO.deleteByApp(app.id)).toHaveLength(1);
+    expect(await sourceMapDAO.find(app.id, "1", [])).toEqual([]);
+  });
+});

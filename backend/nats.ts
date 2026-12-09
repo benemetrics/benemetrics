@@ -6,8 +6,10 @@ import {
 } from "@nats-io/jetstream";
 import { env } from "bun";
 import { STREAM_CONSUMERS } from "./stream-consumers";
+import { natsEvents } from "clickhouse/schema/events";
 import { natsFlagExposures } from "clickhouse/schema/flag-exposures";
 import { natsFlagMetrics } from "clickhouse/schema/flag-metrics";
+import { natsMetrics } from "clickhouse/schema/metrics";
 
 class Bucket {
   private buffers = new Map<string, unknown[]>();
@@ -150,10 +152,16 @@ await ensureStream({
 
 export const natsStream = manager.jetstream();
 
-// Durable consumers for backend consumers (consumer.ts). JetStream validates
-// that stream and consumer names do not contain dots, so these names are
-// dot-free. Idempotent: re-running against existing consumers is a no-op.
-const consumerConfigs = [
+// Durable consumers for the backend consumers (consumer.ts) and the
+// ClickHouse engine tables. JetStream validates that stream and consumer
+// names do not contain dots, so these names are dot-free. Idempotent:
+// re-running against existing consumers reconciles their config.
+const consumerConfigs: Array<{
+  stream: string;
+  name: string;
+  subject: string;
+  maxDeliver?: number;
+}> = [
   {
     stream: STREAMS.CONSUMERS,
     name: STREAM_CONSUMERS.events,
@@ -172,18 +180,16 @@ const consumerConfigs = [
     name: STREAM_CONSUMERS.appPurges,
     subject: TOPICS.APP_PURGE,
   },
-  // The flag tables' NATS engine tables pull from these; ClickHouse does not
-  // create its consumer, so it must exist before the engine table attaches.
-  {
-    stream: STREAMS.CONSUMERS,
-    name: natsFlagExposures.spec.consumer,
-    subject: natsFlagExposures.spec.subject,
-  },
-  {
-    stream: STREAMS.CONSUMERS,
-    name: natsFlagMetrics.spec.consumer,
-    subject: natsFlagMetrics.spec.subject,
-  },
+  // Every ClickHouse NATS engine table pulls from its own durable consumer.
+  // ClickHouse never creates it, and the engine table attaches by name at
+  // ClickHouse init, so it is created here, before.
+  ...[natsEvents, natsMetrics, natsFlagExposures, natsFlagMetrics].map(
+    ({ spec }) => ({
+      stream: STREAMS.CONSUMERS,
+      name: spec.consumer,
+      subject: spec.subject,
+    }),
+  ),
 ];
 for (const { stream, name, subject, maxDeliver } of consumerConfigs) {
   const config = {

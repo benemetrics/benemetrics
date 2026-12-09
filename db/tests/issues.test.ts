@@ -52,6 +52,27 @@ describe("issueDAO", () => {
     }))!;
   };
 
+  it("counts the app's issues created since a time", async () => {
+    const app = await appOf();
+    const since = new Date().toISOString();
+    for (const fingerprint of ["a", "b", "a"])
+      await issueDAO.insert({
+        appId: app.id,
+        fingerprint,
+        firstRelease: null,
+        receivedAt: new Date().toISOString(),
+      });
+
+    expect(await issueDAO.countNewSince(app.id, since)).toBe(2);
+    expect(
+      await issueDAO.countNewSince(
+        app.id,
+        new Date(Date.now() + 60_000).toISOString(),
+      ),
+    ).toBe(0);
+    expect(await issueDAO.countNewSince((await appOf()).id, since)).toBe(0);
+  });
+
   it("advances last_seen when an issue repeats", async () => {
     const app = await appOf();
     const later = new Date(Date.now() + 1000).toISOString();

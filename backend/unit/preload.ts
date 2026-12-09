@@ -43,8 +43,15 @@ mock.module("../nats", () => ({
   ...topics,
   CONSUMERS: STREAM_CONSUMERS,
   nats: { publish: unreachable("NATS") },
-  manager: {},
-  natsStream: { publish: unreachable("NATS"), consumers: {} },
+  manager: {
+    streams: { get: unreachable("NATS") },
+    direct: { getBatch: unreachable("NATS") },
+  },
+  natsStream: {
+    publish: unreachable("NATS"),
+    consumers: {},
+    streams: { get: unreachable("NATS") },
+  },
   live: unreachable("NATS"),
   events: { push: unreachable("NATS") },
   metrics: { push: unreachable("NATS") },

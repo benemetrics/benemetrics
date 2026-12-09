@@ -2,7 +2,8 @@
  * Admin API test: the notification DLQ lives in JetStream and is fed by
  * MAX_DELIVERIES advisories. The original delivery stays in the QUEUE
  * stream, so the API resolves it back by `stream_seq` to list, page,
- * dismiss or resend it.
+ * dismiss or resend it. The paging math, the fallbacks and the input checks
+ * are unit tested (backend/unit/notifications.test.ts).
  */
 
 import {
@@ -175,15 +176,5 @@ describe("Admin: notification DLQ", () => {
       subscription.unsubscribe();
       await pump;
     }
-  });
-
-  it("answers unknown entries: dismiss is a no-op, resend is a 404", async () => {
-    const dismiss = await dlq("999999999", "DELETE");
-    expect(dismiss.status).toBe(200);
-    expect((await dlq("999999999/resend", "POST")).status).toBe(404);
-  });
-
-  it("answers an empty list when the DLQ has no entries", async () => {
-    expect(await list()).toEqual([]);
   });
 });

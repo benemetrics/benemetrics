@@ -222,7 +222,7 @@ describe("Projects & Apps across services", () => {
     await storeSourceMaps(app.id, [
       { release: "1", dist: null, filename: "a.js.map", debugId: null, body: "{}" },
     ]);
-    const [map] = await sourceMapDAO.find(app.id, "1", []);
+    const [map] = await sourceMapDAO.find(app.id, "1", [], ["a.js"]);
     const body = objectStore().file(`sourcemaps/${app.id}/${map!.checksum}`);
     expect(await body.exists()).toBe(true);
     await issueDAO.insert({
@@ -232,14 +232,14 @@ describe("Projects & Apps across services", () => {
       receivedAt: new Date().toISOString(),
     });
 
-    expect((await apiRequest("DELETE", `/api/apps/${app.id}`)).status).toBe(200);
+    expect((await apiRequest("DELETE", `/api/projects/${project.id}/apps/${app.id}`)).status).toBe(200);
     expect(
       await waitFor(
         () => body.exists(),
         (exists) => !exists,
       ),
     ).toBe(false);
-    expect(await sourceMapDAO.find(app.id, "1", [])).toEqual([]);
+    expect(await sourceMapDAO.find(app.id, "1", [], ["a.js"])).toEqual([]);
     expect(
       await waitFor(
         () => db.$count(issues, eq(issues.appId, app.id)),

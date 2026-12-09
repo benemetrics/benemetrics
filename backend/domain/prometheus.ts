@@ -107,19 +107,24 @@ async function scrapeTarget(target: {
 
 export async function scrapeDueTargets(): Promise<void> {
   try {
-    const queue = (await appServiceDAO.claimDueScrapes()).values();
-    await Promise.all(
-      Array.from({ length: 10 }, async () => {
-        for (const target of queue) {
-          await scrapeTarget(target).catch((err) => {
-            console.error(
-              `[metrics] scrape failed for ${target.id}:`,
-              err instanceof Error ? err.message : err,
-            );
-          });
-        }
-      }),
-    );
+    // A claim of up to 200 at a time, until one comes back short.
+    for (let claimed = 200; claimed === 200; ) {
+      const targets = await appServiceDAO.claimDueScrapes();
+      claimed = targets.length;
+      const queue = targets.values();
+      await Promise.all(
+        Array.from({ length: 10 }, async () => {
+          for (const target of queue) {
+            await scrapeTarget(target).catch((err) => {
+              console.error(
+                `[metrics] scrape failed for ${target.id}:`,
+                err instanceof Error ? err.message : err,
+              );
+            });
+          }
+        }),
+      );
+    }
   } catch (err) {
     console.error(
       "[metrics] scrape sweep failed:",

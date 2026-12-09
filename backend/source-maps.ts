@@ -157,8 +157,29 @@ export async function symbolicateFrames(appId: string, payload: any) {
     if (debugId) debugIdOf.set(code_file, debugId);
   }
   if (!release && !debugIdOf.size) return;
-  // Newest first, so `find` picks a debug ID's latest upload.
-  const rows = await sourceMapDAO.find(appId, release, debugIdOf.values());
+  const frames = values
+    .flatMap((value) => value?.stacktrace?.frames ?? [])
+    .filter(Boolean);
+  // The path a `~/` artifact name matches on any scheme and host, as in
+  // Sentry: `https://cdn/app.js` and `app:///app.js` are both `~/app.js`.
+  const pathOf = (filename: string) =>
+    filename[0] === "/" ? filename : URL.parse(filename)?.pathname;
+  const basenameOf = (filename: string) => filename.split(/[\\/]/).at(-1)!;
+  // Newest first, so `find` picks a debug ID's latest upload. The basenames
+  // of each frame's file and of its path (a URL's query string is in the
+  // first, not the second): every way `bestFor` matches by name.
+  const rows = await sourceMapDAO.find(appId, release, [...debugIdOf.values()], [
+    ...new Set(
+      frames
+        .map(({ filename }) => filename)
+        .filter((filename) => typeof filename === "string")
+        .flatMap((filename: string) =>
+          [filename, pathOf(filename)]
+            .filter((name) => name !== undefined)
+            .map(basenameOf),
+        ),
+    ),
+  ]);
   const maps = rows.filter((row) => row.release === release);
 
   // The artifact for a frame's file. The event's dist wins over the
@@ -170,14 +191,12 @@ export async function symbolicateFrames(appId: string, payload: any) {
     const debugId = debugIdOf.get(filename);
     const byId = rows.find((row) => row.debugId === debugId);
     if (byId) return byId;
-    // The path a `~/` artifact name matches on any scheme and host, as in
-    // Sentry: `https://cdn/app.js` and `app:///app.js` are both `~/app.js`.
-    const path = filename[0] === "/" ? filename : URL.parse(filename)?.pathname;
-    const basename = filename.split(/[\\/]/).at(-1);
+    const path = pathOf(filename);
+    const basename = basenameOf(filename);
     const tiers = [
       (file: string) => file === filename,
       (file: string) => path !== undefined && file === `~${path}`,
-      (file: string) => file.split(/[\\/]/).at(-1) === basename,
+      (file: string) => basenameOf(file) === basename,
     ];
     const found = [dist, null]
       .values()
@@ -194,8 +213,7 @@ export async function symbolicateFrames(appId: string, payload: any) {
     return found?.length === 1 ? found[0] : undefined;
   };
 
-  const frames = values.flatMap((value) => value?.stacktrace?.frames ?? []);
-  for (const frame of frames.filter(Boolean)) {
+  for (const frame of frames) {
     const { filename, lineno, colno } = frame;
     if (
       typeof filename !== "string" ||

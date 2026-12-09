@@ -29,25 +29,30 @@ export function startAlertSweeper() {
         // sweep instead of hammering the circuit.
         if (isClickHouseCircuitOpen()) return;
 
-        const apps = await alertRuleDAO.listThresholdApps();
-        await Promise.all(
-          Array.from(
-            {
-              length: Math.max(
-                1,
-                Number(process.env.ALERT_SWEEPER_CONCURRENCY) || 8,
-              ),
-            },
-            async () => {
-              for (let app = apps.shift(); app; app = apps.shift()) {
-                const { appId, projectId } = app;
-                await evaluateThresholdRules(appId, projectId).catch((err) =>
-                  console.error(`[alerting] app ${appId} sweep failed:`, err),
-                );
-              }
-            },
-          ),
-        );
+        // A page of apps at a time, each page evaluated before the next.
+        for (
+          let apps = await alertRuleDAO.listThresholdApps();
+          apps.length > 0;
+          apps = await alertRuleDAO.listThresholdApps(apps.at(-1)!.appId)
+        ) {
+          const queue = apps.values();
+          await Promise.all(
+            Array.from(
+              {
+                length: Math.max(
+                  1,
+                  Number(process.env.ALERT_SWEEPER_CONCURRENCY) || 8,
+                ),
+              },
+              async () => {
+                for (const { appId, projectId } of queue)
+                  await evaluateThresholdRules(appId, projectId).catch((err) =>
+                    console.error(`[alerting] app ${appId} sweep failed:`, err),
+                  );
+              },
+            ),
+          );
+        }
       } catch (err) {
         // Bun.cron treats a rejection as an unhandled rejection, which can
         // exit the process. The sweep must contain its own failures.

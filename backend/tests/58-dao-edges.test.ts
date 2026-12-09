@@ -163,7 +163,7 @@ describe("DAO scoping and bookkeeping", () => {
       platform: "service",
     }))!;
 
-    expect(await appSdkDAO.rotateToken(app.id)).toBeUndefined();
+    expect(await appSdkDAO.rotateToken(app.id)).toBeNull();
     expect(await appSdkDAO.findToken(app.id)).toBeUndefined();
     await expect(
       db
@@ -269,7 +269,7 @@ describe("source-map symbolication lookup", () => {
       },
     ]);
 
-    const rows = await sourceMapDAO.find(app.id, "3.0.0", []);
+    const rows = await sourceMapDAO.find(app.id, "3.0.0", [], ["app.js"]);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.filename).toBe("app.js.map");
     expect(
@@ -283,14 +283,14 @@ describe("source-map symbolication lookup", () => {
     const project = await makeProject();
     const app = await makeApp(project.id);
     await appSdkDAO.rotateToken(app.id);
-    await appDAO.delete(app.id);
+    await appDAO.delete(app.id, project.id);
     const body = JSON.stringify({ deleted: uniq() });
 
     await storeSourceMaps(app.id, [
       { release: "1", dist: null, filename: "a.js.map", debugId: null, body },
     ]);
 
-    expect(await sourceMapDAO.find(app.id, "1", [])).toEqual([]);
+    expect(await sourceMapDAO.find(app.id, "1", [], ["a.js"])).toEqual([]);
     expect(
       await objectStore()
         .file(`sourcemaps/${app.id}/${Bun.SHA256.hash(body, "hex")}`)

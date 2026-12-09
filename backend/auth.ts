@@ -69,18 +69,22 @@ export function isMutation(request: Request): boolean {
   return !["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase());
 }
 
+/** The cache roots of the apps' ingest key and source map upload token. */
+export const appRoots = (gone: AppKeys[]) =>
+  gone.flatMap(({ publicKey, tokenHash }) => [
+    keys.apps.byPublicKey(publicKey),
+    ...(tokenHash ? [keys.apps.byToken(tokenHash)] : []),
+  ]);
+
 /**
- * Retires every cached value of the apps, the access answers included (they
- * live in the scopes tree); call after the commit.
+ * Retires every cached value of the deleted apps, the access answers
+ * included (they live in the scopes tree); nothing when none was deleted.
+ * Call after the commit. The project delete job forgets `appRoots` alone:
+ * the route already retired the scopes, and its apps are out of reach.
  */
-export const forgetApps = (gone: AppKeys[]) =>
-  forget(
-    keys.scopes,
-    ...gone.flatMap(({ publicKey, tokenHash }) => [
-      keys.apps.byPublicKey(publicKey),
-      ...(tokenHash ? [keys.apps.byToken(tokenHash)] : []),
-    ]),
-  );
+export const forgetApps = async (gone: AppKeys[]) => {
+  if (gone.length > 0) await forget(keys.scopes, ...appRoots(gone));
+};
 
 function publicKey(request: Request) {
   const key = (

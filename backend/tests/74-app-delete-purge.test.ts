@@ -82,17 +82,20 @@ async function stored(app: { projectId: string; appId: string }, key: string) {
   return { counts, replay: await objectStore().exists(key) };
 }
 
-const deleteApp = (appId: string, query = "") =>
-  handleFetch(`${TEST_ORIGIN}/api/apps/${appId}${query}`, {
-    method: "DELETE",
-    headers: ADMIN_HEADERS,
-  });
+const deleteApp = (
+  app: { projectId: string; appId: string },
+  query = "",
+) =>
+  handleFetch(
+    `${TEST_ORIGIN}/api/projects/${app.projectId}/apps/${app.appId}${query}`,
+    { method: "DELETE", headers: ADMIN_HEADERS },
+  );
 
 describe("App delete", () => {
   it("keeps the stored data without purge", async () => {
     const app = await startTestApp();
     const key = await seed(app);
-    expect((await deleteApp(app.appId)).status).toBe(200);
+    expect((await deleteApp(app)).status).toBe(200);
     expect(await stored(app, key)).toEqual({ counts: [1, 1, 1], replay: true });
     await objectStore().delete(key);
   });
@@ -103,7 +106,7 @@ describe("App delete", () => {
     // The delay stays set until the delete job has queued the purge with it.
     process.env.APP_PURGE_DELAY_MS = "1500";
     try {
-      expect((await deleteApp(app.appId, "?purge=true")).status).toBe(200);
+      expect((await deleteApp(app, "?purge=true")).status).toBe(200);
       expect(
         (
           await handleFetch(`${TEST_ORIGIN}/api/apps/${app.appId}`, {
@@ -115,6 +118,25 @@ describe("App delete", () => {
         counts: [1, 1, 1],
         replay: true,
       });
+      expect(
+        await waitFor(
+          () => stored(app, key),
+          (state) => !state.replay && state.counts.every((c) => c === 0),
+        ),
+      ).toEqual({ counts: [0, 0, 0], replay: false });
+    } finally {
+      delete process.env.APP_PURGE_DELAY_MS;
+    }
+  });
+
+  it("purges an app deleted earlier without purge", async () => {
+    const app = await startTestApp();
+    const key = await seed(app);
+    expect((await deleteApp(app)).status).toBe(200);
+    process.env.APP_PURGE_DELAY_MS = "500";
+    try {
+      // Access is the project's, so the repeat reaches the route.
+      expect((await deleteApp(app, "?purge=true")).status).toBe(200);
       expect(
         await waitFor(
           () => stored(app, key),
@@ -141,7 +163,7 @@ describe("App delete", () => {
     const deletedKey = await seed(deleted);
     process.env.APP_PURGE_DELAY_MS = "500";
     try {
-      await deleteApp(deleted.appId, "?purge=true");
+      await deleteApp(deleted, "?purge=true");
       expect(
         await waitFor(
           () => stored(deleted, deletedKey),
@@ -216,6 +238,6 @@ describe("App delete", () => {
 
   it("rejects an unknown purge value", async () => {
     const app = await startTestApp();
-    expect((await deleteApp(app.appId, "?purge=yes")).status).toBe(400);
+    expect((await deleteApp(app, "?purge=yes")).status).toBe(400);
   });
 });

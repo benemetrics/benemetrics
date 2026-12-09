@@ -373,7 +373,10 @@ describe("Releases (auto-created from ingestion)", () => {
     });
     await waitForRelease(appId, "10.0.0");
 
-    const response = await apiRequest("DELETE", `/api/apps/${appId}`);
+    const response = await apiRequest(
+      "DELETE",
+      `/api/projects/${projectId}/apps/${appId}`,
+    );
     expect(response.status).toBe(200);
 
     // The app is out of scope after deletion, so its releases are gone too.

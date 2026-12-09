@@ -7,8 +7,19 @@ import {
 } from "db/schema/alerts";
 import { apps } from "db/schema/apps";
 import type { AlertTrigger } from "backend/protocol/alerting";
-import { and, desc, eq, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
-import { cursorLimit } from "../cursor";
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  isNull,
+  lt,
+  lte,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
+import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { one, whereNotNull } from "db/utils";
 
 // The rule with its target channels: their ids for the evaluator, and named
@@ -93,7 +104,9 @@ export const alertRuleDAO = {
       conn,
     ),
 
-  listThresholdApps: () =>
+  // The sweeper: a page of the apps with an enabled threshold rule (up to
+  // 200, in app id order, after `after`).
+  listThresholdApps: (after?: string) =>
     db
       .selectDistinct({ appId: alertRules.appId, projectId: apps.projectId })
       .from(alertRules)
@@ -102,8 +115,11 @@ export const alertRuleDAO = {
         and(
           eq(alertRules.trigger, "threshold"),
           eq(alertRules.isEnabled, true),
+          whereNotNull(gt, alertRules.appId, after),
         ),
-      ),
+      )
+      .orderBy(alertRules.appId)
+      .limit(MAX_LIMIT),
 
   updateMerged: async (
     appId: string,

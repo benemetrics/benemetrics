@@ -76,9 +76,10 @@ if (import.meta.main) {
       try {
         const cutoff = await retentionCutoff();
         if (cutoff === new Date(0).toISOString()) return;
-        const deleted = await issueDAO.deleteStale(
-          new Date(Date.parse(cutoff) - 86_400_000).toISOString(),
-        );
+        const before = new Date(Date.parse(cutoff) - 86_400_000).toISOString();
+        let deleted = 0;
+        for (let page = 1000; page === 1000; deleted += page)
+          page = await issueDAO.deleteStale(before);
         if (deleted > 0) {
           console.log(`[issues] deleted ${deleted} stale issues`);
         }

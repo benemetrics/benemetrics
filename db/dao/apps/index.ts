@@ -14,7 +14,7 @@ import { projects } from "db/schema/project";
 import { issues } from "db/schema/issues";
 import type { ScrapeConfig } from "shared/apps";
 import { eq, and, asc, gt, inArray, isNotNull, ne, sql } from "drizzle-orm";
-import { cursorLimit } from "../cursor";
+import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { one, whereNotNull } from "db/utils";
 
 export const appDAO = {
@@ -124,11 +124,14 @@ export const appDAO = {
       })
       .then(([row]) => row),
 
-  // The app's row, with its SDK token, setups and alert rules (cascade),
-  // returning its keys for `forgetApps`; its issues are left to the app
-  // delete job (deleteIssues).
-  delete: (id: string): Promise<AppKeys[]> =>
-    db.delete(apps).where(eq(apps.id, id)).returning(appKeyFields),
+  // The app's row, if in the project, with its SDK token, setups and alert
+  // rules (cascade), returning its keys for `forgetApps`; its issues and
+  // source maps are left to the app delete job (deleteIssues).
+  delete: (id: string, projectId: string): Promise<AppKeys[]> =>
+    db
+      .delete(apps)
+      .where(and(eq(apps.id, id), eq(apps.projectId, projectId)))
+      .returning(appKeyFields),
 
   // The app delete job: a page of a deleted app's issues (up to 1000).
   deleteIssues: (appId: string) =>
@@ -168,6 +171,10 @@ export const appServiceDAO = {
       })
       .then(one),
 
+  // Claims up to 200 due scrapes (marks them scraped now); the scraper
+  // claims again until a claim comes back short. A deleted project's apps
+  // are never due. `skip locked`: replicas claiming at once split the due
+  // scrapes instead of waiting on each other.
   claimDueScrapes: () =>
     db
       .update(appServices)
@@ -176,8 +183,22 @@ export const appServiceDAO = {
       .where(
         and(
           eq(apps.id, appServices.appId),
-          isNotNull(appServices.scrapeConfig),
-          sql`(${appServices.scrapedAt} is null or ${appServices.scrapedAt} <= now() - make_interval(secs => (${appServices.scrapeConfig}->>'frequency')::int - 5))`,
+          inArray(
+            appServices.appId,
+            db
+              .select({ appId: appServices.appId })
+              .from(appServices)
+              .innerJoin(apps, eq(apps.id, appServices.appId))
+              .innerJoin(projects, eq(projects.id, apps.projectId))
+              .where(
+                and(
+                  isNotNull(appServices.scrapeConfig),
+                  sql`(${appServices.scrapedAt} is null or ${appServices.scrapedAt} <= now() - make_interval(secs => (${appServices.scrapeConfig}->>'frequency')::int - 5))`,
+                ),
+              )
+              .limit(MAX_LIMIT)
+              .for("update", { of: appServices, skipLocked: true }),
+          ),
         ),
       )
       .returning({
@@ -210,32 +231,59 @@ export const appSdkDAO = {
       .where(eq(appSdks.tokenHash, tokenHash))
       .then(([row]) => row),
 
+  // A new token for the app, in one statement with the app's lookup:
+  // undefined for no app (404), null for a service app (no source maps).
   rotateToken: async (appId: string) => {
     const token = `smt_${crypto.randomUUID().replaceAll("-", "")}`;
     const tokenHash = Bun.SHA256.hash(token, "hex");
     const tokenPrefix = token.slice(0, 8);
+    const app = db.$with("app").as(
+      db
+        .select({ appId: apps.id, platform: apps.platform })
+        .from(apps)
+        .where(eq(apps.id, appId)),
+    );
+    const rotated = db.$with("rotated").as(
+      db
+        .insert(appSdks)
+        .select(
+          db
+            .select({
+              appId: app.appId,
+              platform: app.platform,
+              tokenHash: sql`${tokenHash}`.as("token_hash"),
+              tokenPrefix: sql`${tokenPrefix}`.as("token_prefix"),
+            })
+            .from(app)
+            .where(ne(app.platform, "service")),
+        )
+        .onConflictDoUpdate({
+          target: appSdks.appId,
+          set: { tokenHash, tokenPrefix, lastUsedAt: null },
+        })
+        .returning({
+          appId: appSdks.appId,
+          lastUsedAt: appSdks.lastUsedAt,
+          oldTokenHash: sql<string | null>`old.token_hash`.as("old_token_hash"),
+        }),
+    );
     const [row] = await db
-      .insert(appSdks)
-      .select(
-        db
-          .select({
-            appId: apps.id,
-            platform: apps.platform,
-            tokenHash: sql`${tokenHash}`.as("token_hash"),
-            tokenPrefix: sql`${tokenPrefix}`.as("token_prefix"),
-          })
-          .from(apps)
-          .where(and(eq(apps.id, appId), ne(apps.platform, "service"))),
-      )
-      .onConflictDoUpdate({
-        target: appSdks.appId,
-        set: { tokenHash, tokenPrefix, lastUsedAt: null },
+      .with(app, rotated)
+      .select({
+        rotated: rotated.appId,
+        lastUsedAt: rotated.lastUsedAt,
+        oldTokenHash: rotated.oldTokenHash,
       })
-      .returning({
-        ...tokenFields,
-        oldTokenHash: sql<string | null>`old.token_hash`,
-      });
-    return row && { ...row, token };
+      .from(app)
+      .leftJoin(rotated, eq(rotated.appId, app.appId));
+    if (!row) return undefined;
+    if (row.rotated === null) return null;
+    return {
+      token,
+      tokenPrefix,
+      lastUsedAt: row.lastUsedAt,
+      oldTokenHash: row.oldTokenHash,
+    };
   },
 
   touchLastUsed: (appId: string) =>

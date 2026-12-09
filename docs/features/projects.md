@@ -29,6 +29,7 @@ routes neither list nor change.
 | `GET /api/projects/:id/overview/apps`| Readers               |
 | `PATCH /api/projects/:id`            | Writers               |
 | `POST /api/projects/:id/apps`        | Writers               |
+| `DELETE /api/projects/:id/apps/:appId` | Writers             |
 | `POST /api/projects`                 | Admins                |
 | `POST /api/projects/:id/duplicate`   | Admins                |
 | `DELETE /api/projects/:id`           | Admins                |
@@ -198,7 +199,9 @@ The page never loads every rule, grant or link:
   copy is gone. A copy's id is its source app's id with the first 48 bits,
   the UUIDv7 timestamp, taken from the copy's project id, the time of the
   duplication: fixed for the job, so a redelivery starts over and its
-  already copied pages insert nothing (`ON CONFLICT DO NOTHING`). The
+  already copied pages insert nothing (`ON CONFLICT DO NOTHING`). Known
+  and accepted: a copied app deleted between a failed run and its
+  redelivery is copied again, as nothing records which copies existed. The
   copies sort by their random bits among themselves, not in the source's
   order. The copy's row is read under a key-share lock, as `appDAO.create`
   does, so a delete of the copy waits for the page, and its delete job
@@ -256,8 +259,11 @@ The page never loads every rule, grant or link:
   replays by project, not by app. Then it takes the apps one at a time,
   since much cascades from each: it queues the app's delete job without
   purge (see [apps.md](apps.md#lifecycle); that job deletes the app's
-  issues and source maps), then deletes the app's row (`appDAO.delete`), calls
-  `forgetApps` and `working()` to extend the ack deadline, until none is
+  issues and source maps), then deletes the app's row (`appDAO.delete`),
+  forgets the app's own keys (`appRoots`: the route already retired the
+  scopes, and the project's apps are out of everyone's reach, so retiring
+  them again per app would empty every user's access cache once per app),
+  and calls `working()` to extend the ack deadline, until none is
   left. Queued first, so a crash between the two leaves the app to the
   redelivery, whose repeat publish the duplicate window drops. A failure
   naks with a 5 s delay. No lock is needed: deletes racing on one app
@@ -267,6 +273,6 @@ The page never loads every rule, grant or link:
   requests interleave their transactions as in production.
 - Creating a project or an app forgets nothing: the new links reach every
   cached source, and no cached answer is for a project that did not exist.
-  A grant or rule write calls `forget(keys.scopes)`. A project or app
-  delete calls `forgetApps`, which forgets the scopes (the app answers live
-  there) and each app's cache roots.
+  A grant or rule write calls `forget(keys.scopes)`. A project delete
+  forgets the scopes; an app delete calls `forgetApps`, which forgets the
+  scopes (the app answers live there) and each app's cache roots.

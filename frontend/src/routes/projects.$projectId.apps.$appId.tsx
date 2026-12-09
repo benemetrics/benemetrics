@@ -269,7 +269,7 @@ export default function AppLayout() {
         onConfirm={async () => {
           setAction(null);
           try {
-            await api.delete(`/api/apps/${app.id}?purge=${purge}`);
+            await api.delete(`/api/projects/${project.id}/apps/${app.id}?purge=${purge}`);
             toast.success("App deleted");
             navigate({
               to: "/projects/$projectId",

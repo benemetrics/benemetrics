@@ -181,17 +181,24 @@ of them.
   metrics, issue events and replays after `APP_PURGE_DELAY_MS`
   (default 1 hour). The delay lets events already in flight land first.
   The app delete job queues it once the app's row is gone, and the purge
-  still skips an app that exists. Deleting a project with `purge=true`
+  still skips an app that exists. The delete route lives under the project
+  (`DELETE /api/projects/:projectId/apps/:appId`), whose access outlives
+  the app, so a repeat with `purge=true` after a plain delete still queues
+  the purge. Deleting a project with `purge=true`
   queues one purge of the whole project instead, from the project delete
   job ([projects.md](projects.md#lifecycle)).
-- **How the delete runs:** the route queues the app delete job
-  (`benemetrics.apps.delete` on the QUEUE stream, `{ projectId, appId,
-  purge }`, message id `app-delete:<appId>:<purge>`), then deletes the
-  app's row (`appDAO.delete`; its SDK token, setups and alert rules
-  cascade) and forgets its keys. Queued first, so a failed publish changes
-  nothing (500) and a failed delete still leaves the job to delete the
-  row. The job (`backend/consumer.ts`) deletes the row too (a no-op once
-  gone), then the app's issues 1000 per statement (`appDAO.deleteIssues`),
+- **How the delete runs:** the route (writers of the project) queues the
+  app delete job (`benemetrics.apps.delete` on the QUEUE stream,
+  `{ projectId, appId, purge }`, message id `app-delete:<appId>:<purge>`),
+  then deletes the app's row if it is in the project (`appDAO.delete`; its
+  SDK token, setups and alert rules cascade) and forgets its keys and the
+  scopes (`forgetApps`, nothing when no row went). Queued first, so a
+  failed publish changes nothing (500) and a failed delete still leaves
+  the job to delete the row. The app id comes from the request, so the
+  job deletes the row only within the project (then forgets as the route
+  does: the route's delete failed) and stops at once for an app that
+  still exists, which is another project's. Then it deletes the app's
+  issues 1000 per statement (`appDAO.deleteIssues`),
   then its source map rows 1000 per statement (`sourceMapDAO.deleteByApp`),
   then their bodies (`sourcemaps/<appId>/` in the bucket), then, with
   `purge`, queues the purge. The rows go before the bodies, so a
@@ -236,8 +243,8 @@ live here.
   violation is their 409, like every foreign key violation.
 - `app_sdks` does the same for the SDK platforms. Its row has no single
   platform to default to, so the rotation copies it from `apps` in one
-  `insert … select` that skips service apps; an empty result is the
-  rotation's 400.
+  `insert … select` that skips service apps. The same statement reads the
+  app, so no app (404) and a service app (400) need no second query.
 - Source maps live in the S3 bucket (`benemetrics` by default; S3 is
   required), not in Postgres. A `source_maps` row holds a map's identity
   (release, dist, filename, debug ID) and the SHA-256 of its body, stored
@@ -247,6 +254,13 @@ live here.
   assemble stores every body, then the bundle's rows in one statement
   (the last map wins a repeated identity, as one statement cannot update
   a row twice).
+- Symbolication reads only the maps an event's frames can use, newest
+  first and at most 200: those of its debug IDs, and the release's maps
+  whose file, minus `.map`, has the basename of a frame's file or of its
+  URL path (a query string stays in the first, not the second). Every way
+  a frame matches a map by name (its URL, `~/path`, its basename) is one of
+  those, so the filter drops no candidate; a release holds any number of
+  maps.
 - Upload chunks go to `sourcemaps/chunks/<appId>/<sha1>`; the assemble
   accepts only SHA-1 names, since each names a key. They stay until the
   bucket lifecycle expires them after a day (S3's shortest), as the CLI
@@ -308,7 +322,9 @@ live here.
   the key returns `old.public_key`, rotating the upload token returns
   `old.token_hash`, saving the log setup returns the app's public key, and
   deleting an app or project returns each app's id, public key and token
-  hash (`appKeyFields`), which `forgetApps` forgets.
+  hash (`appKeyFields`), which `forgetApps` forgets with the scopes (the
+  project delete job forgets `appRoots` alone: see
+  [projects.md](projects.md#implementation-notes)).
 - Permissions are resolved once per request by the resolver of
   `routes/authenticated/index.ts`, through `accessFor(user)`
   (`backend/access.ts`). An app's access is its project's, cached with its
@@ -397,10 +413,14 @@ resolved.
 
 ### Scraping
 
-- The schedule is the `scraped_at` column of `app_services`. Each sweep runs
-  one `UPDATE … RETURNING` that claims the due targets and stamps them, so
-  replicas share one schedule without a lock: Postgres row locks hand each
-  target to exactly one sweeper. Saving a scrape setup clears `scraped_at`,
+- The schedule is the `scraped_at` column of `app_services`. Each sweep
+  claims the due targets 200 at a time with an `UPDATE … RETURNING` that
+  stamps them, until a claim comes back short. The claim picks its rows
+  `FOR UPDATE SKIP LOCKED`, so replicas share one schedule without a lock
+  and without waiting on each other: each target goes to exactly one
+  sweeper. A deleted project's apps are never due (the claim joins
+  `projects`), so they stop being scraped at once, before the project
+  delete job reaches them. Saving a scrape setup clears `scraped_at`,
   so a changed URL is scraped on the next sweep.
 - The sweep runs once a minute, a few milliseconds either side; due checks
   allow 5 s of slack, or a 60 s target would be scraped every two minutes.

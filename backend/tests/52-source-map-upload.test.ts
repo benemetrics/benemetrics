@@ -235,7 +235,7 @@ describe("assemble", () => {
     // The CLI polls once more after "ok"; that must succeed too.
     expect((await assemble(body)).state).toBe("ok");
 
-    const stored = await sourceMapDAO.find(appId, release, []);
+    const stored = await sourceMapDAO.find(appId, release, [], ["app.js"]);
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject({
       filename: "~/static/app.js.map",
@@ -276,7 +276,7 @@ describe("assemble", () => {
       ),
     }) as Uint8Array<ArrayBuffer>;
     expect((await upload(zip, { version: release })).state).toBe("ok");
-    expect(await sourceMapDAO.find(appId, release, [])).toMatchObject([
+    expect(await sourceMapDAO.find(appId, release, [], ["app.js"])).toMatchObject([
       { filename: "~/static/app.js.map" },
     ]);
   });
@@ -308,7 +308,7 @@ describe("assemble", () => {
       ),
     }) as Uint8Array<ArrayBuffer>;
     expect((await upload(zip)).state).toBe("ok");
-    expect(await sourceMapDAO.find(appId, "", [debugId])).toHaveLength(1);
+    expect(await sourceMapDAO.find(appId, "", [debugId], [])).toHaveLength(1);
   });
 
   it("matches the Sourcemap header in any case", async () => {
@@ -333,7 +333,7 @@ describe("assemble", () => {
       ),
     }) as Uint8Array<ArrayBuffer>;
     expect((await upload(zip, { version: release })).state).toBe("ok");
-    expect(await sourceMapDAO.find(appId, release, [])).toMatchObject([
+    expect(await sourceMapDAO.find(appId, release, [], ["app.js"])).toMatchObject([
       { filename: "~/static/app.js.map" },
     ]);
   });
@@ -357,7 +357,7 @@ describe("assemble", () => {
       ),
     }) as Uint8Array<ArrayBuffer>;
     expect((await upload(zip, { version: release })).state).toBe("ok");
-    expect(await sourceMapDAO.find(appId, release, [])).toMatchObject([
+    expect(await sourceMapDAO.find(appId, release, [], ["::x"])).toMatchObject([
       { filename: "::x.map" },
     ]);
   });
@@ -404,7 +404,9 @@ describe("assemble", () => {
     );
     expect(result.state).toBe("error");
     expect(result.detail).toContain("Invalid source map");
-    expect(await sourceMapDAO.find(appId, release, [])).toHaveLength(0);
+    expect(
+      await sourceMapDAO.find(appId, release, [], ["good.js", "bad.js"]),
+    ).toHaveLength(0);
   });
 
   it("rejects something that is not a zip", async () => {
@@ -424,7 +426,7 @@ describe("assemble", () => {
       }) as Uint8Array<ArrayBuffer>;
       const release = `rel-${uniq()}`;
       expect((await upload(zip, { version: release })).state).toBe("ok");
-      expect(await sourceMapDAO.find(appId, release, [])).toEqual([]);
+      expect(await sourceMapDAO.find(appId, release, [], ["a.js"])).toEqual([]);
     }
   });
 

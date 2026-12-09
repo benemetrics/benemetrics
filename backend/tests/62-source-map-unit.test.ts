@@ -361,9 +361,9 @@ describe("symbolicateFrames", () => {
         },
       ]);
     }
-    expect(await sourceMapDAO.find(app.id, "", [first])).toEqual([]);
-    expect(await sourceMapDAO.find(app.id, "", [second])).toHaveLength(1);
+    expect(await sourceMapDAO.find(app.id, "", [first], [])).toEqual([]);
+    expect(await sourceMapDAO.find(app.id, "", [second], [])).toHaveLength(1);
     // Still one map under the release: the upload moved, it did not copy.
-    expect(await sourceMapDAO.find(app.id, release, [])).toHaveLength(1);
+    expect(await sourceMapDAO.find(app.id, release, [], ["app.js"])).toHaveLength(1);
   });
 });

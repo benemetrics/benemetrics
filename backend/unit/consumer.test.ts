@@ -64,8 +64,8 @@ describe("project delete job", () => {
       TOPICS.APP_DELETE,
       "delete",
     ]);
+    // The route retired the scopes: only the app's own keys.
     expect(forget).toHaveBeenCalledWith(
-      cache.keys.scopes,
       cache.keys.apps.byPublicKey("key"),
       cache.keys.apps.byToken("hash"),
     );
@@ -95,6 +95,7 @@ describe("project delete job", () => {
 describe("app delete job", () => {
   it("deletes the issues and source maps a page at a time, then the bodies", async () => {
     spyOn(appDAO, "delete").mockResolvedValue([]);
+    spyOn(appDAO, "findById").mockResolvedValue(undefined);
     spyOn(appDAO, "deleteIssues").mockImplementation(
       pages([{ id: "1" }], [{ id: "2" }], []) as never,
     );
@@ -113,8 +114,56 @@ describe("app delete job", () => {
     expect(job.ack).toHaveBeenCalled();
   });
 
+  it("deletes the row a failed route left, and retires its access", async () => {
+    const remove = spyOn(appDAO, "delete").mockResolvedValue([keys]);
+    spyOn(appDAO, "findById").mockResolvedValue(undefined);
+    spyOn(appDAO, "deleteIssues").mockResolvedValue([]);
+    spyOn(sourceMapDAO, "deleteByApp").mockResolvedValue([]);
+    spyOn(objectStore, "deleteObjects").mockResolvedValue();
+    const forget = spyOn(cache, "forget");
+
+    await handleAppDelete(message({ projectId, appId, purge: false }));
+
+    expect(remove).toHaveBeenCalledWith(appId, projectId);
+    expect(forget).toHaveBeenCalledWith(
+      cache.keys.scopes,
+      cache.keys.apps.byPublicKey("key"),
+      cache.keys.apps.byToken("hash"),
+    );
+  });
+
+  it("forgets nothing when the route deleted the row", async () => {
+    spyOn(appDAO, "delete").mockResolvedValue([]);
+    spyOn(appDAO, "findById").mockResolvedValue(undefined);
+    spyOn(appDAO, "deleteIssues").mockResolvedValue([]);
+    spyOn(sourceMapDAO, "deleteByApp").mockResolvedValue([]);
+    spyOn(objectStore, "deleteObjects").mockResolvedValue();
+    const forget = spyOn(cache, "forget");
+
+    await handleAppDelete(message({ projectId, appId, purge: false }));
+
+    expect(forget).not.toHaveBeenCalled();
+  });
+
+  it("leaves an app of another project alone", async () => {
+    spyOn(appDAO, "delete").mockResolvedValue([]);
+    spyOn(appDAO, "findById").mockResolvedValue({ id: appId } as never);
+    const issues = spyOn(appDAO, "deleteIssues");
+    const deleteObjects = spyOn(objectStore, "deleteObjects");
+    const queued = publish();
+    const job = message({ projectId, appId, purge: true });
+
+    await handleAppDelete(job);
+
+    expect(issues).not.toHaveBeenCalled();
+    expect(deleteObjects).not.toHaveBeenCalled();
+    expect(queued).not.toHaveBeenCalled();
+    expect(job.ack).toHaveBeenCalled();
+  });
+
   it("queues no purge without one", async () => {
     spyOn(appDAO, "delete").mockResolvedValue([]);
+    spyOn(appDAO, "findById").mockResolvedValue(undefined);
     spyOn(appDAO, "deleteIssues").mockResolvedValue([]);
     spyOn(sourceMapDAO, "deleteByApp").mockResolvedValue([]);
     spyOn(objectStore, "deleteObjects").mockResolvedValue();

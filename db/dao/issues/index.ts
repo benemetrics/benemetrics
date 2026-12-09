@@ -136,11 +136,23 @@ export const issueDAO = {
       ),
     ),
 
+  // The retention cleanup: a page of issues last seen before the cutoff (up
+  // to 1000), returning how many it deleted; the caller repeats until a
+  // page comes back short.
   deleteStale: async (cutoff: string): Promise<number> =>
     (
       await db
         .delete(issues)
-        .where(lt(issues.lastSeen, cutoff))
+        .where(
+          inArray(
+            issues.id,
+            db
+              .select({ id: issues.id })
+              .from(issues)
+              .where(lt(issues.lastSeen, cutoff))
+              .limit(1000),
+          ),
+        )
         .returning({ id: issues.id })
     ).length,
 

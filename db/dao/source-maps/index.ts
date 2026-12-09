@@ -1,6 +1,7 @@
 import { db } from "db";
 import { sourceMaps } from "db/schema/source-maps";
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { MAX_LIMIT } from "../cursor";
 
 export const sourceMapDAO = {
   /**
@@ -63,7 +64,16 @@ export const sourceMapDAO = {
       })
       .returning({ id: sourceMaps.id }),
 
-  find: (appId: string, release: string, debugIds: Iterable<string>) =>
+  // The maps an event's frames can use, newest first (up to 200): those of
+  // its debug IDs, and the release's maps whose file (minus `.map`) has one
+  // of the given basenames (symbolicateFrames passes those of every name a
+  // frame can match by).
+  find: (
+    appId: string,
+    release: string,
+    debugIds: string[],
+    basenames: string[],
+  ) =>
     db
       .select()
       .from(sourceMaps)
@@ -71,12 +81,19 @@ export const sourceMapDAO = {
         and(
           eq(sourceMaps.appId, appId),
           or(
-            eq(sourceMaps.release, release),
-            inArray(sourceMaps.debugId, [...debugIds]),
+            inArray(sourceMaps.debugId, debugIds),
+            and(
+              eq(sourceMaps.release, release),
+              inArray(
+                sql`regexp_replace(regexp_replace(${sourceMaps.filename}, '\\.map$', ''), '^.*[\\\\/]', '')`,
+                basenames,
+              ),
+            ),
           ),
         ),
       )
-      .orderBy(desc(sourceMaps.id)),
+      .orderBy(desc(sourceMaps.id))
+      .limit(MAX_LIMIT),
 
   // The app delete job: a page of a deleted app's rows (up to 1000).
   deleteByApp: (appId: string) =>

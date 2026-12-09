@@ -15,7 +15,8 @@ import { appDAO } from "db/dao/apps";
 import { projectDAO } from "db/dao/projects";
 import { queueAppPurge } from "./domain/app-purge";
 import { queueAppDelete } from "./domain/app-delete";
-import { forgetApps } from "./auth";
+import { appRoots, forgetApps } from "./auth";
+import { forget } from "./cache";
 import { retentionDAO } from "clickhouse";
 import { purgeReplays } from "./domain/ingest";
 import { deleteObjects } from "./object-store";
@@ -164,7 +165,15 @@ export async function handleAppDelete(message: JsMsg): Promise<void> {
     return;
   }
   try {
-    await forgetApps(await appDAO.delete(job.appId));
+    // The route deleted the row, unless that failed: then this deletes it
+    // and retires its cached access.
+    await forgetApps(await appDAO.delete(job.appId, job.projectId));
+    // The route takes the app id from the request: an app of another
+    // project is not this job's to delete.
+    if (await appDAO.findById(job.appId)) {
+      message.ack();
+      return;
+    }
     // An app with many issues or source maps takes many pages: keep the
     // message ours.
     while ((await appDAO.deleteIssues(job.appId)).length > 0)
@@ -218,7 +227,8 @@ export async function handleProjectDelete(message: JsMsg): Promise<void> {
         appId: app.id,
         purge: false,
       });
-      await forgetApps(await appDAO.delete(app.id));
+      // The route retired the scopes: only the app's own keys are left.
+      await forget(...appRoots(await appDAO.delete(app.id, job.projectId)));
       // A large project takes many apps: keep the message ours.
       message.working();
     }

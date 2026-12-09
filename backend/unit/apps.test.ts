@@ -30,6 +30,9 @@ const scrapeConfig = {
 };
 const reach = (writable = true) =>
   spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable });
+const reachProject = () =>
+  spyOn(scopeDAO, "check").mockResolvedValue({ writable: true });
+const appPath = `/api/projects/${projectId}/apps/${appId}`;
 // A foreign key violation as Bun SQL reports it.
 const foreignKeyViolation = Object.assign(new Error("violates"), {
   errno: "23503",
@@ -201,7 +204,7 @@ describe("app routes", () => {
 
   it("queues an app's delete job, then deletes it and forgets its keys", async () => {
     signIn();
-    reach();
+    reachProject();
     const publish = spyOn(natsStream, "publish").mockResolvedValue(
       {} as never,
     );
@@ -210,15 +213,13 @@ describe("app routes", () => {
     ]);
     const forget = spyOn(cache, "forget");
 
-    expect(
-      (await call("DELETE", `/api/apps/${appId}?purge=true`)).status,
-    ).toBe(200);
+    expect((await call("DELETE", `${appPath}?purge=true`)).status).toBe(200);
     expect(publish).toHaveBeenCalledWith(
       TOPICS.APP_DELETE,
       JSON.stringify({ projectId, appId, purge: true }),
       { msgID: `app-delete:${appId}:true` },
     );
-    expect(remove).toHaveBeenCalledWith(appId);
+    expect(remove).toHaveBeenCalledWith(appId, projectId);
     expect(forget).toHaveBeenCalledWith(
       cache.keys.scopes,
       cache.keys.apps.byPublicKey(publicKey),
@@ -226,24 +227,53 @@ describe("app routes", () => {
     );
   });
 
+  it("queues the delete of an app already gone, so a repeat can purge it", async () => {
+    signIn();
+    reachProject();
+    const publish = spyOn(natsStream, "publish").mockResolvedValue(
+      {} as never,
+    );
+    spyOn(appDAO, "delete").mockResolvedValue([]);
+    const forget = spyOn(cache, "forget");
+
+    expect((await call("DELETE", `${appPath}?purge=true`)).status).toBe(200);
+    expect(publish).toHaveBeenCalledWith(
+      TOPICS.APP_DELETE,
+      JSON.stringify({ projectId, appId, purge: true }),
+      { msgID: `app-delete:${appId}:true` },
+    );
+    // Nothing deleted, nothing to forget.
+    expect(forget).not.toHaveBeenCalled();
+  });
+
   it("keeps an app whose delete job cannot be queued (500)", async () => {
     signIn();
-    reach();
+    reachProject();
     spyOn(natsStream, "publish").mockRejectedValue(new Error("NATS down"));
     const remove = spyOn(appDAO, "delete");
 
-    expect((await call("DELETE", `/api/apps/${appId}`)).status).toBe(500);
+    expect((await call("DELETE", appPath)).status).toBe(500);
     expect(remove).not.toHaveBeenCalled();
   });
 
-  it("answers an app out of reach with 404, and its delete with 200", async () => {
+  it("refuses an app delete without write access (403), or out of reach (200)", async () => {
     signIn();
-    spyOn(scopeDAO, "app").mockResolvedValue(undefined);
+    const check = spyOn(scopeDAO, "check").mockResolvedValue({
+      writable: false,
+    });
     const publish = spyOn(natsStream, "publish");
 
-    expect((await call("GET", `/api/apps/${appId}`)).status).toBe(404);
-    expect((await call("DELETE", `/api/apps/${appId}`)).status).toBe(200);
+    expect((await call("DELETE", appPath)).status).toBe(403);
+    check.mockResolvedValue(undefined);
+    expect((await call("DELETE", appPath)).status).toBe(200);
     expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("answers an app out of reach with 404", async () => {
+    signIn();
+    spyOn(scopeDAO, "app").mockResolvedValue(undefined);
+
+    expect((await call("GET", `/api/apps/${appId}`)).status).toBe(404);
   });
 
   it("refuses logs for an app without a log setup (400)", async () => {
@@ -292,13 +322,12 @@ describe("admin source map token routes", () => {
 
   it("gives a service app no token (400), and a missing app 404", async () => {
     signIn({ groups: ["admin"] });
-    spyOn(appSdkDAO, "rotateToken").mockResolvedValue(undefined);
-    const findById = spyOn(appDAO, "findById").mockResolvedValue(app as never);
+    const rotateToken = spyOn(appSdkDAO, "rotateToken").mockResolvedValue(null);
     const rotate = () =>
       call("POST", `/api/apps/${appId}/source-map-token/rotate`);
 
     expect((await rotate()).status).toBe(400);
-    findById.mockResolvedValue(undefined);
+    rotateToken.mockResolvedValue(undefined);
     expect((await rotate()).status).toBe(404);
   });
 });

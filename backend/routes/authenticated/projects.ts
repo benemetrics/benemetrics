@@ -7,7 +7,8 @@ import { alertChannelDAO } from "db/dao/alerts/channels";
 import { toChannelResponse } from "../../alert-channels/helpers";
 import { notifiers } from "../../alert-channels";
 import { buildChannelTestNotification } from "../../domain/alerting/notifications";
-import { isMutation } from "../../auth";
+import { forgetApps, isMutation } from "../../auth";
+import { queueAppDelete } from "../../domain/app-delete";
 import type { Authenticated } from ".";
 import { featureFlagRoutes, segmentRoutes } from "./feature-flags";
 import {
@@ -206,6 +207,28 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
         name: displayName,
         platform: appPlatform,
       }),
+    },
+  )
+  // Queued, then deleted at once: the job deletes the app's issues and
+  // source maps a page at a time and, with `purge`, queues its purge.
+  // Queued first, so a failed publish changes nothing (500) and a failed
+  // delete still leaves the job to delete the app. Under the project, whose
+  // access outlives the app, so a repeat with `purge=true` after a plain
+  // delete still purges. The job and the purge skip an app of another
+  // project.
+  .delete(
+    "/apps/:appId",
+    async ({ params: { projectId, appId }, query }) => {
+      await queueAppDelete({
+        projectId,
+        appId,
+        purge: query.purge === "true",
+      });
+      await forgetApps(await appDAO.delete(appId, projectId));
+    },
+    {
+      params: arktype({ projectId: "string.uuid", appId: "string.uuid" }),
+      query: arktype({ purge: "'true' | 'false'?" }),
     },
   );
 

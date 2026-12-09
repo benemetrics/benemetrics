@@ -351,8 +351,3 @@ export function issueUrl(
   }
   return `/api/apps/${appId}/issues?${search.toString()}`;
 }
-
-/** An app-scoped issue counts URL. */
-export function issueCountsUrl(appId: string): string {
-  return `/api/apps/${appId}/issues/counts`;
-}

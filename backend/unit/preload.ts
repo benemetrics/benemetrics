@@ -3,7 +3,7 @@
  * run in parallel in milliseconds.
  *
  * - Postgres and NATS connect on import, so their modules are replaced:
- *   `db` throws on any use (stub the DAO instead), and `nats` keeps its
+ *   `db` throws on any use (stub the DAO, or spy on `db.transaction`), and `nats` keeps its
  *   constants with throwing calls (stub `natsStream.publish` and the like).
  * - Redis, ClickHouse, S3 and the identity provider point at a closed port
  *   or at none, so a call a test did not stub fails at once.
@@ -26,8 +26,14 @@ const unreachable = (service: string) => () => {
   throw new Error(`Unit tests never reach ${service}: stub the call`);
 };
 
+// `transaction` is an own (throwing) property so a test can spy on it and
+// hand the callback a stub connection (spyOn cannot patch a Proxy); every
+// other key falls through to a prototype that throws.
 mock.module("db", () => ({
-  db: new Proxy({}, { get: unreachable("Postgres") }),
+  db: Object.setPrototypeOf(
+    { transaction: unreachable("Postgres") },
+    new Proxy({}, { get: unreachable("Postgres") }),
+  ),
   closeDb: async () => {},
 }));
 

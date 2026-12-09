@@ -73,6 +73,87 @@ describe("issueDAO", () => {
     expect(await issueDAO.countNewSince((await appOf()).id, since)).toBe(0);
   });
 
+  it("creates an issue once per app and fingerprint, and gives a deleted app none", async () => {
+    const [app, other] = [await appOf(), await appOf()];
+    const insert = (appId: string) =>
+      issueDAO.insert({
+        appId,
+        fingerprint: "fp",
+        firstRelease: null,
+        receivedAt: new Date().toISOString(),
+      });
+
+    const created = await insert(app.id);
+    expect(created).toMatchObject({ created: true });
+    expect(await insert(app.id)).toEqual({ id: created!.id, created: false });
+    expect(await insert(other.id)).toMatchObject({ created: true });
+    expect(await insert(crypto.randomUUID())).toBeUndefined();
+  });
+
+  it("reopens a resolved issue once, and only in its app", async () => {
+    const app = await appOf();
+    const created = (await issueDAO.insert({
+      appId: app.id,
+      fingerprint: "fp",
+      firstRelease: null,
+      receivedAt: new Date().toISOString(),
+    }))!;
+    expect(await issueDAO.regress(app.id, "fp")).toBeUndefined();
+
+    const resolvedAt = new Date().toISOString();
+    expect(
+      await issueDAO.update(created.id, (await appOf()).id, {
+        status: "resolved",
+        resolvedAt,
+      }),
+    ).toBeUndefined();
+    expect(
+      await issueDAO.update(created.id, app.id, {
+        status: "resolved",
+        resolvedAt,
+      }),
+    ).toMatchObject({ status: "resolved", resolvedAt });
+
+    expect(await issueDAO.regress(app.id, "fp")).toEqual({ id: created.id });
+    expect(await issueDAO.regress(app.id, "fp")).toBeUndefined();
+    expect((await issueDAO.findById(created.id, app.id))?.status).toBe(
+      "unresolved",
+    );
+  });
+
+  it("counts and lists the app's fingerprints by status", async () => {
+    const app = await appOf();
+    const at = new Date().toISOString();
+    for (const [fingerprint, status] of [
+      ["a", "unresolved"],
+      ["b", "resolved"],
+      ["c", "ignored"],
+      ["d", "ignored"],
+    ] as const)
+      await db
+        .insert(issues)
+        .values({ appId: app.id, fingerprint, status, lastSeen: at });
+    await db
+      .insert(issues)
+      .values({ appId: (await appOf()).id, fingerprint: "x", lastSeen: at });
+
+    expect(await issueDAO.countByStatus(app.id)).toEqual({
+      unresolved: 1,
+      resolved: 1,
+      ignored: 2,
+    });
+    const find = (options: { included?: string[]; excluded?: string[] }) =>
+      issueDAO
+        .findFingerprintsByStatus(app.id, { ...options, limit: 10 })
+        .then((list) => list.sort());
+    expect(await find({ included: ["ignored"] })).toEqual(["c", "d"]);
+    expect(await find({ excluded: ["ignored"] })).toEqual(["a", "b"]);
+    expect(await find({})).toEqual(["a", "b", "c", "d"]);
+    expect(
+      await issueDAO.findFingerprintsByStatus(app.id, { limit: 3 }),
+    ).toHaveLength(3);
+  });
+
   it("advances last_seen when an issue repeats", async () => {
     const app = await appOf();
     const later = new Date(Date.now() + 1000).toISOString();

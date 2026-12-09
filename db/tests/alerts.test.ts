@@ -277,7 +277,7 @@ describe("alertRuleDAO", () => {
     expect(await alertRuleDAO.claimFiring(rule.id, at(2), at(1))).toBe(true);
   });
 
-  it("lists an app's enabled rules of one trigger", async () => {
+  it("lists an app's enabled rules of one trigger, not another app's", async () => {
     const { appId } = await scope();
     const enabled = await ruleOf(appId);
     const disabled = await ruleOf(appId);
@@ -288,6 +288,7 @@ describe("alertRuleDAO", () => {
       { name: "issue", trigger: "new_issue", appId },
       [],
     );
+    await ruleOf((await scope()).appId);
 
     expect(
       (await alertRuleDAO.listEnabled(appId, "threshold")).map(({ id }) => id),

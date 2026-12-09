@@ -156,7 +156,7 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
     },
   )
   .get("/results", async ({ project }) =>
-    computeResults(await featureFlagDAO.listForScope(project.id)),
+    computeResults(project.id, await featureFlagDAO.listForScope(project.id)),
   )
   .group("/:id", { params: idParams }, (group) =>
     group
@@ -269,7 +269,7 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
         // row lock. The UI passes the winner it displays; omitted means the
         // backend recommendation. Either way the key must be a significant
         // arm, so the banner and the action agree.
-        const results = (await computeResults([flag]))[flag.id];
+        const results = (await computeResults(flag.projectId, [flag]))[flag.id];
         const winnerKey = rawKey ?? results?.recommendation.winner;
         const noWinner = status(400, {
           error: "No significant winner to promote yet",
@@ -300,14 +300,12 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
     "/:id",
     async ({ params: { id }, project }) => {
       // A flag of another project, or a missing one, is a no-op 200.
-      const current = await featureFlagDAO.findById(id);
-      if (current?.projectId === project.id) {
-        // Removing a served flag would make SDKs get FLAG_NOT_FOUND; live
-        // flags are retired by archiving.
-        if (current.status !== "draft")
-          throw status(400, { error: "Only draft flags can be deleted" });
-      }
-      await featureFlagDAO.delete(id, project.id);
+      const result = await featureFlagDAO.delete(id, project.id);
+      if (!result) return;
+      // Removing a served flag would make SDKs get FLAG_NOT_FOUND; live
+      // flags are retired by archiving.
+      if (!result.deleted)
+        throw status(400, { error: "Only draft flags can be deleted" });
       await nats.publish(FLAG_CHANGE_SUBJECT);
     },
     {

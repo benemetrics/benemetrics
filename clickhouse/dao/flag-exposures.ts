@@ -10,6 +10,7 @@ export const flagExposureDAO = {
   },
 
   countByFlags: async (
+    projectId: string,
     flagIds: string[],
   ): Promise<Array<VariantCount & { flagId: string }>> => {
     if (flagIds.length === 0) return [];
@@ -23,9 +24,10 @@ export const flagExposureDAO = {
           `SELECT flagId AS "flagId", variantKey AS "variantKey",
                 countDistinct(userId) AS count
            FROM ${flagExposures.qualifiedName}
-          WHERE flagId IN {flagIds:Array(String)}
+          WHERE projectId = {projectId:String}
+            AND flagId IN {flagIds:Array(String)}
           GROUP BY flagId, variantKey`,
-          { flagIds },
+          { projectId, flagIds },
         ),
       )
     ).map((row) => ({

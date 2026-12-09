@@ -43,12 +43,13 @@ function canonicalJson(value: unknown): string {
 // ClickHouse: exposures are the denominator, conversions the numerator.
 // One grouped fetch covers every flag.
 export async function computeResults(
+  projectId: string,
   flags: FeatureFlagRow[],
 ): Promise<Record<string, FlagResults>> {
   const ids = flags.map((flag) => flag.id);
   const [participants, conversions] = await Promise.all([
-    flagExposureDAO.countByFlags(ids),
-    flagMetricDAO.countByFlags(ids),
+    flagExposureDAO.countByFlags(projectId, ids),
+    flagMetricDAO.countByFlags(projectId, ids),
   ]);
   const byFlag: Record<string, FlagResults> = {};
   for (const flag of flags) {

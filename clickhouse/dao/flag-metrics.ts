@@ -19,7 +19,10 @@ export const flagMetricDAO = {
   record: (event: FlagMetricEvent): Promise<void> =>
     chInsert(flagMetrics, [event]),
 
-  countByFlags: async (flagIds: string[]): Promise<FlagMetricCount[]> => {
+  countByFlags: async (
+    projectId: string,
+    flagIds: string[],
+  ): Promise<FlagMetricCount[]> => {
     if (flagIds.length === 0) return [];
     return (
       await chQuery<{
@@ -32,9 +35,10 @@ export const flagMetricDAO = {
           `SELECT flagId AS "flagId", variantKey AS "variantKey", metricName AS "metricName",
                 countDistinct(userId) AS count
            FROM ${flagMetrics.qualifiedName}
-          WHERE flagId IN {flagIds:Array(String)}
+          WHERE projectId = {projectId:String}
+            AND flagId IN {flagIds:Array(String)}
           GROUP BY flagId, variantKey, metricName`,
-          { flagIds },
+          { projectId, flagIds },
         ),
       )
     ).map((row) => ({

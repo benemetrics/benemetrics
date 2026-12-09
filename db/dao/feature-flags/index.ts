@@ -9,7 +9,7 @@ import {
   flagVariants,
 } from "db/schema/feature-flags";
 import { and, desc, eq, getColumns, sql, type SQL } from "drizzle-orm";
-import type { PgInsertValue } from "drizzle-orm/pg-core";
+import { alias, type PgInsertValue } from "drizzle-orm/pg-core";
 import { cursorLimit } from "../cursor";
 import { one } from "db/utils";
 
@@ -193,32 +193,52 @@ export const featureFlagDAO = {
         sql`lower(${featureFlags.key}) like ${`%${options.search.toLowerCase()}%`}`,
       );
 
-    let after: SQL | undefined;
-    if (options.cursor) {
-      const [cursorRow] = await db
-        .select({ updatedAt: featureFlags.updatedAt })
-        .from(featureFlags)
-        .where(and(eq(featureFlags.id, options.cursor), scope))
-        .limit(1);
-      if (!cursorRow) return [];
-      after = sql`(${featureFlags.updatedAt}, ${featureFlags.id}) < (${cursorRow.updatedAt}::timestamptz, ${options.cursor}::uuid)`;
-    }
+    // The cursor row is read in the same statement; a cursor outside the
+    // project matches no row, so the comparison is NULL and the page empty.
+    const cursorRow = alias(featureFlags, "cursor_row");
+    const after = options.cursor
+      ? sql`(${featureFlags.updatedAt}, ${featureFlags.id}) < (${db
+          .select({ updatedAt: cursorRow.updatedAt, id: cursorRow.id })
+          .from(cursorRow)
+          .where(
+            and(
+              eq(cursorRow.id, options.cursor),
+              eq(cursorRow.projectId, options.projectId),
+            ),
+          )})`
+      : undefined;
 
     return await selectFlags(and(scope, ...filters, after))
       .orderBy(desc(featureFlags.updatedAt), desc(featureFlags.id))
       .limit(limit);
   },
 
-  // Only drafts: the status check sits in the WHERE so a flag activated
-  // concurrently is never removed.
-  delete: (id: string, projectId: string) =>
-    db
-      .delete(featureFlags)
+  // Only drafts: the status check sits in the DELETE's WHERE so a flag
+  // activated concurrently is never removed. One statement returns the flag
+  // as it stood and whether it went; no row means it was never in the project.
+  delete: async (id: string, projectId: string) => {
+    const deleted = db.$with("deleted").as(
+      db
+        .delete(featureFlags)
+        .where(
+          and(
+            eq(featureFlags.id, id),
+            eq(featureFlags.status, "draft"),
+            eq(featureFlags.projectId, projectId),
+          ),
+        )
+        .returning({ id: featureFlags.id }),
+    );
+    const [row] = await db
+      .with(deleted)
+      .select({
+        status: featureFlags.status,
+        deleted: sql<boolean>`exists (select 1 from ${deleted})`,
+      })
+      .from(featureFlags)
       .where(
-        and(
-          eq(featureFlags.id, id),
-          eq(featureFlags.status, "draft"),
-          eq(featureFlags.projectId, projectId),
-        ),
-      ),
+        and(eq(featureFlags.id, id), eq(featureFlags.projectId, projectId)),
+      );
+    return row;
+  },
 };

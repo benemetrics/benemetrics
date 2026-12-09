@@ -159,8 +159,8 @@ export const projectDAO = {
    * straight to it) and ends below the prefix followed by the highest code
    * point. Without a cursor it starts at the prefix (names are never empty).
    * With a `source` (a rule or grant id), each row says whether it links the
-   * project, so a picker shows every link checked, not only the 200 its
-   * list names. A source's links sit in one of the two tables; the probe of
+   * project, so a picker shows every link checked, not only the 8 its
+   * row names. A source's links sit in one of the two tables; the probe of
    * the other finds nothing. The probes name `projects.id` raw: Drizzle
    * drops table names in a single-table select, and a bare `id` would be
    * the link table's own.

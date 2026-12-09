@@ -7,7 +7,13 @@ import {
   permissionRuleBodySchema,
   permissionRulePatchSchema,
 } from "../../protocol/permissions";
-import { cursorQuery, idParams } from "../../domain/route-schemas";
+import {
+  assertFound,
+  cursorQuery,
+  idCursorQuery,
+  idParams,
+} from "../../domain/route-schemas";
+import { type as arktype } from "arktype";
 import { forget, keys } from "../../cache";
 
 // The bodies arrive trimmed and validated (see protocol/permissions). Every
@@ -16,9 +22,41 @@ export const permissionRoutes = new Elysia({ prefix: "/permissions" })
   .get("/rules", ({ query }) => permissionRuleDAO.list(query), {
     query: cursorQuery,
   })
-  .get("/grants", ({ query }) => permissionGrantDAO.list(query), {
-    query: cursorQuery,
-  })
+  // A row again after a change: its link count and first 8 projects.
+  .get(
+    "/rules/:id",
+    ({ params: { id } }) => assertFound(permissionRuleDAO.findById(id)),
+    { params: idParams },
+  )
+  // Every link, a page at a time, for the picker's Linked tab.
+  .get(
+    "/rules/:id/projects",
+    ({ params: { id }, query }) => permissionRuleDAO.projects(id, query),
+    { params: idParams, query: idCursorQuery },
+  )
+  // The grants, searched by identity prefix (empty lists them all).
+  .get(
+    "/grants",
+    ({ query: { q, ...page } }) => permissionGrantDAO.search(q ?? "", page),
+    {
+      query: arktype({
+        "q?": "string <= 200",
+        "cursor?": "string.uuid",
+        "cursorIdentity?": "string",
+        "limit?": "string.integer.parse",
+      }),
+    },
+  )
+  .get(
+    "/grants/:id",
+    ({ params: { id } }) => assertFound(permissionGrantDAO.findById(id)),
+    { params: idParams },
+  )
+  .get(
+    "/grants/:id/projects",
+    ({ params: { id }, query }) => permissionGrantDAO.projects(id, query),
+    { params: idParams, query: idCursorQuery },
+  )
   .post(
     "/rules",
     async ({ body }) => {

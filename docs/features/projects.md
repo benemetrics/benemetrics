@@ -87,19 +87,49 @@ read it on every load for the name and `canWrite`, and need no counts.
 `q`, ignoring case, in name order; an empty `q` lists them all. It pages by
 the last row: `cursor` (its id) and `cursorName` (its name). The permission
 pickers use it, so an admin scrolls through every project or narrows them
-from the first letter. The rule and grant lists return each linked project
-named (`projects: [{ id, name }]`), so the page never loads every project to
-name them (at most 200 per rule or grant). Create takes `projectIds` (at
-most 100). An update takes the change instead of the whole list:
-`addProjectIds` and `removeProjectIds` (at most 100 each; a project in
-both is removed), so a picker toggle sends one id and a rule or grant can
-link any number of projects. An update returns the row without its links.
-With `source` (a rule or grant id) the search marks each project it links
-(`linked`), so a picker checks every link, including those past the 200
-the list names.
+from the first letter. With `source` (a rule or grant id) it marks each
+project the source links (`linked`): that is how an admin checks whether
+one project is linked, however many are.
+
+## Permissions page
+
+The page never loads every rule, grant or link:
+
+- **Groups** (`GET /api/permissions/rules`) come newest first, a page at a
+  time. **Users** come from `GET /api/permissions/grants?q=`: grants whose
+  identity starts with `q`, ignoring case, in identity order, paged by
+  `cursor` (the last id) and `cursorIdentity` (its identity). An empty `q`
+  lists them all.
+- Each rule or grant row carries `projectCount` and its first 8 linked
+  projects named (`projects: [{ id, name }]`), oldest project first. The
+  row shows them as chips and "+N more", which opens the picker.
+- The picker has two tabs: **All**, the project search with the links
+  ticked (add a link, or check one by name), and **Linked (N)**, every
+  link from `GET /api/permissions/{rules,grants}/:id/projects`, 50 a page,
+  oldest project first, with no name filter. Unticking a link there keeps
+  its row, so a misclick can be ticked back.
+- Create takes `projectIds` (at most 100). An update takes the change
+  instead of the whole list: `addProjectIds` and `removeProjectIds` (at
+  most 100 each; a project in both is removed), so a toggle sends one id
+  and a rule or grant can link any number of projects. An update returns
+  the row without its links; the page then reloads that row alone
+  (`GET /api/permissions/{rules,grants}/:id`) and keeps the newer of two
+  reloads by `updatedAt`.
+- A project's tick and chip, and each switch, are locked until their save
+  answers: two quick clicks sent together could reach the server out of
+  order and leave the opposite of the last one, such as a link the admin
+  removed. Other projects and rows stay free.
 
 ## Implementation notes
 
+- The row's first 8 projects and the Linked pages walk the link table's
+  `(source, project_id)` index: 8 or 50 entries whatever the number of
+  links, which is why they come in project-id order. Name order would
+  sort every link on each read. The admin rule has no row and no Linked
+  page (404 and empty), like every rule route.
+- The grant search reads `permission_grants_search_index` on
+  `(lower(identity_id) collate "C", id)`, the same range scan as the
+  project search below.
 - The search reads the `projects_search_index` btree on `(lower(name)
   collate "C", id)`. A trigram index cannot serve a prefix of one or two
   letters; a C-collation btree serves any prefix. The prefix is a range of

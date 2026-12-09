@@ -14,6 +14,7 @@ import { eq } from "drizzle-orm";
 import { db } from "db";
 import { projectDAO } from "db/dao/projects";
 import {
+  adminRuleId,
   permissionsGrantsProjects,
   permissionsRulesProjects,
 } from "db/schema/permissions";
@@ -63,10 +64,21 @@ interface GrantDto {
   updatedAt: string;
 }
 
-/** A list row: its linked projects come named, for the pickers. */
+/** A list row: its link count and its first 8 linked projects, named. */
 type Listed<T> = Omit<T, "projectIds"> & {
+  projectCount: number;
   projects: { id: string; name: string }[];
 };
+
+/** `count` new projects, oldest first (ids are UUIDv7). */
+async function newProjects(count: number) {
+  const created: { id: string; name: string }[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const { id, name } = await projectDAO.create({ name: `Linked-${i}-${uniq()}` });
+    created.push({ id, name });
+  }
+  return created;
+}
 
 let projectA = "";
 let projectB = "";
@@ -199,12 +211,15 @@ describe("Permission rules API", () => {
       }),
     );
 
-    const all = await json<Listed<RuleDto>[]>(
-      await api("GET", "/api/permissions/rules?limit=200"),
+    // Newest first: the new rule heads the list.
+    const [first] = await json<Listed<RuleDto>[]>(
+      await api("GET", "/api/permissions/rules?limit=1"),
     );
-    expect(all.find((rule) => rule.id === created.id)?.projects).toEqual([
-      { id: projectA, name: nameA },
-    ]);
+    expect(first).toMatchObject({
+      id: created.id,
+      projectCount: 1,
+      projects: [{ id: projectA, name: nameA }],
+    });
 
     const page = await json<RuleDto[]>(
       await api("GET", "/api/permissions/rules?limit=1"),
@@ -216,6 +231,39 @@ describe("Permission rules API", () => {
     );
     expect(next.length).toBe(1);
     expect(next[0]!.id).not.toBe(cursor);
+  });
+
+  it("names a rule's first 8 links, counts them all and pages through them", async () => {
+    const linked = await newProjects(10);
+    const created = await json<RuleDto>(
+      await api("POST", "/api/permissions/rules", {
+        name: `Many ${uniq()}`,
+        projectIds: linked.map(({ id }) => id).toReversed(),
+      }),
+    );
+    const row = await json<Listed<RuleDto>>(
+      await api("GET", `/api/permissions/rules/${created.id}`),
+    );
+    // Link-index order: the oldest projects, whatever order they came in.
+    expect(row.projectCount).toBe(10);
+    expect(row.projects).toEqual(linked.slice(0, 8));
+
+    const path = `/api/permissions/rules/${created.id}/projects`;
+    const page = await json<{ id: string; name: string }[]>(
+      await api("GET", `${path}?limit=6`),
+    );
+    expect(page).toEqual(linked.slice(0, 6));
+    expect(
+      await json(await api("GET", `${path}?limit=6&cursor=${page.at(-1)!.id}`)),
+    ).toEqual(linked.slice(6));
+  });
+
+  it("hides the admin rule's row and links, and 404s an unknown rule", async () => {
+    for (const id of [adminRuleId, crypto.randomUUID()])
+      expect((await api("GET", `/api/permissions/rules/${id}`)).status).toBe(404);
+    expect(
+      await json(await api("GET", `/api/permissions/rules/${adminRuleId}/projects`)),
+    ).toEqual([]);
   });
 
   it("patches the rule, replacing the project scope", async () => {
@@ -485,31 +533,53 @@ describe("Permission grants API", () => {
     expect(grant.label).toBeNull();
   });
 
-  it("lists grants and paginates with a cursor", async () => {
+  it("searches grants by identity prefix, ignoring case, a page at a time", async () => {
+    const prefix = `Search-${uniq()}`;
+    const [b, a, c] = [`${prefix}-b`, `${prefix}-A`, `${prefix}-c`];
+    for (const identityId of [b, a, c])
+      await api("POST", "/api/permissions/grants", {
+        identityId,
+        projectIds: identityId === a ? [projectA] : [],
+      });
+    const search = async (query: string) =>
+      json<Listed<GrantDto>[]>(
+        await api("GET", `/api/permissions/grants?${query}`),
+      );
+    const all = await search(`q=${prefix.toLowerCase()}`);
+    expect(all.map(({ identityId }) => identityId)).toEqual([a, b, c]);
+    expect(all[0]).toMatchObject({
+      projectCount: 1,
+      projects: [{ id: projectA, name: nameA }],
+    });
+    const first = await search(`q=${prefix}&limit=2`);
+    expect(first.map(({ identityId }) => identityId)).toEqual([a, b]);
+    const rest = await search(
+      `q=${prefix}&limit=2&cursor=${first[1]!.id}&cursorIdentity=${encodeURIComponent(b)}`,
+    );
+    expect(rest.map(({ identityId }) => identityId)).toEqual([c]);
+    expect(await search(`q=${prefix}-z`)).toEqual([]);
+  });
+
+  it("names a grant's first 8 links, counts them all and pages through them", async () => {
+    const linked = await newProjects(10);
     const created = await json<GrantDto>(
       await api("POST", "/api/permissions/grants", {
-        identityId: `list-${uniq()}`,
-        projectIds: [projectA],
+        identityId: `many-${uniq()}`,
+        projectIds: linked.map(({ id }) => id).toReversed(),
       }),
     );
-
-    const all = await json<Listed<GrantDto>[]>(
-      await api("GET", "/api/permissions/grants?limit=200"),
-    );
-    expect(all.find((grant) => grant.id === created.id)?.projects).toEqual([
-      { id: projectA, name: nameA },
-    ]);
-
-    const page = await json<GrantDto[]>(
-      await api("GET", "/api/permissions/grants?limit=1"),
-    );
-    expect(page.length).toBe(1);
-    const cursor = page[0]!.id;
-    const next = await json<GrantDto[]>(
-      await api("GET", `/api/permissions/grants?limit=1&cursor=${cursor}`),
-    );
-    expect(next.length).toBe(1);
-    expect(next[0]!.id).not.toBe(cursor);
+    expect(
+      await json(await api("GET", `/api/permissions/grants/${created.id}`)),
+    ).toMatchObject({ projectCount: 10, projects: linked.slice(0, 8) });
+    const path = `/api/permissions/grants/${created.id}/projects`;
+    const page = await json<{ id: string }[]>(await api("GET", `${path}?limit=6`));
+    expect(page).toEqual(linked.slice(0, 6));
+    expect(
+      await json(await api("GET", `${path}?limit=6&cursor=${page.at(-1)!.id}`)),
+    ).toEqual(linked.slice(6));
+    expect(
+      (await api("GET", `/api/permissions/grants/${crypto.randomUUID()}`)).status,
+    ).toBe(404);
   });
 
   it("patches the grant: its projects, identity and label", async () => {

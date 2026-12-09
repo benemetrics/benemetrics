@@ -1,4 +1,4 @@
-import { boolean, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, index, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
 import { projects } from "./project";
@@ -36,7 +36,15 @@ export const permissionGrants = pgTable(
       .default(sql`now()`)
       .$onUpdate(() => sql`now()`),
   },
-  (table) => [uniqueIndex().on(table.identityId)],
+  (table) => [
+    uniqueIndex().on(table.identityId),
+    // The admin identity search: a prefix, case-insensitive, in identity
+    // order, as a range of a C-collation btree (see projects_search_index).
+    index("permission_grants_search_index").on(
+      sql`lower(${table.identityId}) collate "C"`,
+      table.id,
+    ),
+  ],
 );
 
 // A user's projects are read source by source, each source's links in

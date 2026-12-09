@@ -11,13 +11,14 @@ const { default: IndexPage } = await import("../routes/index");
 const { default: ProjectPage } = await import("../routes/projects.$projectId.index");
 const { default: SettingsPermissionsPage } = await import("../routes/settings.permissions");
 
-// Every request goes through `routes`: a body, a Response, or [] when unlisted.
+// Every request goes through `routes`: a body, a Response, a promise of
+// either (a request still running), or [] when unlisted.
 let routes: Record<string, unknown> = {};
 const calls: string[] = [];
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
   const key = `${init?.method ?? "GET"} ${path}`;
   calls.push(key);
-  const out = routes[key];
+  const out = await routes[key];
   return out instanceof Response ? out : Response.json(out ?? []);
 }) as typeof fetch;
 afterEach(() => {
@@ -218,24 +219,48 @@ const rule = {
   id: "r",
   name: "rule",
   group: "g",
+  projectCount: 1,
   projects: [{ id: "old", name: "Oldest project" }],
   isEnabled: true,
   canWrite: false,
-  updatedAt: "",
+  updatedAt: "2026-01-01T00:00:00.000Z",
 };
+const RULES = "GET /api/permissions/rules?limit=50";
+const SEARCH = "GET /api/projects/search?q=&limit=50&source=r";
 
-it("names a rule's projects without loading every project", async () => {
+it("names a rule's first projects without loading every project", async () => {
   signIn(["admin"]);
-  routes = { "GET /api/permissions/rules?limit=100": [rule] };
+  routes = { [RULES]: [rule] };
   show("/", "/", <SettingsPermissionsPage />);
   expect(await screen.findByText("Oldest project")).toBeTruthy();
   expect(calls.some((call) => call.startsWith("GET /api/projects"))).toBe(false);
 });
 
+it("counts the links past the chips and lists them all on the Linked tab", async () => {
+  signIn(["admin"]);
+  const projects = Array.from({ length: 8 }, (_, i) => ({ id: `p${i}`, name: `Chip ${i}` }));
+  routes = {
+    [RULES]: [{ ...rule, projectCount: 12, projects }],
+    "GET /api/permissions/rules/r/projects?limit=50": [
+      ...projects,
+      { id: "p8", name: "Ninth project" },
+    ],
+  };
+  show("/", "/", <SettingsPermissionsPage />);
+  expect(await screen.findAllByText(/^Chip /)).toHaveLength(8);
+  fireEvent.click(screen.getByText("+4 more"));
+  expect(await screen.findByText("Ninth project")).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Linked (12)" }).getAttribute("aria-selected")).toBe(
+    "true",
+  );
+  // No search box: the All tab finds a project by name.
+  expect(screen.queryByLabelText("Search projects")).toBeNull();
+});
+
 it("searches projects as the admin types and adds the one picked", async () => {
   signIn(["admin"]);
   routes = {
-    "GET /api/permissions/rules?limit=100": [rule],
+    [RULES]: [rule],
     "GET /api/projects/search?q=al&limit=50&source=r": [
       { id: "a", name: "Alpha", linked: false },
     ],
@@ -248,35 +273,73 @@ it("searches projects as the admin types and adds the one picked", async () => {
   fireEvent.click(await screen.findByText("Alpha"));
   await waitFor(() => expect(calls).toContain("PATCH /api/permissions/rules/r"));
   // The empty search came first: it lists every project, marking the rule's.
-  expect(calls).toContain("GET /api/projects/search?q=&limit=50&source=r");
+  expect(calls).toContain(SEARCH);
 });
 
-it("keeps the picker open across a save and its reload", async () => {
+it("reloads only the changed row, keeping the picker open", async () => {
   signIn(["admin"]);
   routes = {
-    "GET /api/permissions/rules?limit=100": [rule],
-    "GET /api/projects/search?q=&limit=50&source=r": [
-      { id: "a", name: "Alpha", linked: false },
-    ],
+    [RULES]: [rule],
+    [SEARCH]: [{ id: "a", name: "Alpha", linked: false }],
     "PATCH /api/permissions/rules/r": {},
+    "GET /api/permissions/rules/r": {
+      ...rule,
+      projectCount: 2,
+      projects: [...rule.projects, { id: "a", name: "Alpha" }],
+      updatedAt: "2026-01-02T00:00:00.000Z",
+    },
   };
   show("/", "/", <SettingsPermissionsPage />);
   fireEvent.click(await screen.findByLabelText("Add project to rule"));
   fireEvent.click(await screen.findByText("Alpha"));
-  await waitFor(() =>
-    expect(calls.filter((call) => call.startsWith("GET /api/permissions/rules"))).toHaveLength(2),
-  );
-  expect(screen.queryByText("Loading permissions…")).toBeNull();
+  expect(await screen.findByRole("tab", { name: "Linked (2)" })).toBeTruthy();
+  expect(calls.filter((call) => call === RULES)).toHaveLength(1);
   expect(screen.getByLabelText("Search projects")).toBeTruthy();
+});
+
+it("locks a project until its save answers", async () => {
+  signIn(["admin"]);
+  let answer!: (response: Response) => void;
+  routes = {
+    [RULES]: [rule],
+    [SEARCH]: [{ id: "a", name: "Alpha", linked: false }],
+    "PATCH /api/permissions/rules/r": new Promise<Response>((resolve) => (answer = resolve)),
+  };
+  show("/", "/", <SettingsPermissionsPage />);
+  fireEvent.click(await screen.findByLabelText("Add project to rule"));
+  const alpha = (await screen.findByText("Alpha")).closest("button")!;
+  fireEvent.click(alpha);
+  await waitFor(() => expect(alpha.disabled).toBe(true));
+  // A second click while the first is saving sends nothing.
+  fireEvent.click(alpha);
+  expect(calls.filter((call) => call.startsWith("PATCH"))).toHaveLength(1);
+  answer(Response.json({}));
+  await waitFor(() => expect(alpha.disabled).toBe(false));
+});
+
+it("locks a switch on its new value until the save answers", async () => {
+  signIn(["admin"]);
+  let answer!: (response: Response) => void;
+  routes = {
+    [RULES]: [rule],
+    "PATCH /api/permissions/rules/r": new Promise<Response>((resolve) => (answer = resolve)),
+    "GET /api/permissions/rules/r": { ...rule, isEnabled: false, updatedAt: "2026-01-02T00:00:00.000Z" },
+  };
+  show("/", "/", <SettingsPermissionsPage />);
+  const enabled = await screen.findByLabelText("Enabled for rule");
+  fireEvent.click(enabled);
+  await waitFor(() => expect(enabled.getAttribute("aria-checked")).toBe("false"));
+  expect((enabled as HTMLButtonElement).disabled).toBe(true);
+  answer(Response.json({}));
+  await waitFor(() => expect((enabled as HTMLButtonElement).disabled).toBe(false));
+  expect(enabled.getAttribute("aria-checked")).toBe("false");
 });
 
 it("unmarks a picked project again when the save fails", async () => {
   signIn(["admin"]);
   routes = {
-    "GET /api/permissions/rules?limit=100": [rule],
-    "GET /api/projects/search?q=&limit=50&source=r": [
-      { id: "a", name: "Alpha", linked: false },
-    ],
+    [RULES]: [rule],
+    [SEARCH]: [{ id: "a", name: "Alpha", linked: false }],
     "PATCH /api/permissions/rules/r": Response.json({ error: "down" }, { status: 500 }),
   };
   show("/", "/", <SettingsPermissionsPage />);
@@ -285,6 +348,27 @@ it("unmarks a picked project again when the save fails", async () => {
   fireEvent.click(alpha);
   await waitFor(() => expect(calls).toContain("PATCH /api/permissions/rules/r"));
   await waitFor(() => expect(alpha.getAttribute("aria-checked")).toBe("false"));
+});
+
+it("finds a user by identity and edits the one picked", async () => {
+  signIn(["admin"]);
+  const grant = {
+    id: "g",
+    identityId: "ana@example.com",
+    label: null,
+    projectCount: 0,
+    projects: [],
+    isEnabled: true,
+    canWrite: false,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  routes = { "GET /api/permissions/grants?q=an&limit=50": [grant] };
+  show("/", "/", <SettingsPermissionsPage />);
+  fireEvent.change(await screen.findByLabelText("Search users"), { target: { value: "an" } });
+  fireEvent.click(await screen.findByText("ana@example.com"));
+  expect(await screen.findByLabelText("Allow project for ana@example.com")).toBeTruthy();
+  // The users are searched, never all loaded: the empty search came first.
+  expect(calls).toContain("GET /api/permissions/grants?q=&limit=50");
 });
 
 it("renders Not Found for a malformed project or app id", async () => {

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { Check, FolderKanban, KeyRound, Plus, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, FolderKanban, KeyRound, Loader2, Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Btn } from "@/components/ui-kit";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -8,15 +8,20 @@ import { ConfirmAction } from "@/components/confirm-action";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import {
-  usePermissions,
+  fresher,
+  useGrantSearch,
+  useLinkedProjects,
   useProjectSearch,
+  useRules,
   type PermissionGrantRecord,
   type PermissionRuleRecord,
   type ProjectOption,
 } from "@/hooks/use-permissions";
 
 /** A rule or grant write: the projects it adds and removes, not the whole list. */
-type ScopePatch<T> = Partial<Omit<T, "projects">> & {
+type ScopePatch = {
+  isEnabled?: boolean;
+  canWrite?: boolean;
   addProjectIds?: string[];
   removeProjectIds?: string[];
 };
@@ -24,7 +29,39 @@ type ScopePatch<T> = Partial<Omit<T, "projects">> & {
 const toggled = (project: ProjectOption, on: boolean) =>
   on ? { addProjectIds: [project.id] } : { removeProjectIds: [project.id] };
 
-function ProjectChip({ name, onRemove }: { name: string; onRemove?: () => void }) {
+/**
+ * Saves a rule or grant (`path`), then reloads its row for `onSaved`: the
+ * count and first projects change with its links. False when not saved.
+ */
+async function saveRow<T>(
+  path: string,
+  patch: ScopePatch,
+  onSaved: (fresh: T) => void,
+  failure: string,
+) {
+  try {
+    await api.patch(path, patch);
+  } catch (cause) {
+    toast.error(cause instanceof Error ? cause.message : failure);
+    return false;
+  }
+  try {
+    onSaved(await api.get<T>(path));
+  } catch {
+    toast.error("Saved, but the row could not be reloaded.");
+  }
+  return true;
+}
+
+function ProjectChip({
+  name,
+  busy,
+  onRemove,
+}: {
+  name: string;
+  busy?: boolean;
+  onRemove?: () => void;
+}) {
   return (
     <span
       className={cn(
@@ -39,51 +76,127 @@ function ProjectChip({ name, onRemove }: { name: string; onRemove?: () => void }
         <button
           type="button"
           aria-label={`Remove ${name}`}
+          disabled={busy}
           onClick={onRemove}
-          className="flex h-4 w-4 items-center justify-center rounded-full hover:bg-destructive/15 hover:text-destructive"
+          className="flex h-4 w-4 items-center justify-center rounded-full hover:bg-destructive/15 hover:text-destructive disabled:pointer-events-none"
         >
-          <X className="h-3 w-3" />
+          {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <X className="h-3 w-3" />}
         </button>
       )}
     </span>
   );
 }
 
+type Toggle = (project: ProjectOption, on: boolean) => void | Promise<boolean | void>;
+
+/**
+ * A rule's or grant's projects: chips for the ones `selected` names (a
+ * saved row's first 8), "+N more" up to `count`, and a picker with two
+ * tabs: All (search every project; with a `source`, the linked ones come
+ * ticked) and Linked (every link of `linkedPath`, a page at a time). A
+ * project's chip and rows are locked while its save runs, so two quick
+ * clicks cannot reach the server out of order.
+ */
 function ProjectPicker({
   selected,
+  count,
   source,
+  linkedPath,
   onToggle,
   label,
 }: {
   selected: ProjectOption[];
+  count?: number;
   /** The rule or grant being edited, whose links the search marks. */
   source?: string | undefined;
+  /** Its linked projects route; without one there is no Linked tab. */
+  linkedPath?: string | undefined;
   /** Resolves false when the change was not saved. */
-  onToggle: (project: ProjectOption, on: boolean) => void | Promise<boolean>;
+  onToggle: Toggle;
   label: string;
 }) {
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<"all" | "linked">("all");
+  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+  const more = (count ?? selected.length) - selected.length;
+
+  const toggle = async (project: ProjectOption, on: boolean) => {
+    setPending((ids) => new Set(ids).add(project.id));
+    try {
+      return await onToggle(project, on);
+    } finally {
+      setPending((ids) => {
+        const next = new Set(ids);
+        next.delete(project.id);
+        return next;
+      });
+    }
+  };
+
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {selected.map((project) => (
         <ProjectChip
           key={project.id}
           name={project.name}
-          onRemove={() => onToggle(project, false)}
+          busy={pending.has(project.id)}
+          onRemove={() => void toggle(project, false)}
         />
       ))}
-      <Popover>
+      <Popover open={open} onOpenChange={setOpen}>
+        {more > 0 && linkedPath && (
+          <button
+            type="button"
+            onClick={() => {
+              setTab("linked");
+              setOpen(true);
+            }}
+            className="rounded-full px-1.5 py-1 text-xs font-medium text-primary hover:underline"
+          >
+            +{more} more
+          </button>
+        )}
         <PopoverTrigger asChild>
           <button
             type="button"
             aria-label={label}
+            onClick={() => setTab("all")}
             className="inline-flex items-center gap-1 rounded-full border border-dashed px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary"
           >
             <Plus className="h-3 w-3" />
             {selected.length ? "Add" : "Add project"}
           </button>
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-60 p-1">
-          <ProjectSearch selected={selected} source={source} onToggle={onToggle} />
+        <PopoverContent align="start" className="w-64 p-1">
+          {linkedPath && (
+            <div role="tablist" className="mb-1 flex gap-1 border-b pb-1">
+              {(
+                [
+                  ["all", "All"],
+                  ["linked", `Linked (${count ?? selected.length})`],
+                ] as const
+              ).map(([value, name]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === value}
+                  onClick={() => setTab(value)}
+                  className={cn(
+                    "rounded-sm px-2 py-1 text-xs font-medium",
+                    tab === value ? "bg-muted text-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+          )}
+          {tab === "linked" && linkedPath ? (
+            <LinkedProjects path={linkedPath} pending={pending} toggle={toggle} />
+          ) : (
+            <ProjectSearch selected={selected} source={source} pending={pending} toggle={toggle} />
+          )}
         </PopoverContent>
       </Popover>
     </div>
@@ -91,21 +204,88 @@ function ProjectPicker({
 }
 
 /**
- * The picker's list: searches as the admin types (by name prefix; empty
- * lists every project) and loads the next page when its end scrolls into
- * view. It mounts with the open popover, so a closed picker asks nothing.
+ * The picker's All tab: searches as the admin types (by name prefix; empty
+ * lists every project). It mounts with the open popover, so a closed
+ * picker asks nothing.
  */
 function ProjectSearch({
   selected,
   source,
-  onToggle,
+  pending,
+  toggle,
 }: {
   selected: ProjectOption[];
   source?: string | undefined;
-  onToggle: (project: ProjectOption, on: boolean) => void | Promise<boolean>;
+  pending: ReadonlySet<string>;
+  toggle: Toggle;
 }) {
   const [query, setQuery] = useState("");
-  const { data, error, loadMore, mutate } = useProjectSearch(query.trim(), source);
+  const list = useProjectSearch(query.trim(), source);
+  return (
+    <>
+      <input
+        autoFocus
+        aria-label="Search projects"
+        placeholder="Search projects"
+        value={query}
+        maxLength={200}
+        onChange={(e) => setQuery(e.target.value)}
+        className="mb-1 w-full rounded-sm border bg-background px-2 py-1.5 text-sm outline-none focus:border-primary"
+      />
+      <PickerRows
+        list={list}
+        selected={selected}
+        pending={pending}
+        toggle={toggle}
+        empty="No projects match"
+      />
+    </>
+  );
+}
+
+/**
+ * The picker's Linked tab: every linked project, oldest project first.
+ * Unticking one removes the link and keeps the row, so a misclick can be
+ * ticked back. No name filter: the All tab's search marks the links.
+ */
+function LinkedProjects({
+  path,
+  pending,
+  toggle,
+}: {
+  path: string;
+  pending: ReadonlySet<string>;
+  toggle: Toggle;
+}) {
+  const list = useLinkedProjects(path);
+  return (
+    <>
+      <p className="px-2 pb-1 text-[11px] text-muted-foreground">
+        Oldest project first. Search in All to find one by name.
+      </p>
+      <PickerRows list={list} selected={[]} pending={pending} toggle={toggle} empty="No projects linked" />
+    </>
+  );
+}
+
+/**
+ * A picker list's rows, loading the next page when its end scrolls into
+ * view. A row the server marked (`linked`) is ticked at once and unticked
+ * again if the save fails; without a mark the tick is `selected`.
+ */
+function PickerRows({
+  list: { data, error, loadMore, mutate },
+  selected,
+  pending,
+  toggle,
+  empty,
+}: {
+  list: ReturnType<typeof useProjectSearch>;
+  selected: ProjectOption[];
+  pending: ReadonlySet<string>;
+  toggle: Toggle;
+  empty: string;
+}) {
   const end = useRef<HTMLDivElement>(null);
   const next = () => loadMore().catch(() => toast.error("Failed to load more projects."));
 
@@ -122,79 +302,162 @@ function ProjectSearch({
   }, [loadMore]);
 
   return (
-    <>
-      <input
-        autoFocus
-        aria-label="Search projects"
-        placeholder="Search projects"
-        value={query}
-        maxLength={200}
-        onChange={(e) => setQuery(e.target.value)}
-        className="mb-1 w-full rounded-sm border bg-background px-2 py-1.5 text-sm outline-none focus:border-primary"
-      />
-      <div className="max-h-64 overflow-y-auto">
-        {data?.projects.map((project) => {
-          // The server's mark when the search names a source (it sees every
-          // link, not only the 200 the list names), else the selection.
-          const on = project.linked ?? selected.some(({ id }) => id === project.id);
-          return (
-            <button
-              key={project.id}
-              type="button"
-              role="menuitemcheckbox"
-              aria-checked={on}
-              onClick={async () => {
-                if (project.linked === undefined) return void onToggle(project, !on);
-                // Marked at once, and unmarked again if the save fails.
-                const mark = (linked: boolean) =>
-                  mutate((current) => ({
-                    ...current,
-                    projects: current.projects.map((row) =>
-                      row.id === project.id ? { ...row, linked } : row,
-                    ),
-                  }));
-                mark(!on);
-                if ((await onToggle(project, !on)) === false) mark(on);
-              }}
-              className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted"
+    <div className="max-h-64 overflow-y-auto">
+      {data?.projects.map((project) => {
+        const on = project.linked ?? selected.some(({ id }) => id === project.id);
+        const busy = pending.has(project.id);
+        return (
+          <button
+            key={project.id}
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={on}
+            disabled={busy}
+            onClick={async () => {
+              if (project.linked === undefined) return void toggle(project, !on);
+              const mark = (linked: boolean) =>
+                mutate((current) => ({
+                  ...current,
+                  projects: current.projects.map((row) =>
+                    row.id === project.id ? { ...row, linked } : row,
+                  ),
+                }));
+              mark(!on);
+              if ((await toggle(project, !on)) === false) mark(on);
+            }}
+            className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted disabled:opacity-70"
+          >
+            <span
+              className={cn(
+                "flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border",
+                on ? "border-primary bg-primary text-primary-foreground" : "border-input",
+              )}
             >
-              <span
-                className={cn(
-                  "flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border",
-                  on ? "border-primary bg-primary text-primary-foreground" : "border-input",
-                )}
-              >
-                {on && <Check className="h-3 w-3" />}
-              </span>
-              <span className="truncate">{project.name}</span>
-            </button>
-          );
-        })}
-        {data?.projects.length === 0 && (
-          <p className="px-2 py-1.5 text-xs text-muted-foreground">No projects match</p>
-        )}
-        {error && (
-          <p role="alert" className="px-2 py-1.5 text-xs text-destructive">
-            {error}
-          </p>
-        )}
-        {data?.more && (
-          <div ref={end} className="flex justify-center py-1">
-            <Btn onClick={() => void next()}>More</Btn>
-          </div>
-        )}
-      </div>
-    </>
+              {busy ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                on && <Check className="h-3 w-3" />
+              )}
+            </span>
+            <span className="truncate">{project.name}</span>
+          </button>
+        );
+      })}
+      {data?.projects.length === 0 && (
+        <p className="px-2 py-1.5 text-xs text-muted-foreground">{empty}</p>
+      )}
+      {error && (
+        <p role="alert" className="px-2 py-1.5 text-xs text-destructive">
+          {error}
+        </p>
+      )}
+      {data?.more && (
+        <div ref={end} className="flex justify-center py-1">
+          <Btn onClick={() => void next()}>More</Btn>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A switch that saves itself: it shows the new value and stays locked
+ * until the save (and its row's reload) answers, so a quick second click
+ * cannot overtake the first.
+ */
+function ScopeSwitch({
+  label,
+  checked,
+  onSave,
+  children,
+  className,
+}: {
+  label: string;
+  checked: boolean;
+  onSave: (value: boolean) => Promise<boolean>;
+  children: ReactNode;
+  className?: string;
+}) {
+  const [saving, setSaving] = useState<boolean>();
+  return (
+    <label className={cn("flex items-center gap-2 text-xs font-medium", className)}>
+      <Switch
+        aria-label={label}
+        checked={saving ?? checked}
+        disabled={saving !== undefined}
+        onCheckedChange={async (value) => {
+          setSaving(value);
+          await onSave(value);
+          setSaving(undefined);
+        }}
+      />
+      {children}
+      {saving !== undefined && <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />}
+    </label>
   );
 }
 
 const inputCls =
   "w-full rounded-md border bg-background px-2.5 py-1.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20";
 
+function RuleRow({
+  rule,
+  onSaved,
+  onRemove,
+}: {
+  rule: PermissionRuleRecord;
+  onSaved: (fresh: PermissionRuleRecord) => void;
+  onRemove: () => void;
+}) {
+  const path = `/api/permissions/rules/${rule.id}`;
+  const save = (patch: ScopePatch) => saveRow(path, patch, onSaved, "Could not update the group");
+  return (
+    <div className="grid gap-3 p-3 md:grid-cols-[16rem_minmax(0,1fr)_auto] md:items-center">
+      <div className="min-w-0 space-y-1">
+        <p className="font-medium">{rule.name}</p>
+        <p className="flex items-center gap-1 truncate font-mono text-[11px] text-muted-foreground">
+          <KeyRound className="h-3 w-3 shrink-0" />
+          {rule.group}
+        </p>
+      </div>
+      <ProjectPicker
+        label={`Add project to ${rule.name}`}
+        selected={rule.projects}
+        count={rule.projectCount}
+        source={rule.id}
+        linkedPath={`${path}/projects`}
+        onToggle={(project, on) => save(toggled(project, on))}
+      />
+      <div className="flex flex-wrap items-center gap-3">
+        <ScopeSwitch
+          label={`Enabled for ${rule.name}`}
+          checked={rule.isEnabled}
+          onSave={(value) => save({ isEnabled: value })}
+        >
+          Enabled
+        </ScopeSwitch>
+        <ScopeSwitch
+          label={`Can make changes for ${rule.name}`}
+          checked={rule.canWrite}
+          onSave={(value) => save({ canWrite: value })}
+        >
+          Can make changes
+        </ScopeSwitch>
+        <Btn
+          variant="danger"
+          title="Delete group"
+          aria-label={`Delete group ${rule.name}`}
+          onClick={onRemove}
+        >
+          <Trash2 className="h-4 w-4" />
+        </Btn>
+      </div>
+    </div>
+  );
+}
+
 export default function PermissionsPage() {
-  const { rules, grants, error, loading, reload } = usePermissions();
-  const [userId, setUserId] = useState("");
-  const [newIdentity, setNewIdentity] = useState("");
+  const { data, error, loading, reload, loadMore, mutate } = useRules();
   const [newName, setNewName] = useState("");
   const [newOidc, setNewOidc] = useState("");
   const [newProjects, setNewProjects] = useState<ProjectOption[]>([]);
@@ -202,99 +465,39 @@ export default function PermissionsPage() {
   const [newEnabled, setNewEnabled] = useState(true);
   const [tried, setTried] = useState(false);
   const [removingRule, setRemovingRule] = useState<PermissionRuleRecord | null>(null);
-  const [removingGrant, setRemovingGrant] = useState<PermissionGrantRecord | null>(null);
 
-  if (loading) {
-    return <div className="panel p-6 text-sm text-muted-foreground">Loading permissions…</div>;
-  }
-  if (error) {
-    return (
-      <div role="alert" className="panel space-y-3 p-4 text-sm text-destructive">
-        <p>{error}</p>
-        <Btn onClick={reload}>Retry</Btn>
-      </div>
-    );
-  }
-
-  const userOptions = grants.map((grant) => ({
-    identityId: grant.identityId,
-    name: grant.label ?? grant.identityId,
-  }));
-  const selected = userOptions.find((user) => user.identityId === userId) ?? userOptions[0];
-  const grant = grants.find((entry) => entry.identityId === selected?.identityId);
-
-  const updateRule = async (
-    rule: PermissionRuleRecord,
-    patch: ScopePatch<PermissionRuleRecord>,
-  ) => {
-    try {
-      await api.patch(`/api/permissions/rules/${rule.id}`, patch);
-      reload();
-      return true;
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : "Could not update the group");
-      return false;
-    }
-  };
-
-  // The users listed are the grants' identities, so the selected one always
-  // has a grant; "Add grant" creates them.
-  const saveGrant = async (patch: ScopePatch<PermissionGrantRecord>) => {
-    if (!grant) return false;
-    try {
-      await api.patch(`/api/permissions/grants/${grant.id}`, patch);
-      reload();
-      toast.success("Access updated");
-      return true;
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : "Could not update access");
-      return false;
-    }
-  };
-
-  const addGrant = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const identityId = newIdentity.trim();
-    if (!identityId) return;
-    try {
-      await api.post("/api/permissions/grants", {
-        identityId,
-        label: identityId,
-        projectIds: [],
-        isEnabled: true,
-      });
-      setUserId(identityId);
-      setNewIdentity("");
-      reload();
-      toast.success("Grant created");
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : "Could not create the grant");
-    }
-  };
+  const saved = (fresh: PermissionRuleRecord) =>
+    mutate((current) => ({ ...current, rules: current.rules.map((rule) => fresher(rule, fresh)) }));
 
   const addGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     setTried(true);
     if (!newName.trim() || !newOidc.trim()) return;
+    let id: string;
     try {
-      await api.post("/api/permissions/rules", {
+      ({ id } = await api.post<{ id: string }>("/api/permissions/rules", {
         name: newName.trim(),
         group: newOidc.trim(),
         projectIds: newProjects.map(({ id }) => id),
         isEnabled: newEnabled,
         canWrite: newCanWrite,
-      });
-      toast.success(`Group "${newName.trim()}" created`);
-      setNewName("");
-      setNewOidc("");
-      setNewProjects([]);
-      setNewCanWrite(false);
-      setNewEnabled(true);
-      setTried(false);
-      reload();
+      }));
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not create the group");
+      return;
     }
+    toast.success(`Group "${newName.trim()}" created`);
+    setNewName("");
+    setNewOidc("");
+    setNewProjects([]);
+    setNewCanWrite(false);
+    setNewEnabled(true);
+    setTried(false);
+    // Newest first: the new group heads the list (or the list reloads).
+    api
+      .get<PermissionRuleRecord>(`/api/permissions/rules/${id}`)
+      .then((created) => mutate((current) => ({ ...current, rules: [created, ...current.rules] })))
+      .catch(reload);
   };
 
   return (
@@ -306,59 +509,39 @@ export default function PermissionsPage() {
             Each group maps an OIDC group to the projects it can see.
           </p>
         </div>
-        <div className="divide-y rounded-md border bg-card">
-          {rules.map((rule) => {
-            return (
-              <div
+        {loading && !data ? (
+          <div className="panel p-6 text-sm text-muted-foreground">Loading groups…</div>
+        ) : error ? (
+          <div role="alert" className="panel space-y-3 p-4 text-sm text-destructive">
+            <p>{error}</p>
+            <Btn onClick={reload}>Retry</Btn>
+          </div>
+        ) : (
+          <div className="divide-y rounded-md border bg-card">
+            {data?.rules.map((rule) => (
+              <RuleRow
                 key={rule.id}
-                className="grid gap-3 p-3 md:grid-cols-[16rem_minmax(0,1fr)_auto] md:items-center"
-              >
-                <div className="min-w-0 space-y-1">
-                  <p className="font-medium">{rule.name}</p>
-                  <p className="flex items-center gap-1 truncate font-mono text-[11px] text-muted-foreground">
-                    <KeyRound className="h-3 w-3 shrink-0" />
-                    {rule.group}
-                  </p>
-                </div>
-                <ProjectPicker
-                  label={`Add project to ${rule.name}`}
-                  selected={rule.projects}
-                  source={rule.id}
-                  onToggle={(project, on) => updateRule(rule, toggled(project, on))}
-                />
-                <div className="flex flex-wrap items-center gap-3">
-                  <label className="flex items-center gap-2 text-xs font-medium">
-                    <Switch
-                      aria-label={`Enabled for ${rule.name}`}
-                      checked={rule.isEnabled}
-                      onCheckedChange={(value) => void updateRule(rule, { isEnabled: value })}
-                    />
-                    Enabled
-                  </label>
-                  <label className="flex items-center gap-2 text-xs font-medium">
-                    <Switch
-                      aria-label={`Can make changes for ${rule.name}`}
-                      checked={rule.canWrite}
-                      onCheckedChange={(value) => void updateRule(rule, { canWrite: value })}
-                    />
-                    Can make changes
-                  </label>
-                  <Btn
-                    variant="danger"
-                    title="Delete group"
-                    aria-label={`Delete group ${rule.name}`}
-                    onClick={() => setRemovingRule(rule)}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Btn>
-                </div>
+                rule={rule}
+                onSaved={saved}
+                onRemove={() => setRemovingRule(rule)}
+              />
+            ))}
+            {data?.rules.length === 0 && (
+              <p className="p-4 text-sm text-muted-foreground">No group rules yet.</p>
+            )}
+            {data?.more && (
+              <div className="flex justify-center p-2">
+                <Btn
+                  onClick={() =>
+                    void loadMore().catch(() => toast.error("Failed to load more groups."))
+                  }
+                >
+                  Load more groups
+                </Btn>
               </div>
-            );
-          })}
-          {rules.length === 0 && (
-            <p className="p-4 text-sm text-muted-foreground">No group rules yet.</p>
-          )}
-        </div>
+            )}
+          </div>
+        )}
 
         <form
           onSubmit={(event) => void addGroup(event)}
@@ -455,98 +638,7 @@ export default function PermissionsPage() {
         </form>
       </section>
 
-      <section className="space-y-4 rounded-md border bg-card p-4">
-        <div>
-          <h2 className="font-semibold">User allow</h2>
-          <p className="text-sm text-muted-foreground">
-            Give one identity direct access to projects.
-          </p>
-        </div>
-        {selected ? (
-          <>
-            <label className="block text-xs font-medium">
-              User
-              <select
-                aria-label="User"
-                value={selected.identityId}
-                onChange={(e) => setUserId(e.target.value)}
-                className={cn(inputCls, "mt-1 max-w-sm font-normal")}
-              >
-                {userOptions.map((user) => (
-                  <option key={user.identityId} value={user.identityId}>
-                    {user.name} — {user.identityId}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <p className="break-all font-mono text-[11px] text-muted-foreground">
-              identity: {selected.identityId}
-            </p>
-            <div className="space-y-1.5">
-              <p className="text-xs font-medium text-muted-foreground">Allowed projects</p>
-              <ProjectPicker
-                label={`Allow project for ${selected.name}`}
-                selected={grant?.projects ?? []}
-                source={grant?.id}
-                onToggle={(project, on) => saveGrant(toggled(project, on))}
-              />
-            </div>
-            <div className="flex flex-wrap items-center gap-4">
-              <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
-                <Switch
-                  aria-label={`Can make changes for ${selected.name}`}
-                  checked={Boolean(grant?.canWrite)}
-                  onCheckedChange={(value) => void saveGrant({ canWrite: value })}
-                />
-                Can make changes
-                <span className="text-xs font-normal text-muted-foreground">
-                  Applies to this grant's projects.
-                </span>
-              </label>
-              {grant && (
-                <>
-                  <label className="flex items-center gap-2 text-xs font-medium">
-                    <Switch
-                      aria-label={`Enabled for ${selected.name}`}
-                      checked={grant.isEnabled}
-                      onCheckedChange={(value) => void saveGrant({ isEnabled: value })}
-                    />
-                    Enabled
-                  </label>
-                  <Btn
-                    variant="danger"
-                    title="Delete grant"
-                    aria-label={`Delete grant for ${selected.name}`}
-                    onClick={() => setRemovingGrant(grant)}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Btn>
-                </>
-              )}
-            </div>
-          </>
-        ) : (
-          <p className="text-sm text-muted-foreground">No grants yet.</p>
-        )}
-        <form
-          onSubmit={(event) => void addGrant(event)}
-          className="flex flex-wrap items-end gap-2 border-t pt-4"
-        >
-          <label className="min-w-0 flex-1 text-xs font-medium">
-            Identity ID
-            <input
-              value={newIdentity}
-              onChange={(e) => setNewIdentity(e.target.value)}
-              placeholder="user@example.com"
-              className={cn(inputCls, "mt-1 font-normal")}
-            />
-          </label>
-          <Btn type="submit" variant="primary" disabled={!newIdentity.trim()}>
-            <Plus className="h-4 w-4" />
-            Add grant
-          </Btn>
-        </form>
-      </section>
+      <GrantsSection />
 
       <ConfirmAction
         open={!!removingRule}
@@ -559,33 +651,228 @@ export default function PermissionsPage() {
           if (!removingRule) return;
           try {
             await api.delete(`/api/permissions/rules/${removingRule.id}`);
+            mutate((current) => ({
+              ...current,
+              rules: current.rules.filter(({ id }) => id !== removingRule.id),
+            }));
             setRemovingRule(null);
-            reload();
             toast.success("Group deleted");
           } catch (cause) {
             toast.error(cause instanceof Error ? cause.message : "Could not delete group");
           }
         }}
       />
+    </div>
+  );
+}
+
+/**
+ * Direct access per identity: the admin finds a user by identity prefix
+ * (a page at a time) and edits the one picked.
+ */
+function GrantsSection() {
+  const [query, setQuery] = useState("");
+  const { data, error, loadMore, mutate } = useGrantSearch(query.trim());
+  const [grant, setGrant] = useState<PermissionGrantRecord | null>(null);
+  const [newIdentity, setNewIdentity] = useState("");
+  const [removing, setRemoving] = useState<PermissionGrantRecord | null>(null);
+
+  const saved = (fresh: PermissionGrantRecord) => {
+    setGrant((current) => current && fresher(current, fresh));
+    mutate((current) => ({ ...current, grants: current.grants.map((row) => fresher(row, fresh)) }));
+  };
+  const save = async (patch: ScopePatch) => {
+    if (!grant) return false;
+    const ok = await saveRow(
+      `/api/permissions/grants/${grant.id}`,
+      patch,
+      saved,
+      "Could not update access",
+    );
+    if (ok) toast.success("Access updated");
+    return ok;
+  };
+  const name = grant ? (grant.label ?? grant.identityId) : "";
+
+  const addGrant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const identityId = newIdentity.trim();
+    if (!identityId) return;
+    let id: string;
+    try {
+      ({ id } = await api.post<{ id: string }>("/api/permissions/grants", {
+        identityId,
+        label: identityId,
+        projectIds: [],
+        isEnabled: true,
+      }));
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : "Could not create the grant");
+      return;
+    }
+    toast.success("Grant created");
+    setNewIdentity("");
+    // The search shows the new user; it opens once its row loads.
+    setQuery(identityId);
+    api
+      .get<PermissionGrantRecord>(`/api/permissions/grants/${id}`)
+      .then(setGrant)
+      .catch(() => toast.error("Created, but the user could not be loaded."));
+  };
+
+  return (
+    <section className="space-y-4 rounded-md border bg-card p-4">
+      <div>
+        <h2 className="font-semibold">User allow</h2>
+        <p className="text-sm text-muted-foreground">Give one identity direct access to projects.</p>
+      </div>
+      <div className="max-w-sm space-y-1">
+        <input
+          aria-label="Search users"
+          placeholder="Search users by identity"
+          value={query}
+          maxLength={200}
+          onChange={(e) => setQuery(e.target.value)}
+          className={inputCls}
+        />
+        <div className="max-h-48 overflow-y-auto rounded-md border">
+          {data?.grants.map((row) => (
+            <button
+              key={row.id}
+              type="button"
+              aria-pressed={row.id === grant?.id}
+              onClick={() => setGrant(row)}
+              className={cn(
+                "flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-sm hover:bg-muted",
+                row.id === grant?.id && "bg-muted font-medium",
+              )}
+            >
+              <span className="min-w-0 truncate">
+                {row.label ?? row.identityId}
+                {row.label && row.label !== row.identityId && (
+                  <span className="ml-1 font-mono text-[11px] text-muted-foreground">
+                    {row.identityId}
+                  </span>
+                )}
+              </span>
+              <span className="shrink-0 text-[11px] text-muted-foreground">
+                {row.projectCount} projects
+              </span>
+            </button>
+          ))}
+          {data?.grants.length === 0 && (
+            <p className="px-2.5 py-1.5 text-xs text-muted-foreground">No users match</p>
+          )}
+          {error && (
+            <p role="alert" className="px-2.5 py-1.5 text-xs text-destructive">
+              {error}
+            </p>
+          )}
+          {data?.more && (
+            <div className="flex justify-center py-1">
+              <Btn
+                onClick={() =>
+                  void loadMore().catch(() => toast.error("Failed to load more users."))
+                }
+              >
+                More
+              </Btn>
+            </div>
+          )}
+        </div>
+      </div>
+      {grant ? (
+        <div className="space-y-3 border-t pt-4">
+          <p className="break-all font-mono text-[11px] text-muted-foreground">
+            identity: {grant.identityId}
+          </p>
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium text-muted-foreground">Allowed projects</p>
+            <ProjectPicker
+              key={grant.id}
+              label={`Allow project for ${name}`}
+              selected={grant.projects}
+              count={grant.projectCount}
+              source={grant.id}
+              linkedPath={`/api/permissions/grants/${grant.id}/projects`}
+              onToggle={(project, on) => save(toggled(project, on))}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-4">
+            <ScopeSwitch
+              key={`${grant.id}-write`}
+              label={`Can make changes for ${name}`}
+              checked={grant.canWrite}
+              onSave={(value) => save({ canWrite: value })}
+              className="flex-wrap text-sm"
+            >
+              Can make changes
+              <span className="text-xs font-normal text-muted-foreground">
+                Applies to this grant's projects.
+              </span>
+            </ScopeSwitch>
+            <ScopeSwitch
+              key={`${grant.id}-enabled`}
+              label={`Enabled for ${name}`}
+              checked={grant.isEnabled}
+              onSave={(value) => save({ isEnabled: value })}
+            >
+              Enabled
+            </ScopeSwitch>
+            <Btn
+              variant="danger"
+              title="Delete grant"
+              aria-label={`Delete grant for ${name}`}
+              onClick={() => setRemoving(grant)}
+            >
+              <Trash2 className="h-4 w-4" />
+            </Btn>
+          </div>
+        </div>
+      ) : (
+        <p className="text-sm text-muted-foreground">Pick a user to edit their access.</p>
+      )}
+      <form
+        onSubmit={(event) => void addGrant(event)}
+        className="flex flex-wrap items-end gap-2 border-t pt-4"
+      >
+        <label className="min-w-0 flex-1 text-xs font-medium">
+          Identity ID
+          <input
+            value={newIdentity}
+            onChange={(e) => setNewIdentity(e.target.value)}
+            placeholder="user@example.com"
+            className={cn(inputCls, "mt-1 font-normal")}
+          />
+        </label>
+        <Btn type="submit" variant="primary" disabled={!newIdentity.trim()}>
+          <Plus className="h-4 w-4" />
+          Add grant
+        </Btn>
+      </form>
       <ConfirmAction
-        open={!!removingGrant}
-        onClose={() => setRemovingGrant(null)}
-        title={`Delete the grant for ${removingGrant?.label ?? removingGrant?.identityId}?`}
+        open={!!removing}
+        onClose={() => setRemoving(null)}
+        title={`Delete the grant for ${removing?.label ?? removing?.identityId}?`}
         description="This removes the direct project access for this identity."
         label="Delete grant"
         danger
         onConfirm={async () => {
-          if (!removingGrant) return;
+          if (!removing) return;
           try {
-            await api.delete(`/api/permissions/grants/${removingGrant.id}`);
-            setRemovingGrant(null);
-            reload();
+            await api.delete(`/api/permissions/grants/${removing.id}`);
+            mutate((current) => ({
+              ...current,
+              grants: current.grants.filter(({ id }) => id !== removing.id),
+            }));
+            setGrant(null);
+            setRemoving(null);
             toast.success("Grant deleted");
           } catch (cause) {
             toast.error(cause instanceof Error ? cause.message : "Could not delete grant");
           }
         }}
       />
-    </div>
+    </section>
   );
 }

@@ -5,8 +5,9 @@ import {
   permissionRules,
   permissionsRulesProjects,
 } from "db/schema/permissions";
-import { and, desc, eq, inArray, lt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lt, ne, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
+import { projects } from "db/schema/project";
 import { one, whereNotNull } from "db/utils";
 
 interface PermissionRuleInput {
@@ -54,21 +55,25 @@ export const permissionRuleDAO = {
       .then((rows) => ({ ...one(rows), projectIds }));
   },
 
-  // A page of rules, each with its linked projects named (at most 200).
-  // Raw names in the subquery: Drizzle drops table names from columns in a
-  // single-table select, which makes correlated references ambiguous.
+  // A page of rules, each with its number of links and its first 8 linked
+  // projects named, in link-index order (project id): 8 index entries and a
+  // count, however many projects a rule links. Raw names in the subqueries:
+  // Drizzle drops table names from columns in a single-table select, which
+  // makes correlated references ambiguous.
   list: (options?: { cursor?: string; limit?: number }) =>
     db
       .select({
         ...permissionRulePublicFields,
+        projectCount: sql<number>`(select count(*)::int from permission_rules_projects l
+          where l.permission_rule_id = permission_rules.id)`,
         projects: sql<{ id: string; name: string }[]>`coalesce((
-          select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.name, p.id)
+          select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
           from (
-            select p.id, p.name from permission_rules_projects l
-            join projects p on p.id = l.project_id
+            select l.project_id from permission_rules_projects l
             where l.permission_rule_id = permission_rules.id
-            order by p.name, p.id limit 200
-          ) p
+            order by l.project_id limit 8
+          ) l
+          join projects p on p.id = l.project_id
         ), '[]'::jsonb)`,
       })
       .from(permissionRules)
@@ -79,6 +84,46 @@ export const permissionRuleDAO = {
         ),
       )
       .orderBy(desc(permissionRules.id))
+      .limit(cursorLimit(options?.limit)),
+
+  // One rule as the list shows it, to refresh its row after a change.
+  findById: (id: string) =>
+    db
+      .select({
+        ...permissionRulePublicFields,
+        projectCount: sql<number>`(select count(*)::int from permission_rules_projects l
+          where l.permission_rule_id = permission_rules.id)`,
+        projects: sql<{ id: string; name: string }[]>`coalesce((
+          select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
+          from (
+            select l.project_id from permission_rules_projects l
+            where l.permission_rule_id = permission_rules.id
+            order by l.project_id limit 8
+          ) l
+          join projects p on p.id = l.project_id
+        ), '[]'::jsonb)`,
+      })
+      .from(permissionRules)
+      .where(
+        and(eq(permissionRules.id, id), ne(permissionRules.id, adminRuleId)),
+      )
+      .then(([row]) => row),
+
+  // A page of the rule's linked projects, in link-index order (project id),
+  // after the cursor. The admin rule's are not listed.
+  projects: (id: string, options?: { cursor?: string; limit?: number }) =>
+    db
+      .select({ id: projects.id, name: projects.name })
+      .from(permissionsRulesProjects)
+      .innerJoin(projects, eq(projects.id, permissionsRulesProjects.projectId))
+      .where(
+        and(
+          eq(permissionsRulesProjects.permissionRuleId, id),
+          ne(permissionsRulesProjects.permissionRuleId, adminRuleId),
+          whereNotNull(gt, permissionsRulesProjects.projectId, options?.cursor),
+        ),
+      )
+      .orderBy(asc(permissionsRulesProjects.projectId))
       .limit(cursorLimit(options?.limit)),
 
   // One statement: the row, the links it removes and the ones it adds

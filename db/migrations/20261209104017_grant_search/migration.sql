@@ -1,0 +1,1 @@
+CREATE INDEX "permission_grants_search_index" ON "permission_grants" (lower("identity_id") collate "C","id");

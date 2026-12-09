@@ -5,7 +5,8 @@ import {
   permissionsGrantsProjects,
   type PermissionGrantInsert,
 } from "db/schema/permissions";
-import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
+import { projects } from "db/schema/project";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
 
@@ -43,26 +44,83 @@ export const permissionGrantDAO = {
       .then((rows) => ({ ...one(rows), projectIds }));
   },
 
-  // A page of grants, each with its linked projects named (at most 200).
-  // Raw names in the subquery: Drizzle drops table names from columns in a
-  // single-table select, which makes correlated references ambiguous.
-  list: (options?: { cursor?: string; limit?: number }) =>
+  /**
+   * Every grant whose identity starts with `prefix` (case-insensitive; empty
+   * matches all), in identity order, a page at a time from the search
+   * index; the cursor is the last row's id and identity. A range of the
+   * index, as for the project search (projectDAO.search). Each row carries
+   * its number of links and its first 8 linked projects named, in
+   * link-index order (project id). Raw names in the subqueries: Drizzle
+   * drops table names from columns in a single-table select, which makes
+   * correlated references ambiguous.
+   */
+  search: (
+    prefix: string,
+    page: { cursor?: string; cursorIdentity?: string; limit?: number },
+  ) =>
     db
       .select({
         ...permissionGrantPublicFields,
+        projectCount: sql<number>`(select count(*)::int from permission_grants_projects l
+          where l.permission_grant_id = permission_grants.id)`,
         projects: sql<{ id: string; name: string }[]>`coalesce((
-          select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.name, p.id)
+          select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
           from (
-            select p.id, p.name from permission_grants_projects l
-            join projects p on p.id = l.project_id
+            select l.project_id from permission_grants_projects l
             where l.permission_grant_id = permission_grants.id
-            order by p.name, p.id limit 200
-          ) p
+            order by l.project_id limit 8
+          ) l
+          join projects p on p.id = l.project_id
         ), '[]'::jsonb)`,
       })
       .from(permissionGrants)
-      .where(whereNotNull(lt, permissionGrants.id, options?.cursor))
-      .orderBy(desc(permissionGrants.id))
+      .where(
+        sql`(lower(${permissionGrants.identityId}) collate "C", ${permissionGrants.id})
+            > (greatest(lower(${prefix}) collate "C", lower(${page.cursorIdentity ?? ""}) collate "C"),
+               ${page.cursor ?? "00000000-0000-0000-0000-000000000000"}::uuid)
+          and lower(${permissionGrants.identityId}) collate "C" < lower(${prefix}) || chr(1114111)`,
+      )
+      .orderBy(
+        sql`lower(${permissionGrants.identityId}) collate "C"`,
+        permissionGrants.id,
+      )
+      .limit(cursorLimit(page.limit)),
+
+  // One grant as the search shows it, to refresh it after a change.
+  findById: (id: string) =>
+    db
+      .select({
+        ...permissionGrantPublicFields,
+        projectCount: sql<number>`(select count(*)::int from permission_grants_projects l
+          where l.permission_grant_id = permission_grants.id)`,
+        projects: sql<{ id: string; name: string }[]>`coalesce((
+          select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
+          from (
+            select l.project_id from permission_grants_projects l
+            where l.permission_grant_id = permission_grants.id
+            order by l.project_id limit 8
+          ) l
+          join projects p on p.id = l.project_id
+        ), '[]'::jsonb)`,
+      })
+      .from(permissionGrants)
+      .where(eq(permissionGrants.id, id))
+      .then(([row]) => row),
+
+  // A page of the grant's linked projects, in link-index order (project
+  // id), after the cursor.
+  projects: (id: string, options?: { cursor?: string; limit?: number }) =>
+    db
+      .select({ id: projects.id, name: projects.name })
+      .from(permissionsGrantsProjects)
+      .innerJoin(projects, eq(projects.id, permissionsGrantsProjects.projectId))
+      .where(
+        and(
+          eq(permissionsGrantsProjects.permissionGrantId, id),
+          whereNotNull(gt, permissionsGrantsProjects.projectId, options?.cursor),
+        ),
+      )
+      .orderBy(asc(permissionsGrantsProjects.projectId))
       .limit(cursorLimit(options?.limit)),
 
   // One statement: the row, the links it removes and the ones it adds

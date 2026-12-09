@@ -294,6 +294,23 @@ describe("appSdkDAO", () => {
     ).rejects.toThrow();
     expect(await appSdkDAO.rotateToken(crypto.randomUUID())).toBeUndefined();
   });
+
+  it("finds an app by token hash and records its use at most once a minute", async () => {
+    const app = await appOf(await projectId(), "frontend");
+    const { token } = (await appSdkDAO.rotateToken(app.id))!;
+    expect(
+      await appSdkDAO.findByTokenHash(Bun.SHA256.hash(token, "hex")),
+    ).toEqual({ appId: app.id });
+
+    await appSdkDAO.touchLastUsed(app.id);
+    const used = (await appSdkDAO.findToken(app.id))?.lastUsedAt;
+    expect(used).toBeString();
+    await appSdkDAO.touchLastUsed(app.id);
+    expect((await appSdkDAO.findToken(app.id))?.lastUsedAt).toBe(used);
+
+    await appSdkDAO.rotateToken(app.id);
+    expect((await appSdkDAO.findToken(app.id))?.lastUsedAt).toBeNull();
+  });
 });
 
 describe("sourceMapDAO", () => {

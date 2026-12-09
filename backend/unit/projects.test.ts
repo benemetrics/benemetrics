@@ -5,6 +5,7 @@ import { scopeDAO } from "db/dao/permissions/scope";
 import * as cache from "../cache";
 import { natsStream, TOPICS } from "../nats";
 import { eventsDAO } from "clickhouse";
+import { api } from "../api";
 import { call, signIn } from "./helpers";
 
 const projectId = "0190f5a0-0000-7000-8000-000000000001";
@@ -26,7 +27,10 @@ describe("project routes", () => {
       { ...project, canWrite: true },
     ] as never);
 
-    const response = await call("GET", `/api/projects?limit=5&cursor=${projectId}`);
+    const response = await call(
+      "GET",
+      `/api/projects?limit=5&cursor=${projectId}`,
+    );
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual([{ ...project, canWrite: true }]);
@@ -37,8 +41,15 @@ describe("project routes", () => {
     expect(list).toHaveBeenCalledWith(scope);
   });
 
-  it("answers 401 without a user", async () => {
+  it("answers 401 without a user or with a non-Bearer scheme", async () => {
     expect((await call("GET", "/api/projects")).status).toBe(401);
+    const basic = await api.handle(
+      new Request("http://unit/api/projects", {
+        headers: { authorization: "Basic abc" },
+      }),
+    );
+    expect(basic.status).toBe(401);
+    expect(await basic.json()).toEqual({ error: "Unauthorized" });
   });
 
   it("answers a project out of reach with 404, and its delete with 200", async () => {
@@ -123,7 +134,10 @@ describe("project routes", () => {
       expect(
         (await call("PATCH", `/api/projects/${projectId}`, body)).status,
       ).toBe(400);
-    for (const body of [{ name: "web" }, { name: "web", platform: "javascript" }])
+    for (const body of [
+      { name: "web" },
+      { name: "web", platform: "javascript" },
+    ])
       expect(
         (await call("POST", `/api/projects/${projectId}/apps`, body)).status,
       ).toBe(400);
@@ -252,9 +266,7 @@ describe("admin project routes", () => {
     const remove = spyOn(projectDAO, "delete").mockImplementation(
       async (_id, queue) => void (await queue()),
     );
-    const publish = spyOn(natsStream, "publish").mockResolvedValue(
-      {} as never,
-    );
+    const publish = spyOn(natsStream, "publish").mockResolvedValue({} as never);
     const forget = spyOn(cache, "forget");
 
     const response = await call(
@@ -290,9 +302,7 @@ describe("admin project routes", () => {
     signIn({ groups: ["admin"] });
     const copy = { ...project, id: "0190f5a0-0000-7000-8000-000000000002" };
     const duplicate = spyOn(projectDAO, "duplicate").mockResolvedValue(copy);
-    const publish = spyOn(natsStream, "publish").mockResolvedValue(
-      {} as never,
-    );
+    const publish = spyOn(natsStream, "publish").mockResolvedValue({} as never);
 
     const response = await call(
       "POST",

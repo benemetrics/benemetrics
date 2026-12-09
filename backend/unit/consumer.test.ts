@@ -59,11 +59,7 @@ describe("project delete job", () => {
 
     await handleProjectDelete(job);
 
-    expect(order).toEqual([
-      TOPICS.APP_PURGE,
-      TOPICS.APP_DELETE,
-      "delete",
-    ]);
+    expect(order).toEqual([TOPICS.APP_PURGE, TOPICS.APP_DELETE, "delete"]);
     // The route retired the scopes: only the app's own keys.
     expect(forget).toHaveBeenCalledWith(
       cache.keys.apps.byPublicKey("key"),
@@ -102,7 +98,10 @@ describe("app delete job", () => {
     spyOn(sourceMapDAO, "deleteByApp").mockImplementation(
       pages([{ id: "3" }], []) as never,
     );
-    const deleteObjects = spyOn(objectStore, "deleteObjects").mockResolvedValue();
+    const deleteObjects = spyOn(
+      objectStore,
+      "deleteObjects",
+    ).mockResolvedValue();
     const queued = publish();
     const job = message({ projectId, appId, purge: true });
 

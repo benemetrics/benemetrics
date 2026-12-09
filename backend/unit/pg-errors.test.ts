@@ -20,7 +20,9 @@ describe("violatedConstraint", () => {
   });
 
   it("ignores other violations and anything but errors", () => {
-    expect(violatedConstraint(violation("23503", "fk"), "23505")).toBeUndefined();
+    expect(
+      violatedConstraint(violation("23503", "fk"), "23505"),
+    ).toBeUndefined();
     expect(violatedConstraint(null, "23505")).toBeUndefined();
     expect(violatedConstraint("23505", "23505")).toBeUndefined();
   });

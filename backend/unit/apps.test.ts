@@ -205,9 +205,7 @@ describe("app routes", () => {
   it("queues an app's delete job, then deletes it and forgets its keys", async () => {
     signIn();
     reachProject();
-    const publish = spyOn(natsStream, "publish").mockResolvedValue(
-      {} as never,
-    );
+    const publish = spyOn(natsStream, "publish").mockResolvedValue({} as never);
     const remove = spyOn(appDAO, "delete").mockResolvedValue([
       { id: appId, publicKey, tokenHash: "h" },
     ]);
@@ -230,9 +228,7 @@ describe("app routes", () => {
   it("queues the delete of an app already gone, so a repeat can purge it", async () => {
     signIn();
     reachProject();
-    const publish = spyOn(natsStream, "publish").mockResolvedValue(
-      {} as never,
-    );
+    const publish = spyOn(natsStream, "publish").mockResolvedValue({} as never);
     spyOn(appDAO, "delete").mockResolvedValue([]);
     const forget = spyOn(cache, "forget");
 

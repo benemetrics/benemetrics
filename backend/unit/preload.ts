@@ -36,7 +36,7 @@ const { STREAM_CONSUMERS } = await import("../stream-consumers");
 mock.module("../nats", () => ({
   ...topics,
   CONSUMERS: STREAM_CONSUMERS,
-  nats: {},
+  nats: { publish: unreachable("NATS") },
   manager: {},
   natsStream: { publish: unreachable("NATS"), consumers: {} },
   live: unreachable("NATS"),

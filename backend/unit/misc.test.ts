@@ -1,8 +1,8 @@
 /**
  * Remaining pure-domain branches: flag validation, release validation,
  * metric sample extraction, the OTLP value/kind switches, Prometheus
- * parsing, channel redaction, the egress guard, the log regex gate and the
- * scrape schedule.
+ * parsing, channel redaction, the egress guard, the log regex gate, the
+ * scrape schedule and ClickHouse parameter composition.
  */
 import { describe, it, expect } from "bun:test";
 import {
@@ -23,6 +23,7 @@ import {
 } from "../domain/egress";
 import { checkLogRegex, parseInput } from "shared/log-pipeline";
 import { parsePrometheusText } from "../domain/prometheus";
+import { mergeParams, raw, where } from "clickhouse/params";
 
 describe("flag validation", () => {
   it("checks variant uniqueness and weight totals", () => {
@@ -603,5 +604,18 @@ describe("log regex gate", () => {
     expect(parseInput("x", "regex", "x")).toEqual({
       error: "Invalid pattern: add named groups like (?<msg>.*)",
     });
+  });
+});
+
+describe("ClickHouse parameter composition", () => {
+  it("merges fragments and rejects duplicate names", () => {
+    expect(raw("x", { a: 1 })).toEqual({ sql: "x", params: { a: 1 } });
+    expect(mergeParams([{ a: 1 }, { b: 2 }])).toEqual({ a: 1, b: 2 });
+    expect(() => mergeParams([{ a: 1 }, { a: 2 }])).toThrow("duplicate");
+    expect(where([])).toEqual({ sql: "", params: {} });
+    expect(where([false, undefined, null])).toEqual({ sql: "", params: {} });
+    expect(where([raw("a = {a}", { a: 1 }), raw("b = {b}", { b: 2 })])).toEqual(
+      { sql: "WHERE a = {a} AND b = {b}", params: { a: 1, b: 2 } },
+    );
   });
 });

@@ -166,13 +166,24 @@ export const segmentDAO = {
     return rows.length > 0;
   },
 
+  // Each segment carries how many flags target it, so the UI never needs
+  // every flag to show it.
   list: (options: { projectId: string; cursor?: string; limit?: number }) =>
-    selectSegments(
-      and(
-        eq(segments.projectId, options.projectId),
-        whereNotNull(lt, segments.id, options.cursor),
-      ),
-    )
+    db
+      .select({
+        ...segmentWithRules,
+        flagCount: sql<number>`(
+          select count(*)::int from ${flagSegments}
+          where ${flagSegments.segmentId} = ${segments.id}
+        )`,
+      })
+      .from(segments)
+      .where(
+        and(
+          eq(segments.projectId, options.projectId),
+          whereNotNull(lt, segments.id, options.cursor),
+        ),
+      )
       .orderBy(desc(segments.id))
       .limit(cursorLimit(options.limit)),
 };

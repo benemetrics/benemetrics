@@ -152,9 +152,7 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
       }),
     },
   )
-  .get("/results", async ({ project }) =>
-    computeResults(project.id, await featureFlagDAO.listForScope(project.id)),
-  )
+  .get("/counts", ({ project }) => featureFlagDAO.countByStatus(project.id))
   .group("/:id", { params: idParams }, (group) =>
     group
       // The writes read the flag under their own row lock, scoped to the
@@ -218,10 +216,11 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
           body: arktype({ status: flagStatusSchema }),
         },
       )
-      // Dry-run and promote need the flag before anything else.
+      // Results, dry-run and promote need the flag before anything else.
       .resolve(async ({ params: { id }, project }) => ({
         flag: await assertFound(featureFlagDAO.findById(id, project.id)),
       }))
+      .get("/results", ({ flag }) => computeResults(flag))
       // A preview shows what the flag would serve once active, so status is
       // ignored. It never logs an exposure.
       .post(
@@ -274,12 +273,12 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
         // row lock. The UI passes the winner it displays; omitted means the
         // backend recommendation. Either way the key must be a significant
         // arm, so the banner and the action agree.
-        const results = (await computeResults(flag.projectId, [flag]))[flag.id];
-        const winnerKey = rawKey ?? results?.recommendation.winner;
+        const results = await computeResults(flag);
+        const winnerKey = rawKey ?? results.recommendation.winner;
         const noWinner = status(400, {
           error: "No significant winner to promote yet",
         });
-        if (!results?.variants.find((v) => v.key === winnerKey)?.isSignificant)
+        if (!results.variants.find((v) => v.key === winnerKey)?.isSignificant)
           throw noWinner;
         const updated = await assertFound(
           featureFlagDAO.updateMerged(flag.id, flag.projectId, (current) => {

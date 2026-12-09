@@ -29,6 +29,7 @@ export interface BackendSegment {
   description: string;
   match?: "all" | "any";
   rules: BackendTargetingRule[];
+  flagCount: number;
 }
 
 export interface FlagView extends Flag {
@@ -212,6 +213,7 @@ export function toSegmentView(segment: BackendSegment): Segment {
           : [String(rule.value)],
     })),
     match: segment.match === "any" ? "any" : "all",
+    flagCount: segment.flagCount,
   };
 }
 

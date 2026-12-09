@@ -140,8 +140,16 @@ export const featureFlagDAO = {
       .limit(1)
       .then(([row]) => row),
 
-  listForScope: async (projectId: string) =>
-    selectFlags(eq(featureFlags.projectId, projectId)),
+  // The flags page header: how many flags the project has in each status.
+  countByStatus: (projectId: string) =>
+    db
+      .select({
+        status: featureFlags.status,
+        count: sql<number>`count(*)::int`,
+      })
+      .from(featureFlags)
+      .where(eq(featureFlags.projectId, projectId))
+      .groupBy(featureFlags.status),
 
   // Everything OFREP serves for a project, read in one statement so the
   // flags, segments and ETag come from the same snapshot. The ETag is a
@@ -257,11 +265,13 @@ export const featureFlagDAO = {
     const filters = [];
     if (options.status) filters.push(eq(featureFlags.status, options.status));
     if (options.type) filters.push(eq(featureFlags.type, options.type));
-    if (options.search)
+    if (options.search) {
+      // LIKE's own wildcards in the search are matched literally.
+      const pattern = `%${options.search.toLowerCase().replace(/[\\%_]/g, "\\$&")}%`;
       filters.push(
-        // LIKE's own wildcards in the search are matched literally.
-        sql`lower(${featureFlags.key}) like ${`%${options.search.toLowerCase().replace(/[\\%_]/g, "\\$&")}%`}`,
+        sql`(lower(${featureFlags.key}) like ${pattern} or lower(coalesce(${featureFlags.description}, '')) like ${pattern})`,
       );
+    }
 
     // The cursor row is read in the same statement; a cursor outside the
     // project matches no row, so the comparison is NULL and the page empty.

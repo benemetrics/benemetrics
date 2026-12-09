@@ -57,12 +57,10 @@ const toRules = (rows: Row[]): TargetingRule[] =>
 export function Segments({
   projectId,
   segments,
-  flags,
   onChange,
 }: {
   projectId: string;
   segments: Segment[];
-  flags: { key: string; groups: string[] }[];
   onChange: () => void;
 }) {
   const [selected, setSelected] = useState<string | "new">(segments[0]?.id ?? "new");
@@ -79,7 +77,6 @@ export function Segments({
     setDraft(toDraft(id === "new" ? null : (segments.find((s) => s.id === id) ?? null)));
     setShowErrors(false);
   };
-  const usedBy = (id: string) => flags.filter((f) => f.groups.includes(id));
 
   const save = async () => {
     const rules = toRules(draft.rows);
@@ -153,8 +150,8 @@ export function Segments({
             >
               <span className="font-medium">{s.name}</span>
               <span className="text-[11px] text-muted-foreground">
-                {s.rules.length === 0 ? "everyone" : `${s.rules.length} conditions`} ·{" "}
-                {usedBy(s.id).length} flags
+                {s.rules.length === 0 ? "everyone" : `${s.rules.length} conditions`} · {s.flagCount}{" "}
+                flags
               </span>
             </button>
           ))}
@@ -175,7 +172,7 @@ export function Segments({
           draft={draft}
           setDraft={setDraft}
           showErrors={showErrors}
-          usedBy={draft.id ? usedBy(draft.id).map((f) => f.key) : []}
+          usedBy={segments.find((s) => s.id === draft.id)?.flagCount ?? 0}
           saving={saving}
           onCancel={() => pick(selected)}
           onDelete={
@@ -223,17 +220,10 @@ export function Segments({
   );
 }
 
-function UsedBy({ flags }: { flags: string[] }) {
+function UsedBy({ count }: { count: number }) {
   return (
-    <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-      Used by:
-      {flags.length
-        ? flags.map((k) => (
-            <span key={k} className="rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">
-              {k}
-            </span>
-          ))
-        : " no flags yet"}
+    <p className="text-xs text-muted-foreground">
+      Used by {count === 0 ? "no flags yet" : count === 1 ? "1 flag" : `${count} flags`}
     </p>
   );
 }
@@ -251,7 +241,7 @@ function GroupEditor({
   draft: Draft;
   setDraft: (d: Draft) => void;
   showErrors: boolean;
-  usedBy: string[];
+  usedBy: number;
   saving: boolean;
   onSave: () => void;
   onCancel: () => void;
@@ -386,8 +376,8 @@ function GroupEditor({
       </div>
 
       <div className="space-y-1 rounded-lg border bg-muted/20 p-3 text-xs">
-        <UsedBy flags={usedBy} />
-        {usedBy.length > 0 && (
+        <UsedBy count={usedBy} />
+        {usedBy > 0 && (
           <p className="text-muted-foreground">Saving changes who sees these flags right away.</p>
         )}
       </div>

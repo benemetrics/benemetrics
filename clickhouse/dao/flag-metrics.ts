@@ -2,47 +2,21 @@ import { chQuery } from "../client";
 import { raw } from "../params";
 import { flagMetrics } from "../schema/flag-metrics";
 
-export interface VariantCount {
-  variantKey: string;
-  count: number;
-}
-
-export interface FlagMetricCount extends VariantCount {
-  flagId: string;
-  metricName: string;
-}
-
 // Writes go through NATS (TOPICS.FLAG_METRICS), not this DAO.
 export const flagMetricDAO = {
   // A conversion is a distinct user: repeated track calls for the same user
   // must not inflate the conversion rate above 100%.
-  countByFlags: async (
-    projectId: string,
-    flagIds: string[],
-  ): Promise<FlagMetricCount[]> => {
-    if (flagIds.length === 0) return [];
-    return (
-      await chQuery<{
-        flagId: string;
-        variantKey: string;
-        metricName: string;
-        count: string | number;
-      }>(
+  countByFlag: async (projectId: string, flagId: string, metricName: string) =>
+    (
+      await chQuery<{ variantKey: string; count: string | number }>(
         raw(
-          `SELECT flagId AS "flagId", variantKey AS "variantKey", metricName AS "metricName",
-                countDistinct(userId) AS count
+          `SELECT variantKey AS "variantKey", countDistinct(userId) AS count
            FROM ${flagMetrics.qualifiedName}
-          WHERE projectId = {projectId:String}
-            AND flagId IN {flagIds:Array(String)}
-          GROUP BY flagId, variantKey, metricName`,
-          { projectId, flagIds },
+          WHERE projectId = {projectId:String} AND flagId = {flagId:String}
+            AND metricName = {metricName:String}
+          GROUP BY variantKey`,
+          { projectId, flagId, metricName },
         ),
       )
-    ).map((row) => ({
-      flagId: row.flagId,
-      variantKey: row.variantKey,
-      metricName: row.metricName,
-      count: Number(row.count),
-    }));
-  },
+    ).map((row) => ({ variantKey: row.variantKey, count: Number(row.count) })),
 };

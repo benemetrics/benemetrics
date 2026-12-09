@@ -744,12 +744,12 @@ describe("Flag metric tracking", () => {
     settled: (results: Results | undefined) => boolean,
   ): Promise<Results> {
     return (await waitFor(async () => {
-      const batch = await admin(
+      const response = await admin(
         "GET",
-        `/api/projects/${app.projectId}/feature-flags/results`,
+        `/api/projects/${app.projectId}/feature-flags/${flagId}/results`,
       );
-      expect(batch.status).toBe(200);
-      return ((await batch.json()) as Record<string, Results>)[flagId];
+      expect(response.status).toBe(200);
+      return (await response.json()) as Results;
     }, settled))!;
   }
 

@@ -75,13 +75,13 @@ async function evaluateUser(
   return evaluation!;
 }
 
-async function batchResults(): Promise<Record<string, any>> {
+async function flagResults(flagId: string): Promise<any> {
   const res = await adminRequest(
     "GET",
-    `/api/projects/${await flagProjectId()}/feature-flags/results`,
+    `/api/projects/${await flagProjectId()}/feature-flags/${flagId}/results`,
   );
   expect(res.status).toBe(200);
-  return (await res.json()) as Record<string, any>;
+  return await res.json();
 }
 
 // Exposures and conversions reach ClickHouse through NATS, so the stats
@@ -97,7 +97,7 @@ async function settledResults(
       0,
     );
   return await waitFor(
-    async () => (await batchResults())[flagId],
+    () => flagResults(flagId),
     (results) =>
       total(results, "participants") === participants &&
       total(results, "conversions") === conversions,
@@ -367,7 +367,7 @@ describe("Flag measurement / A/B testing", () => {
     ).toBe(20);
 
     const unauthorized = await fetch(
-      `${baseUrl}/api/projects/${await flagProjectId()}/feature-flags/results`,
+      `${baseUrl}/api/projects/${await flagProjectId()}/feature-flags/${flag.id}/results`,
     );
     expect(unauthorized.status).toBe(401);
   });

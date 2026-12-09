@@ -1,10 +1,12 @@
 /**
  * Coverage for flag DAO query branches the API suites do not reach: the
- * type filter, scoped lookup and updatedAt/id pagination.
+ * type and search filters, segment flag counts, scoped lookup and
+ * updatedAt/id pagination.
  */
 
 import { describe, it, expect, beforeAll } from "bun:test";
 import { featureFlagDAO } from "db/dao/feature-flags";
+import { segmentDAO } from "db/dao/feature-flags/segments";
 import { projectDAO } from "db/dao/projects";
 import {
   startTestApp,
@@ -48,10 +50,60 @@ describe("feature-flag list filters", () => {
     );
     expect(strings.map((flag) => flag.id)).toEqual([ids.string!]);
   });
+
+  it("searches the key and the description", async () => {
+    const project = await projectDAO.create({ name: `Search-${uniq()}` });
+    const byKey = await featureFlagDAO.create({
+      projectId: project.id,
+      key: `checkout-${uniq()}`,
+      type: "boolean",
+    });
+    const byDescription = await featureFlagDAO.create({
+      projectId: project.id,
+      key: `other-${uniq()}`,
+      description: "New Checkout page",
+      type: "boolean",
+    });
+    await featureFlagDAO.create({
+      projectId: project.id,
+      key: `unrelated-${uniq()}`,
+      type: "boolean",
+    });
+    const found = await featureFlagDAO.list({
+      projectId: project.id,
+      search: "CHECKOUT",
+    });
+    expect(found.map((flag) => flag.id).sort()).toEqual(
+      [byKey.id, byDescription.id].sort(),
+    );
+  });
+
+  it("counts the flags that target each segment", async () => {
+    const project = await projectDAO.create({ name: `Count-${uniq()}` });
+    const used = await segmentDAO.create({
+      projectId: project.id,
+      name: "used",
+    });
+    const unused = await segmentDAO.create({
+      projectId: project.id,
+      name: "unused",
+    });
+    for (const key of ["a", "b"])
+      await featureFlagDAO.create({
+        projectId: project.id,
+        key: `${key}-${uniq()}`,
+        type: "boolean",
+        segments: [used.id],
+      });
+    const listed = await segmentDAO.list({ projectId: project.id });
+    expect(
+      Object.fromEntries(listed.map((row) => [row.id, row.flagCount])),
+    ).toEqual({ [used.id]: 2, [unused.id]: 0 });
+  });
 });
 
 describe("scoped flag lookup", () => {
-  it("narrows servingConfig/listForScope to the project", async () => {
+  it("narrows servingConfig and countByStatus to the project", async () => {
     const first = await projectDAO.create({ name: `Scope-${uniq()}` });
     const second = await projectDAO.create({ name: `Scope-${uniq()}` });
     const key = `scoped-${uniq()}`;
@@ -60,7 +112,7 @@ describe("scoped flag lookup", () => {
       key,
       type: "boolean",
     });
-    const other = await featureFlagDAO.create({
+    await featureFlagDAO.create({
       projectId: second.id,
       key,
       type: "boolean",
@@ -73,9 +125,9 @@ describe("scoped flag lookup", () => {
     const none = await featureFlagDAO.servingConfig(crypto.randomUUID());
     expect(none).toBeUndefined();
 
-    const listed = await featureFlagDAO.listForScope(first.id);
-    expect(listed.some((entry) => entry.id === flag.id)).toBe(true);
-    expect(listed.some((entry) => entry.id === other.id)).toBe(false);
+    expect(await featureFlagDAO.countByStatus(first.id)).toEqual([
+      { status: "draft", count: 1 },
+    ]);
   });
 
   it("paginates flags by updatedAt then id", async () => {

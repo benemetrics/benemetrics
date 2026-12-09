@@ -50,6 +50,16 @@ authorized by the app's DSN key.
   proxies from closing it and re-checks the DSN key: a deleted app or
   project ends the stream.
 
+## Admin page
+
+The flags page never loads a whole project. Flags come 50 at a time (newest
+change first) with search (key and description) and the status filter
+applied in SQL; segments come 100 at a time and each carries its
+`flagCount`, so the "N flags" labels need no flag list. The header counts
+come from `GET /feature-flags/counts`. Results load only for the selected
+flag (`GET /feature-flags/:id/results`) and refetch when it changes. A live
+update reloads from the first page.
+
 ## Measurement
 
 Results compare each arm's conversion rate against the baseline (the arm

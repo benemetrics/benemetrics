@@ -2,40 +2,39 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import type { ProjectRecord } from "@/hooks/use-projects";
 import { useResource } from "@/hooks/use-resource";
-import { fetchAllPages } from "@/lib/pagination";
-import type { BackendFlag, BackendSegment } from "@/lib/flag-view";
-import type { FlagResults } from "shared/feature-flags";
+import type { FeatureFlagStatus, FlagResults } from "shared/feature-flags";
 
+// The flags page header: the project, its flag counts per status and a key
+// for the live stream. Flags and segments load page by page on their own.
 export function useProjectFlags(projectId: string | undefined) {
   return useResource(
     async (signal) => {
-      const [project, flags, segments, apps, results] = await Promise.all([
+      const [project, counts, apps] = await Promise.all([
         api.get<ProjectRecord>(`/api/projects/${projectId}`, signal),
-        fetchAllPages<BackendFlag>(
-          `/api/projects/${projectId}/feature-flags`,
+        api.get<Array<{ status: FeatureFlagStatus; count: number }>>(
+          `/api/projects/${projectId}/feature-flags/counts`,
           signal,
-          (flag) => flag.id,
-        ),
-        fetchAllPages<BackendSegment>(
-          `/api/projects/${projectId}/feature-flags/segments`,
-          signal,
-          (segment) => segment.id,
         ),
         // Any app in the project can authorize the project's flag SSE
         // stream; the public key is the DSN key, not a secret.
         api.get<Array<{ publicKey: string }>>(`/api/projects/${projectId}/apps?limit=1`, signal),
-        api
-          .get<Record<string, FlagResults>>(
-            `/api/projects/${projectId}/feature-flags/results`,
-            signal,
-          )
-          .catch(() => ({}) as Record<string, FlagResults>),
       ]);
-      return { project, flags, segments, results, livePublicKey: apps[0]?.publicKey ?? null };
+      return { project, counts, livePublicKey: apps[0]?.publicKey ?? null };
     },
     [projectId],
     { enabled: !!projectId, fallbackError: "Failed to load feature flags." },
   );
+}
+
+// One flag's results; refetched when the flag changes. A failed load (for
+// example ClickHouse down) shows the flag without stats.
+export function useFlagResults(projectId: string, flagId: string, updatedAt: string) {
+  const { data } = useResource(
+    (signal) =>
+      api.get<FlagResults>(`/api/projects/${projectId}/feature-flags/${flagId}/results`, signal),
+    [projectId, flagId, updatedAt],
+  );
+  return data ?? undefined;
 }
 
 export function useFlagLiveUpdates(publicKey: string | null, onRefetch: () => void): boolean {

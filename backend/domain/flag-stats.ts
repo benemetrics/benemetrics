@@ -1,6 +1,6 @@
 import type { FlagResults } from "shared/feature-flags";
 import { flagExposureDAO } from "clickhouse/dao/flag-exposures";
-import { flagMetricDAO, type VariantCount } from "clickhouse/dao/flag-metrics";
+import { flagMetricDAO } from "clickhouse/dao/flag-metrics";
 import type { FeatureFlagRow } from "db/dao/feature-flags";
 
 type VariantStats = FlagResults["variants"][number];
@@ -41,35 +41,13 @@ function canonicalJson(value: unknown): string {
 // comparison always uses the flag's primary metric and a fixed 95% confidence
 // level; there is no separate experiment lifecycle. Both sides live in
 // ClickHouse: exposures are the denominator, conversions the numerator.
-// One grouped fetch covers every flag.
 export async function computeResults(
-  projectId: string,
-  flags: FeatureFlagRow[],
-): Promise<Record<string, FlagResults>> {
-  const ids = flags.map((flag) => flag.id);
-  const [participants, conversions] = await Promise.all([
-    flagExposureDAO.countByFlags(projectId, ids),
-    flagMetricDAO.countByFlags(projectId, ids),
-  ]);
-  const byFlag: Record<string, FlagResults> = {};
-  for (const flag of flags) {
-    byFlag[flag.id] = buildFlagResults(
-      flag,
-      participants.filter((row) => row.flagId === flag.id),
-      conversions.filter(
-        (row) =>
-          row.flagId === flag.id && row.metricName === flag.primaryMetric,
-      ),
-    );
-  }
-  return byFlag;
-}
-
-function buildFlagResults(
   flag: FeatureFlagRow,
-  participants: VariantCount[],
-  conversions: VariantCount[],
-): FlagResults {
+): Promise<FlagResults> {
+  const [participants, conversions] = await Promise.all([
+    flagExposureDAO.countByFlag(flag.projectId, flag.id),
+    flagMetricDAO.countByFlag(flag.projectId, flag.id, flag.primaryMetric),
+  ]);
   const participantMap = new Map(
     participants.map((row) => [row.variantKey, row.count]),
   );

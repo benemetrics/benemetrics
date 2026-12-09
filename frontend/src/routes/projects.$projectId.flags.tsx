@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ChevronDown,
   Pause,
@@ -21,7 +21,8 @@ import { ConfirmAction } from "@/components/confirm-action";
 import { useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
 import { api } from "@/lib/api";
-import { useProjectFlags, useFlagLiveUpdates } from "@/hooks/use-flags";
+import { useProjectFlags, useFlagLiveUpdates, useFlagResults } from "@/hooks/use-flags";
+import { useCursorList } from "@/hooks/use-cursor-list";
 import {
   encodeDefaultValue,
   remainder,
@@ -29,6 +30,8 @@ import {
   toFlagView,
   toBackendVariants,
   toSegmentView,
+  type BackendFlag,
+  type BackendSegment,
   type FlagView,
 } from "@/lib/flag-view";
 import { SplitBar, armColors } from "@/components/traffic-split";
@@ -42,18 +45,48 @@ const statusTone: Record<FlagStatus, "primary" | "warning" | "muted"> = {
 
 export default function FlagsPage() {
   const { projectId } = useParams();
-  const { data, notFound, error, reload } = useProjectFlags(projectId);
-  const live = useFlagLiveUpdates(data?.livePublicKey ?? null, reload);
+  const header = useProjectFlags(projectId);
+  const [q, setQ] = useState("");
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<FlagStatus | "all">("all");
+  // Search and status filter on the server, so only a page of flags loads.
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(q.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [q]);
+  const flagQuery = new URLSearchParams({
+    ...(filter === "all" ? {} : { status: filter }),
+    ...(search ? { search } : {}),
+  });
+  const flags = useCursorList<BackendFlag>(
+    `/api/projects/${projectId}/feature-flags?${flagQuery}`,
+    (flag) => flag.id,
+    50,
+  );
+  const segments = useCursorList<BackendSegment>(
+    `/api/projects/${projectId}/feature-flags/segments`,
+    (segment) => segment.id,
+    100,
+  );
+  const { reload: reloadHeader } = header;
+  const { reload: reloadFlags } = flags;
+  const { reload: reloadSegments } = segments;
+  const reload = useCallback(() => {
+    reloadHeader();
+    reloadFlags();
+    reloadSegments();
+  }, [reloadHeader, reloadFlags, reloadSegments]);
+  const live = useFlagLiveUpdates(header.data?.livePublicKey ?? null, reload);
   const [form, setForm] = useState<FlagView | "new" | null>(null);
   const [remove, setRemove] = useState<FlagView | null>(null);
   const [promote, setPromote] = useState<{ flag: FlagView; key: string } | null>(null);
-  const [q, setQ] = useState("");
-  const [filter, setFilter] = useState<FlagStatus | "all">("all");
   const [selected, setSelected] = useState<string | null>(null);
   const [groupsOpen, setGroupsOpen] = useState(false);
   const [groupOverrides, setGroupOverrides] = useState<Record<string, string[]>>({});
 
-  if (notFound) return <NotFoundPage />;
+  const { data } = header;
+  const error = header.error ?? flags.error ?? segments.error;
+  if (header.notFound) return <NotFoundPage />;
   if (error) {
     return (
       <div role="alert" className="panel space-y-3 p-4 text-sm text-destructive">
@@ -66,16 +99,12 @@ export default function FlagsPage() {
     return <div className="panel p-6 text-sm text-muted-foreground">Loading feature flags…</div>;
   }
 
-  const { project, flags, segments, results } = data;
-  const views = flags.map((flag) => toFlagView(flag, results[flag.id]));
-  const segmentViews = segments.map(toSegmentView);
-  const list = views.filter(
-    (f) =>
-      (filter === "all" || f.status === filter) &&
-      (f.key + f.description).toLowerCase().includes(q.toLowerCase()),
-  );
-  const f = views.find((x) => x.flagId === selected) ?? list[0] ?? null;
-  const count = (s: FlagStatus) => views.filter((x) => x.status === s).length;
+  const { project, counts } = data;
+  const list = flags.rows.map((flag) => toFlagView(flag));
+  const segmentViews = segments.rows.map(toSegmentView);
+  const f = list.find((x) => x.flagId === selected) ?? list[0] ?? null;
+  const raw = flags.rows.find((flag) => flag.id === f?.flagId);
+  const count = (s: FlagStatus) => counts.find((row) => row.status === s)?.count ?? 0;
 
   const run = async (action: Promise<unknown>, done: string, failed: string) => {
     try {
@@ -174,9 +203,14 @@ export default function FlagsPage() {
           <span className="text-sm font-medium">User groups</span>
           {segmentViews.map((s) => (
             <Pill key={s.id}>
-              {s.name} · {views.filter((x) => x.groups.includes(s.id)).length} flags
+              {s.name} · {s.flagCount} flags
             </Pill>
           ))}
+          {segments.hasMore && (
+            <Btn disabled={segments.loadingMore} onClick={() => void segments.loadMore()}>
+              {segments.loadingMore ? "Loading…" : "Load more groups"}
+            </Btn>
+          )}
           <Btn
             className="ml-auto"
             onClick={() => setGroupsOpen((o) => !o)}
@@ -189,12 +223,7 @@ export default function FlagsPage() {
           </Btn>
         </div>
         {groupsOpen && (
-          <Segments
-            projectId={project.id}
-            segments={segmentViews}
-            flags={views.map((v) => ({ key: v.key, groups: v.groups }))}
-            onChange={reload}
-          />
+          <Segments projectId={project.id} segments={segmentViews} onChange={reload} />
         )}
       </section>
 
@@ -231,7 +260,9 @@ export default function FlagsPage() {
           </div>
           <ul className="max-h-[60vh] space-y-1 overflow-y-auto">
             {list.length === 0 && (
-              <li className="py-6 text-center text-xs text-muted-foreground">No flags match.</li>
+              <li className="py-6 text-center text-xs text-muted-foreground">
+                {flags.loading ? "Loading flags…" : "No flags match."}
+              </li>
             )}
             {list.map((x) => (
               <li key={x.flagId}>
@@ -257,7 +288,6 @@ export default function FlagsPage() {
                       )}
                     />
                     <span className="min-w-0 flex-1 truncate font-mono text-sm">{x.key}</span>
-                    {x.winner && <Trophy className="h-3.5 w-3.5 text-primary" />}
                   </div>
                   <div className="truncate text-[11px] text-muted-foreground">
                     {x.type} · {x.groups.length ? `${x.groups.length} groups` : "no audience"} ·{" "}
@@ -267,6 +297,15 @@ export default function FlagsPage() {
               </li>
             ))}
           </ul>
+          {flags.hasMore && (
+            <Btn
+              className="w-full justify-center"
+              disabled={flags.loadingMore}
+              onClick={() => void flags.loadMore()}
+            >
+              {flags.loadingMore ? "Loading…" : "Load more flags"}
+            </Btn>
+          )}
         </aside>
 
         {form ? (
@@ -281,14 +320,20 @@ export default function FlagsPage() {
               reload();
             }}
           />
-        ) : !f ? (
+        ) : !f || !raw ? (
           <p className="panel py-12 text-center text-muted-foreground">
-            No flags yet. Create one to start.
+            {flags.loading
+              ? "Loading flags…"
+              : search || filter !== "all"
+                ? "No flags match."
+                : "No flags yet. Create one to start."}
           </p>
         ) : (
           <FlagDetail
             key={f.flagId}
-            flag={{ ...f, groups: groupOverrides[f.flagId] ?? f.groups }}
+            projectId={project.id}
+            flag={raw}
+            groups={groupOverrides[f.flagId] ?? f.groups}
             segments={segmentViews}
             onEdit={() => setForm({ ...f, groups: groupOverrides[f.flagId] ?? f.groups })}
             onDelete={() => setRemove(f)}
@@ -350,7 +395,9 @@ export default function FlagsPage() {
 }
 
 function FlagDetail({
-  flag: f,
+  projectId,
+  flag,
+  groups,
   segments,
   onEdit,
   onDelete,
@@ -359,7 +406,9 @@ function FlagDetail({
   onStatus,
   onGiveAll,
 }: {
-  flag: FlagView;
+  projectId: string;
+  flag: BackendFlag;
+  groups: string[];
   segments: Segment[];
   onEdit: () => void;
   onDelete: () => void;
@@ -368,6 +417,8 @@ function FlagDetail({
   onStatus: (s: FlagStatus) => void;
   onGiveAll: (index: number) => void;
 }) {
+  const results = useFlagResults(projectId, flag.id, flag.updatedAt);
+  const f = { ...toFlagView(flag, results), groups };
   const best = f.variants.find((v) => v.key === f.winner);
   const live = f.status === "active";
   const def = remainder(f.variants.map((v) => v.weight));

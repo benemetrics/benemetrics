@@ -1,7 +1,9 @@
 import { describe, it, expect, spyOn } from "bun:test";
 import { redis } from "bun";
 import { projectDAO } from "db/dao/projects";
-import { appDAO, appServiceDAO } from "db/dao/apps";
+import { appDAO, appSdkDAO, appServiceDAO } from "db/dao/apps";
+import { issueDAO } from "db/dao/issues";
+import { alertRuleDAO } from "db/dao/alerts/rules";
 import { db } from "db";
 import { issues } from "db/schema/issues";
 import { featureFlags } from "db/schema/feature-flags";
@@ -18,6 +20,7 @@ import {
   TEST_ORIGIN,
   waitForStoredEvent,
   makeApiRequest,
+  uniq,
   connectTestNats,
   makeEventPublisher,
   waitForConsumerAck,
@@ -70,15 +73,10 @@ describe("Projects & Apps Management", () => {
     const deleted = await apiRequest("DELETE", `/api/projects/${data.id}`);
     expect(deleted.status).toBe(200);
 
-    // Unlinked at once, so no one reaches it; the queued job deletes it.
+    // Deleted at once; the queued job deletes its apps.
     const gone = await apiRequest("GET", `/api/projects/${data.id}`);
     expect(gone.status).toBe(404);
-    expect(
-      await waitFor(
-        () => projectDAO.findById(data.id),
-        (row) => row === undefined,
-      ),
-    ).toBeUndefined();
+    expect(await projectDAO.findById(data.id)).toBeUndefined();
     // A repeat is still 200.
     expect(
       (await apiRequest("DELETE", `/api/projects/${data.id}`)).status,
@@ -260,7 +258,7 @@ describe("Projects & Apps Management", () => {
     expect(gone.status).toBe(404);
   });
 
-  it("clears an app's cached key that a push re-filled during the project delete", async () => {
+  it("clears an app's cached key that a push re-filled during its delete", async () => {
     const project = (await (
       await apiRequest("POST", "/api/projects", { name: "Del" })
     ).json()) as { id: string };
@@ -270,8 +268,8 @@ describe("Projects & Apps Management", () => {
         platform: "backend",
       })
     ).json()) as AppResponse;
-    const remove = projectDAO.deleteApps;
-    const spy = spyOn(projectDAO, "deleteApps").mockImplementationOnce((async (
+    const remove = appDAO.delete;
+    const spy = spyOn(appDAO, "delete").mockImplementationOnce((async (
       ...args: Parameters<typeof remove>
     ) => {
       await cached(keys.apps.byPublicKey(app.publicKey), {
@@ -282,14 +280,16 @@ describe("Projects & Apps Management", () => {
     expect(
       (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
     ).toBe(200);
-    await waitFor(
-      () => projectDAO.findById(project.id),
-      (row) => row === undefined,
-    );
-    spy.mockRestore();
-    expect(
-      await cachedValue(keys.apps.byPublicKey(app.publicKey), "app"),
-    ).toBeNull();
+    try {
+      expect(
+        await waitFor(
+          () => cachedValue(keys.apps.byPublicKey(app.publicKey), "app"),
+          (value) => value === null,
+        ),
+      ).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("rejects a malformed list cursor with 400", async () => {
@@ -318,9 +318,14 @@ describe("Projects & Apps Management", () => {
     );
     expect(copied.status).toBe(200);
     const copyData = (await copied.json()) as { id: string };
-    const copiedApps = (await (
-      await apiRequest("GET", `/api/projects/${copyData.id}/apps`)
-    ).json()) as AppResponse[];
+    // The copy comes at once; the job copies its apps.
+    const copiedApps = await waitFor(
+      async () =>
+        (await (
+          await apiRequest("GET", `/api/projects/${copyData.id}/apps`)
+        ).json()) as AppResponse[],
+      (apps) => apps.length === 1,
+    );
     expect(copiedApps).toHaveLength(1);
     expect(copiedApps[0]!.name).toBe("Source App");
   });
@@ -703,7 +708,7 @@ describe("Projects & Apps Management", () => {
     expect(denied.status).toBe(400);
   });
 
-  it("keeps an app and its project when the purge cannot be queued", async () => {
+  it("keeps an app when its delete cannot be queued", async () => {
     const project = (await (
       await apiRequest("POST", "/api/projects", { name: "Unpurged" })
     ).json()) as { id: string };
@@ -713,27 +718,65 @@ describe("Projects & Apps Management", () => {
         platform: "backend",
       })
     ).json()) as AppResponse;
-    for (const path of [
-      `/api/apps/${app.id}?purge=true`,
-      `/api/projects/${project.id}?purge=true`,
-    ]) {
-      // Only the app purge and the project delete job fail: other
-      // in-process publishes must go through.
-      const publish = natsStream.publish.bind(natsStream);
-      const spy = spyOn(natsStream, "publish").mockImplementation(
-        (subject, ...rest) =>
-          subject === TOPICS.APP_PURGE || subject === TOPICS.PROJECT_DELETE
-            ? Promise.reject(new Error("NATS down"))
-            : publish(subject, ...rest),
-      );
-      expect((await apiRequest("DELETE", path)).status).toBe(500);
+    // Only the app delete job fails: other in-process publishes must go
+    // through.
+    const publish = natsStream.publish.bind(natsStream);
+    const spy = spyOn(natsStream, "publish").mockImplementation(
+      (subject, ...rest) =>
+        subject === TOPICS.APP_DELETE
+          ? Promise.reject(new Error("NATS down"))
+          : publish(subject, ...rest),
+    );
+    try {
+      expect(
+        (await apiRequest("DELETE", `/api/apps/${app.id}?purge=true`)).status,
+      ).toBe(500);
+    } finally {
       spy.mockRestore();
-      expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(200);
     }
-    // A failed project delete unlinks nothing either.
+    expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(200);
+  });
+
+  it("deletes a project's apps on a repeat when the job cannot be queued", async () => {
+    const project = (await (
+      await apiRequest("POST", "/api/projects", { name: "Unqueued" })
+    ).json()) as { id: string };
+    const app = (await (
+      await apiRequest("POST", `/api/projects/${project.id}/apps`, {
+        name: "left",
+        platform: "backend",
+      })
+    ).json()) as AppResponse;
+    const publish = natsStream.publish.bind(natsStream);
+    const spy = spyOn(natsStream, "publish").mockImplementation(
+      (subject, ...rest) =>
+        subject === TOPICS.PROJECT_DELETE
+          ? Promise.reject(new Error("NATS down"))
+          : publish(subject, ...rest),
+    );
+    try {
+      expect(
+        (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
+      ).toBe(500);
+    } finally {
+      spy.mockRestore();
+    }
+    // The project is gone and its app dead, though its row is left.
     expect(
       (await apiRequest("GET", `/api/projects/${project.id}`)).status,
+    ).toBe(404);
+    expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(404);
+    expect(await appDAO.findById(app.id)).toBeDefined();
+    // A repeat queues the job, which deletes it.
+    expect(
+      (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
     ).toBe(200);
+    expect(
+      await waitFor(
+        () => appDAO.findById(app.id),
+        (row) => row === undefined,
+      ),
+    ).toBeUndefined();
   });
 
   it("forgets a deleted app's access", async () => {
@@ -787,7 +830,7 @@ describe("Projects & Apps Management", () => {
       })
     ).json()) as AppResponse;
     expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(200);
-    await appDAO.delete(app.id, () => {});
+    await appDAO.delete(app.id);
     for (const [method, path, body] of [
       ["PATCH", "", { name: "renamed" }],
       ["POST", "/rotate-key", undefined],
@@ -1117,32 +1160,12 @@ describe("Projects & Apps Management", () => {
     expect(card!.apps.map(({ id }) => id)).toEqual(seen.slice(0, 8));
   });
 
-  it("never deletes a project's apps by cascade", async () => {
-    // The delete job deletes every app itself (cache and purge); one it did
-    // not see must fail the project's delete, not vanish with the project.
-    const project = (await (
-      await apiRequest("POST", "/api/projects", { name: "Kept apps" })
-    ).json()) as { id: string };
-    const app = await appDAO.create({
-      projectId: project.id,
-      name: "a",
-      platform: "service",
-    });
-    await expect(
-      db
-        .delete(projects)
-        .where(eq(projects.id, project.id))
-        .then(() => {}),
-    ).rejects.toThrow();
-    expect(await appDAO.findById(app!.id)).toBeDefined();
-  });
-
-  it("deletes a project's apps a page at a time, then the project", async () => {
+  it("deletes a deleted project's apps one at a time", async () => {
     const project = (await (
       await apiRequest("POST", "/api/projects", { name: "Overfull" })
     ).json()) as { id: string };
     await db.insert(apps).values(
-      Array.from({ length: 450 }, (_, i) => ({
+      Array.from({ length: 30 }, (_, i) => ({
         projectId: project.id,
         name: `app-${i}`,
         platform: "service",
@@ -1151,44 +1174,16 @@ describe("Projects & Apps Management", () => {
     expect(
       (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
     ).toBe(200);
-    await waitFor(
-      () => projectDAO.findById(project.id),
-      (row) => row === undefined,
-    );
-    expect(await db.$count(apps, eq(apps.projectId, project.id))).toBe(0);
+    expect(await projectDAO.findById(project.id)).toBeUndefined();
+    expect(
+      await waitFor(
+        () => db.$count(apps, eq(apps.projectId, project.id)),
+        (count) => count === 0,
+      ),
+    ).toBe(0);
   });
 
-  it("retries a project delete that an app created meanwhile failed", async () => {
-    const project = (await (
-      await apiRequest("POST", "/api/projects", { name: "Late app" })
-    ).json()) as { id: string };
-    // An app created after the last page: the project's foreign key fails
-    // the delete, and the redelivered job deletes the app and the project.
-    const remove = projectDAO.delete;
-    const spy = spyOn(projectDAO, "delete").mockImplementationOnce((async (
-      ...args: Parameters<typeof remove>
-    ) => {
-      await appDAO.create({ projectId: project.id, name: "late", platform: "frontend" });
-      return remove(...args);
-    }) as never);
-    try {
-      expect(
-        (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
-      ).toBe(200);
-      expect(
-        await waitFor(
-          () => projectDAO.findById(project.id),
-          (row) => row === undefined,
-        ),
-      ).toBeUndefined();
-      expect(spy).toHaveBeenCalledTimes(2);
-    } finally {
-      spy.mockRestore();
-    }
-    expect(await db.$count(apps, eq(apps.projectId, project.id))).toBe(0);
-  }, 20000);
-
-  it("deletes each app once across app and page deletes", async () => {
+  it("deletes each app once across repeated deletes", async () => {
     // PGlite has one connection, so these run one after another: this checks
     // the results, not lock interplay (see projects.md).
     const project = (await (
@@ -1202,10 +1197,9 @@ describe("Projects & Apps Management", () => {
     const ids = created.map((app) => app!.id);
     const [first] = ids;
     const deleted = await Promise.all([
-      appDAO.delete(first!, () => {}),
-      appDAO.delete(first!, () => {}),
-      ...ids.slice(1).map((id) => appDAO.delete(id, () => {})),
-      projectDAO.deleteApps(project.id, () => {}),
+      appDAO.delete(first!),
+      appDAO.delete(first!),
+      ...ids.slice(1).map((id) => appDAO.delete(id)),
     ]);
     // Each app is returned by exactly one of the deletes.
     expect(
@@ -1362,5 +1356,148 @@ describe("Versioned cache", () => {
     await cached(root, { value: load });
     expect(loads).toBe(2);
     expect(await cachedValue(root, "value")).toBeNull();
+  });
+});
+
+describe("Project delete", () => {
+  it("leaves a deleted project's apps dead until the job deletes them", async () => {
+    const project = await projectDAO.create({ name: `Deleted-${uniq()}` });
+    const app = (await appDAO.create({
+      projectId: project.id,
+      name: "a",
+      platform: "frontend",
+    }))!;
+    const { token } = (await appSdkDAO.rotateToken(app.id))!;
+    const tokenHash = Bun.SHA256.hash(token, "hex");
+    await alertRuleDAO.create(
+      {
+        appId: app.id,
+        name: "errors",
+        trigger: "threshold",
+        metric: "error_count",
+        operator: ">",
+        threshold: 1,
+        windowSeconds: 60,
+      },
+      [],
+    );
+    expect(await appDAO.findByPublicKey(app.publicKey)).toBeDefined();
+    expect(await appSdkDAO.findByTokenHash(tokenHash)).toBeDefined();
+    expect(await alertRuleDAO.listEnabled(app.id, "threshold")).toHaveLength(1);
+
+    // The row alone, as the route deletes it, without the job.
+    await projectDAO.delete(project.id);
+
+    expect(await appDAO.findByPublicKey(app.publicKey)).toBeUndefined();
+    expect(await appSdkDAO.findByTokenHash(tokenHash)).toBeUndefined();
+    expect(await alertRuleDAO.listEnabled(app.id, "threshold")).toEqual([]);
+    // No app is added to it, and a grant or rule naming it fails (409).
+    expect(
+      await appDAO.create({ projectId: project.id, name: "b", platform: "service" }),
+    ).toBeUndefined();
+    expect(
+      (
+        await apiRequest("POST", "/api/permissions/rules", {
+          name: `deleted-${uniq()}`,
+          group: `deleted-${uniq()}`,
+          projectIds: [project.id],
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      (await apiRequest("POST", `/api/projects/${project.id}/duplicate`, {}))
+        .status,
+    ).toBe(404);
+    expect((await appDAO.delete(app.id)).map(({ id }) => id)).toEqual([app.id]);
+  });
+
+  it("deletes an app at once and its issues a page at a time", async () => {
+    const project = await projectDAO.create({ name: `Issues-${uniq()}` });
+    const app = (await appDAO.create({
+      projectId: project.id,
+      name: "a",
+      platform: "service",
+    }))!;
+    await db.insert(issues).values(
+      Array.from({ length: 1500 }, (_, i) => ({
+        appId: app.id,
+        fingerprint: `f${i}`,
+        lastSeen: new Date().toISOString(),
+      })),
+    );
+    // The pages, as the job runs them.
+    expect(await appDAO.deleteIssues(app.id)).toHaveLength(1000);
+    expect(await appDAO.deleteIssues(app.id)).toHaveLength(500);
+    expect(await appDAO.deleteIssues(app.id)).toHaveLength(0);
+
+    // The route deletes the app at once; its job deletes the issues.
+    await issueDAO.insert({
+      appId: app.id,
+      fingerprint: "late",
+      firstRelease: null,
+      receivedAt: new Date().toISOString(),
+    });
+    expect((await apiRequest("DELETE", `/api/apps/${app.id}`)).status).toBe(200);
+    expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(404);
+    expect(
+      await waitFor(
+        () => db.$count(issues, eq(issues.appId, app.id)),
+        (count) => count === 0,
+      ),
+    ).toBe(0);
+    // A deleted app gets no issue.
+    expect(
+      await issueDAO.insert({
+        appId: app.id,
+        fingerprint: "after",
+        firstRelease: null,
+        receivedAt: new Date().toISOString(),
+      }),
+    ).toBeUndefined();
+  });
+
+  it("copies a duplicated project's apps a page at a time, once each", async () => {
+    const source = await projectDAO.create({ name: `Wide-${uniq()}` });
+    const sourceApps = await db
+      .insert(apps)
+      .values(
+        Array.from({ length: 450 }, (_, i) => ({
+          projectId: source.id,
+          name: `a${i}`,
+          platform: "service" as const,
+        })),
+      )
+      .returning({ id: apps.id });
+    // The copy alone, as the route creates it, without the job.
+    const copy = (await projectDAO.duplicate(source.id, {}))!;
+    const copyAll = async () => {
+      let pages = 0;
+      for (
+        let after = await projectDAO.copyApps(source.id, copy.id);
+        after;
+        after = await projectDAO.copyApps(source.id, copy.id, after)
+      )
+        pages += 1;
+      return pages;
+    };
+    expect(await copyAll()).toBe(3);
+    const hex = (id: string) => id.replaceAll("-", "");
+    const copies = await db
+      .select({ id: apps.id })
+      .from(apps)
+      .where(eq(apps.projectId, copy.id));
+    // Each copy is its source app with the duplication's timestamp.
+    expect(copies.map(({ id }) => hex(id).slice(12)).sort()).toEqual(
+      sourceApps.map(({ id }) => hex(id).slice(12)).sort(),
+    );
+    expect(
+      new Set(copies.map(({ id }) => hex(id).slice(0, 12))),
+    ).toEqual(new Set([hex(copy.id).slice(0, 12)]));
+    // A redelivered job starts over and copies nothing twice.
+    expect(await copyAll()).toBe(3);
+    expect(await db.$count(apps, eq(apps.projectId, copy.id))).toBe(450);
+    // A deleted copy stops the job.
+    await projectDAO.delete(copy.id);
+    expect(await projectDAO.copyApps(source.id, copy.id)).toBeUndefined();
   });
 });

@@ -4,6 +4,7 @@ import { projectDAO } from "db/dao/projects";
 import { forget, keys } from "../../cache";
 import { natsStream, TOPICS } from "../../nats";
 import type { ProjectDelete } from "../../protocol/project-delete";
+import type { ProjectDuplicate } from "../../protocol/project-duplicate";
 import {
   displayName,
   assertFound,
@@ -40,30 +41,45 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
     { params: arktype({ projectId: "string.uuid" }) },
     (project) =>
       project
-        // Queued, then unlinked: from the unlink on nobody reaches the
-        // project, and the job (consumer.ts) deletes its apps a page at a
-        // time, then the project, whatever its size. Queued first, so a
-        // failed publish changes nothing and a failed unlink still leaves
-        // the job to delete it. A repeat within the duplicate window is
-        // dropped by its message id.
+        // Deleted at once, with its flags, segments, channels and links;
+        // then the job (consumer.ts) deletes the apps left behind, and their
+        // issues, a page at a time, whatever their number. A failed publish
+        // leaves dead apps (no read reaches them) and a 500: a repeat
+        // deletes nothing and publishes again. A repeat within the
+        // duplicate window is dropped by its message id.
         .delete(
           "/",
           async ({ params: { projectId }, query }) => {
             const purge = query.purge === "true";
+            await projectDAO.delete(projectId);
+            await forget(keys.scopes);
             await natsStream.publish(
               TOPICS.PROJECT_DELETE,
               JSON.stringify({ projectId, purge } satisfies ProjectDelete),
               { msgID: `project-delete:${projectId}:${purge}` },
             );
-            await projectDAO.unlink(projectId);
-            await forget(keys.scopes);
           },
           { query: arktype({ purge: "'true' | 'false'?" }) },
         )
+        // The copy at once, its apps by the job (consumer.ts), a page at a
+        // time, whatever their number. A failed publish answers 500 and
+        // leaves the copy without apps, for the admin to delete.
         .post(
           "/duplicate",
-          ({ params: { projectId }, body }) =>
-            assertFound(projectDAO.duplicate(projectId, body)),
+          async ({ params: { projectId: sourceId }, body }) => {
+            const project = await assertFound(
+              projectDAO.duplicate(sourceId, body),
+            );
+            await natsStream.publish(
+              TOPICS.PROJECT_DUPLICATE,
+              JSON.stringify({
+                sourceId,
+                projectId: project.id,
+              } satisfies ProjectDuplicate),
+              { msgID: `project-duplicate:${project.id}` },
+            );
+            return project;
+          },
           {
             body: arktype({
               "name?": displayName,

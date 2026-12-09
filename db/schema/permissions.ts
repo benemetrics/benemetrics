@@ -18,7 +18,11 @@ export const permissionRules = pgTable(
       .default(sql`now()`)
       .$onUpdate(() => sql`now()`),
   },
-  (table) => [uniqueIndex().on(table.name)],
+  (table) => [
+    uniqueIndex().on(table.name),
+    // Every access check finds the rules of the caller's groups.
+    index().on(table.group),
+  ],
 );
 
 export const permissionGrants = pgTable(

@@ -72,7 +72,9 @@ export const TOPICS = {
   FLAGS_PING: "flags.ping",
   NOTIFY: "snotify.deliver",
   APP_PURGE: "benemetrics.apps.purge",
+  APP_DELETE: "benemetrics.apps.delete",
   PROJECT_DELETE: "benemetrics.projects.delete",
+  PROJECT_DUPLICATE: "benemetrics.projects.duplicate",
 };
 
 export const FLAG_CHANGE_SUBJECT = TOPICS.FLAGS_CHANGED;
@@ -127,7 +129,13 @@ const YEAR_NS = 365 * 24 * 60 * 60 * 1_000_000_000;
 // same message id when the event is retried, and NATS drops the copy.
 await ensureStream({
   name: "QUEUE",
-  subjects: [TOPICS.NOTIFY, TOPICS.APP_PURGE, TOPICS.PROJECT_DELETE],
+  subjects: [
+    TOPICS.NOTIFY,
+    TOPICS.APP_PURGE,
+    TOPICS.APP_DELETE,
+    TOPICS.PROJECT_DELETE,
+    TOPICS.PROJECT_DUPLICATE,
+  ],
   retention: RetentionPolicy.Workqueue,
   max_age: YEAR_NS,
   allow_atomic: true,
@@ -210,11 +218,23 @@ const consumerConfigs = [
     name: STREAM_CONSUMERS.appPurges,
     subject: TOPICS.APP_PURGE,
   },
+  // No max_deliver: an app delete is retried until it succeeds.
+  {
+    stream: STREAMS.QUEUE,
+    name: STREAM_CONSUMERS.appDeletes,
+    subject: TOPICS.APP_DELETE,
+  },
   // No max_deliver: a project delete is retried until it succeeds.
   {
     stream: STREAMS.QUEUE,
     name: STREAM_CONSUMERS.projectDeletes,
     subject: TOPICS.PROJECT_DELETE,
+  },
+  // No max_deliver: a project's app copy is retried until it succeeds.
+  {
+    stream: STREAMS.QUEUE,
+    name: STREAM_CONSUMERS.projectDuplicates,
+    subject: TOPICS.PROJECT_DUPLICATE,
   },
 ];
 for (const { stream, name, subject, maxDeliver } of consumerConfigs) {

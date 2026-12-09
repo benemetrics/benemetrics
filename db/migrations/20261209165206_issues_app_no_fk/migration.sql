@@ -1,0 +1,1 @@
+ALTER TABLE "issues" DROP CONSTRAINT "issues_app_id_apps_id_fkey";

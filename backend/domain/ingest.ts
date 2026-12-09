@@ -156,12 +156,15 @@ export function replayObjectPrefix(
   return `${appReplayPrefix(projectId, appId)}${sanitizeKeyPart(replayId)}/`;
 }
 
-export async function purgeAppReplays(
+/** Deletes the stored replays of an app, or of the whole project. */
+export async function purgeReplays(
   projectId: string,
-  appId: string,
+  appId?: string,
 ): Promise<void> {
   const store = objectStore();
-  const prefix = appReplayPrefix(projectId, appId);
+  const prefix = appId
+    ? appReplayPrefix(projectId, appId)
+    : `replays/${sanitizeKeyPart(projectId)}/`;
   for (;;) {
     const page = await store.list({ prefix, maxKeys: 1000 });
     const keys = (page.contents ?? []).map((entry) => entry.key);

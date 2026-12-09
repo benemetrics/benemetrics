@@ -200,7 +200,7 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
   .post(
     "/apps",
     ({ params: { projectId: id }, body }) =>
-      appDAO.create({ projectId: id, ...body }),
+      assertFound(appDAO.create({ projectId: id, ...body })),
     {
       body: arktype({
         name: displayName,
@@ -214,13 +214,13 @@ export const projectRoutes = new Elysia<"/projects", Authenticated>({
 })
   .get(
     "/",
-    ({ query, access }) => access.list(query, projectDAO.list),
+    ({ query, access }) => projectDAO.list(access.scope(query)),
     { query: idCursorQuery },
   )
   .get(
     "/overview",
     async ({ query, access }) => {
-      const projects = await access.list(query, projectDAO.overviews);
+      const projects = await projectDAO.overviews(access.scope(query));
       // Each listed project's events of the last day, matched by the
       // browser; empty when ClickHouse fails.
       const events = await eventsDAO

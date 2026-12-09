@@ -10,16 +10,34 @@ import {
   type AppInsert,
   type AppKeys,
 } from "db/schema/apps";
+import { projects } from "db/schema/project";
+import { issues } from "db/schema/issues";
 import type { ScrapeConfig } from "shared/apps";
-import { eq, and, asc, gt, isNotNull, ne, sql } from "drizzle-orm";
+import { eq, and, asc, gt, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
 
 export const appDAO = {
-  // A project holds any number of apps. A missing project fails the
-  // foreign key (409).
+  // A project holds any number of apps. The insert reads the project row
+  // under a key-share lock, so a project delete waits for it to commit (and
+  // its job then deletes the app too), and a project already deleted adds
+  // nothing (undefined).
   create: (data: Pick<AppInsert, "projectId" | "name" | "platform">) =>
-    db.insert(apps).values(data).returning(appPublicFields).then(one),
+    db
+      .insert(apps)
+      .select(
+        db
+          .select({
+            projectId: projects.id,
+            name: sql<string>`${data.name}`.as("name"),
+            platform: sql<string>`${data.platform}`.as("platform"),
+          })
+          .from(projects)
+          .where(eq(projects.id, data.projectId))
+          .for("key share"),
+      )
+      .returning(appPublicFields)
+      .then(([row]) => row),
 
   findById: (id: string) =>
     db
@@ -41,6 +59,8 @@ export const appDAO = {
         logConfig: appServices.logConfig,
       })
       .from(apps)
+      // A deleted project's apps take no more events.
+      .innerJoin(projects, eq(projects.id, apps.projectId))
       .leftJoin(appServices, eq(appServices.appId, apps.id))
       .where(eq(apps.publicKey, publicKey))
       .then(([row]) => row),
@@ -104,15 +124,27 @@ export const appDAO = {
       })
       .then(([row]) => row),
 
-  delete: (id: string, beforeCommit: (gone: AppKeys[]) => unknown) =>
-    db.transaction(async (tx) => {
-      const gone = await tx
-        .delete(apps)
-        .where(eq(apps.id, id))
-        .returning(appKeyFields);
-      await beforeCommit(gone);
-      return gone;
-    }),
+  // The app's row, with its SDK token, setups and alert rules (cascade),
+  // returning its keys for `forgetApps`; its issues are left to the app
+  // delete job (deleteIssues).
+  delete: (id: string): Promise<AppKeys[]> =>
+    db.delete(apps).where(eq(apps.id, id)).returning(appKeyFields),
+
+  // The app delete job: a page of a deleted app's issues (up to 1000).
+  deleteIssues: (appId: string) =>
+    db
+      .delete(issues)
+      .where(
+        inArray(
+          issues.id,
+          db
+            .select({ id: issues.id })
+            .from(issues)
+            .where(eq(issues.appId, appId))
+            .limit(1000),
+        ),
+      )
+      .returning({ id: issues.id }),
 };
 
 export const appServiceDAO = {
@@ -172,6 +204,9 @@ export const appSdkDAO = {
     db
       .select({ appId: appSdks.appId })
       .from(appSdks)
+      // A deleted project's apps take no more uploads.
+      .innerJoin(apps, eq(apps.id, appSdks.appId))
+      .innerJoin(projects, eq(projects.id, apps.projectId))
       .where(eq(appSdks.tokenHash, tokenHash))
       .then(([row]) => row),
 

@@ -62,7 +62,7 @@ export default function ProjectPage() {
                         `/api/projects/${p.id}/duplicate`,
                         {},
                       );
-                      toast.success("Project duplicated");
+                      toast.success("Project duplicated; its apps are being copied");
                       navigate({
                         to: "/projects/$projectId",
                         params: { projectId: copy.id },

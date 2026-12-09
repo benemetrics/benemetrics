@@ -10,7 +10,6 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql, type SQL } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
-import { projects } from "./project";
 import type { LogConfig, ScrapeConfig } from "shared/apps";
 
 export const apps = pgTable(
@@ -19,12 +18,12 @@ export const apps = pgTable(
     id: uuid("id")
       .default(sql`uuidv7()`)
       .primaryKey(),
-    // No cascade: the project delete job deletes the apps itself, a page at
-    // a time, returning their keys, and an app it missed (created
-    // meanwhile) fails the project's delete instead of vanishing unseen.
-    projectId: uuid("project_id")
-      .notNull()
-      .references(() => projects.id),
+    // No foreign key: the project delete route deletes the project at once,
+    // and its job deletes the apps left behind a page at a time, returning
+    // their keys. Every read of an app joins its project (or its links), so
+    // an app whose project is gone is dead from the delete on. `create`
+    // locks the project row, so no app is added to a project being deleted.
+    projectId: uuid("project_id").notNull(),
     name: text("name").notNull(),
     platform: text("platform").notNull(),
     publicKey: uuid("public_key")

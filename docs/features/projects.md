@@ -45,14 +45,19 @@ An id outside the caller's scope is a 404, a write without write access a
 - **Duplicate:** copies the description and the apps' names and platforms.
   The copy is named `<name> (copy)`, with the source name cut to 193
   characters so the result stays within 200; a `name` in the body replaces
-  it. It copies every app. Keys, setups, flags, channels and data are not copied (see
-  [apps.md](apps.md#lifecycle)). A missing source is a 404.
-- **Delete:** queues a job and unlinks the project from every grant and
-  rule, the admin rule included, so no one reaches it from the 200 on. The
-  job then deletes the apps a page at a time, and the project with its
-  flags, segments and channels. `purge=true` also queues each app's stored
-  data for deletion, as for an app delete. The job retries until it
-  succeeds, so an app created while it runs is deleted too.
+  it. The copy is created at once; a queued job then copies every app, a
+  page at a time, so its apps appear as the job runs. Keys, setups, flags,
+  channels and data are not copied (see [apps.md](apps.md#lifecycle)). A
+  missing source is a 404.
+- **Delete:** deletes the project at once, with its flags, segments,
+  channels and every grant and rule link, the admin rule's included, so no
+  one reaches it from the 200 on. Its apps are dead from then on: they take
+  no events or source map uploads (once each app's cached key expires,
+  within 300 s) and send no alerts, and no app can be added to it. A queued
+  job then deletes the apps one at a time, each with its own app delete job
+  for its issues.
+  `purge=true` also queues the purge of the project's stored data, keyed on
+  the project, so a purge asked after a delete without one still runs.
 
 ## Overviews
 
@@ -139,14 +144,19 @@ The page never loads every rule, grant or link:
   the whole index. A page reads about one index leaf and its rows, whatever
   the prefix or the depth.
 
-- Access is resolved in two steps (`db/dao/permissions/scope.ts`), the same
-  for admins and everyone else. `scopeDAO.sources` reads the caller's
-  sources: their enabled grant and the enabled rules of their groups.
-  Then the projects come from the two link tables only: `scopeDAO.check`
-  probes one project, and `scopeDAO.page` builds a page of `(projectId,
+- Access is resolved the same way for admins and everyone else
+  (`db/dao/permissions/scope.ts`): a caller's sources are their enabled
+  grant (by identity) and the enabled rules of their groups (`permission_rules`
+  is indexed on `group`), and the projects come from the sources' links. Each
+  query finds the sources itself, however many there are, in the statement
+  that reads the links: `scopeDAO.check` probes one project, `scopeDAO.app`
+  an app's project, and `scopeDAO.page` builds a page of `(projectId,
   writable)` as a CTE that `projectDAO.list` and `projectDAO.overviews`
-  join. Each source reads at most a page of its own links, newest first, so
-  a page costs sources × limit index entries however many projects exist.
+  join. A grant walks only the grant links and a rule only the rule links.
+  Each source reads at most a page of its own links, newest first, so a page
+  costs sources × limit index entries however many projects exist, and a
+  check one index probe per source. There is no cap on the sources: a cap
+  would drop some silently, and with them projects or write access.
 - Admins are data, not a code path: a migration seeds the admin rule
   (`adminRuleId`, named "OIDC administrators") and links it to every
   project; `create` and `duplicate` link each new project in the statement
@@ -157,15 +167,17 @@ The page never loads every rule, grant or link:
   reads. There is deliberately no index on `project_id` alone: with one, the
   planner walks every project newest first and probes each against the
   sources, which reads the whole table for a caller who reaches few or none.
-- `accessFor(user)` caches in the `scopes` tree: the sources under
-  `<owner>` (the user id and sorted groups), each project's answer
-  (`{ writable }`) under `<owner>:<projectId>`, and each app's answer with
-  its project (`{ projectId, writable }`) under `<owner>:app:<appId>`. An
-  app never moves project, so its answer depends only on the scopes, and
-  every check is two round trips on a hit (the version, then the value). On
-  a miss `scopeDAO.app` finds the app's project and checks it in one query.
-  A listed page writes the answer of every project on it, so opening one of
-  them needs no query. A user has at most 200 sources (`MAX_LIMIT`).
+- `accessFor(user)` caches in the `scopes` tree, per user id, the answer of
+  each project opened (`{ writable }`) under `<userId>:<projectId>`, and of
+  each app with its project (`{ projectId, writable }`) under
+  `<userId>:app:<appId>`. The IdP groups are not in the key: a group added
+  applies at once (out of reach is never cached), and one removed stops
+  granting within the 300s TTL, or at once on any permission change. An app never
+  moves project, so its answer depends only on the scopes, and every check
+  is two round trips on a hit (the version, then the value) and one query on
+  a miss. A list is never cached: `access.scope(page)` only builds the CTE
+  for `projectDAO.list` and `projectDAO.overviews`. Caching it would store a
+  key per listed project (up to 200 a page), most of them never opened.
 - A project has no app limit and no app counter: the totals are counted
   when read (`apps` is indexed on `(project_id, id)`, which also serves
   the apps page), so an app create or delete is one plain statement.
@@ -175,9 +187,25 @@ The page never loads every rule, grant or link:
   the issues index (which `last_seen` updates keep churning). Both are
   counted when read: a stored counter would add a write to every ingested
   issue and status change.
-- The duplicate is one statement: a CTE inserts the project from the source
-  row, a second inserts all its apps from it, a third links the admin
-  rule, and an empty result is the 404.
+- The route inserts the copy from the source row and links the admin rule
+  in one statement (`projectDAO.duplicate`; no row is the 404), then
+  publishes `{ sourceId, projectId }` (`benemetrics.projects.duplicate` on
+  the QUEUE stream, message id `project-duplicate:<projectId>`). A failed
+  publish answers 500 and leaves the copy without apps, for the admin to
+  delete.
+- The duplicate job (`backend/consumer.ts`) copies 200 apps per statement
+  (`projectDAO.copyApps`), in source id order, until none is left or the
+  copy is gone. A copy's id is its source app's id with the first 48 bits,
+  the UUIDv7 timestamp, taken from the copy's project id, the time of the
+  duplication: fixed for the job, so a redelivery starts over and its
+  already copied pages insert nothing (`ON CONFLICT DO NOTHING`). The
+  copies sort by their random bits among themselves, not in the source's
+  order. The copy's row is read under a key-share lock, as `appDAO.create`
+  does, so a delete of the copy waits for the page, and its delete job
+  then takes the page's apps too. Two copies collide only if both share a
+  millisecond and a source app: the same project duplicated twice in one
+  millisecond, or an app created in the millisecond of its project's
+  duplication; the colliding app is then not copied.
 - The overviews are one Postgres query each: scalar subqueries for the
   counts and the first 8 app names (`projectDAO.overviews` for a page of
   projects, `projectDAO.overview` for one, `appDAO.overviews` for a page
@@ -195,32 +223,44 @@ The page never loads every rule, grant or link:
   subqueries name their tables with aliases: Drizzle drops table names from
   columns in a single-table select, which makes correlated references
   ambiguous.
-- The delete is a NATS job (`benemetrics.projects.delete` on the QUEUE
-  stream), since a project's apps are unbounded and each needs its cache
-  forgotten and, with `purge`, its purge queued. The route publishes
-  `{ projectId, purge }` with message id
+- The route deletes the project row (`projectDAO.delete`, one statement):
+  flags, segments, channels and links cascade, and their cascade is bounded
+  (links: one per source). Then it forgets the scopes and publishes the
+  job, `{ projectId, purge }` with message id
   `project-delete:<projectId>:<purge>`, so a repeat within the duplicate
-  window is dropped. Then it unlinks the project (`projectDAO.unlink`, one
-  statement) and forgets the scopes. In that order: a failed publish
-  changes nothing, and a failed unlink still leaves the job to delete it.
-  Once unlinked, a repeat DELETE is the out-of-scope 200.
-- The job (`backend/consumer.ts`) deletes 200 apps per transaction
-  (`projectDAO.deleteApps`), queueing their purges before the commit,
-  calls `forgetApps` after it and `working()` to extend the ack deadline,
-  until none is left; then it deletes the project. Apps do not cascade
-  with their project (flags, segments, channels and links do), so an app
-  created after the last page fails the project's foreign key instead of
-  vanishing unseen with its cached key and purge. The job then naks with a
-  5 s delay, and the redelivery deletes that app too. No lock is needed:
-  an app delete racing a page skips the row the other deleted (Read
-  Committed re-checks it), so each app is returned once. Two overlapping
-  pages (a redelivery while the first still runs) can deadlock; Postgres
-  aborts one, and its job naks and retries.
+  window is dropped. A failed publish answers 500 and leaves the apps dead
+  but in place: a repeat DELETE deletes nothing and publishes again. A
+  repeat after success is the out-of-scope 200.
+- Apps hold no foreign key to their project, so the row goes at once,
+  whatever the number of apps. An app whose project is gone is dead because
+  every read of an app goes through its project: the DSN lookup
+  (`appDAO.findByPublicKey`) and the upload token lookup
+  (`appSdkDAO.findByTokenHash`) join `projects`, the alert rules
+  (`alertRuleDAO.listEnabled`) require the project, and access goes through
+  the project's links, which cascaded. The cached DSN and upload lookups
+  keep answering for up to 300 s: the job forgets each app's keys only as
+  it deletes it. `appDAO.create` inserts from the project row under a
+  key-share lock: a project delete waits for the insert to commit (and the
+  job, published after the delete, then takes the app), and an insert after
+  the delete finds no project and adds nothing (the route's 404).
+- The delete job (`benemetrics.projects.delete` on the QUEUE stream,
+  `backend/consumer.ts`) handles what the route cannot bound: the apps,
+  each app's cached keys, and their issues. With `purge`, it first queues
+  one purge for the whole project (`queueAppPurge(projectId)`, message id
+  `project-purge:<projectId>`), which deletes the project's rows and
+  replays by project, not by app. Then it takes the apps one at a time,
+  since much cascades from each: it queues the app's delete job without
+  purge (see [apps.md](apps.md#lifecycle); that job deletes the app's
+  issues), then deletes the app's row (`appDAO.delete`), calls
+  `forgetApps` and `working()` to extend the ack deadline, until none is
+  left. Queued first, so a crash between the two leaves the app to the
+  redelivery, whose repeat publish the duplicate window drops. A failure
+  naks with a 5 s delay. No lock is needed: deletes racing on one app
+  (the route, this job, the app's job) each re-check the row (Read
+  Committed), so the app is returned once.
 - The tests run on PGlite, a single connection, so they cannot interleave
   transactions: they check the results of the deletes, not their locks.
-  The app-created-after-the-last-page race is tested by forcing it with a
-  spy. The lock interplay was checked by hand on Postgres, with two
-  sessions.
+  The lock interplay was checked by hand on Postgres, with two sessions.
 - Creating a project or an app forgets nothing: the new links reach every
   cached source, and no cached answer is for a project that did not exist.
   A grant or rule write calls `forget(keys.scopes)`. A project or app

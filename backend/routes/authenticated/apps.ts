@@ -23,7 +23,7 @@ import {
   idCursorQuery,
 } from "../../domain/route-schemas";
 import { logConfigSchema, scrapeConfigSchema } from "shared/apps";
-import { queueAppPurge } from "../../domain/app-purge";
+import { queueAppDelete } from "../../domain/app-delete";
 import { live, TOPICS } from "../../nats";
 import type { Authenticated } from ".";
 import { issueRoutes } from "./issues";
@@ -209,14 +209,19 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
   .delete("/scrape-config", async ({ app }) => {
     await appServiceDAO.clearScrapeConfig(app.id);
   })
+  // Queued, then deleted at once: the job deletes the app's issues a page
+  // at a time and, with `purge`, queues its purge. Queued first, so a
+  // failed publish changes nothing (500) and a failed delete still leaves
+  // the job to delete the app.
   .delete(
     "/",
     async ({ app, query }) => {
-      const gone = await appDAO.delete(
-        app.id,
-        () => query.purge === "true" && queueAppPurge(app.projectId, app.id),
-      );
-      await forgetApps(gone);
+      await queueAppDelete({
+        projectId: app.projectId,
+        appId: app.id,
+        purge: query.purge === "true",
+      });
+      await forgetApps(await appDAO.delete(app.id));
     },
     { query: arktype({ purge: "'true' | 'false'?" }) },
   )

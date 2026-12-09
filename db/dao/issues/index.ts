@@ -13,15 +13,30 @@ export const issueDAO = {
     },
     conn: DbConn = db,
   ) =>
+    // From the app's row, under a key-share lock: an app delete waits for
+    // the insert (and its job then deletes the issue), and a deleted app
+    // gets no issue (undefined).
     conn
       .insert(issues)
-      .values({
-        appId: data.appId,
-        fingerprint: data.fingerprint,
-        firstRelease: data.firstRelease,
-        lastSeen: data.receivedAt,
-        createdAt: data.receivedAt,
-      })
+      .select(
+        conn
+          .select({
+            appId: apps.id,
+            fingerprint: sql<string>`${data.fingerprint}`.as("fingerprint"),
+            firstRelease: sql<string | null>`${data.firstRelease}`.as(
+              "first_release",
+            ),
+            lastSeen: sql<string>`${data.receivedAt}::timestamptz`.as(
+              "last_seen",
+            ),
+            createdAt: sql<string>`${data.receivedAt}::timestamptz`.as(
+              "created_at",
+            ),
+          })
+          .from(apps)
+          .where(eq(apps.id, data.appId))
+          .for("key share"),
+      )
       .onConflictDoUpdate({
         target: [issues.appId, issues.fingerprint],
         set: {

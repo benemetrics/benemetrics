@@ -2,20 +2,23 @@ import { applyIngestedEvent } from "./issues/tracking";
 import { foreignKeyViolationConstraint } from "db/pg-errors";
 import type { IssueDigest } from "./domain/issue-digest";
 import { alertChannelDAO } from "db/dao/alerts/channels";
-import { closeNats, nats, natsStream, STREAMS } from "./nats";
+import { closeNats, natsStream, STREAMS } from "./nats";
 import { STREAM_CONSUMERS } from "./stream-consumers";
 import type { BenemetricsEventMessage } from "./protocol/events";
 import { notifiers } from "./alert-channels";
 import type { NotificationDelivery } from "./protocol/notifications";
 import type { ConsumerMessages } from "@nats-io/jetstream";
 import type { AppPurge } from "./protocol/app-purge";
+import type { AppDelete } from "./protocol/app-delete";
 import type { ProjectDelete } from "./protocol/project-delete";
+import type { ProjectDuplicate } from "./protocol/project-duplicate";
 import { appDAO } from "db/dao/apps";
 import { projectDAO } from "db/dao/projects";
 import { queueAppPurge } from "./domain/app-purge";
+import { queueAppDelete } from "./domain/app-delete";
 import { forgetApps } from "./auth";
 import { retentionDAO } from "clickhouse";
-import { purgeAppReplays } from "./domain/ingest";
+import { purgeReplays } from "./domain/ingest";
 
 // Notification delivery retry schedule: 30s, 1m, 2m, 5m, 5m; the last value
 // repeats if max_deliver is raised.
@@ -49,7 +52,9 @@ let stopped = false;
 let eventsMessages: ConsumerMessages | null = null;
 let notificationsMessages: ConsumerMessages | null = null;
 let appPurgesMessages: ConsumerMessages | null = null;
+let appDeletesMessages: ConsumerMessages | null = null;
 let projectDeletesMessages: ConsumerMessages | null = null;
+let projectDuplicatesMessages: ConsumerMessages | null = null;
 
 export async function stopConsumers(): Promise<void> {
   stopped = true;
@@ -57,7 +62,9 @@ export async function stopConsumers(): Promise<void> {
     eventsMessages,
     notificationsMessages,
     appPurgesMessages,
+    appDeletesMessages,
     projectDeletesMessages,
+    projectDuplicatesMessages,
   ]) {
     try {
       await messages?.close();
@@ -66,7 +73,9 @@ export async function stopConsumers(): Promise<void> {
   eventsMessages = null;
   notificationsMessages = null;
   appPurgesMessages = null;
+  appDeletesMessages = null;
   projectDeletesMessages = null;
+  projectDuplicatesMessages = null;
   try {
     // Closing the connection also cancels the pull requests still in flight,
     // so the next file's consumer is the only receiver.
@@ -183,7 +192,7 @@ export async function stopConsumers(): Promise<void> {
   }
 })();
 
-// Deleted apps' stored data, purged once the queued job is due. A job not yet
+// Deleted apps' or projects' stored data, purged once the queued job is due. A job not yet
 // due goes back with a delay; a failed purge is retried a minute later. Both
 // deletes are idempotent, so a redelivery mid-purge is harmless.
 (async () => {
@@ -209,15 +218,19 @@ export async function stopConsumers(): Promise<void> {
       continue;
     }
     try {
-      // The app delete failed after the job was queued: keep its data.
-      if (!(await appDAO.findById(job.appId))) {
+      // A project's delete job runs to the end, so its data always goes.
+      if (!job.appId) {
+        await retentionDAO.purgeProject(job.projectId);
+        await purgeReplays(job.projectId);
+        // The app delete failed after the job was queued: keep its data.
+      } else if (!(await appDAO.findById(job.appId))) {
         await retentionDAO.purgeApp(job.projectId, job.appId);
-        await purgeAppReplays(job.projectId, job.appId);
+        await purgeReplays(job.projectId, job.appId);
       }
       message.ack();
     } catch (err) {
       console.error(
-        `[app-purge] Purge of app ${job.appId} failed:`,
+        `[app-purge] Purge of ${job.appId ? `app ${job.appId}` : `project ${job.projectId}`} failed:`,
         err instanceof Error ? err.message : err,
       );
       message.nak(60_000);
@@ -225,12 +238,53 @@ export async function stopConsumers(): Promise<void> {
   }
 })();
 
-// Deleted projects. The route unlinked the project (nobody reaches it) and
-// queued this job, which deletes its apps a page at a time, forgetting each
-// page's cached keys and, when asked, queueing their purges in the page's
-// transaction; then the project. Each page commits on its own, so a
-// redelivery resumes where a failure stopped, and an app created meanwhile
-// fails the project's foreign key, so the job runs again and takes it too.
+// Deleted apps. The route (or the project delete job) queued this job, then
+// deleted the app's row. The job deletes the row too, in case that delete
+// failed, then the app's issues a page at a time, then, with `purge`, queues
+// the app's purge. The message carries the app's id, so a redelivery
+// resumes wherever a failure stopped.
+(async () => {
+  const sub = await subscribe(STREAMS.QUEUE, STREAM_CONSUMERS.appDeletes);
+  if (!sub) return;
+  appDeletesMessages = sub;
+  if (stopped) {
+    await sub.close();
+    return;
+  }
+  for await (const message of sub) {
+    let job: AppDelete;
+    try {
+      job = message.json() as AppDelete;
+    } catch {
+      console.error("[app-delete] Dropping unparsable message");
+      message.ack();
+      continue;
+    }
+    try {
+      await forgetApps(await appDAO.delete(job.appId));
+      // An app with many issues takes many pages: keep the message ours.
+      while ((await appDAO.deleteIssues(job.appId)).length > 0)
+        message.working();
+      if (job.purge) await queueAppPurge(job.projectId, job.appId);
+      message.ack();
+    } catch (err) {
+      console.error(
+        `[app-delete] Delete of app ${job.appId} failed:`,
+        err instanceof Error ? err.message : err,
+      );
+      message.nak(5_000);
+    }
+  }
+})();
+
+// Deleted projects. The route deleted the project and queued this job for
+// the apps it left behind. With `purge`, it first queues the project's
+// purge, which keys on the project, not its apps: a purge asked after
+// another delete already took the apps still runs. Then it takes the apps
+// one at a time, as much cascades from each: it queues the app's delete job
+// (its issues), then deletes the app's row and forgets its keys. Queued
+// first, so a crash between the two leaves the app to the next delivery,
+// whose repeat publish the duplicate window drops.
 (async () => {
   const sub = await subscribe(STREAMS.QUEUE, STREAM_CONSUMERS.projectDeletes);
   if (!sub) return;
@@ -249,25 +303,65 @@ export async function stopConsumers(): Promise<void> {
       continue;
     }
     try {
+      if (job.purge) await queueAppPurge(job.projectId);
       for (;;) {
-        const gone = await projectDAO.deleteApps(
-          job.projectId,
-          (gone) =>
-            job.purge &&
-            Promise.all(
-              gone.map((app) => queueAppPurge(job.projectId, app.id)),
-            ),
-        );
-        if (gone.length === 0) break;
-        await forgetApps(gone);
-        // A large project takes many pages: keep the message ours.
+        const [app] = await appDAO.listByProject(job.projectId, { limit: 1 });
+        if (!app) break;
+        await queueAppDelete({
+          projectId: job.projectId,
+          appId: app.id,
+          purge: false,
+        });
+        await forgetApps(await appDAO.delete(app.id));
+        // A large project takes many apps: keep the message ours.
         message.working();
       }
-      await projectDAO.delete(job.projectId);
       message.ack();
     } catch (err) {
       console.error(
         `[project-delete] Delete of project ${job.projectId} failed:`,
+        err instanceof Error ? err.message : err,
+      );
+      message.nak(5_000);
+    }
+  }
+})();
+
+// Duplicated projects. The route created the copy and queued this job, which
+// copies the source's apps a page at a time (projectDAO.copyApps) until none
+// is left or the copy is deleted. A redelivery starts over: the pages
+// already copied insert nothing (each copy's id is fixed by its source's).
+(async () => {
+  const sub = await subscribe(
+    STREAMS.QUEUE,
+    STREAM_CONSUMERS.projectDuplicates,
+  );
+  if (!sub) return;
+  projectDuplicatesMessages = sub;
+  if (stopped) {
+    await sub.close();
+    return;
+  }
+  for await (const message of sub) {
+    let job: ProjectDuplicate;
+    try {
+      job = message.json() as ProjectDuplicate;
+    } catch {
+      console.error("[project-duplicate] Dropping unparsable message");
+      message.ack();
+      continue;
+    }
+    try {
+      let after: string | undefined;
+      while (
+        (after = await projectDAO.copyApps(job.sourceId, job.projectId, after))
+      )
+        // A large project takes many pages: keep the message ours.
+        message.working();
+      message.ack();
+    } catch (err) {
+      console.error(
+        `[project-duplicate] Copy of project ${job.sourceId} failed:`,
         err instanceof Error ? err.message : err,
       );
       message.nak(5_000);

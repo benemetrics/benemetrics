@@ -26,6 +26,7 @@ import {
   json,
 } from "./test-helpers";
 import { oidcProvider } from "e2e/oidc-provider";
+import { forget, keys } from "../cache";
 const api = makeApiRequest(() => TEST_ORIGIN);
 
 async function ruleProjectIds(ruleId: string): Promise<string[]> {
@@ -136,7 +137,7 @@ describe("Permission rules API", () => {
     const deleted = await api("DELETE", `/api/projects/${project.id}`);
     expect(deleted.status).toBe(200);
 
-    // The route unlinks the project at once; the queued job deletes it.
+    // The route deletes the project, and its links with it, at once.
     expect(await ruleProjectIds(rule.id)).toEqual([]);
     expect(await grantProjectIds(grant.id)).toEqual([]);
   });
@@ -773,7 +774,7 @@ describe("Permission route auth", () => {
 });
 
 describe("Permission scope follows the token's groups", () => {
-  it("drops a project once the identity leaves the granting group", async () => {
+  it("drops a project the identity reached through a group it left, once the scopes are forgotten", async () => {
     const project = await json<{ id: string }>(
       await api("POST", "/api/projects", { name: `Scoped-${uniq()}` }),
     );
@@ -800,6 +801,10 @@ describe("Permission scope follows the token's groups", () => {
         )
       ).status;
     expect(await status([group])).toBe(200);
+    // The answer is cached per user id, not per groups: it holds until the
+    // TTL or the next permission change.
+    expect(await status([other])).toBe(200);
+    await forget(keys.scopes);
     expect(await status([other])).toBe(404);
   });
 });

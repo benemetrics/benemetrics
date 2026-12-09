@@ -88,6 +88,19 @@ export const retentionDAO = {
       );
     }
   },
+
+  /** Deletes a whole project's rows, as `purgeApp` does an app's. */
+  async purgeProject(projectId: string): Promise<void> {
+    for (const table of [events, metrics, issueEvents]) {
+      await chCommand(
+        raw(
+          `ALTER TABLE ${table.qualifiedName} DELETE
+            WHERE projectId = {projectId:String}`,
+          { projectId },
+        ),
+      );
+    }
+  },
 };
 
 const UNIT_MS: Record<TtlUnit, number> = {

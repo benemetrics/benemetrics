@@ -80,12 +80,15 @@ export const alertRuleDAO = {
       .orderBy(desc(alertRules.id))
       .limit(cursorLimit(options.limit)),
 
+  // A deleted project's apps send no more alerts.
   listEnabled: (appId: string, trigger: AlertTrigger, conn: DbConn = db) =>
     selectRulesWithChannels(
       and(
         eq(alertRules.appId, appId),
         eq(alertRules.trigger, trigger),
         eq(alertRules.isEnabled, true),
+        sql`exists (select 1 from apps a join projects p on p.id = a.project_id
+          where a.id = ${appId})`,
       ),
       conn,
     ),

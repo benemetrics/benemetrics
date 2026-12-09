@@ -137,7 +137,7 @@ default:
 ^(?<ts>\S+ \S+) \[(?<level>\w+)\] (?<svc>[\w-]+): (?<body>.*)$
 ```
 
-The app and its log setup are cached for up to an hour; saving the log setup,
+The app and its log setup are cached for up to 300 s; saving the log setup,
 rotating the key or deleting the app takes effect at once.
 
 ### Metrics setup (Prometheus scraping)
@@ -168,8 +168,10 @@ of them.
 
 - **Rotate key:** the old key stops working immediately; SDKs must be
   updated.
-- **Delete:** removes the app with its issues, alert rules, source maps and
-  source map upload token, and stops ingest at once. Stored events, metrics and replays are
+- **Delete:** removes the app with its alert rules, source maps and source
+  map upload token at once, and stops ingest (once its cached key expires,
+  within 300 s). Its issues, any number, are deleted by a queued job, a
+  page at a time. Stored events, metrics and replays are
   kept (unreachable) until retention expires them. This is deliberate, for
   regulatory reasons: a plain delete must not destroy stored telemetry
   before its retention period ends. Do not make purging the default, and
@@ -178,13 +180,24 @@ of them.
 - **Delete with `purge=true`:** a background job deletes the app's events,
   metrics, issue events and replays after `APP_PURGE_DELAY_MS`
   (default 1 hour). The delay lets events already in flight land first.
-  The job is published inside the delete's transaction, before the commit
-  (`beforeCommit` of `appDAO.delete` and `projectDAO.deleteApps`): a publish
-  that fails rolls the delete back, and a commit that fails after the
-  publish leaves a job that purges nothing, since it skips an app that
-  still exists. The delay must therefore outlast the commit. Deleting a
-  project with `purge=true` queues this for each of its apps, from the
-  project delete job ([projects.md](projects.md#lifecycle)).
+  The app delete job queues it once the app's row is gone, and the purge
+  still skips an app that exists. Deleting a project with `purge=true`
+  queues one purge of the whole project instead, from the project delete
+  job ([projects.md](projects.md#lifecycle)).
+- **How the delete runs:** the route queues the app delete job
+  (`benemetrics.apps.delete` on the QUEUE stream, `{ projectId, appId,
+  purge }`, message id `app-delete:<appId>:<purge>`), then deletes the
+  app's row (`appDAO.delete`; its SDK token, setups and alert rules
+  cascade) and forgets its keys. Queued first, so a failed publish changes
+  nothing (500) and a failed delete still leaves the job to delete the
+  row. The job (`backend/consumer.ts`) deletes the row too (a no-op once
+  gone), then the app's issues 1000 per statement (`appDAO.deleteIssues`),
+  then, with `purge`, queues the purge. The message carries the app's id,
+  so a redelivery resumes wherever a failure stopped. Issues hold no
+  foreign key to their app, so the row goes at once whatever their number;
+  `issueDAO.insert` reads the app's row under a key-share lock, so an
+  issue being inserted makes the delete wait for it (the job then deletes
+  it) and a deleted app gets no issue.
 - **Duplicate project:** copies app names and platforms only. New keys are
   generated, and log setup, metrics setup, rules and data are not copied.
   This is by design: a duplicate starts unconfigured.
@@ -227,8 +240,9 @@ live here.
   waits on it.
 - Event-store reads pass the app's `projectId`: it is the prefix of the
   ClickHouse sort key.
-- A purge job's NATS message id is `app-purge:<appId>`, so repeated deletes
-  queue one purge.
+- A purge job's NATS message id is `app-purge:<appId>`, or
+  `project-purge:<projectId>` for a project's, so repeated deletes queue
+  one purge.
 - `purgeApp` deletes with `ALTER TABLE … DELETE`, a background mutation,
   never a lightweight `DELETE`: `benemetrics_events` and
   `benemetrics_metrics` carry the `releases` projection, a lightweight

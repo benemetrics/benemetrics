@@ -4,15 +4,11 @@ import {
   type ProjectInsert,
   projectPublicFields,
 } from "db/schema/project";
-import { apps, appKeyFields, type AppKeys } from "db/schema/apps";
-import {
-  adminRuleId,
-  permissionsGrantsProjects,
-  permissionsRulesProjects,
-} from "db/schema/permissions";
-import { eq, desc, inArray, sql } from "drizzle-orm";
+import { apps } from "db/schema/apps";
+import { adminRuleId, permissionsRulesProjects } from "db/schema/permissions";
+import { and, eq, desc, gt, sql } from "drizzle-orm";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
-import { one } from "db/utils";
+import { one, whereNotNull } from "db/utils";
 import type { Scope } from "../permissions/scope";
 
 export const projectDAO = {
@@ -37,6 +33,8 @@ export const projectDAO = {
     return db.with(project, adminLink).select().from(project).then(one);
   },
 
+  // The copy of a project, and its admin link, in one statement; its apps
+  // are copied by the duplicate job (copyApps). No source: undefined (404).
   duplicate: (
     sourceId: string,
     overrides: { name?: string; description?: string },
@@ -60,18 +58,6 @@ export const projectDAO = {
         )
         .returning(projectPublicFields),
     );
-    const copies = db.$with("copies").as(
-      db.insert(apps).select(
-        db
-          .select({
-            projectId: sql<string>`${project.id}`.as("project_id"),
-            name: apps.name,
-            platform: apps.platform,
-          })
-          .from(project)
-          .innerJoin(apps, eq(apps.projectId, sourceId)),
-      ),
-    );
     // Linked to the admin rule in the same statement, so admins reach the
     // new project like any other linked project.
     const adminLink = db.$with("admin_link").as(
@@ -87,10 +73,71 @@ export const projectDAO = {
       ),
     );
     return db
-      .with(project, copies, adminLink)
+      .with(project, adminLink)
       .select()
       .from(project)
       .then(([row]) => row);
+  },
+
+  /**
+   * The duplicate job: copies a page of the source's apps (up to 200, in id
+   * order, after `after`) into the copy, and returns the page's last source
+   * app id; undefined once none is left, or once the copy is deleted. A
+   * copy's id is its source app's with the timestamp (the first 48 bits) of
+   * the copy's project id, the time of the duplication: the same on every
+   * run, so a redelivered page inserts nothing twice. The copy's row is read
+   * under a key-share lock, as `appDAO.create` does, so a delete of the copy
+   * waits for the page, and its job then deletes the page's apps too.
+   */
+  copyApps: (sourceId: string, projectId: string, after?: string) => {
+    const page = db.$with("page").as(
+      db
+        .select({
+          sourceId: sql<string>`${apps.id}`.as("source_id"),
+          name: apps.name,
+          platform: apps.platform,
+        })
+        .from(apps)
+        .where(
+          and(eq(apps.projectId, sourceId), whereNotNull(gt, apps.id, after)),
+        )
+        .orderBy(apps.id)
+        .limit(200),
+    );
+    const target = db.$with("target").as(
+      db
+        .select({ targetId: sql<string>`${projects.id}`.as("target_id") })
+        .from(projects)
+        .where(eq(projects.id, projectId))
+        .for("key share"),
+    );
+    const copies = db.$with("copies").as(
+      db
+        .insert(apps)
+        .select(
+          db
+            .select({
+              id: sql<string>`(left(replace(${target.targetId}::text, '-', ''), 12)
+                || substr(replace(${page.sourceId}::text, '-', ''), 13))::uuid`.as(
+                "id",
+              ),
+              projectId: sql<string>`${target.targetId}`.as("project_id"),
+              name: page.name,
+              platform: page.platform,
+            })
+            .from(page)
+            .crossJoin(target),
+        )
+        .onConflictDoNothing(),
+    );
+    return db
+      .with(page, target, copies)
+      .select({ last: page.sourceId })
+      .from(page)
+      .crossJoin(target)
+      .orderBy(desc(page.sourceId))
+      .limit(1)
+      .then(([row]) => row?.last);
   },
 
   findById: (id: string) =>
@@ -215,49 +262,10 @@ export const projectDAO = {
       .limit(1)
       .then(([row]) => row),
 
-  // The project delete, step one (the route): every grant and rule link to
-  // the project goes, admins' included, so nobody reaches it or its apps.
-  // The links' tables hold one row per (source, project), so the delete is
-  // bounded by the number of sources.
-  unlink: (id: string) => {
-    const rules = db
-      .$with("rules")
-      .as(
-        db
-          .delete(permissionsRulesProjects)
-          .where(eq(permissionsRulesProjects.projectId, id)),
-      );
-    return db
-      .with(rules)
-      .delete(permissionsGrantsProjects)
-      .where(eq(permissionsGrantsProjects.projectId, id));
-  },
-
-  // The project delete job: a page of the project's apps (up to 200),
-  // returning their keys. The job repeats it until none are left;
-  // `beforeCommit` queues their purges in the same transaction.
-  deleteApps: (id: string, beforeCommit: (gone: AppKeys[]) => unknown) =>
-    db.transaction(async (tx) => {
-      const gone = await tx
-        .delete(apps)
-        .where(
-          inArray(
-            apps.id,
-            tx
-              .select({ id: apps.id })
-              .from(apps)
-              .where(eq(apps.projectId, id))
-              .orderBy(apps.id)
-              .limit(200),
-          ),
-        )
-        .returning(appKeyFields);
-      await beforeCommit(gone);
-      return gone;
-    }),
-
-  // The project delete job, last: the project, once it has no apps. Apps do
-  // not cascade, so one created after the last page fails the foreign key
-  // and the job runs again. Flags, segments and channels cascade.
+  // The project delete (the route): the row, with its flags, segments,
+  // channels and every grant and rule link (cascade), so nobody reaches it
+  // or its apps from the commit on. The apps hold no foreign key: the
+  // project delete job deletes them, one at a time. The links' tables hold one row per (source, project), so
+  // their cascade is bounded by the number of sources.
   delete: (id: string) => db.delete(projects).where(eq(projects.id, id)),
 };

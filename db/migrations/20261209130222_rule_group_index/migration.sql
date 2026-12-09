@@ -1,0 +1,1 @@
+CREATE INDEX "permission_rules_group_index" ON "permission_rules" ("group");

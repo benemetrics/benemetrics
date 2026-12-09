@@ -59,7 +59,9 @@ await redis.flushdb();
   const stale = [
     ["QUEUE", "benemetrics-backend-consumer-notifications"],
     ["QUEUE", "benemetrics-backend-consumer-app-purges"],
+    ["QUEUE", "benemetrics-backend-consumer-app-deletes"],
     ["QUEUE", "benemetrics-backend-consumer-project-deletes"],
+    ["QUEUE", "benemetrics-backend-consumer-project-duplicates"],
     ["CONSUMERS", "benemetrics-backend-consumer-events"],
   ] as const;
   for (const [stream, name] of stale) {
@@ -75,7 +77,13 @@ await redis.flushdb();
     ["CONSUMERS", STREAM_CONSUMERS.events, "benemetrics.events.*.*"],
     ["QUEUE", STREAM_CONSUMERS.notifications, "snotify.deliver"],
     ["QUEUE", STREAM_CONSUMERS.appPurges, "benemetrics.apps.purge"],
+    ["QUEUE", STREAM_CONSUMERS.appDeletes, "benemetrics.apps.delete"],
     ["QUEUE", STREAM_CONSUMERS.projectDeletes, "benemetrics.projects.delete"],
+    [
+      "QUEUE",
+      STREAM_CONSUMERS.projectDuplicates,
+      "benemetrics.projects.duplicate",
+    ],
   ] as const) {
     try {
       await manager.consumers.delete(stream, name);

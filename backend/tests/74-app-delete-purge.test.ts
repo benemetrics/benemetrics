@@ -5,7 +5,7 @@ import { raw } from "clickhouse/params";
 import { events, issueEvents } from "clickhouse/schema/events";
 import { metrics } from "clickhouse/schema/metrics";
 import { objectStore, replayObjectPrefix } from "../domain/ingest";
-import { projectDAO } from "db/dao/projects";
+import { appDAO } from "db/dao/apps";
 import { natsStream, TOPICS } from "../nats";
 import {
   ADMIN_HEADERS,
@@ -99,26 +99,30 @@ describe("App delete", () => {
   it("deletes the stored data after the purge delay with purge=true", async () => {
     const app = await startTestApp();
     const key = await seed(app);
+    // The delay stays set until the delete job has queued the purge with it.
     process.env.APP_PURGE_DELAY_MS = "1500";
     try {
       expect((await deleteApp(app.appId, "?purge=true")).status).toBe(200);
+      expect(
+        (
+          await handleFetch(`${TEST_ORIGIN}/api/apps/${app.appId}`, {
+            headers: ADMIN_HEADERS,
+          })
+        ).status,
+      ).toBe(404);
+      expect(await stored(app, key)).toEqual({
+        counts: [1, 1, 1],
+        replay: true,
+      });
+      expect(
+        await waitFor(
+          () => stored(app, key),
+          (state) => !state.replay && state.counts.every((c) => c === 0),
+        ),
+      ).toEqual({ counts: [0, 0, 0], replay: false });
     } finally {
       delete process.env.APP_PURGE_DELAY_MS;
     }
-    expect(
-      (
-        await handleFetch(`${TEST_ORIGIN}/api/apps/${app.appId}`, {
-          headers: ADMIN_HEADERS,
-        })
-      ).status,
-    ).toBe(404);
-    expect(await stored(app, key)).toEqual({ counts: [1, 1, 1], replay: true });
-    expect(
-      await waitFor(
-        () => stored(app, key),
-        (state) => !state.replay && state.counts.every((c) => c === 0),
-      ),
-    ).toEqual({ counts: [0, 0, 0], replay: false });
   });
 
   it("purges nothing for an app that still exists", async () => {
@@ -137,15 +141,15 @@ describe("App delete", () => {
     process.env.APP_PURGE_DELAY_MS = "500";
     try {
       await deleteApp(deleted.appId, "?purge=true");
+      expect(
+        await waitFor(
+          () => stored(deleted, deletedKey),
+          (state) => !state.replay,
+        ),
+      ).toMatchObject({ replay: false });
     } finally {
       delete process.env.APP_PURGE_DELAY_MS;
     }
-    expect(
-      await waitFor(
-        () => stored(deleted, deletedKey),
-        (state) => !state.replay,
-      ),
-    ).toMatchObject({ replay: false });
     expect(await stored(kept, keptKey)).toEqual({
       counts: [1, 1, 1],
       replay: true,
@@ -153,7 +157,7 @@ describe("App delete", () => {
     await objectStore().delete(keptKey);
   });
 
-  it("purges every app of a project deleted with purge=true", async () => {
+  it("purges a project deleted with purge=true", async () => {
     const app = await startTestApp();
     const key = await seed(app);
     process.env.APP_PURGE_DELAY_MS = "500";
@@ -166,20 +170,47 @@ describe("App delete", () => {
           )
         ).status,
       ).toBe(200);
-      // The queued delete job queues the purges, with this delay.
-      await waitFor(
-        () => projectDAO.findById(app.projectId),
-        (row) => row === undefined,
-      );
+      // The delay stays set until the job has queued the purge with it.
+      expect(
+        await waitFor(
+          () => stored(app, key),
+          (state) => !state.replay && state.counts.every((c) => c === 0),
+        ),
+      ).toEqual({ counts: [0, 0, 0], replay: false });
     } finally {
       delete process.env.APP_PURGE_DELAY_MS;
     }
-    expect(
-      await waitFor(
-        () => stored(app, key),
-        (state) => !state.replay && state.counts.every((c) => c === 0),
-      ),
-    ).toEqual({ counts: [0, 0, 0], replay: false });
+  });
+
+  it("purges a project deleted with purge=true after a delete without it", async () => {
+    const app = await startTestApp();
+    const key = await seed(app);
+    const deleteProject = (purge: boolean) =>
+      handleFetch(
+        `${TEST_ORIGIN}/api/projects/${app.projectId}?purge=${purge}`,
+        { method: "DELETE", headers: ADMIN_HEADERS },
+      );
+    expect((await deleteProject(false)).status).toBe(200);
+    await waitFor(
+      () => appDAO.findById(app.appId),
+      (row) => row === undefined,
+    );
+    expect(await stored(app, key)).toEqual({ counts: [1, 1, 1], replay: true });
+
+    // The apps are gone; the purge keys on the project, so it still runs.
+    // The delay stays set until the job has queued the purge with it.
+    process.env.APP_PURGE_DELAY_MS = "500";
+    try {
+      expect((await deleteProject(true)).status).toBe(200);
+      expect(
+        await waitFor(
+          () => stored(app, key),
+          (state) => !state.replay && state.counts.every((c) => c === 0),
+        ),
+      ).toEqual({ counts: [0, 0, 0], replay: false });
+    } finally {
+      delete process.env.APP_PURGE_DELAY_MS;
+    }
   });
 
   it("rejects an unknown purge value", async () => {

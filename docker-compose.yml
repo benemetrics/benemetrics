@@ -20,7 +20,7 @@ x-app-environment: &app-environment
   CLICKHOUSE_DATABASE: default
   CLICKHOUSE_NATS_URL: nats:4222
   S3_ENDPOINT: http://rustfs:9000
-  S3_BUCKET: benemetrics-replays
+  S3_BUCKET: benemetrics
   S3_REGION: us-east-1
   S3_ACCESS_KEY_ID: rustfsadmin
   S3_SECRET_ACCESS_KEY: rustfsadmin
@@ -172,7 +172,7 @@ services:
       - rustfs_data:/data
       - rustfs_logs:/app/logs
 
-  # Creates the bucket the backend offloads replay segments to and allows
+  # Creates the bucket the backend stores replay segments and source maps in, and allows
   # the UI to fetch the presigned segment URLs (GET/HEAD) cross-origin;
   # safe to re-run (existing objects and rules are replaced idempotently).
   rustfs-init:
@@ -183,12 +183,12 @@ services:
       /bin/sh -c "
       until rc alias set local http://rustfs:9000 rustfsadmin rustfsadmin; do sleep 1; done;
       until rc ls local/ >/dev/null 2>&1; do sleep 1; done;
-      rc ls local/benemetrics-replays >/dev/null 2>&1 || rc mb local/benemetrics-replays;
+      rc ls local/benemetrics >/dev/null 2>&1 || rc mb local/benemetrics;
       tries=0;
-      until rc bucket cors list local/benemetrics-replays 2>/dev/null | grep -q 'Allowed origins'; do
+      until rc bucket cors list local/benemetrics 2>/dev/null | grep -q 'Allowed origins'; do
         tries=$$((tries+1));
         if [ $$tries -gt 3 ]; then echo 'CORS rule did not persist'; exit 1; fi;
-        printf '%s' '{\"rules\":[{\"allowedOrigins\":[\"*\"],\"allowedMethods\":[\"GET\",\"HEAD\"],\"allowedHeaders\":[\"*\"],\"exposeHeaders\":[\"ETag\",\"Content-Length\",\"Content-Type\"],\"maxAgeSeconds\":3000}]}' | rc bucket cors set local/benemetrics-replays -;
+        printf '%s' '{\"rules\":[{\"allowedOrigins\":[\"*\"],\"allowedMethods\":[\"GET\",\"HEAD\"],\"allowedHeaders\":[\"*\"],\"exposeHeaders\":[\"ETag\",\"Content-Length\",\"Content-Type\"],\"maxAgeSeconds\":3000}]}' | rc bucket cors set local/benemetrics -;
         sleep 1;
       done;
       "

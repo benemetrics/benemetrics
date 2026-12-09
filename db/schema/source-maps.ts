@@ -1,34 +1,24 @@
-import {
-  bytea,
-  index,
-  pgTable,
-  primaryKey,
-  text,
-  unique,
-  uuid,
-} from "drizzle-orm/pg-core";
-import { isoTimestamp } from "./timestamps";
+import { index, pgTable, text, unique, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
-import { appSdks } from "./apps";
 
+// A source map's row: its identity and the checksum of its body, which lives
+// in the object store at `sourcemaps/<appId>/<checksum>` (see
+// backend/source-maps.ts). The app id holds no foreign key: the app delete
+// job deletes the rows a page at a time, then the bodies. An upload inserts
+// from the app's SDK row under a key-share lock, so none lands on a deleted
+// app.
 export const sourceMaps = pgTable(
   "source_maps",
   {
     id: uuid("id")
       .default(sql`uuidv7()`)
       .primaryKey(),
-    appId: uuid("app_id")
-      .references(() => appSdks.appId, { onDelete: "cascade" })
-      .notNull(),
+    appId: uuid("app_id").notNull(),
     release: text("release"),
     dist: text("dist"),
     filename: text("filename").notNull(),
     debugId: uuid("debug_id"),
-    mapJson: text("map_json").notNull(),
-    updatedAt: isoTimestamp("updated_at")
-      .notNull()
-      .default(sql`now()`)
-      .$onUpdate(() => sql`now()`),
+    checksum: text("checksum").notNull(),
   },
   (table) => [
     // `dist` is part of the identity: the same filename can exist once per
@@ -39,21 +29,4 @@ export const sourceMaps = pgTable(
       .nullsNotDistinct(),
     index().on(table.appId, table.debugId),
   ],
-);
-
-export type SourceMapInsert = typeof sourceMaps.$inferInsert;
-
-export const sourceMapChunks = pgTable(
-  "source_map_chunks",
-  {
-    appId: uuid("app_id")
-      .references(() => appSdks.appId, { onDelete: "cascade" })
-      .notNull(),
-    checksum: text("checksum").notNull(),
-    bytes: bytea("bytes").notNull(),
-    createdAt: isoTimestamp("created_at")
-      .notNull()
-      .default(sql`now()`),
-  },
-  (t) => [primaryKey({ columns: [t.appId, t.checksum] })],
 );

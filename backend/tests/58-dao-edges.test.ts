@@ -17,6 +17,8 @@ import { issueDAO } from "db/dao/issues";
 import { featureFlagDAO } from "db/dao/feature-flags";
 import { segmentDAO } from "db/dao/feature-flags/segments";
 import { sourceMapDAO } from "db/dao/source-maps";
+import { storeSourceMaps } from "../source-maps";
+import { objectStore } from "../object-store";
 import { db } from "db";
 import { appSdks } from "db/schema/apps";
 
@@ -335,17 +337,62 @@ describe("source-map symbolication lookup", () => {
     const app = await makeApp(project.id);
     await appSdkDAO.rotateToken(app.id);
 
-    await sourceMapDAO.create({
-      appId: app.id,
-      release: "3.0.0",
-      dist: null,
-      filename: "app.js.map",
-      mapJson: "{}",
-    });
+    await storeSourceMaps(app.id, [
+      {
+        release: "3.0.0",
+        dist: null,
+        filename: "app.js.map",
+        debugId: null,
+        body: "{}",
+      },
+    ]);
 
     const rows = await sourceMapDAO.find(app.id, "3.0.0", []);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.filename).toBe("app.js.map");
-    expect(await sourceMapDAO.findBody(rows[0]!.id)).toBe("{}");
+    expect(
+      await objectStore()
+        .file(`sourcemaps/${app.id}/${rows[0]!.checksum}`)
+        .text(),
+    ).toBe("{}");
+  });
+
+  it("stores nothing for a deleted app, and deletes its bodies again", async () => {
+    const project = await makeProject();
+    const app = await makeApp(project.id);
+    await appSdkDAO.rotateToken(app.id);
+    await appDAO.delete(app.id);
+    const body = JSON.stringify({ deleted: uniq() });
+
+    await storeSourceMaps(app.id, [
+      { release: "1", dist: null, filename: "a.js.map", debugId: null, body },
+    ]);
+
+    expect(await sourceMapDAO.find(app.id, "1", [])).toEqual([]);
+    expect(
+      await objectStore()
+        .file(`sourcemaps/${app.id}/${Bun.SHA256.hash(body, "hex")}`)
+        .exists(),
+    ).toBe(false);
+  });
+
+  it("deletes an app's maps 1000 at a time", async () => {
+    const project = await makeProject();
+    const app = await makeApp(project.id);
+    await appSdkDAO.rotateToken(app.id);
+    await storeSourceMaps(
+      app.id,
+      Array.from({ length: 1001 }, (_, index) => ({
+        release: "1",
+        dist: null,
+        filename: `${index}.js.map`,
+        debugId: null,
+        body: "{}",
+      })),
+    );
+
+    expect(await sourceMapDAO.deleteByApp(app.id)).toHaveLength(1000);
+    expect(await sourceMapDAO.deleteByApp(app.id)).toHaveLength(1);
+    expect(await sourceMapDAO.deleteByApp(app.id)).toHaveLength(0);
   });
 });

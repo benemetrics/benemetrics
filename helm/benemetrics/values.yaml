@@ -170,11 +170,11 @@ valkey:
   url: ""
   port: 6379
 
-# --- Object store (session replay segments) --------------------------------
+# --- Object store (session replay segments, source maps) -------------------
 # The object store is S3-required: there is no local-disk fallback.
 objectStorage:
   endpoint: ""
-  bucket: benemetrics-replays
+  bucket: benemetrics
   region: us-east-1
   accessKeyId: ""
   secretAccessKey: ""

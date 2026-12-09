@@ -4,7 +4,11 @@
  * branchy resolver code directly.
  */
 import { describe, it, expect } from "bun:test";
-import { sourceMapForStorage, symbolicateFrames } from "../source-maps";
+import {
+  sourceMapForStorage,
+  storeSourceMaps,
+  symbolicateFrames,
+} from "../source-maps";
 import { appDAO, appSdkDAO } from "db/dao/apps";
 import { projectDAO } from "db/dao/projects";
 import { sourceMapDAO } from "db/dao/source-maps";
@@ -35,13 +39,15 @@ async function makeArtifact(
     platform: "frontend",
   }))!;
   await appSdkDAO.rotateToken(app.id);
-  await sourceMapDAO.create({
-    appId: app.id,
-    release,
-    dist,
-    filename: "app.js.map",
-    mapJson: map,
-  });
+  await storeSourceMaps(app.id, [
+    {
+      release,
+      dist,
+      filename: "app.js.map",
+      debugId: null,
+      body: map,
+    },
+  ]);
   return { app, release };
 }
 
@@ -211,13 +217,15 @@ describe("symbolicateFrames", () => {
     };
     expect(await resolve()).toBe("src/app.ts");
 
-    await sourceMapDAO.create({
-      appId: app.id,
-      release,
-      dist: null,
-      filename: "app.js.map",
-      mapJson: mapJson({ sources: ["src/renamed.ts"] }),
-    });
+    await storeSourceMaps(app.id, [
+      {
+        release,
+        dist: null,
+        filename: "app.js.map",
+        debugId: null,
+        body: mapJson({ sources: ["src/renamed.ts"] }),
+      },
+    ]);
     expect(await resolve()).toBe("src/renamed.ts");
   });
 
@@ -232,13 +240,15 @@ describe("symbolicateFrames", () => {
       ["~/a/app.js.map", "src/a.ts"],
       ["~/b/app.js.map", "src/b.ts"],
     ] as const) {
-      await sourceMapDAO.create({
-        appId: app.id,
-        release,
-        dist: null,
-        filename,
-        mapJson: mapJson({ sources: [source] }),
-      });
+      await storeSourceMaps(app.id, [
+        {
+          release,
+          dist: null,
+          filename,
+          debugId: null,
+          body: mapJson({ sources: [source] }),
+        },
+      ]);
     }
     const resolve = async (filename: string) => {
       const payload = eventWith([{ filename, lineno: 1, colno: 1 }], {
@@ -265,13 +275,15 @@ describe("symbolicateFrames", () => {
       "web",
       mapJson({ sources: ["src/web.ts"] }),
     );
-    await sourceMapDAO.create({
-      appId: app.id,
-      release,
-      dist: null,
-      filename: "app.js.map",
-      mapJson: mapJson({ sources: ["src/any.ts"] }),
-    });
+    await storeSourceMaps(app.id, [
+      {
+        release,
+        dist: null,
+        filename: "app.js.map",
+        debugId: null,
+        body: mapJson({ sources: ["src/any.ts"] }),
+      },
+    ]);
     const resolve = async (dist?: string) => {
       const payload = eventWith([{ filename: "app.js", lineno: 1, colno: 1 }], {
         release,
@@ -294,14 +306,15 @@ describe("symbolicateFrames", () => {
       mapJson({ sources: ["src/by-name.ts"] }),
     );
     const debugId = crypto.randomUUID();
-    await sourceMapDAO.create({
-      appId: app.id,
-      release: null,
-      dist: null,
-      filename: `~/${debugId}-0.js.map`,
-      debugId,
-      mapJson: mapJson({ sources: ["src/by-id.ts"] }),
-    });
+    await storeSourceMaps(app.id, [
+      {
+        release: null,
+        dist: null,
+        filename: `~/${debugId}-0.js.map`,
+        debugId,
+        body: mapJson({ sources: ["src/by-id.ts"] }),
+      },
+    ]);
     const resolve = async (
       extra: Record<string, unknown>,
       id: string = debugId,
@@ -338,14 +351,15 @@ describe("symbolicateFrames", () => {
     const { app, release } = await makeArtifact(`rel-${uniq()}`);
     const [first, second] = [crypto.randomUUID(), crypto.randomUUID()];
     for (const debugId of [first, second]) {
-      await sourceMapDAO.create({
-        appId: app.id,
-        release,
-        dist: null,
-        filename: "app.js.map",
-        debugId,
-        mapJson: mapJson(),
-      });
+      await storeSourceMaps(app.id, [
+        {
+          release,
+          dist: null,
+          filename: "app.js.map",
+          debugId,
+          body: mapJson(),
+        },
+      ]);
     }
     expect(await sourceMapDAO.find(app.id, "", [first])).toEqual([]);
     expect(await sourceMapDAO.find(app.id, "", [second])).toHaveLength(1);

@@ -14,7 +14,7 @@
  * stays inline and ingestion is unaffected.
  *
  * The suite requires the compose services, including
- * `docker compose up -d rustfs rustfs-init` (bucket `benemetrics-replays`).
+ * `docker compose up -d rustfs rustfs-init` (bucket `benemetrics`).
  */
 
 import { describe, it, expect, beforeAll } from "bun:test";
@@ -33,7 +33,7 @@ import { parseStoredEvent } from "e2e/stored-events";
 // starts in the process, and the suite starts one per file.
 function objectStore(): S3Client {
   return new S3Client({
-    bucket: process.env.S3_BUCKET ?? "benemetrics-replays",
+    bucket: process.env.S3_BUCKET ?? "benemetrics",
     endpoint: process.env.S3_ENDPOINT ?? "http://localhost:9100",
     accessKeyId: process.env.S3_ACCESS_KEY_ID ?? "rustfsadmin",
     secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? "rustfsadmin",

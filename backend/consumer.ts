@@ -18,6 +18,8 @@ import { queueAppDelete } from "./domain/app-delete";
 import { forgetApps } from "./auth";
 import { retentionDAO } from "clickhouse";
 import { purgeReplays } from "./domain/ingest";
+import { deleteObjects } from "./object-store";
+import { sourceMapDAO } from "db/dao/source-maps";
 
 // Notification delivery retry schedule: 30s, 1m, 2m, 5m, 5m; the last value
 // repeats if max_deliver is raised.
@@ -236,7 +238,7 @@ export async function stopConsumers(): Promise<void> {
 
 // Deleted apps. The route (or the project delete job) queued this job, then
 // deleted the app's row. The job deletes the row too, in case that delete
-// failed, then the app's issues a page at a time, then, with `purge`, queues
+// failed, then the app's issues and source maps a page at a time, then, with `purge`, queues
 // the app's purge. The message carries the app's id, so a redelivery
 // resumes wherever a failure stopped.
 (async () => {
@@ -258,9 +260,15 @@ export async function stopConsumers(): Promise<void> {
     }
     try {
       await forgetApps(await appDAO.delete(job.appId));
-      // An app with many issues takes many pages: keep the message ours.
+      // An app with many issues or source maps takes many pages: keep the
+      // message ours.
       while ((await appDAO.deleteIssues(job.appId)).length > 0)
         message.working();
+      while ((await sourceMapDAO.deleteByApp(job.appId)).length > 0)
+        message.working();
+      // The bodies after the rows, so a symbolication that found a row finds
+      // its body or nothing. Its upload chunks expire within a day.
+      await deleteObjects(`sourcemaps/${job.appId}/`);
       if (job.purge) await queueAppPurge(job.projectId, job.appId);
       message.ack();
     } catch (err) {

@@ -5,7 +5,8 @@ import {
   foreignKeyViolationConstraint,
   uniqueViolationConstraint,
 } from "db/pg-errors";
-import { initClickHouse, retentionCutoff } from "clickhouse";
+import { initClickHouse, retentionCutoff, retentionDAO } from "clickhouse";
+import { setBucketTtl } from "./s3-ttl";
 import { join } from "node:path";
 import ui from "../frontend/public/index.html";
 import { startAlertSweeper } from "./alerting/sweeper";
@@ -115,6 +116,15 @@ if (import.meta.main) {
       );
       process.exit(1);
     }
+    // The bucket lifecycle follows the events TTL and always expires the
+    // source map upload chunks; set at boot too, so a new bucket gets both.
+    const { error } = await retentionDAO
+      .read()
+      .then(({ interval }) =>
+        setBucketTtl(interval?.amount ?? 0, interval?.unit ?? "day"),
+      )
+      .catch((err: Error) => ({ error: err.message }));
+    if (error) console.error(`[s3] Failed to set the bucket lifecycle: ${error}`);
     startAlertSweeper();
     startMetricsScraper();
 

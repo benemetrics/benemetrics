@@ -1,6 +1,14 @@
 import * as trace from "@jridgewell/trace-mapping";
 import { sourceMapDAO } from "db/dao/source-maps";
-import type { SourceMapInsert } from "db/schema/source-maps";
+import { objectStore } from "./object-store";
+
+type SourceMap = {
+  release: string | null;
+  dist: string | null;
+  filename: string;
+  debugId: string | null;
+  body: string;
+};
 
 export function sourceMapForStorage(text: string) {
   try {
@@ -21,10 +29,9 @@ const debugIdFrom = (value: unknown) =>
 
 export function mapsFromBundle(
   files: Record<string, Uint8Array>,
-  appId: string,
   release: string | null,
   dist: string | null,
-): SourceMapInsert[] | string {
+): SourceMap[] | string {
   const utf8 = new TextDecoder();
   let manifest;
   try {
@@ -53,8 +60,8 @@ export function mapsFromBundle(
   const maps = [];
   for (const [path, entry] of entries) {
     if (entry?.type !== "source_map") continue;
-    const mapJson = sourceMapForStorage(utf8.decode(files[path]));
-    if (typeof entry.url !== "string" || !mapJson)
+    const body = sourceMapForStorage(utf8.decode(files[path]));
+    if (typeof entry.url !== "string" || !body)
       return `Invalid source map in bundle: ${path}`;
     const debugId = debugIdFrom(header("debug-id", entry.headers));
     // A map is found by its release or by its debug ID; one without
@@ -62,30 +69,65 @@ export function mapsFromBundle(
     if (!release && !debugId)
       return "A release is required for source maps without debug IDs";
     maps.push({
-      appId,
       release,
       dist,
       filename:
         mapNames.get(URL.parse(abs(entry.url))?.pathname ?? "") ?? entry.url,
-      mapJson,
+      body,
       debugId,
     });
   }
   return maps;
 }
 
-// Parsed maps keyed by artifact id and version, least recently used first,
-// bounded by the size of their map JSON so a few large maps cannot exhaust
-// the backend. A re-upload on any replica bumps `updatedAt`, so the stale
-// parse is never hit again and ages out.
+/**
+ * Stores a bundle's maps: each body in the object store, named by its
+ * checksum (a body unchanged across releases is stored once), then the rows
+ * in one statement, the last map winning a repeated identity. A deleted app
+ * takes no rows: the bodies just written are deleted again, as its delete
+ * job may have run already.
+ */
+export async function storeSourceMaps(appId: string, maps: SourceMap[]) {
+  const store = objectStore();
+  const bodies = new Map<string, string>();
+  const rows = new Map<string, Omit<SourceMap, "body"> & { checksum: string }>();
+  for (const { body, ...map } of maps) {
+    const checksum = Bun.SHA256.hash(body, "hex");
+    bodies.set(`sourcemaps/${appId}/${checksum}`, body);
+    rows.set(JSON.stringify([map.release, map.dist, map.filename]), {
+      ...map,
+      checksum,
+    });
+  }
+  await Promise.all(
+    bodies
+      .entries()
+      .map(([key, body]) =>
+        store.write(key, body, { type: "application/json" }),
+      ),
+  );
+  if ((await sourceMapDAO.create(appId, [...rows.values()])).length === 0)
+    await Promise.all(bodies.keys().map((key) => store.delete(key)));
+}
+
+// Parsed maps keyed by their object, least recently used first, bounded by
+// the size of their map JSON so a few large maps cannot exhaust the
+// backend. An object is named by its body's checksum, so it never changes:
+// a re-upload names another.
 const traceMaps = new Map<string, { bytes: number; map: trace.TraceMap }>();
 let cachedBytes = 0;
 
-async function traceMapFor(artifact: { id: string; updatedAt: string }) {
-  const key = `${artifact.id}@${artifact.updatedAt}`;
+async function traceMapFor(artifact: { appId: string; checksum: string }) {
+  const key = `sourcemaps/${artifact.appId}/${artifact.checksum}`;
   let entry = traceMaps.get(key);
   if (!entry) {
-    const mapJson = await sourceMapDAO.findBody(artifact.id);
+    const mapJson = await objectStore()
+      .file(key)
+      .text()
+      .catch((error) => {
+        // Gone with its app (the delete job deletes the rows first).
+        if (error?.code !== "NoSuchKey") throw error;
+      });
     if (mapJson === undefined) return;
     entry = { bytes: mapJson.length, map: trace.AnyMap(mapJson) };
   }

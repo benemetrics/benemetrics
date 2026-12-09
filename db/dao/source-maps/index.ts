@@ -1,17 +1,54 @@
 import { db } from "db";
-import { sourceMaps, type SourceMapInsert } from "db/schema/source-maps";
-import { and, desc, eq, getTableColumns, inArray, or, sql } from "drizzle-orm";
-
-const { mapJson, ...meta } = getTableColumns(sourceMaps);
+import { sourceMaps } from "db/schema/source-maps";
+import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 
 export const sourceMapDAO = {
-  create: (data: SourceMapInsert) =>
+  /**
+   * A bundle's maps, in one statement, from the app's SDK row under a
+   * key-share lock: an app delete waits for the insert (and its job then
+   * deletes the rows), and a deleted app gets none (no row returned).
+   * Re-uploading the same app + release + dist + filename points the row at
+   * the new body. The maps must be unique by that identity: one statement
+   * cannot update a row twice.
+   */
+  create: (
+    appId: string,
+    maps: {
+      release: string | null;
+      dist: string | null;
+      filename: string;
+      debugId: string | null;
+      checksum: string;
+    }[],
+  ) =>
     db
       .insert(sourceMaps)
-      .values(data)
-      // Re-uploading the same app + release + dist + filename updates it in
-      // place. `updatedAt` is the cache version, so it must move even though
-      // `$onUpdate` does not run for an upsert.
+      .select(
+        db
+          .select({
+            appId: sql<string>`s.app_id`.as("app_id"),
+            release: sql<string | null>`m.release`.as("release"),
+            dist: sql<string | null>`m.dist`.as("dist"),
+            filename: sql<string>`m.filename`.as("filename"),
+            debugId: sql<string | null>`m.debug_id`.as("debug_id"),
+            checksum: sql<string>`m.checksum`.as("checksum"),
+          })
+          // The maps go as one JSON parameter: a bundle can exceed Postgres's
+          // 65,535 bind parameters per statement. `::text` first: Bun SQL
+          // would JSON-encode a string bound straight to jsonb.
+          .from(
+            sql`app_sdks s
+              cross join jsonb_to_recordset(${JSON.stringify(
+                maps.map(({ debugId, ...map }) => ({
+                  ...map,
+                  debug_id: debugId,
+                })),
+              )}::text::jsonb)
+                as m(release text, dist text, filename text, debug_id uuid, checksum text)
+              where s.app_id = ${appId}
+              for key share of s`,
+          ),
+      )
       .onConflictDoUpdate({
         target: [
           sourceMaps.appId,
@@ -19,12 +56,16 @@ export const sourceMapDAO = {
           sourceMaps.dist,
           sourceMaps.filename,
         ],
-        set: { ...data, updatedAt: sql`now()` },
-      }),
+        set: {
+          debugId: sql`excluded.debug_id`,
+          checksum: sql`excluded.checksum`,
+        },
+      })
+      .returning({ id: sourceMaps.id }),
 
   find: (appId: string, release: string, debugIds: Iterable<string>) =>
     db
-      .select(meta)
+      .select()
       .from(sourceMaps)
       .where(
         and(
@@ -37,10 +78,19 @@ export const sourceMapDAO = {
       )
       .orderBy(desc(sourceMaps.id)),
 
-  findBody: (id: string) =>
+  // The app delete job: a page of a deleted app's rows (up to 1000).
+  deleteByApp: (appId: string) =>
     db
-      .select({ mapJson: sourceMaps.mapJson })
-      .from(sourceMaps)
-      .where(eq(sourceMaps.id, id))
-      .then(([row]) => row?.mapJson),
+      .delete(sourceMaps)
+      .where(
+        inArray(
+          sourceMaps.id,
+          db
+            .select({ id: sourceMaps.id })
+            .from(sourceMaps)
+            .where(eq(sourceMaps.appId, appId))
+            .limit(1000),
+        ),
+      )
+      .returning({ id: sourceMaps.id }),
 };

@@ -11,7 +11,7 @@ import {
 } from "./envelope";
 import { extractIssueDigests } from "./issue-digest";
 import { symbolicateFrames } from "../source-maps";
-import { S3Client } from "bun";
+import { deleteObjects, objectStore } from "../object-store";
 
 interface SpanV2 {
   span_id?: string;
@@ -129,16 +129,6 @@ export async function dispatchIngestedEvent(
   metrics.push(TOPICS.METRICS, samples);
 }
 
-export function objectStore(): S3Client {
-  return new S3Client({
-    bucket: process.env.S3_BUCKET ?? "benemetrics-replays",
-    endpoint: process.env.S3_ENDPOINT ?? "http://localhost:9100",
-    accessKeyId: process.env.S3_ACCESS_KEY_ID ?? "rustfsadmin",
-    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? "rustfsadmin",
-    region: process.env.S3_REGION ?? "us-east-1",
-  });
-}
-
 const UPLOAD_TIMEOUT_MS = 5000;
 
 function sanitizeKeyPart(value: string): string {
@@ -157,21 +147,12 @@ export function replayObjectPrefix(
 }
 
 /** Deletes the stored replays of an app, or of the whole project. */
-export async function purgeReplays(
-  projectId: string,
-  appId?: string,
-): Promise<void> {
-  const store = objectStore();
-  const prefix = appId
-    ? appReplayPrefix(projectId, appId)
-    : `replays/${sanitizeKeyPart(projectId)}/`;
-  for (;;) {
-    const page = await store.list({ prefix, maxKeys: 1000 });
-    const keys = (page.contents ?? []).map((entry) => entry.key);
-    if (keys.length === 0) return;
-    await Promise.all(keys.map((key) => store.delete(key)));
-  }
-}
+export const purgeReplays = (projectId: string, appId?: string) =>
+  deleteObjects(
+    appId
+      ? appReplayPrefix(projectId, appId)
+      : `replays/${sanitizeKeyPart(projectId)}/`,
+  );
 
 function replayIdOf(payload: unknown): string | null {
   const replayId = (payload as Record<string, unknown> | null)?.replay_id;

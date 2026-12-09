@@ -3,6 +3,9 @@ import { redis } from "bun";
 import { projectDAO } from "db/dao/projects";
 import { appDAO, appSdkDAO, appServiceDAO } from "db/dao/apps";
 import { issueDAO } from "db/dao/issues";
+import { sourceMapDAO } from "db/dao/source-maps";
+import { storeSourceMaps } from "../source-maps";
+import { objectStore } from "../object-store";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import { db } from "db";
 import { issues } from "db/schema/issues";
@@ -1454,6 +1457,37 @@ describe("Project delete", () => {
         receivedAt: new Date().toISOString(),
       }),
     ).toBeUndefined();
+  });
+
+  it("deletes an app's source maps and their bodies in its job", async () => {
+    const project = await projectDAO.create({ name: `Maps-${uniq()}` });
+    const app = (await appDAO.create({
+      projectId: project.id,
+      name: "a",
+      platform: "frontend",
+    }))!;
+    await appSdkDAO.rotateToken(app.id);
+    await storeSourceMaps(app.id, [
+      { release: "1", dist: null, filename: "a.js.map", debugId: null, body: "{}" },
+    ]);
+    const [map] = await sourceMapDAO.find(app.id, "1", []);
+    const body = objectStore().file(`sourcemaps/${app.id}/${map!.checksum}`);
+    expect(await body.exists()).toBe(true);
+
+    expect((await apiRequest("DELETE", `/api/apps/${app.id}`)).status).toBe(200);
+    expect(
+      await waitFor(
+        () => body.exists(),
+        (exists) => !exists,
+      ),
+    ).toBe(false);
+    expect(await sourceMapDAO.find(app.id, "1", [])).toEqual([]);
+    // A deleted app takes no map.
+    await storeSourceMaps(app.id, [
+      { release: "2", dist: null, filename: "a.js.map", debugId: null, body: "{}" },
+    ]);
+    expect(await sourceMapDAO.find(app.id, "2", [])).toEqual([]);
+    expect(await body.exists()).toBe(false);
   });
 
   it("copies a duplicated project's apps a page at a time, once each", async () => {

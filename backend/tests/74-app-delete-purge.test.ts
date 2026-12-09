@@ -4,7 +4,8 @@ import { chQuery } from "clickhouse/client";
 import { raw } from "clickhouse/params";
 import { events, issueEvents } from "clickhouse/schema/events";
 import { metrics } from "clickhouse/schema/metrics";
-import { objectStore, replayObjectPrefix } from "../domain/ingest";
+import { replayObjectPrefix } from "../domain/ingest";
+import { objectStore } from "../object-store";
 import { appDAO } from "db/dao/apps";
 import { natsStream, TOPICS } from "../nats";
 import {

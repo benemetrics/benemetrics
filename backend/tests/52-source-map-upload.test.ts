@@ -11,6 +11,7 @@
 import { describe, it, expect, beforeAll } from "bun:test";
 import { strToU8, zipSync } from "fflate";
 import { sourceMapDAO } from "db/dao/source-maps";
+import { objectStore } from "../object-store";
 import {
   handleFetch as fetch,
   TEST_ORIGIN,
@@ -241,9 +242,16 @@ describe("assemble", () => {
       dist: "web",
     });
     const { sourcesContent: _, ...withoutSources } = MAP;
-    expect(await sourceMapDAO.findBody(stored[0]!.id)).toBe(
-      JSON.stringify(withoutSources),
-    );
+    expect(
+      await objectStore()
+        .file(`sourcemaps/${appId}/${stored[0]!.checksum}`)
+        .text(),
+    ).toBe(JSON.stringify(withoutSources));
+    expect(
+      await objectStore()
+        .file(`sourcemaps/chunks/${appId}/${body.chunks[0]}`)
+        .exists(),
+    ).toBe(true);
   });
 
   it("stores a map under the name of the file that references it", async () => {
@@ -421,7 +429,12 @@ describe("assemble", () => {
   });
 
   it("rejects a malformed body (400)", async () => {
-    for (const body of ["not json", JSON.stringify({ chunks: "x" })]) {
+    for (const body of [
+      "not json",
+      JSON.stringify({ chunks: "x" }),
+      // A chunk name that is not a SHA-1 would name another key.
+      JSON.stringify({ checksum: "x", chunks: ["../../x"] }),
+    ]) {
       const response = await fetch(`${BASE}/artifactbundle/assemble/`, {
         method: "POST",
         headers: {
@@ -437,7 +450,7 @@ describe("assemble", () => {
   it("rejects more chunks than a bundle may have", async () => {
     const result = await assemble({
       checksum: "0".repeat(40),
-      chunks: Array.from({ length: 5 }, (_, index) => String(index)),
+      chunks: Array.from({ length: 5 }, (_, index) => String(index).repeat(40)),
       version: "1",
     });
     expect(result.state).toBe("error");

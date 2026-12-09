@@ -251,7 +251,7 @@ The page never loads every rule, grant or link:
   replays by project, not by app. Then it takes the apps one at a time,
   since much cascades from each: it queues the app's delete job without
   purge (see [apps.md](apps.md#lifecycle); that job deletes the app's
-  issues), then deletes the app's row (`appDAO.delete`), calls
+  issues and source maps), then deletes the app's row (`appDAO.delete`), calls
   `forgetApps` and `working()` to extend the ack deadline, until none is
   left. Queued first, so a crash between the two leaves the app to the
   redelivery, whose repeat publish the duplicate window drops. A failure

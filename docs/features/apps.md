@@ -47,10 +47,10 @@ source map upload token:
 | `tokenPrefix` | The first 8 characters, shown in the UI to tell tokens apart.            |
 | `lastUsedAt`  | The last upload that used it, at minute resolution. Reset by a rotation. |
 
-The row is created by the first rotation, and the app's uploaded source maps
-hang off it. A check pins its platform to the SDK platforms, so the database
-itself refuses source maps for a service app; rotating a service app's token
-is a 400.
+The row is created by the first rotation, and an upload inserts the app's
+source maps from it. A check pins its platform to the SDK platforms, so a
+service app never has one and takes no source maps; rotating a service
+app's token is a 400.
 
 ## Access
 
@@ -168,10 +168,10 @@ of them.
 
 - **Rotate key:** the old key stops working immediately; SDKs must be
   updated.
-- **Delete:** removes the app with its alert rules, source maps and source
-  map upload token at once, and stops ingest (once its cached key expires,
-  within 300 s). Its issues, any number, are deleted by a queued job, a
-  page at a time. Stored events, metrics and replays are
+- **Delete:** removes the app with its alert rules and source map upload
+  token at once, and stops ingest (once its cached key expires, within
+  300 s). Its issues and source maps, any number, are deleted by a queued
+  job, a page at a time. Stored events, metrics and replays are
   kept (unreachable) until retention expires them. This is deliberate, for
   regulatory reasons: a plain delete must not destroy stored telemetry
   before its retention period ends. Do not make purging the default, and
@@ -192,12 +192,19 @@ of them.
   nothing (500) and a failed delete still leaves the job to delete the
   row. The job (`backend/consumer.ts`) deletes the row too (a no-op once
   gone), then the app's issues 1000 per statement (`appDAO.deleteIssues`),
-  then, with `purge`, queues the purge. The message carries the app's id,
-  so a redelivery resumes wherever a failure stopped. Issues hold no
-  foreign key to their app, so the row goes at once whatever their number;
-  `issueDAO.insert` reads the app's row under a key-share lock, so an
-  issue being inserted makes the delete wait for it (the job then deletes
-  it) and a deleted app gets no issue.
+  then its source map rows 1000 per statement (`sourceMapDAO.deleteByApp`),
+  then their bodies (`sourcemaps/<appId>/` in the bucket), then, with
+  `purge`, queues the purge. The rows go before the bodies, so a
+  symbolication that found a row finds its body or nothing. The message
+  carries the app's id, so a redelivery resumes wherever a failure
+  stopped. Issues and source maps hold no foreign key to their app, so the
+  row goes at once whatever their number. `issueDAO.insert` reads the
+  app's row, and `sourceMapDAO.create` its SDK row, under a key-share
+  lock, so an insert makes the delete wait for it (the job then deletes
+  the rows) and a deleted app gets none. An upload that finds its app
+  deleted deletes the bodies it just wrote, as the job may have run
+  already. The app's upload chunks are left to the bucket lifecycle (a
+  day).
 - **Duplicate project:** copies app names and platforms only. New keys are
   generated, and log setup, metrics setup, rules and data are not copied.
   This is by design: a duplicate starts unconfigured.
@@ -230,9 +237,25 @@ live here.
 - `app_sdks` does the same for the SDK platforms. Its row has no single
   platform to default to, so the rotation copies it from `apps` in one
   `insert … select` that skips service apps; an empty result is the
-  rotation's 400. `source_maps` and `source_map_chunks` reference
-  `app_sdks`, so source maps cannot exist without an SDK row and are deleted
-  with it.
+  rotation's 400.
+- Source maps live in the S3 bucket (`benemetrics` by default; S3 is
+  required), not in Postgres. A `source_maps` row holds a map's identity
+  (release, dist, filename, debug ID) and the SHA-256 of its body, stored
+  at `sourcemaps/<appId>/<checksum>`. A body unchanged across releases is
+  stored once, and the parsed-map cache keys on the object, which never
+  changes: a re-upload with another body names another object. An
+  assemble stores every body, then the bundle's rows in one statement
+  (the last map wins a repeated identity, as one statement cannot update
+  a row twice).
+- Upload chunks go to `sourcemaps/chunks/<appId>/<sha1>`; the assemble
+  accepts only SHA-1 names, since each names a key. They stay until the
+  bucket lifecycle expires them after a day (S3's shortest), as the CLI
+  assembles again after an "ok" and that call must find them too.
+  `setBucketTtl` (`backend/s3-ttl.ts`) writes the whole lifecycle: that
+  chunk rule always, and a `replays/` rule for the events TTL (none for a
+  zero amount). Source map bodies never expire; they go with their app.
+  The server sets the lifecycle at boot from the events TTL, so a new
+  bucket gets both rules, and again on every retention save.
 - Upload requests resolve their token through the cache under
   `keys.apps.byToken(tokenHash)`, and a rotation forgets the old hash's root.
   `lastUsedAt` is

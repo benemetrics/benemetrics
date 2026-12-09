@@ -13,7 +13,8 @@
 
 import { describe, it, expect, beforeAll } from "bun:test";
 import { eventsDAO } from "clickhouse";
-import { objectStore, replayObjectPrefix } from "../domain/ingest";
+import { replayObjectPrefix } from "../domain/ingest";
+import { objectStore } from "../object-store";
 import {
   ADMIN_HEADERS,
   handleFetch as fetch,

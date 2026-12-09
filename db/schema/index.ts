@@ -24,4 +24,4 @@ export {
   permissionRulePublicFields,
   permissionGrantPublicFields,
 } from "./permissions";
-export { sourceMapChunks, sourceMaps } from "./source-maps";
+export { sourceMaps } from "./source-maps";

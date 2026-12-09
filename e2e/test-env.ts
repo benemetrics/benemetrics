@@ -13,7 +13,7 @@ import { acquireTestLock } from "./test-lock";
 // The object store is S3-required (compose RustFS). These must come before
 // any backend import: Bun's global `s3` client reads them at first use, and
 // the backend modules initialize on import.
-process.env.S3_BUCKET ??= "benemetrics-replays";
+process.env.S3_BUCKET ??= "benemetrics";
 process.env.S3_ENDPOINT ??= "http://localhost:9100";
 process.env.S3_ACCESS_KEY_ID ??= "rustfsadmin";
 process.env.S3_SECRET_ACCESS_KEY ??= "rustfsadmin";

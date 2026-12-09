@@ -11,7 +11,8 @@ import {
 import { issueDAO } from "db/dao/issues";
 import { eventsDAO, metricsDAO, releaseEventsDAO } from "clickhouse";
 import { summarizeReleases } from "../../domain/releases";
-import { objectStore, replayObjectPrefix } from "../../domain/ingest";
+import { replayObjectPrefix } from "../../domain/ingest";
+import { objectStore } from "../../object-store";
 import { isDisallowedLiteral } from "../../domain/egress";
 import { checkLogRegex } from "shared/log-pipeline";
 import { forget, keys } from "../../cache";

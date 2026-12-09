@@ -265,7 +265,25 @@ export const projectDAO = {
   // The project delete (the route): the row, with its flags, segments,
   // channels and every grant and rule link (cascade), so nobody reaches it
   // or its apps from the commit on. The apps hold no foreign key: the
-  // project delete job deletes them, one at a time. The links' tables hold one row per (source, project), so
-  // their cascade is bounded by the number of sources.
-  delete: (id: string) => db.delete(projects).where(eq(projects.id, id)),
+  // project delete job deletes them, one at a time. The links' tables hold
+  // one row per (source, project), so their cascade is bounded by the
+  // number of sources. `queue` publishes the job inside the transaction: a
+  // failed publish rolls the delete back, and the job waits for the commit
+  // (`exists`).
+  delete: (id: string, queue: () => Promise<unknown>) =>
+    db.transaction(async (tx) => {
+      await tx.delete(projects).where(eq(projects.id, id));
+      await queue();
+    }),
+
+  // The project delete job: whether the project is still there. Under a
+  // key-share lock, so a delete still in its transaction is waited for: a
+  // row is a delete rolled back.
+  exists: (id: string) =>
+    db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(eq(projects.id, id))
+      .for("key share")
+      .then(([row]) => row !== undefined),
 };

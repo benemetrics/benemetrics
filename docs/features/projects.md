@@ -223,14 +223,19 @@ The page never loads every rule, grant or link:
   subqueries name their tables with aliases: Drizzle drops table names from
   columns in a single-table select, which makes correlated references
   ambiguous.
-- The route deletes the project row (`projectDAO.delete`, one statement):
-  flags, segments, channels and links cascade, and their cascade is bounded
-  (links: one per source). Then it forgets the scopes and publishes the
-  job, `{ projectId, purge }` with message id
-  `project-delete:<projectId>:<purge>`, so a repeat within the duplicate
-  window is dropped. A failed publish answers 500 and leaves the apps dead
-  but in place: a repeat DELETE deletes nothing and publishes again. A
-  repeat after success is the out-of-scope 200.
+- The route deletes the project row and publishes the job,
+  `{ projectId, purge }`, in one transaction (`projectDAO.delete`, one
+  statement and the publish); then it forgets the scopes. Flags, segments,
+  channels and links cascade, and their cascade is bounded (links: one per
+  source). A failed publish rolls the delete back and answers 500: nothing
+  changed. The publish has no message id: a repeat after a rollback must
+  queue its own job, which a duplicate window would drop. A repeat after
+  success queues a job that finds no app left.
+- The job may run before the transaction commits (the publish comes first).
+  Its first step, `projectDAO.exists`, reads the project row under a
+  key-share lock, which waits for the uncommitted delete: no row once it
+  commits, the row once it rolls back (the publish succeeded but the
+  commit failed), and then the job acks and does nothing.
 - Apps hold no foreign key to their project, so the row goes at once,
   whatever the number of apps. An app whose project is gone is dead because
   every read of an app goes through its project: the DSN lookup
@@ -241,7 +246,7 @@ The page never loads every rule, grant or link:
   keep answering for up to 300 s: the job forgets each app's keys only as
   it deletes it. `appDAO.create` inserts from the project row under a
   key-share lock: a project delete waits for the insert to commit (and the
-  job, published after the delete, then takes the app), and an insert after
+  job, which waits for the delete, then takes the app), and an insert after
   the delete finds no project and adds nothing (the route's 404).
 - The delete job (`benemetrics.projects.delete` on the QUEUE stream,
   `backend/consumer.ts`) handles what the route cannot bound: the apps,

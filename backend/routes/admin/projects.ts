@@ -41,23 +41,25 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
     { params: arktype({ projectId: "string.uuid" }) },
     (project) =>
       project
-        // Deleted at once, with its flags, segments, channels and links;
-        // then the job (consumer.ts) deletes the apps left behind, and their
-        // issues, a page at a time, whatever their number. A failed publish
-        // leaves dead apps (no read reaches them) and a 500: a repeat
-        // deletes nothing and publishes again. A repeat within the
-        // duplicate window is dropped by its message id.
+        // Deleted at once, with its flags, segments, channels and links, in
+        // one transaction with the queueing of the job (consumer.ts), which
+        // deletes the apps left behind, whatever their number. A failed
+        // publish rolls the delete back (500). No message id: a repeat
+        // after a rollback must queue its own job; a repeat job finds no
+        // app left.
         .delete(
           "/",
           async ({ params: { projectId }, query }) => {
-            const purge = query.purge === "true";
-            await projectDAO.delete(projectId);
-            await forget(keys.scopes);
-            await natsStream.publish(
-              TOPICS.PROJECT_DELETE,
-              JSON.stringify({ projectId, purge } satisfies ProjectDelete),
-              { msgID: `project-delete:${projectId}:${purge}` },
+            await projectDAO.delete(projectId, () =>
+              natsStream.publish(
+                TOPICS.PROJECT_DELETE,
+                JSON.stringify({
+                  projectId,
+                  purge: query.purge === "true",
+                } satisfies ProjectDelete),
+              ),
             );
+            await forget(keys.scopes);
           },
           { query: arktype({ purge: "'true' | 'false'?" }) },
         )

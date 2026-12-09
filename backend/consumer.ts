@@ -281,12 +281,12 @@ export async function stopConsumers(): Promise<void> {
   }
 })();
 
-// Deleted projects. The route deleted the project and queued this job for
-// the apps it left behind. With `purge`, it first queues the project's
+// Deleted projects. The route deleted the project and queued this job, in
+// one transaction, for the apps it left behind. With `purge`, it first queues the project's
 // purge, which keys on the project, not its apps: a purge asked after
 // another delete already took the apps still runs. Then it takes the apps
 // one at a time, as much cascades from each: it queues the app's delete job
-// (its issues), then deletes the app's row and forgets its keys. Queued
+// (its issues and source maps), then deletes the app's row and forgets its keys. Queued
 // first, so a crash between the two leaves the app to the next delivery,
 // whose repeat publish the duplicate window drops.
 (async () => {
@@ -307,6 +307,12 @@ export async function stopConsumers(): Promise<void> {
       continue;
     }
     try {
+      // Queued inside the route's transaction: this waits for its commit,
+      // and a project still there is a delete rolled back, so nothing to do.
+      if (await projectDAO.exists(job.projectId)) {
+        message.ack();
+        continue;
+      }
       if (job.purge) await queueAppPurge(job.projectId);
       for (;;) {
         const [app] = await appDAO.listByProject(job.projectId, { limit: 1 });

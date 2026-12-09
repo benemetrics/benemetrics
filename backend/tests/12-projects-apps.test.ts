@@ -740,7 +740,7 @@ describe("Projects & Apps Management", () => {
     expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(200);
   });
 
-  it("deletes a project's apps on a repeat when the job cannot be queued", async () => {
+  it("keeps a project whose delete job cannot be queued", async () => {
     const project = (await (
       await apiRequest("POST", "/api/projects", { name: "Unqueued" })
     ).json()) as { id: string };
@@ -764,13 +764,12 @@ describe("Projects & Apps Management", () => {
     } finally {
       spy.mockRestore();
     }
-    // The project is gone and its app dead, though its row is left.
+    // The delete rolled back: the project and its app are still reached.
     expect(
       (await apiRequest("GET", `/api/projects/${project.id}`)).status,
-    ).toBe(404);
-    expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(404);
-    expect(await appDAO.findById(app.id)).toBeDefined();
-    // A repeat queues the job, which deletes it.
+    ).toBe(200);
+    expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(200);
+    // A repeat queues its own job, which deletes the app.
     expect(
       (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
     ).toBe(200);
@@ -781,6 +780,39 @@ describe("Projects & Apps Management", () => {
       ),
     ).toBeUndefined();
   });
+
+  it("drops a delete job whose project is still there", async () => {
+    const project = await projectDAO.create({ name: `Kept-${uniq()}` });
+    const app = (await appDAO.create({
+      projectId: project.id,
+      name: "kept",
+      platform: "service",
+    }))!;
+    // As a job queued by a delete that rolled back.
+    await natsStream.publish(
+      TOPICS.PROJECT_DELETE,
+      JSON.stringify({ projectId: project.id, purge: false }),
+    );
+    // The job takes one message at a time: once a later delete is done,
+    // the first was handled.
+    const later = await projectDAO.create({ name: `Later-${uniq()}` });
+    const laterApp = (await appDAO.create({
+      projectId: later.id,
+      name: "later",
+      platform: "service",
+    }))!;
+    expect(
+      (await apiRequest("DELETE", `/api/projects/${later.id}`)).status,
+    ).toBe(200);
+    expect(
+      await waitFor(
+        () => appDAO.findById(laterApp.id),
+        (row) => row === undefined,
+      ),
+    ).toBeUndefined();
+    expect(await appDAO.findById(app.id)).toBeDefined();
+  });
+
 
   it("forgets a deleted app's access", async () => {
     const project = (await (
@@ -1389,7 +1421,7 @@ describe("Project delete", () => {
     expect(await alertRuleDAO.listEnabled(app.id, "threshold")).toHaveLength(1);
 
     // The row alone, as the route deletes it, without the job.
-    await projectDAO.delete(project.id);
+    await projectDAO.delete(project.id, async () => {});
 
     expect(await appDAO.findByPublicKey(app.publicKey)).toBeUndefined();
     expect(await appSdkDAO.findByTokenHash(tokenHash)).toBeUndefined();
@@ -1531,7 +1563,7 @@ describe("Project delete", () => {
     expect(await copyAll()).toBe(3);
     expect(await db.$count(apps, eq(apps.projectId, copy.id))).toBe(450);
     // A deleted copy stops the job.
-    await projectDAO.delete(copy.id);
+    await projectDAO.delete(copy.id, async () => {});
     expect(await projectDAO.copyApps(source.id, copy.id)).toBeUndefined();
   });
 });

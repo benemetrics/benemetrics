@@ -6,6 +6,17 @@ import { segmentDAO } from "db/dao/feature-flags/segments";
 const uniq = () => crypto.randomUUID().slice(0, 8);
 const projectId = async () => (await projectDAO.create({ name: "p" })).id;
 
+describe("flag keys", () => {
+  it("keeps a key unique within a project, and free across projects", async () => {
+    const [project, other] = [await projectId(), await projectId()];
+    const flag = (projectId: string) =>
+      featureFlagDAO.create({ projectId, key: "shared", type: "boolean" });
+    await flag(project);
+    expect((await flag(other)).projectId).toBe(other);
+    await expect(flag(project)).rejects.toThrow();
+  });
+});
+
 describe("flag segments join table", () => {
   it("preserves the order the caller supplied", async () => {
     const project = await projectId();
@@ -48,8 +59,13 @@ describe("flag segments join table", () => {
     });
     expect(flag.segments).toEqual([only.id]);
 
+    const version = await featureFlagDAO.configVersion(project);
+    await segmentDAO.delete(only.id, crypto.randomUUID());
+    expect(await featureFlagDAO.configVersion(project)).toBe(version);
     await segmentDAO.delete(only.id, project);
     expect((await featureFlagDAO.findById(flag.id))!.segments).toEqual([]);
+    // The OFREP ETag moves, so SDKs refetch the narrowed audience.
+    expect(await featureFlagDAO.configVersion(project)).not.toBe(version);
   });
 
   it("bumps linked flags only when the audience changes", async () => {

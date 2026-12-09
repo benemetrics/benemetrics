@@ -1,578 +1,181 @@
 /**
- * API Test: flag measurement / A/B testing
- *
- * Tests deterministic bucketing, eligibility targeting, metric tracking,
- * statistical results, and the SSE push stream. Every active flag is
- * measured; the variant weights are the test.
- * Runs in-process through app.handle (no listener, no port).
+ * Integration: flag measurement across services. OFREP evaluations and
+ * tracked conversions land in ClickHouse and come back as results; flag
+ * changes and the heartbeat reach SDKs over NATS-backed SSE. Evaluation,
+ * the statistics and the route checks are unit tests.
  */
 
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect, beforeAll } from "bun:test";
+import { FLAG_PING, nats } from "../nats";
 import {
   handleFetch as fetch,
   startTestApp,
   TEST_ORIGIN,
   type TestApp,
   makeApiRequest,
+  uniq,
 } from "./test-helpers";
-const adminRequest = makeApiRequest(() => TEST_ORIGIN);
-const baseUrl = TEST_ORIGIN;
 
-interface FeatureFlag {
-  id: string;
+const admin = makeApiRequest(() => TEST_ORIGIN);
+
+interface VariantResult {
   key: string;
-  value: any;
-  status: string;
-  variants: Array<{ key: string; name: string; value: any; weight: number }>;
-  primaryMetric: string;
+  participants: number;
+  conversions: number;
 }
 
-interface FlagEvaluation {
-  key: string;
-  value: unknown;
-  reason: string;
-  variant: string;
-  metadata?: Record<string, string | number | boolean>;
-  errorCode?: string;
-  errorDetails?: string;
-}
+let app: TestApp;
 
-// The flags belong to a project; the SDK surface resolves them in the
-// app's project, so the tests share one app.
-let testApp: Promise<TestApp> | null = null;
-async function benemetricsApp(): Promise<TestApp> {
-  testApp ??= startTestApp();
-  return testApp;
-}
-async function flagProjectId(): Promise<string> {
-  return (await benemetricsApp()).projectId;
-}
+beforeAll(async () => {
+  app = await startTestApp();
+});
 
-async function evaluateFlags(
-  context: Record<string, unknown>,
-): Promise<Response> {
-  const app = await benemetricsApp();
-  const url = new URL(`${baseUrl}/ofrep/v1/evaluate/flags`);
+function sdk(path: string, body?: unknown): Promise<Response> {
+  const url = new URL(`${TEST_ORIGIN}${path}`);
   url.searchParams.set("sentry_key", app.publicKey);
-  return await fetch(url, {
-    method: "POST",
+  return fetch(url, {
+    method: body === undefined ? "GET" : "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ context }),
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
 
-async function evaluateUser(
-  flagKey: string,
-  userId: string,
-  context: Record<string, unknown> = {},
-): Promise<FlagEvaluation> {
-  const res = await evaluateFlags({ targetingKey: userId, ...context });
-  expect(res.status).toBe(200);
-  const data = (await res.json()) as { flags: FlagEvaluation[] };
-  const evaluation = data.flags.find((entry) => entry.key === flagKey);
-  expect(evaluation).toBeDefined();
-  return evaluation!;
-}
-
-async function batchResults(): Promise<Record<string, any>> {
-  const res = await adminRequest(
-    "GET",
-    `/api/projects/${await flagProjectId()}/feature-flags/results`,
-  );
-  expect(res.status).toBe(200);
-  return (await res.json()) as Record<string, any>;
-}
-
-async function trackRequest(body: unknown): Promise<Response> {
-  const app = await benemetricsApp();
-  const url = new URL(`${baseUrl}/api/benemetrics/flags/track`);
-  url.searchParams.set("sentry_key", app.publicKey);
-  return await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-}
-
-async function createActiveFlag(
-  suffix: string,
-  segments: string[] = [],
-): Promise<FeatureFlag> {
-  const projectId = await flagProjectId();
-  let audience = segments;
-  if (audience.length === 0) {
-    // No groups means nobody: attach an explicit everyone group for open tests.
-    const everyone = await adminRequest(
-      "POST",
-      `/api/projects/${await flagProjectId()}/feature-flags/segments`,
-      {
-        projectId,
-        name: `Everyone ${suffix}`,
-        rules: [],
-      },
-    );
-    expect(everyone.status).toBe(200);
-    audience = [((await everyone.json()) as { id: string }).id];
-  }
-  const res = await adminRequest(
+/** An active 50/50 flag served to everyone. */
+async function activeFlag(): Promise<{ id: string; key: string }> {
+  const everyone = await admin(
     "POST",
-    `/api/projects/${await flagProjectId()}/feature-flags`,
+    `/api/projects/${app.projectId}/feature-flags/segments`,
+    { name: `Everyone ${uniq()}`, rules: [] },
+  );
+  const created = await admin(
+    "POST",
+    `/api/projects/${app.projectId}/feature-flags`,
     {
-      projectId,
-      key: `flag-${suffix}`,
+      key: `flag-${uniq()}`,
       type: "string",
       value: "control",
-      primaryMetric: "conversion",
       variants: [
         { key: "control", name: "Control", value: "control", weight: 50 },
         { key: "treatment", name: "Treatment", value: "treatment", weight: 50 },
       ],
-      segments: audience,
+      segments: [((await everyone.json()) as { id: string }).id],
     },
   );
-  expect(res.status).toBe(200);
-  const flag = (await res.json()) as FeatureFlag;
-  const activated = await adminRequest(
+  expect(created.status).toBe(200);
+  const flag = (await created.json()) as { id: string; key: string };
+  const activated = await admin(
     "POST",
-    `/api/projects/${await flagProjectId()}/feature-flags/${flag.id}/status`,
+    `/api/projects/${app.projectId}/feature-flags/${flag.id}/status`,
     { status: "active" },
   );
   expect(activated.status).toBe(200);
-  return { ...flag, status: "active" };
+  return flag;
 }
 
-describe("Flag measurement / A/B testing", () => {
-  it("creates an active flag with weighted variants", async () => {
-    const flag = await createActiveFlag(`create-${Date.now()}`);
+async function results(flagId: string): Promise<VariantResult[]> {
+  const response = await admin(
+    "GET",
+    `/api/projects/${app.projectId}/feature-flags/results`,
+  );
+  expect(response.status).toBe(200);
+  return (
+    (await response.json()) as Record<string, { variants: VariantResult[] }>
+  )[flagId]!.variants;
+}
 
-    const listed = (await (
-      await adminRequest(
-        "GET",
-        `/api/projects/${await flagProjectId()}/feature-flags?status=active&limit=100`,
-      )
-    ).json()) as FeatureFlag[];
-    const stored = listed.find((entry) => entry.id === flag.id)!;
-    expect(stored.primaryMetric).toBe("conversion");
-    expect(
-      stored.variants.map((variant) => [variant.key, variant.weight]),
-    ).toEqual([
-      ["control", 50],
-      ["treatment", 50],
-    ]);
-  });
+const total = (variants: VariantResult[], field: keyof VariantResult) =>
+  variants.reduce((sum, variant) => sum + (variant[field] as number), 0);
 
-  it("buckets a user to one variant across concurrent evaluations", async () => {
-    const flag = await createActiveFlag(`race-${Date.now()}`);
-    const userId = `race-user-${Date.now()}`;
-
-    // Concurrent evaluations of the same user must all succeed (bucketing
-    // is a pure function of flag plus user) and agree on a single variant.
-    const evaluations = await Promise.all(
-      Array.from({ length: 5 }, () => evaluateUser(flag.key, userId)),
-    );
-
-    const variantKeys = new Set(
-      evaluations.map((evaluation) => evaluation.variant),
-    );
-    expect(variantKeys.size).toBe(1);
-  });
-
-  it("distributes different users across variants", async () => {
-    const flag = await createActiveFlag(`dist-${Date.now()}`);
-
-    const seen = new Set<string>();
-    for (let i = 0; i < 50; i++) {
-      const evaluation = await evaluateUser(flag.key, `dist-user-${i}`);
-      seen.add(evaluation.variant);
-    }
-    expect(seen.has("control")).toBe(true);
-    expect(seen.has("treatment")).toBe(true);
-    // 50 sequential evaluations over HTTP.
-  }, 60000);
-
-  it("gates audience via groups: members split, outsiders get default", async () => {
-    const segmentRes = await adminRequest(
-      "POST",
-      `/api/projects/${await flagProjectId()}/feature-flags/segments`,
-      {
-        projectId: await flagProjectId(),
-        name: `Chrome ${Date.now()}`,
-        rules: [
-          { attribute: "context.browser", operator: "equals", value: "chrome" },
-        ],
-      },
-    );
-    expect(segmentRes.status).toBe(200);
-    const segment = (await segmentRes.json()) as { id: string };
-    const flag = await createActiveFlag(`eligibility-${Date.now()}`, [
-      segment.id,
-    ]);
-
-    const chromeUser = await evaluateUser(flag.key, "chrome-user", {
-      browser: "chrome",
-    });
-    expect(["control", "treatment"]).toContain(chromeUser.variant);
-    expect(chromeUser.reason).toBe("SPLIT");
-
-    const firefoxUser = await evaluateUser(flag.key, "firefox-user", {
-      browser: "firefox",
-    });
-    expect(firefoxUser.variant).toBe("default");
-    expect(firefoxUser.reason).toBe("DEFAULT");
-  });
-
-  it("computes significant results from tracked metrics", async () => {
-    const flag = await createActiveFlag(`results-${Date.now()}`);
-
-    const evaluations: Array<{ userId: string; variant: string }> = [];
-    for (let i = 0; i < 200; i++) {
-      const evaluation = await evaluateUser(flag.key, `results-user-${i}`);
-      evaluations.push({
-        userId: `results-user-${i}`,
-        variant: evaluation.variant,
-      });
-    }
-
-    for (const [i, evaluation] of evaluations.entries()) {
-      const { userId, variant } = evaluation;
-      const converts = variant === "treatment" ? true : i % 5 === 0;
-      if (converts) {
-        const res = await trackRequest({
-          flagKey: flag.key,
-          userId,
-          metric: "conversion",
-          value: 1,
-        });
-        expect(res.status).toBe(200);
-      }
-    }
-
-    const results = (await batchResults())[flag.id] as any;
-
-    expect(results.featureFlagId).toBe(flag.id);
-    expect(results.primaryMetric).toBe("conversion");
-
-    const byKey = new Map<string, any>(
-      results.variants.map((v: any) => [v.key, v]),
-    );
-    const control = byKey.get("control");
-    const treatment = byKey.get("treatment");
-
-    expect(control.participants).toBeGreaterThan(0);
-    expect(treatment.participants).toBeGreaterThan(0);
-    expect(control.participants + treatment.participants).toBe(200);
-    expect(control.conversionRate).toBeGreaterThan(0.02);
-    expect(control.conversionRate).toBeLessThan(0.4);
-    expect(treatment.conversionRate).toBe(1);
-    expect(treatment.conversionRate).toBeGreaterThan(control.conversionRate);
-    expect(treatment.isSignificant).toBe(true);
-    expect(treatment.pValue).toBeLessThan(0.05);
-    expect(treatment.relativeImprovement).toBeGreaterThan(0);
-    expect(treatment.confidenceInterval).toHaveLength(2);
-
-    expect(results.recommendation.winner).toBe("treatment");
-    expect(results.recommendation.action).toBe("implement");
-    // 200 sequential evaluations plus ~120 tracked conversions over HTTP.
-  }, 60000);
-
-  it("counts a user's repeated conversions once", async () => {
-    const flag = await createActiveFlag(`dedupe-${Date.now()}`);
-    const userId = `dedupe-user-${Date.now()}`;
-    await evaluateUser(flag.key, userId);
-
-    for (let i = 0; i < 3; i += 1) {
-      const res = await trackRequest({
-        flagKey: flag.key,
-        userId,
-        metric: "conversion",
-        value: 1,
-      });
-      expect(res.status).toBe(200);
-    }
-
-    const results = (await batchResults())[flag.id] as {
-      variants: Array<{ participants: number; conversions: number }>;
-    };
-    const conversions = results.variants.reduce(
-      (sum, variant) => sum + variant.conversions,
-      0,
-    );
-    const participants = results.variants.reduce(
-      (sum, variant) => sum + variant.participants,
-      0,
-    );
-    expect(conversions).toBe(1);
-    expect(participants).toBe(1);
-  });
-
-  it("reports no significance when conversion rates are equal", async () => {
-    const flag = await createActiveFlag(`equal-${Date.now()}`);
-
-    for (let i = 0; i < 100; i++) {
-      await evaluateUser(flag.key, `equal-user-${i}`);
-      if (i % 2 === 0) {
-        await trackRequest({
-          flagKey: flag.key,
-          userId: `equal-user-${i}`,
-          metric: "conversion",
-          value: 1,
-        });
-      }
-    }
-
-    const results = (await batchResults())[flag.id] as any;
-    const byKey = new Map<string, any>(
-      results.variants.map((v: any) => [v.key, v]),
-    );
-
-    expect(byKey.get("treatment").isSignificant).toBe(false);
-    expect(results.recommendation.action).toBe("continue");
-    // 100 sequential evaluations over HTTP.
-  }, 60000);
-
-  it("serves the results dashboard on the admin surface", async () => {
-    const flag = await createActiveFlag(`admin-results-${Date.now()}`);
-    for (let i = 0; i < 20; i++) {
-      await evaluateUser(flag.key, `admin-results-user-${i}`);
-    }
-
-    const results = (await batchResults())[flag.id] as {
-      variants: Array<{ participants: number }>;
-    };
-    expect(
-      results.variants.reduce((sum, variant) => sum + variant.participants, 0),
-    ).toBe(20);
-
-    const unauthorized = await fetch(
-      `${baseUrl}/api/projects/${await flagProjectId()}/feature-flags/results`,
-    );
-    expect(unauthorized.status).toBe(401);
-  });
-
-  it("promotes the winning variant", async () => {
-    const flag = await createActiveFlag(`promote-${Date.now()}`);
-
-    for (let i = 0; i < 100; i++) {
-      const evaluation = await evaluateUser(flag.key, `promote-user-${i}`);
-      const converts = evaluation.variant === "treatment" ? i % 2 === 0 : false;
-      if (converts) {
-        await trackRequest({
-          flagKey: flag.key,
-          userId: `promote-user-${i}`,
-          metric: "conversion",
-          value: 1,
-        });
-      }
-    }
-
-    const res = await adminRequest(
-      "POST",
-      `/api/projects/${await flagProjectId()}/feature-flags/${flag.id}/promote`,
-      { key: "treatment" },
-    );
-    expect(res.status).toBe(200);
-    const promoted = (await res.json()) as FeatureFlag;
-    const promotedVariants = promoted.variants;
-
-    // Every arm is retired and the winner's value becomes the default.
-    expect(promotedVariants.map((variant) => variant.weight)).toEqual([0, 0]);
-    expect(promoted.value).toBe("treatment");
-    const served = await evaluateUser(
-      flag.key,
-      `promote-new-user-${Date.now()}`,
-    );
-    expect(served).toMatchObject({ variant: "default", value: "treatment" });
-    // 100 sequential evaluations plus ~50 tracked conversions over HTTP.
-  }, 60000);
-
-  it("rejects promoting an unknown, insignificant or omitted winner", async () => {
-    const flag = await createActiveFlag(`nopromote-${Date.now()}`);
-
-    for (const body of [{ key: "nope" }, { key: "control" }, undefined]) {
-      const res = await adminRequest(
-        "POST",
-        `/api/projects/${await flagProjectId()}/feature-flags/${flag.id}/promote`,
-        body,
-      );
-      expect(res.status).toBe(400);
-      expect(((await res.json()) as { error: string }).error).toBe(
-        "No significant winner to promote yet",
-      );
-    }
-  });
-
-  it("records tracked conversions for unevaluated users via fallback", async () => {
-    const flag = await createActiveFlag(`untracked-${Date.now()}`);
-
-    const res = await trackRequest({
-      flagKey: flag.key,
-      userId: "never-evaluated",
-      metric: "conversion",
-      value: 1,
-    });
-    expect(res.status).toBe(200);
-    const recorded = (await res.json()) as { variantKey: string };
-    expect(["control", "treatment"]).toContain(recorded.variantKey);
-
-    const results = (await batchResults())[flag.id] as {
-      variants: Array<{ key: string; conversions: number }>;
-    };
-    const total = results.variants.reduce(
-      (sum, variant) => sum + variant.conversions,
-      0,
-    );
-    expect(total).toBe(1);
-
-    const unknownFlag = await trackRequest({
-      flagKey: "does-not-exist",
-      userId: "someone",
-      metric: "conversion",
-      value: 1,
-    });
-    expect(unknownFlag.status).toBe(404);
-  });
-
-  it("bulk-evaluates only the flags of the key's project", async () => {
-    const own = await createActiveFlag(`own-${Date.now()}`);
-    const foreignKey = `foreign-${Date.now()}`;
-    const foreignProjectId = (await startTestApp()).projectId;
-    const created = await adminRequest(
-      "POST",
-      `/api/projects/${foreignProjectId}/feature-flags`,
-      {
-        key: foreignKey,
-        type: "boolean",
-        value: false,
-      },
-    );
-    expect(created.status).toBe(200);
-
-    const res = await evaluateFlags({ targetingKey: "some-user" });
-    expect(res.status).toBe(200);
-    const keys = ((await res.json()) as { flags: FlagEvaluation[] }).flags.map(
-      (entry) => entry.key,
-    );
-    expect(keys).toContain(own.key);
-    expect(keys).not.toContain(foreignKey);
-  });
-
-  it("keeps results and participants off the public surface", async () => {
-    const flag = await createActiveFlag(`public-${Date.now()}`);
-    await evaluateUser(flag.key, "public-user");
-
-    // The SDK-facing surface evaluates and tracks; it never reads the
-    // measurement back.
-    for (const path of [
-      `/api/benemetrics/flags/${flag.id}/results`,
-      `/api/benemetrics/flags/${flag.id}/users`,
-      `/api/benemetrics/flags/${flag.id}/user/public-user`,
-    ]) {
-      const res = await fetch(`${baseUrl}${path}`);
-      expect(res.status).toBe(404);
-    }
-  });
-
-  it("streams refetchEvaluation change events over SSE", async () => {
-    const flag = await createActiveFlag(`sse-${Date.now()}`);
-
-    const streamRes = await fetch(
-      `${baseUrl}/ofrep/v1/events?sentry_key=${encodeURIComponent((await benemetricsApp()).publicKey)}`,
-    );
-    expect(streamRes.status).toBe(200);
-    expect(streamRes.headers.get("content-type")).toContain(
-      "text/event-stream",
-    );
-
-    const reader = streamRes.body!.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    await adminRequest(
-      "PATCH",
-      `/api/projects/${await flagProjectId()}/feature-flags/${flag.id}`,
-      {
-        description: "Renamed Experiment",
-      },
-    );
-
+/** Reads the event stream until it carries `marker`. */
+async function readUntil(
+  response: Response,
+  marker: string,
+  poke: () => unknown,
+): Promise<string> {
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const timer = setInterval(poke, 100);
+  try {
     const deadline = Date.now() + 20000;
-    while (Date.now() < deadline) {
+    while (Date.now() < deadline && !buffer.includes(marker)) {
       const { value, done } = await reader.read();
       if (done) break;
       buffer += typeof value === "string" ? value : decoder.decode(value);
-      if (buffer.includes('"type":"refetchEvaluation"')) break;
     }
+  } finally {
+    clearInterval(timer);
+    await reader.cancel();
+  }
+  return buffer;
+}
+
+describe("flag measurement", () => {
+  it("counts each evaluated user once, and their repeated conversions once", async () => {
+    const flag = await activeFlag();
+    for (let i = 0; i < 20; i += 1)
+      expect(
+        (
+          await sdk("/ofrep/v1/evaluate/flags", {
+            context: { targetingKey: `user-${i}` },
+          })
+        ).status,
+      ).toBe(200);
+    for (let i = 0; i < 3; i += 1)
+      expect(
+        (
+          await sdk("/api/benemetrics/flags/track", {
+            flagKey: flag.key,
+            userId: "user-0",
+            metric: "conversion",
+          })
+        ).status,
+      ).toBe(200);
+
+    const variants = await results(flag.id);
+    expect(total(variants, "participants")).toBe(20);
+    expect(total(variants, "conversions")).toBe(1);
+  });
+
+  it("counts a conversion from a user never evaluated, under their bucket", async () => {
+    const flag = await activeFlag();
+    const tracked = await sdk("/api/benemetrics/flags/track", {
+      flagKey: flag.key,
+      userId: `ghost-${uniq()}`,
+      metric: "conversion",
+    });
+    expect(tracked.status).toBe(200);
+    const { variantKey } = (await tracked.json()) as { variantKey: string };
+
+    const variants = await results(flag.id);
+    expect(
+      variants.find((variant) => variant.key === variantKey),
+    ).toMatchObject({ participants: 1, conversions: 1 });
+  });
+});
+
+describe("flag event stream", () => {
+  it("tells SDKs to refetch when a flag changes", async () => {
+    const flag = await activeFlag();
+    const stream = await sdk("/ofrep/v1/events");
+    expect(stream.status).toBe(200);
+    expect(stream.headers.get("content-type")).toContain("text/event-stream");
+
+    const buffer = await readUntil(stream, '"type":"refetchEvaluation"', () =>
+      admin(
+        "PATCH",
+        `/api/projects/${app.projectId}/feature-flags/${flag.id}`,
+        { description: uniq() },
+      ),
+    );
     expect(buffer).toContain('"type":"refetchEvaluation"');
     expect(buffer).toContain('"etag"');
-
-    await reader.cancel();
   }, 30000);
 
-  describe("OFREP single-flag evaluation", () => {
-    async function evaluateSingle(
-      key: string,
-      targetingKey: string,
-      context?: Record<string, unknown>,
-    ): Promise<Response> {
-      const app = await benemetricsApp();
-      const url = new URL(`${baseUrl}/ofrep/v1/evaluate/flags/${key}`);
-      url.searchParams.set("sentry_key", app.publicKey);
-      return await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ context: { targetingKey, ...context } }),
-      });
-    }
-
-    it("evaluates a single flag for a targeting key", async () => {
-      const flag = await createActiveFlag(`ofrep-${Date.now()}`);
-
-      const res = await evaluateSingle(flag.key, "user-1");
-      expect(res.status).toBe(200);
-      const data = (await res.json()) as {
-        key: string;
-        variant: string;
-        value: unknown;
-        reason: string;
-        errorCode?: string;
-      };
-      expect(data.key).toBe(flag.key);
-      expect(data.errorCode).toBeUndefined();
-      expect(data.reason).toBe("SPLIT");
-      expect(data.value).toBe(data.variant);
-      // The single-flag route buckets exactly like the bulk route.
-      expect(data.variant).toBe(
-        (await evaluateUser(flag.key, "user-1")).variant,
-      );
-    });
-
-    it("answers FLAG_NOT_FOUND with a 404 for unknown flags", async () => {
-      const res = await evaluateSingle(`missing-${Date.now()}`, "user-1");
-      expect(res.status).toBe(404);
-      const data = (await res.json()) as any;
-      expect(data.errorCode).toBe("FLAG_NOT_FOUND");
-      expect(typeof data.key).toBe("string");
-    });
-
-    it("evaluates without a targeting key", async () => {
-      const flag = await createActiveFlag(`ofrep-req-${Date.now()}`);
-      const app = await benemetricsApp();
-      const url = new URL(`${baseUrl}/ofrep/v1/evaluate/flags/${flag.key}`);
-      url.searchParams.set("sentry_key", app.publicKey);
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ context: {} }),
-      });
-      expect(res.status).toBe(200);
-      const data = (await res.json()) as {
-        key: string;
-        variant: string;
-        errorCode?: string;
-      };
-      expect(data.key).toBe(flag.key);
-      expect(data.errorCode).toBeUndefined();
-      expect(["control", "treatment"]).toContain(data.variant);
-    });
-  });
+  it("sends a PING on each heartbeat", async () => {
+    const stream = await sdk("/ofrep/v1/events");
+    expect(
+      await readUntil(stream, '"type":"ping"', () => nats.publish(FLAG_PING)),
+    ).toContain('"type":"ping"');
+  }, 30000);
 });

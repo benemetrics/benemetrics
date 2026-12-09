@@ -1,5 +1,4 @@
 import { applyIngestedEvent } from "./issues/tracking";
-import { foreignKeyViolationConstraint } from "db/pg-errors";
 import type { IssueDigest } from "./domain/issue-digest";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import { closeNats, natsStream, STREAMS } from "./nats";
@@ -106,10 +105,7 @@ export async function stopConsumers(): Promise<void> {
             : [],
           event.receivedAt,
           event.projectId,
-        ).catch((err: unknown) => {
-          // The app's project was deleted while the event was queued: nothing to track.
-          if (!foreignKeyViolationConstraint(err)) throw err;
-        });
+        );
       }
       message.ack();
     } catch (err) {

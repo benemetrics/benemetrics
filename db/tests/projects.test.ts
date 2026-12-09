@@ -82,9 +82,7 @@ describe("projectDAO", () => {
     expect(
       await projectDAO.duplicate(source.id, { name: "named", description: "" }),
     ).toMatchObject({ name: "named", description: "" });
-    expect(
-      await projectDAO.duplicate(crypto.randomUUID(), {}),
-    ).toBeUndefined();
+    expect(await projectDAO.duplicate(crypto.randomUUID(), {})).toBeUndefined();
   });
 
   it("copies the source's apps a page at a time, once each", async () => {
@@ -218,7 +216,9 @@ describe("projectDAO", () => {
       ({ id }) => id === noisy.id,
     )!;
     expect(card).toMatchObject({ appCount: 10, openIssues: 1000 });
-    expect(card.apps.map(({ id }) => id)).toEqual(appIds.toSorted().slice(0, 8));
+    expect(card.apps.map(({ id }) => id)).toEqual(
+      appIds.toSorted().slice(0, 8),
+    );
   });
 });
 

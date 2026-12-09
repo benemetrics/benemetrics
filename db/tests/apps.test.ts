@@ -5,7 +5,7 @@ import { appDAO, appSdkDAO, appServiceDAO } from "db/dao/apps";
 import { issueDAO } from "db/dao/issues";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import { sourceMapDAO } from "db/dao/source-maps";
-import { apps } from "db/schema/apps";
+import { apps, appSdks } from "db/schema/apps";
 import { issues } from "db/schema/issues";
 import { eq } from "drizzle-orm";
 
@@ -78,7 +78,7 @@ describe("appDAO", () => {
     await appOf(project);
     for (const list of [appDAO.listByProject, appDAO.overviews]) {
       const seen: string[] = [];
-      for (let cursor: string | undefined; ; ) {
+      for (let cursor: string | undefined; ;) {
         const page = await list(project, { limit: 200, cursor });
         seen.push(...page.map(({ id }) => id));
         if (page.length < 200) break;
@@ -99,7 +99,10 @@ describe("appDAO", () => {
       })),
     );
     await issueOf(app.id).then(() =>
-      db.update(issues).set({ status: "resolved" }).where(eq(issues.fingerprint, "0")),
+      db
+        .update(issues)
+        .set({ status: "resolved" })
+        .where(eq(issues.fingerprint, "0")),
     );
     expect(await appDAO.overviews(app.projectId)).toEqual([
       { id: app.id, name: "a", platform: "service", openIssues: 1000 },
@@ -178,7 +181,11 @@ describe("appDAO", () => {
     expect(await appSdkDAO.findByTokenHash(tokenHash)).toBeUndefined();
     expect(await alertRuleDAO.listEnabled(app.id, "threshold")).toEqual([]);
     expect(
-      await appDAO.create({ projectId: project, name: "b", platform: "service" }),
+      await appDAO.create({
+        projectId: project,
+        name: "b",
+        platform: "service",
+      }),
     ).toBeUndefined();
     expect((await appDAO.delete(app.id, project)).map(({ id }) => id)).toEqual([
       app.id,
@@ -211,7 +218,11 @@ describe("appServiceDAO", () => {
     const project = await projectId();
     const app = await appOf(project);
     await appServiceDAO.set(app.id, {
-      scrapeConfig: { url: "http://metrics.local/metrics", frequency: 60, prefixes: [] },
+      scrapeConfig: {
+        url: "http://metrics.local/metrics",
+        frequency: 60,
+        prefixes: [],
+      },
     });
     await appServiceDAO.clearScrapeConfig(app.id);
     expect(await appDAO.findById(app.id)).toMatchObject({
@@ -263,13 +274,30 @@ describe("appSdkDAO", () => {
       tokenPrefix: second.token.slice(0, 8),
       lastUsedAt: null,
     });
-    expect(await appSdkDAO.rotateToken((await appOf(project)).id)).toBeNull();
+    expect(
+      await appSdkDAO.findByTokenHash(Bun.SHA256.hash(first.token, "hex")),
+    ).toBeUndefined();
+    const service = await appOf(project);
+    expect(await appSdkDAO.rotateToken(service.id)).toBeNull();
+    expect(await appSdkDAO.findToken(service.id)).toBeUndefined();
+    // The platform check refuses a service app's SDK row outright.
+    await expect(
+      db
+        .insert(appSdks)
+        .values({
+          appId: service.id,
+          platform: "service",
+          tokenHash: "h",
+          tokenPrefix: "smt_",
+        })
+        .execute(),
+    ).rejects.toThrow();
     expect(await appSdkDAO.rotateToken(crypto.randomUUID())).toBeUndefined();
   });
 });
 
 describe("sourceMapDAO", () => {
-  it("stores maps for an SDK app, none once it is deleted, and deletes them a page at a time", async () => {
+  it("stores maps for an SDK app, none once it is deleted", async () => {
     const app = await appOf(await projectId(), "frontend");
     await appSdkDAO.rotateToken(app.id);
     const map = (release: string) => ({
@@ -289,21 +317,68 @@ describe("sourceMapDAO", () => {
     expect(await sourceMapDAO.find(app.id, "1", [], ["a.js"])).toEqual([]);
   });
 
+  it("deletes an app's maps 1000 at a time", async () => {
+    const app = await appOf(await projectId(), "frontend");
+    await appSdkDAO.rotateToken(app.id);
+    await sourceMapDAO.create(
+      app.id,
+      Array.from({ length: 1001 }, (_, index) => ({
+        release: "1",
+        dist: null,
+        filename: `${index}.js.map`,
+        debugId: null,
+        checksum: "c",
+      })),
+    );
+
+    expect(await sourceMapDAO.deleteByApp(app.id)).toHaveLength(1000);
+    expect(await sourceMapDAO.deleteByApp(app.id)).toHaveLength(1);
+    expect(await sourceMapDAO.deleteByApp(app.id)).toHaveLength(0);
+  });
+
+  it("moves a re-uploaded map to its new debug ID", async () => {
+    const app = await appOf(await projectId(), "frontend");
+    await appSdkDAO.rotateToken(app.id);
+    const [first, second] = [crypto.randomUUID(), crypto.randomUUID()];
+    for (const debugId of [first, second])
+      await sourceMapDAO.create(app.id, [
+        {
+          release: "1",
+          dist: null,
+          filename: "a.js.map",
+          debugId,
+          checksum: "c",
+        },
+      ]);
+    expect(await sourceMapDAO.find(app.id, "", [first], [])).toEqual([]);
+    expect(await sourceMapDAO.find(app.id, "", [second], [])).toHaveLength(1);
+    // Still one map under the release: the upload moved, it did not copy.
+    expect(await sourceMapDAO.find(app.id, "1", [], ["a.js"])).toHaveLength(1);
+  });
+
   it("finds the maps a frame's file or debug ID can use", async () => {
     const app = await appOf(await projectId(), "frontend");
     await appSdkDAO.rotateToken(app.id);
     const debugId = crypto.randomUUID();
     await sourceMapDAO.create(app.id, [
-      ...["~/static/app.js.map", "C:\\build\\vendor.js.map", "other.js.map"].map(
-        (filename) => ({
-          release: "1",
-          dist: null,
-          filename,
-          debugId: null,
-          checksum: "c",
-        }),
-      ),
-      { release: "0", dist: null, filename: "x.js.map", debugId, checksum: "c" },
+      ...[
+        "~/static/app.js.map",
+        "C:\\build\\vendor.js.map",
+        "other.js.map",
+      ].map((filename) => ({
+        release: "1",
+        dist: null,
+        filename,
+        debugId: null,
+        checksum: "c",
+      })),
+      {
+        release: "0",
+        dist: null,
+        filename: "x.js.map",
+        debugId,
+        checksum: "c",
+      },
     ]);
     const files = async (basenames: string[], debugIds: string[] = []) =>
       (await sourceMapDAO.find(app.id, "1", debugIds, basenames))

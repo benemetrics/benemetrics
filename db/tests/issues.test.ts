@@ -20,7 +20,11 @@ describe("issueDAO.deleteStale", () => {
         fingerprint: `old${i}`,
         lastSeen: "2026-01-01T00:00:00.000Z",
       })),
-      { appId: app.id, fingerprint: "new", lastSeen: "2026-06-01T00:00:00.000Z" },
+      {
+        appId: app.id,
+        fingerprint: "new",
+        lastSeen: "2026-06-01T00:00:00.000Z",
+      },
     ]);
     const cutoff = "2026-03-01T00:00:00.000Z";
 
@@ -35,5 +39,54 @@ describe("issueDAO.deleteStale", () => {
           .where(eq(issues.appId, app.id))
       ).map(({ fingerprint }) => fingerprint),
     ).toEqual(["new"]);
+  });
+});
+
+describe("issueDAO", () => {
+  const appOf = async () => {
+    const { id: projectId } = await projectDAO.create({ name: "p" });
+    return (await appDAO.create({
+      projectId,
+      name: "a",
+      platform: "service",
+    }))!;
+  };
+
+  it("advances last_seen when an issue repeats", async () => {
+    const app = await appOf();
+    const later = new Date(Date.now() + 1000).toISOString();
+    const created = await issueDAO.insert({
+      appId: app.id,
+      fingerprint: "fp",
+      firstRelease: "1.0.0",
+      receivedAt: new Date().toISOString(),
+    });
+    await issueDAO.insert({
+      appId: app.id,
+      fingerprint: "fp",
+      firstRelease: "1.0.0",
+      receivedAt: later,
+    });
+
+    expect((await issueDAO.findById(created!.id, app.id))!.lastSeen).toBe(
+      later,
+    );
+  });
+
+  it("keeps the first release of the issue's first event, found past 65,535 parameters", async () => {
+    const app = await appOf();
+    for (const firstRelease of [null, "2.0.0"])
+      await issueDAO.insert({
+        appId: app.id,
+        fingerprint: "fp",
+        firstRelease,
+        receivedAt: new Date().toISOString(),
+      });
+
+    const fingerprints = Array.from({ length: 70_000 }, (_, i) => `x-${i}`);
+    fingerprints.push("fp");
+    const [found] = await issueDAO.findByIdentity(app.id, fingerprints);
+    expect(found?.fingerprint).toBe("fp");
+    expect(found?.firstRelease).toBeNull();
   });
 });

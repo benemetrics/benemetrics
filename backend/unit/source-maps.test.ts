@@ -1,18 +1,77 @@
 /**
- * Unit coverage for the source-map upload and the ingest-time symbolication
- * path. The HTTP/e2e flows exercise the happy path; these tests cover the
- * branchy resolver code directly.
+ * Source map storage and ingest-time symbolication, over an in-memory store
+ * of map rows and bodies standing in for Postgres and S3. The fake `find`
+ * filters as the SQL does (debug IDs, or the release's maps with a given
+ * basename), so the basenames symbolication asks for are checked too.
  */
-import { describe, it, expect } from "bun:test";
+import { beforeEach, describe, it, expect, spyOn } from "bun:test";
 import {
   sourceMapForStorage,
   storeSourceMaps,
   symbolicateFrames,
 } from "../source-maps";
-import { appDAO, appSdkDAO } from "db/dao/apps";
-import { projectDAO } from "db/dao/projects";
 import { sourceMapDAO } from "db/dao/source-maps";
-import { uniq } from "./test-helpers";
+import * as objectStoreModule from "../object-store";
+
+type Row = Awaited<ReturnType<typeof sourceMapDAO.find>>[number];
+let rows: Row[];
+let bodies: Map<string, string>;
+
+beforeEach(() => {
+  rows = [];
+  bodies = new Map();
+  spyOn(objectStoreModule, "objectStore").mockReturnValue({
+    write: async (key: string, body: string) => void bodies.set(key, body),
+    delete: async (key: string) => void bodies.delete(key),
+    file: (key: string) => ({
+      text: async () => {
+        const body = bodies.get(key);
+        if (body === undefined)
+          throw Object.assign(new Error("missing"), { code: "NoSuchKey" });
+        return body;
+      },
+    }),
+  } as never);
+  // One row per (app, release, dist, filename); a re-upload replaces it.
+  spyOn(sourceMapDAO, "create").mockImplementation((async (
+    appId: string,
+    maps: Parameters<typeof sourceMapDAO.create>[1],
+  ) =>
+    maps.map((map) => {
+      rows = rows.filter(
+        (row) =>
+          !(
+            row.appId === appId &&
+            row.release === map.release &&
+            row.dist === map.dist &&
+            row.filename === map.filename
+          ),
+      );
+      const row = { ...map, appId, id: Bun.randomUUIDv7() } as Row;
+      rows.push(row);
+      return { id: row.id };
+    })) as never);
+  spyOn(sourceMapDAO, "find").mockImplementation((async (
+    appId: string,
+    release: string | null,
+    debugIds: string[],
+    basenames: string[],
+  ) =>
+    rows
+      .filter(
+        (row) =>
+          row.appId === appId &&
+          ((row.debugId !== null && debugIds.includes(row.debugId)) ||
+            (row.release === release &&
+              basenames.includes(
+                row.filename
+                  .replace(/\.map$/, "")
+                  .split(/[\\/]/)
+                  .at(-1)!,
+              ))),
+      )
+      .toReversed()) as never);
+});
 
 function mapJson(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
@@ -32,24 +91,14 @@ async function makeArtifact(
   dist: string | null = null,
   map = mapJson(),
 ) {
-  const project = await projectDAO.create({ name: `SM-${uniq()}` });
-  const app = (await appDAO.create({
-    projectId: project.id,
-    name: `SM App ${uniq()}`,
-    platform: "frontend",
-  }))!;
-  await appSdkDAO.rotateToken(app.id);
+  const app = { id: crypto.randomUUID() };
   await storeSourceMaps(app.id, [
-    {
-      release,
-      dist,
-      filename: "app.js.map",
-      debugId: null,
-      body: map,
-    },
+    { release, dist, filename: "app.js.map", debugId: null, body: map },
   ]);
   return { app, release };
 }
+
+const uniq = () => crypto.randomUUID().slice(0, 8);
 
 describe("sourceMapForStorage", () => {
   it("rejects anything but a version 3 map with sources and mappings", () => {
@@ -110,6 +159,44 @@ const eventWith = (
   frames: Array<Record<string, unknown>>,
   extra: Record<string, unknown> = {},
 ): any => ({ ...extra, exception: { values: [{ stacktrace: { frames } }] } });
+
+describe("storeSourceMaps", () => {
+  it("stores the bodies once, and deletes them again for a deleted app", async () => {
+    const appId = crypto.randomUUID();
+    await storeSourceMaps(appId, [
+      {
+        release: "1",
+        dist: null,
+        filename: "a.js.map",
+        debugId: null,
+        body: "{}",
+      },
+      {
+        release: "1",
+        dist: null,
+        filename: "b.js.map",
+        debugId: null,
+        body: "{}",
+      },
+    ]);
+    expect([...bodies.keys()]).toEqual([
+      `sourcemaps/${appId}/${Bun.SHA256.hash("{}", "hex")}`,
+    ]);
+
+    // No SDK row (the app is gone): no rows, so the bodies go too.
+    spyOn(sourceMapDAO, "create").mockResolvedValue([]);
+    await storeSourceMaps(crypto.randomUUID(), [
+      {
+        release: "1",
+        dist: null,
+        filename: "a.js.map",
+        debugId: null,
+        body: "[]",
+      },
+    ]);
+    expect(bodies.size).toBe(1);
+  });
+});
 
 describe("symbolicateFrames", () => {
   it("is a no-op without a release, exception or maps", async () => {
@@ -345,25 +432,5 @@ describe("symbolicateFrames", () => {
       "src/by-name.ts",
     );
     expect(await resolve({ release }, "not-a-uuid")).toBe("src/by-name.ts");
-  });
-
-  it("moves a re-uploaded map to its new debug ID", async () => {
-    const { app, release } = await makeArtifact(`rel-${uniq()}`);
-    const [first, second] = [crypto.randomUUID(), crypto.randomUUID()];
-    for (const debugId of [first, second]) {
-      await storeSourceMaps(app.id, [
-        {
-          release,
-          dist: null,
-          filename: "app.js.map",
-          debugId,
-          body: mapJson(),
-        },
-      ]);
-    }
-    expect(await sourceMapDAO.find(app.id, "", [first], [])).toEqual([]);
-    expect(await sourceMapDAO.find(app.id, "", [second], [])).toHaveLength(1);
-    // Still one map under the release: the upload moved, it did not copy.
-    expect(await sourceMapDAO.find(app.id, release, [], ["app.js"])).toHaveLength(1);
   });
 });

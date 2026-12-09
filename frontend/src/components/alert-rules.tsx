@@ -12,6 +12,7 @@ import {
   type BackendAlertOperator,
   type BackendAlertTrigger,
 } from "@/hooks/use-alerts";
+import { useProjectChannels } from "@/hooks/use-channels";
 import { Btn, Pill, Toggle } from "./ui-kit";
 import { ConfirmAction } from "./confirm-action";
 
@@ -67,7 +68,7 @@ function draftFor(rule: BackendAlertRule): RuleDraft {
     operator: rule.operator ?? "gt",
     threshold: rule.threshold ?? 0,
     windowSeconds: rule.windowSeconds ?? 300,
-    channelIds: [...rule.channelIds],
+    channelIds: rule.channels.map(({ id }) => id),
     measurement: rule.measurement ?? "",
     percentile: rule.percentile ?? 95,
   };
@@ -89,29 +90,35 @@ function emptyDraft(): RuleDraft {
 
 export function AlertRules({
   appId,
-  channels,
+  projectId,
   canWrite,
 }: {
   appId: string;
-  channels: Array<{ id: string; name: string }>;
+  projectId: string;
   canWrite: boolean;
 }) {
-  const { rules, error: loadError, loading, reload } = useAlertRules(appId);
-  const emittedMeasurements = useMeasurements(appId);
+  const { data, error: loadError, loading, reload, loadMore, mutate } = useAlertRules(appId);
+  const rules = data?.rules;
+  // The delivery picker's channels, a page at a time; a rule row names its
+  // own, so the page never needs them all.
+  const projectChannels = useProjectChannels(projectId);
+  const channels = projectChannels.data?.channels ?? [];
+  const [draft, setDraft] = useState<RuleDraft | null>(null);
+  const latency = draft?.trigger === "threshold" && draft.metric === "latency";
+  // Suggested as the admin types, only while a latency rule is edited.
+  const emittedMeasurements = useMeasurements(appId, draft?.measurement.trim() ?? "", latency);
   const measurementOptions = [
     ...MEASUREMENTS,
     ...emittedMeasurements
       .filter((name) => !MEASUREMENTS.some((known) => known.value === name))
       .map((name) => ({ value: name, label: name })),
   ];
-  const [draft, setDraft] = useState<RuleDraft | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [removing, setRemoving] = useState<BackendAlertRule | null>(null);
   const [toggling, setToggling] = useState<string | null>(null);
 
-  const latency = draft?.trigger === "threshold" && draft.metric === "latency";
-  const noChannels = channels.length === 0;
+  const noChannels = projectChannels.data?.channels.length === 0;
 
   const save = async () => {
     if (!draft) return;
@@ -139,15 +146,21 @@ export function AlertRules({
           }
         : base;
     try {
+      // The answer is the saved rule: it replaces its row, or heads the
+      // list (newest first), without reloading every page.
       if (draft.id) {
-        await api.patch(`/api/apps/${appId}/rules/${draft.id}`, body);
+        const saved = await api.patch<BackendAlertRule>(
+          `/api/apps/${appId}/rules/${draft.id}`,
+          body,
+        );
+        replace(saved);
         toast.success("Alert rule saved");
       } else {
-        await api.post(`/api/apps/${appId}/rules`, body);
+        const created = await api.post<BackendAlertRule>(`/api/apps/${appId}/rules`, body);
+        mutate((current) => ({ ...current, rules: [created, ...current.rules] }));
         toast.success("Alert rule created");
       }
       setDraft(null);
-      reload();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Cannot save rule");
     } finally {
@@ -155,13 +168,20 @@ export function AlertRules({
     }
   };
 
+  const replace = (saved: BackendAlertRule) =>
+    mutate((current) => ({
+      ...current,
+      rules: current.rules.map((rule) => (rule.id === saved.id ? saved : rule)),
+    }));
+
   const toggle = async (rule: BackendAlertRule, enabled: boolean) => {
     setToggling(rule.id);
     try {
-      await api.patch(`/api/apps/${appId}/rules/${rule.id}`, {
-        isEnabled: enabled,
-      });
-      reload();
+      replace(
+        await api.patch<BackendAlertRule>(`/api/apps/${appId}/rules/${rule.id}`, {
+          isEnabled: enabled,
+        }),
+      );
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not update the rule");
     } finally {
@@ -378,7 +398,20 @@ export function AlertRules({
                 </label>
               ))}
             </div>
-            {!channels.length && (
+            {projectChannels.data?.more && (
+              <Btn
+                type="button"
+                className="mt-2"
+                onClick={() =>
+                  void projectChannels
+                    .loadMore()
+                    .catch(() => toast.error("Failed to load more channels."))
+                }
+              >
+                More channels
+              </Btn>
+            )}
+            {noChannels && (
               <p className="text-xs text-muted-foreground">No project channels configured.</p>
             )}
             {channels.length > 0 && (
@@ -434,7 +467,7 @@ export function AlertRules({
                 <Pill>
                   {TRIGGERS.find((entry) => entry.value === rule.trigger)?.label ?? rule.trigger}
                 </Pill>
-                {rule.channelIds.length === 0 && <Pill>all channels</Pill>}
+                {rule.channels.length === 0 && <Pill>all channels</Pill>}
                 {rule.metric === "fatal_count" && <Pill tone="destructive">critical</Pill>}
                 {noChannels && <Pill tone="destructive">no channels</Pill>}
               </div>
@@ -458,8 +491,8 @@ export function AlertRules({
                 )}
               </p>
               <div className="mt-2 flex flex-wrap gap-1">
-                {rule.channelIds.map((id) => (
-                  <Pill key={id}>{channels.find((channel) => channel.id === id)?.name ?? id}</Pill>
+                {rule.channels.map((channel) => (
+                  <Pill key={channel.id}>{channel.name}</Pill>
                 ))}
                 {rule.lastTriggeredAt && (
                   <span className="text-xs text-muted-foreground">
@@ -506,6 +539,13 @@ export function AlertRules({
           <p className="py-6 text-center text-sm text-muted-foreground">No alert rules yet.</p>
         )}
       </div>
+      {data?.more && (
+        <div className="flex justify-center">
+          <Btn onClick={() => void loadMore().catch(() => toast.error("Failed to load more rules."))}>
+            Load more rules
+          </Btn>
+        </div>
+      )}
       <ConfirmAction
         open={!!removing}
         onClose={() => setRemoving(null)}
@@ -517,8 +557,11 @@ export function AlertRules({
           if (!removing) return;
           try {
             await api.delete(`/api/apps/${appId}/rules/${removing.id}`);
+            mutate((current) => ({
+              ...current,
+              rules: current.rules.filter(({ id }) => id !== removing.id),
+            }));
             setRemoving(null);
-            reload();
             toast.success("Alert rule deleted");
           } catch (cause) {
             toast.error(cause instanceof Error ? cause.message : "Could not delete the rule");

@@ -603,7 +603,7 @@ describe("Alerting (channels, rules, threshold evaluation)", () => {
     it("persists the rule's channel targets", async () => {
       const appRecord = await startTestApp();
       const other = await startTestApp();
-      const channel = await json<{ id: string }>(
+      const channel = await json<{ id: string; name: string }>(
         await apiRequest(
           "POST",
           `/api/projects/${appRecord.projectId}/channels`,
@@ -648,6 +648,26 @@ describe("Alerting (channels, rules, threshold evaluation)", () => {
         }),
       );
       expect(created.channelIds).toEqual([channel.id]);
+      // The list names its channels, so the page needs no channel list.
+      const [listed] = await json<{ id: string; channels: unknown }[]>(
+        await apiRequest("GET", `/api/apps/${appRecord.id}/rules?limit=1`),
+      );
+      expect(listed).toEqual(
+        expect.objectContaining({
+          id: created.id,
+          channels: [{ id: channel.id, name: channel.name }],
+        }),
+      );
+      // A rule targets at most 100 channels.
+      expect(
+        (
+          await apiRequest(
+            "PATCH",
+            `/api/apps/${created.appId}/rules/${created.id}`,
+            { channelIds: Array.from({ length: 101 }, () => crypto.randomUUID()) },
+          )
+        ).status,
+      ).toBe(400);
 
       const patched = await json<{ channelIds: string[] }>(
         await apiRequest(
@@ -773,6 +793,12 @@ describe("Alerting (channels, rules, threshold evaluation)", () => {
       );
       expect(second).toHaveLength(1);
       expect(second[0]! > first[0]!).toBe(true);
+      // Searched by prefix, as the editor suggests while the admin types.
+      expect(
+        await json<string[]>(
+          await apiRequest("GET", `/api/apps/${appRecord.id}/measurements?q=cust`),
+        ),
+      ).toEqual(["custom_metric"]);
     });
   });
 

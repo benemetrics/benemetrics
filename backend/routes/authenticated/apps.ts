@@ -138,15 +138,23 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
     },
     { params: ruleParams },
   )
+  // The app's measurement names, by prefix (`q`), for the rule editor.
   .get(
     "/measurements",
-    ({ app, query }) =>
+    ({ app, query: { q, ...page } }) =>
       metricsDAO.listMeasurements({
-        ...query,
+        ...page,
+        prefix: q,
         projectId: app.projectId,
         appId: app.id,
       }),
-    { query: cursorQuery },
+    {
+      query: arktype({
+        "q?": "string <= 200",
+        "cursor?": "string",
+        "limit?": "string.integer.parse",
+      }),
+    },
   )
   .get("/releases", async ({ app }) => {
     const releases = await releaseEventsDAO.list(app.projectId, app.id);

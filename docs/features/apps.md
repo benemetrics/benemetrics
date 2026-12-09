@@ -378,6 +378,12 @@ resolved.
 
 - An alert rule PATCH merges inside `updateMerged`, against the locked row:
   concurrent PATCHes merge onto the latest state instead of overwriting it.
+- A rule carries its target channels twice: `channelIds` for the
+  evaluator and `channels` (named) for the alerts page, which pages its
+  rules and never loads every project channel to name them. A rule targets
+  at most 100 channels. The page's delivery picker, and the project page's
+  channel list, read the channels a page at a time. A save puts the
+  answered row in place instead of reloading the list.
 - A replay's object prefix is built from the scope-checked app row, never
   from the request, so a replay id can only address that app's segments.
 

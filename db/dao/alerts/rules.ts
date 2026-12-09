@@ -11,11 +11,19 @@ import { and, desc, eq, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
 
+// The rule with its target channels: their ids for the evaluator, and named
+// for the alerts page, which then needs no channel list to show them. A
+// rule targets at most 100 (ruleFields).
 const alertRuleWithChannels = {
   ...alertRulePublicFields,
   channelIds: sql<
     string[]
   >`coalesce(jsonb_agg(${alertRuleChannels.channelId} order by ${alertRuleChannels.channelId}) filter (where ${alertRuleChannels.channelId} is not null), '[]'::jsonb)`,
+  channels: sql<{ id: string; name: string }[]>`coalesce((
+    select jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name) order by c.name, c.id)
+    from alert_rule_channels rc join alert_channels c on c.id = rc.channel_id
+    where rc.rule_id = alert_rules.id
+  ), '[]'::jsonb)`,
 };
 
 function selectRulesWithChannels(where?: SQL, conn: DbConn = db) {

@@ -10,6 +10,7 @@ const { readIdTokenClaims, setSessionTokens } = await import("../lib/api");
 const { default: IndexPage } = await import("../routes/index");
 const { default: ProjectPage } = await import("../routes/projects.$projectId.index");
 const { default: SettingsPermissionsPage } = await import("../routes/settings.permissions");
+const { AlertRules } = await import("../components/alert-rules");
 
 // Every request goes through `routes`: a body, a Response, a promise of
 // either (a request still running), or [] when unlisted.
@@ -44,7 +45,7 @@ const projectRoutes = (canWrite: boolean) => ({
     canWrite,
     ...stats,
   },
-  "GET /api/projects/p/channels?limit=100": [
+  "GET /api/projects/p/channels?limit=50": [
     {
       id: "c",
       name: "hook",
@@ -369,6 +370,37 @@ it("finds a user by identity and edits the one picked", async () => {
   expect(await screen.findByLabelText("Allow project for ana@example.com")).toBeTruthy();
   // The users are searched, never all loaded: the empty search came first.
   expect(calls).toContain("GET /api/permissions/grants?q=&limit=50");
+});
+
+it("names a rule's channels and loads more rules a page at a time", async () => {
+  signIn(["dev"]);
+  const alertRule = (id: string) => ({
+    id,
+    name: `Rule ${id}`,
+    trigger: "new_issue",
+    metric: null,
+    operator: null,
+    threshold: null,
+    windowSeconds: null,
+    measurement: null,
+    percentile: null,
+    appId: "x",
+    channels: id === "99" ? [{ id: "c", name: "Pager" }] : [],
+    isEnabled: true,
+    lastTriggeredAt: null,
+    updatedAt: "",
+  });
+  routes = {
+    "GET /api/apps/x/rules?limit=50": Array.from({ length: 50 }, (_, i) => alertRule(String(99 - i))),
+    "GET /api/apps/x/rules?limit=50&cursor=50": [alertRule("1")],
+  };
+  show("/", "/", <AlertRules appId="x" projectId="p" canWrite />);
+  // Named by the rule itself: the project's channels are not looked up.
+  expect(await screen.findByText("Pager")).toBeTruthy();
+  fireEvent.click(screen.getByText("Load more rules"));
+  expect(await screen.findByText("Rule 1")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText("Load more rules")).toBeNull());
+  expect(screen.getAllByText(/^Rule /)).toHaveLength(51);
 });
 
 it("renders Not Found for a malformed project or app id", async () => {

@@ -12,7 +12,8 @@
  *   - One release row per version per app
  *   - Listing only versions with events or sessions, newest first
  *   - Per-release issue summary (new / regressed issues)
- *   - Unreachable releases after the owning app is deleted
+ * The issue classification and the route are unit tested
+ * (backend/unit/releases.test.ts).
  * Runs in-process through app.handle (no listener, no port).
  */
 
@@ -131,102 +132,39 @@ async function waitForRelease(
 }
 
 describe("Releases (auto-created from ingestion)", () => {
-  it("auto-creates a release when an event with a new version is ingested", async () => {
+  it("lists one release per version from the store and envelope endpoints, counting its events", async () => {
     const { projectId, appId, publicKey } = await startTestApp();
-    const eventId = crypto.randomUUID();
     // No release row exists before the first event.
     expect(await listReleases(appId)).toHaveLength(0);
 
-    const response = await ingestStore(projectId, publicKey, {
-      event_id: eventId,
-      release: "1.0.0",
-      message: "boom",
-    });
-    expect(response.status).toBe(200);
+    for (const release of ["1.0.0", "1.0.0", undefined])
+      expect(
+        (
+          await ingestStore(projectId, publicKey, {
+            event_id: crypto.randomUUID(),
+            release,
+            message: "boom",
+          })
+        ).status,
+      ).toBe(200);
+    const viaEnvelope = crypto.randomUUID();
+    expect(
+      (
+        await ingestEnvelope(projectId, publicKey, {
+          event_id: viaEnvelope,
+          release: "1.1.0",
+          message: "via envelope",
+        })
+      ).status,
+    ).toBe(200);
+    await waitForStoredEvent(viaEnvelope);
 
-    const release = await waitForRelease(appId, "1.0.0");
-    expect(release.version).toBe("1.0.0");
-    expect(release.eventCount).toBe(1);
-    expect(release.firstSeen).toBeTypeOf("string");
-    expect(release.lastSeen).toBe(release.firstSeen);
-  });
-
-  it("updates metrics as more events for the same version arrive", async () => {
-    const { projectId, appId, publicKey } = await startTestApp();
-
-    const first = crypto.randomUUID();
-    await ingestStore(projectId, publicKey, {
-      event_id: first,
-      release: "2.0.0",
-      message: "one",
-    });
-    const second = crypto.randomUUID();
-    await ingestStore(projectId, publicKey, {
-      event_id: second,
-      release: "2.0.0",
-      message: "two",
-    });
-
-    const release = await waitForRelease(appId, "2.0.0", 2);
-    expect(release.eventCount).toBe(2);
-    expect(release.firstSeen).toBeTypeOf("string");
-    expect(release.lastSeen).toBeTypeOf("string");
-    expect(String(release.firstSeen) <= String(release.lastSeen)).toBe(true);
-  });
-
-  it("creates a separate release row for each version", async () => {
-    const { projectId, appId, publicKey } = await startTestApp();
-
-    await ingestStore(projectId, publicKey, {
-      event_id: crypto.randomUUID(),
-      release: "3.0.0",
-    });
-    await ingestStore(projectId, publicKey, {
-      event_id: crypto.randomUUID(),
-      release: "3.1.0",
-    });
-    await ingestStore(projectId, publicKey, {
-      event_id: crypto.randomUUID(),
-      release: "3.0.0",
-    });
-
-    const v30 = await waitForRelease(appId, "3.0.0", 2);
-    const v31 = await waitForRelease(appId, "3.1.0", 1);
-    expect(v30.eventCount).toBe(2);
-    expect(v31.eventCount).toBe(1);
-
-    const listed = await listReleases(appId);
-    expect(listed).toHaveLength(2);
-  });
-
-  it("tracks releases sent through the envelope endpoint", async () => {
-    const { projectId, appId, publicKey } = await startTestApp();
-    const eventId = crypto.randomUUID();
-
-    const response = await ingestEnvelope(projectId, publicKey, {
-      event_id: eventId,
-      release: "4.0.0",
-      message: "via envelope",
-    });
-    expect(response.status).toBe(200);
-
-    const release = await waitForRelease(appId, "4.0.0");
-    expect(release.eventCount).toBe(1);
-  });
-
-  it("ignores events without a release field", async () => {
-    const { projectId, appId, publicKey } = await startTestApp();
-    const eventId = crypto.randomUUID();
-
-    const response = await ingestStore(projectId, publicKey, {
-      event_id: eventId,
-      message: "no release",
-    });
-    expect(response.status).toBe(200);
-    await waitForStoredEvent(eventId);
-
-    const listed = await listReleases(appId);
-    expect(listed).toHaveLength(0);
+    const first = await waitForRelease(appId, "1.0.0", 2);
+    expect(first.eventCount).toBe(2);
+    expect(first.firstSeen <= first.lastSeen).toBe(true);
+    expect((await waitForRelease(appId, "1.1.0")).eventCount).toBe(1);
+    // The event without a release lists none.
+    expect(await listReleases(appId)).toHaveLength(2);
   });
 
   it("orders the list by first event, newest first", async () => {
@@ -361,26 +299,5 @@ describe("Releases (auto-created from ingestion)", () => {
     expect(page.releases.find((row) => row.appId === appId)?.release).toBe(
       "7.0.0",
     );
-  });
-
-  it("stops listing releases once the owning app is deleted", async () => {
-    const { projectId, appId, publicKey } = await startTestApp();
-
-    await ingestStore(projectId, publicKey, {
-      event_id: crypto.randomUUID(),
-      release: "10.0.0",
-      message: "doomed",
-    });
-    await waitForRelease(appId, "10.0.0");
-
-    const response = await apiRequest(
-      "DELETE",
-      `/api/projects/${projectId}/apps/${appId}`,
-    );
-    expect(response.status).toBe(200);
-
-    // The app is out of scope after deletion, so its releases are gone too.
-    const after = await apiRequest("GET", `/api/apps/${appId}/releases`);
-    expect(after.status).toBe(404);
   });
 });

@@ -3,17 +3,20 @@ import { appDAO } from "db/dao/apps";
 import { events, metrics, TOPICS } from "../nats";
 import { api } from "../api";
 import type { BenemetricsEventMessage } from "../protocol/events";
+import * as objectStoreModule from "../object-store";
+import * as sourceMaps from "../source-maps";
+import { replayObjectPrefix } from "../domain/ingest";
 
 const projectId = "0190f5a0-0000-7000-8000-000000000001";
 const appId = "0190f5a0-0000-7000-8000-00000000000a";
 const publicKey = "0".repeat(32);
 
-/** A service app behind the key, with the NATS pushes captured. */
-function sdkApp() {
+/** An app behind the key (a service app by default), with the NATS pushes captured. */
+function sdkApp(platform = "service") {
   spyOn(appDAO, "findByPublicKey").mockResolvedValue({
     id: appId,
     projectId,
-    platform: "service",
+    platform,
     publicKey,
     logConfig: null,
   });
@@ -261,5 +264,135 @@ describe("OTLP traces", () => {
     for (const body of ['{"foo":"bar"}', "0a120a08011200"])
       expect((await ingest("otlp/v1/traces", body)).status).toBe(400);
     expect(pushed).not.toHaveBeenCalled();
+  });
+});
+
+describe("replay offload", () => {
+  const start = 1_700_000_000_000;
+  const recording = (startMs = start) => [
+    { type: 4, timestamp: startMs },
+    { type: 3, timestamp: startMs + 5 },
+  ];
+  const envelope = (
+    header: Record<string, unknown>,
+    items: [string, unknown][],
+  ) =>
+    [
+      JSON.stringify(header),
+      ...items.flatMap(([type, payload]) => [
+        JSON.stringify({ type }),
+        JSON.stringify(payload),
+      ]),
+    ].join("\n");
+  const keyOf = (replayKey: string, eventId: string, index: number) =>
+    `${replayObjectPrefix(projectId, appId, replayKey)}${String(start).padStart(16, "0")}-${eventId}-${index}.json`;
+
+  /** A frontend app over an in-memory object store. */
+  function offload(write: () => Promise<void> = async () => {}) {
+    const { pushed } = sdkApp("frontend");
+    const writes = new Map<string, string>();
+    const store = spyOn(objectStoreModule, "objectStore").mockReturnValue({
+      write: async (key: string, body: string) => {
+        await write();
+        writes.set(key, body);
+      },
+      delete: async () => {},
+    } as never);
+    spyOn(sourceMaps, "symbolicateFrames").mockResolvedValue(undefined);
+    const items = () =>
+      JSON.parse(stored(pushed).at(-1)!.envelopeItems) as {
+        header: { type: string };
+        payload: unknown;
+      }[];
+    return { writes, store, items };
+  }
+
+  it("writes a recording under its replay id and segment start, keeping only its key", async () => {
+    const { writes, items } = offload();
+    const id = crypto.randomUUID();
+    const replayEvent = { replay_id: "r1", segment_id: 3 };
+
+    await ingest(
+      "envelope/",
+      envelope({ event_id: id }, [
+        ["replay_event", replayEvent],
+        ["replay_recording", recording()],
+      ]),
+    );
+
+    const key = keyOf("r1", id, 1);
+    expect([...writes]).toEqual([[key, JSON.stringify(recording())]]);
+    expect(items().map(({ payload }) => payload)).toEqual([
+      replayEvent,
+      { key },
+    ]);
+  });
+
+  it("keys a recording by the error's replay context, else by the stored event's id", async () => {
+    const { writes } = offload();
+    const id = crypto.randomUUID();
+
+    await ingest(
+      "envelope/",
+      envelope({ event_id: id }, [
+        ["event", { contexts: { replay: { replay_id: "r2" } } }],
+        ["replay_recording", recording()],
+      ]),
+    );
+    await ingest(
+      "envelope/",
+      envelope({ event_id: id }, [["replay_recording", recording()]]),
+    );
+    // No header id: the segment is named after the id the event is stored under.
+    const response = await ingest(
+      "envelope/",
+      envelope({}, [
+        ["replay_event", { replay_id: "r3" }],
+        ["replay_recording", recording()],
+      ]),
+    );
+    const { id: storedId } = (await response.json()) as { id: string };
+
+    expect([...writes.keys()]).toEqual([
+      keyOf("r2", id, 1),
+      keyOf(id, id, 0),
+      keyOf("r3", storedId, 1),
+    ]);
+  });
+
+  it("keeps a recording inline when the object store write fails", async () => {
+    spyOn(console, "error").mockImplementation(() => {});
+    const { items } = offload(() => Promise.reject(new Error("down")));
+
+    const response = await ingest(
+      "envelope/",
+      envelope({ event_id: crypto.randomUUID() }, [
+        ["replay_recording", recording()],
+      ]),
+    );
+
+    expect(response.status).toBe(200);
+    expect(items()[0]!.payload).toEqual(recording());
+  });
+
+  it("drops a service app's replay items and keeps the rest", async () => {
+    const { pushed } = sdkApp();
+    const store = spyOn(objectStoreModule, "objectStore");
+
+    await ingest(
+      "envelope/",
+      envelope({ event_id: crypto.randomUUID() }, [
+        ["event", { message: "kept" }],
+        ["replay_event", { replay_id: "r" }],
+        ["replay_recording", recording()],
+      ]),
+    );
+
+    expect(
+      JSON.parse(stored(pushed)[0]!.envelopeItems).map(
+        (item: { header: { type: string } }) => item.header.type,
+      ),
+    ).toEqual(["event"]);
+    expect(store).not.toHaveBeenCalled();
   });
 });

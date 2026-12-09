@@ -4,14 +4,14 @@
  * The retention TTL lives on the ClickHouse events table: the admin reads
  * the live value back from the table definition and changes it. Boot seeds
  * the default only when the table carries no TTL, so an admin change is
- * never overwritten.
+ * never overwritten. The route's validation and auth are unit tested
+ * (backend/unit/settings.test.ts).
  *
  * Runs in-process through app.handle (no listener, no port).
  */
 
 import { describe, it, expect, beforeAll } from "bun:test";
-import { oidcProvider } from "e2e/oidc-provider";
-import { TEST_ORIGIN, makeApiRequest, json, uniq } from "./test-helpers";
+import { TEST_ORIGIN, makeApiRequest, json } from "./test-helpers";
 const adminRequest = makeApiRequest(() => TEST_ORIGIN);
 
 interface TtlResponse {
@@ -94,66 +94,6 @@ describe("Event retention TTL", () => {
     expect((await json<TtlResponse>(read)).events.interval).toBeNull();
 
     await adminRequest("PUT", "/api/settings/events-ttl", {
-      amount: 1,
-      unit: "month",
-    });
-  });
-
-  it("rejects an out-of-range retention", async () => {
-    const response = await adminRequest("PUT", "/api/settings/events-ttl", {
-      amount: 5000,
-      unit: "month",
-    });
-    expect(response.status).toBe(400);
-  });
-
-  it("rejects unauthenticated reads and writes", async () => {
-    const read = await adminRequest(
-      "GET",
-      "/api/settings/events-ttl",
-      undefined,
-      "",
-    );
-    expect(read.status).toBe(401);
-
-    const write = await adminRequest(
-      "PUT",
-      "/api/settings/events-ttl",
-      { amount: 2, unit: "month" },
-      "",
-    );
-    expect(write.status).toBe(401);
-  });
-
-  it("refuses a non-admin writer (403) and keeps the retention", async () => {
-    const group = `ttl-writer-${uniq()}`;
-    await adminRequest("POST", "/api/permissions/rules", {
-      name: group,
-      group,
-      projectIds: [],
-      isEnabled: true,
-      canWrite: true,
-    });
-    const token = `Bearer ${await oidcProvider.sign({
-      claims: { sub: `ttl-${uniq()}`, groups: [group] },
-    })}`;
-
-    expect(
-      (await adminRequest("GET", "/api/settings/events-ttl", undefined, token))
-        .status,
-    ).toBe(403);
-    expect(
-      (
-        await adminRequest(
-          "PUT",
-          "/api/settings/events-ttl",
-          { amount: 2, unit: "month" },
-          token,
-        )
-      ).status,
-    ).toBe(403);
-    const read = await adminRequest("GET", "/api/settings/events-ttl");
-    expect((await json<TtlResponse>(read)).events.interval).toEqual({
       amount: 1,
       unit: "month",
     });

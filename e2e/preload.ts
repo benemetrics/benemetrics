@@ -1,7 +1,7 @@
 /**
- * Test preload: every test file runs the real app against an in-memory
- * PGlite database (see db/index.ts) and the real NATS + ClickHouse
- * services the suite requires. Connections are
+ * Test preload: every test file runs the real app against a Postgres
+ * database of its own (see db/test-database.ts) and the real NATS +
+ * ClickHouse services the suite requires. Connections are
  * opened before each file and closed after it so WASM memory and sockets
  * do not accumulate across the suite.
  *
@@ -13,13 +13,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 // The test environment comes first: the backend reads the settings at
 // import time.
-import "./test-env";
+import { database } from "./test-env";
 import "../backend/arktype-config";
 // The identity provider stub configures OIDC_* at import time: the backend
 // discovers the provider when it boots, so it must come before any backend
 // module is loaded.
 import "./oidc-provider";
-import { closeDb } from "db";
 import { forget, keys } from "../backend/cache";
 import { closeClickHouse, initClickHouse } from "../clickhouse";
 import { oidcProvider } from "./oidc-provider";
@@ -29,7 +28,10 @@ import { redis } from "bun";
 // lock and purged the streams. A static import would evaluate while
 // `test-env` is suspended on the lock (Bun evaluates the sibling import),
 // starting a consumer before the run owns the shared NATS streams.
-const { stopConsumers } = await import("../backend/consumer");
+const { startConsumers, stopConsumers } = await import("../backend/consumer");
+startConsumers();
+// After `test-env` set DATABASE_URL to this file's database.
+const { closeDb } = await import("db");
 
 // WebView profile cleanup and test lifecycle hooks below; NATS stream
 // purges and test consumer setup live in ./test-env.ts so they run before
@@ -104,6 +106,7 @@ afterAll(async () => {
   await stopConsumers();
   await closeClickHouse();
   await closeDb();
+  await database.drop();
   // Purge leftover backlog so the next file starts clean. (Purge only:
   // the single shared consumer set must keep its durables.)
   await purgeNatsStreams();

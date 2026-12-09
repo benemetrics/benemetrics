@@ -53,7 +53,8 @@ export const alertChannelDAO = {
   // that never saw the secrets cannot wipe them ("" clears). A type change
   // replaces the config: the old type's secrets would not be redacted under
   // the new type's keys. Merged in SQL (SET reads the stored row) so
-  // concurrent PATCHes never overwrite each other's config.
+  // concurrent PATCHes never overwrite each other's config. `::text` first:
+  // Bun SQL would JSON-encode a string bound straight to jsonb.
   update: (
     projectId: string,
     id: string,
@@ -67,8 +68,8 @@ export const alertChannelDAO = {
       .set({
         ...data,
         config: sql`CASE WHEN ${data.type ?? null}::text <> ${alertChannels.type}
-          THEN ${JSON.stringify(config)}::jsonb
-          ELSE ${alertChannels.config} || ${JSON.stringify(config)}::jsonb END`,
+          THEN ${JSON.stringify(config)}::text::jsonb
+          ELSE ${alertChannels.config} || ${JSON.stringify(config)}::text::jsonb END`,
       })
       .where(
         and(eq(alertChannels.projectId, projectId), eq(alertChannels.id, id)),

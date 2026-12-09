@@ -49,6 +49,27 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql
 
+  # The DAO tests' server: drizzle-orm-test creates a database per test file
+  # and drops it after. Throwaway data, so it lives in memory, without
+  # durability, which makes creating and filling databases fast.
+  postgres-test:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    command:
+      [
+        "postgres",
+        "-c", "fsync=off",
+        "-c", "synchronous_commit=off",
+        "-c", "full_page_writes=off",
+        "-c", "max_connections=200",
+      ]
+    tmpfs:
+      - /var/lib/postgresql
+    ports:
+      - "5433:5432"
+
   valkey:
     image: valkey/valkey:8-alpine
     command: ["valkey-server", "--save", "", "--appendonly", "no"]

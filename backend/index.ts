@@ -1,10 +1,7 @@
 import "./arktype-config";
-import { Elysia, ElysiaCustomStatusResponse } from "elysia";
+import { Elysia } from "elysia";
+import { api } from "./api";
 import { staticPlugin } from "@elysiajs/static";
-import {
-  foreignKeyViolationConstraint,
-  uniqueViolationConstraint,
-} from "db/pg-errors";
 import { initClickHouse, retentionCutoff, retentionDAO } from "clickhouse";
 import { setBucketTtl } from "./s3-ttl";
 import { join } from "node:path";
@@ -14,10 +11,6 @@ import { startMetricsScraper } from "./domain/prometheus";
 import { issueDAO } from "db/dao/issues";
 import { permissionRuleDAO } from "db/dao/permissions/rules";
 import { forget, keys } from "./cache";
-import { publicRoutes } from "./routes/public";
-import { authenticatedRoutes } from "./routes/authenticated";
-import { adminRoutes } from "./routes/admin";
-import { openFeatureRoutes } from "./routes/public/ofrep";
 
 // The side-effects consumers live in `backend/consumer-entry.ts` and never
 // start here: every API replica importing them would duplicate each durable
@@ -29,11 +22,6 @@ const SERVER_PORT = Number(process.env.PORT) || 31337;
 // whose sources include it, so the cached scopes are retired.
 await permissionRuleDAO.setAdminGroup(process.env.OIDC_ADMIN_GROUP ?? "admin");
 await forget(keys.scopes);
-
-export const api = new Elysia({ name: "api", prefix: "/api" })
-  .use(publicRoutes)
-  .use(authenticatedRoutes)
-  .use(adminRoutes);
 
 export const app = new Elysia({
   serve: {
@@ -49,60 +37,16 @@ export const app = new Elysia({
     },
   },
 })
-  .onError(({ code, error, set }) => {
-    if (error instanceof ElysiaCustomStatusResponse) {
-      set.status = error.code;
-      return error.response;
-    }
-    if (code === "VALIDATION") {
-      set.status = 400;
-      return { error: "Invalid request", details: error };
-    }
-    // A body that does not parse as its content type (e.g. malformed JSON).
-    if (code === "PARSE") {
-      set.status = 400;
-      return { error: "Invalid request body" };
-    }
-    if (code === "NOT_FOUND") {
-      set.status = 404;
-      return { error: "Not found" };
-    }
-    // An empty update (e.g. PATCH with `{}`) reaches Drizzle's `.set({})`,
-    // which throws "No values to set" client-side. That is a bad request,
-    // not a server failure.
-    if (error instanceof Error && error.message === "No values to set") {
-      set.status = 400;
-      return { error: "No fields to update" };
-    }
-    const constraint = uniqueViolationConstraint(error);
-    if (constraint) {
-      console.error(`[CONFLICT] unique constraint violated: ${constraint}`);
-      set.status = 409;
-      return {
-        error: `A resource with the same unique key already exists (${constraint})`,
-      };
-    }
-    const foreignKey = foreignKeyViolationConstraint(error);
-    if (foreignKey) {
-      console.error(`[CONFLICT] foreign key violated: ${foreignKey}`);
-      set.status = 409;
-      return { error: `Foreign key violated (${foreignKey})` };
-    }
-    console.error(
-      `[${code}] ${error instanceof Error ? error.message : String(error)}`,
-    );
-    set.status = 500;
-    return { error: "Internal Server Error" };
-  })
+  // First: its global error mapping applies only to routes registered after
+  // it, and the static plugin's routes must answer 404 as JSON too.
+  .use(api)
   .use(
     await staticPlugin({
       assets: join(import.meta.dir, "../frontend/public"),
       prefix: "/",
       bunFullstack: true,
     }),
-  )
-  .use(api)
-  .use(openFeatureRoutes);
+  );
 
 if (import.meta.main) {
   app.listen(SERVER_PORT, async () => {

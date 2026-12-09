@@ -1219,8 +1219,6 @@ describe("Projects & Apps Management", () => {
   });
 
   it("deletes each app once across repeated deletes", async () => {
-    // PGlite has one connection, so these run one after another: this checks
-    // the results, not lock interplay (see projects.md).
     const project = (await (
       await apiRequest("POST", "/api/projects", { name: "Racing" })
     ).json()) as { id: string };

@@ -1,56 +1,25 @@
-const MAX_CAUSE_DEPTH = 10;
-
-export function uniqueViolationConstraint(err: unknown): string | undefined {
-  let current: unknown = err;
-  for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth += 1) {
-    if (typeof current !== "object" || current === null) return undefined;
-
-    const candidate = current as {
-      code?: unknown;
-      constraint?: unknown;
-      message?: unknown;
-      cause?: unknown;
-    };
-    if (candidate.code === "23505" || candidate.code === 23505) {
-      if (typeof candidate.constraint === "string") return candidate.constraint;
-
-      const match =
-        typeof candidate.message === "string"
-          ? /duplicate key value violates unique constraint "([^"]+)"/.exec(
-              candidate.message,
-            )
-          : null;
-      if (match?.[1]) return match[1];
-    }
-    current = candidate.cause;
-  }
-  return undefined;
-}
-
-export function foreignKeyViolationConstraint(
+/**
+ * The constraint a Postgres error violated, if its SQLSTATE is `sqlstate`
+ * ("23505" unique, "23503" foreign key); "unknown" when it names none. Bun
+ * SQL puts the SQLSTATE in `errno` (its `code` is
+ * ERR_POSTGRES_SERVER_ERROR) and the constraint's name in `constraint`.
+ * Drizzle wraps the error, so the causes are walked.
+ */
+export function violatedConstraint(
   err: unknown,
+  sqlstate: string,
 ): string | undefined {
-  let current: unknown = err;
-  for (let depth = 0; depth < MAX_CAUSE_DEPTH; depth += 1) {
+  let current = err;
+  for (let depth = 0; depth < 10; depth += 1) {
     if (typeof current !== "object" || current === null) return undefined;
-
-    const candidate = current as {
-      code?: unknown;
+    const { errno, constraint, cause } = current as {
+      errno?: unknown;
       constraint?: unknown;
-      message?: unknown;
       cause?: unknown;
     };
-    if (candidate.code === "23503" || candidate.code === 23503) {
-      if (typeof candidate.constraint === "string") return candidate.constraint;
-
-      const match =
-        typeof candidate.message === "string"
-          ? /violates foreign key constraint "([^"]+)"/.exec(candidate.message)
-          : null;
-      if (match?.[1]) return match[1];
-      return "unknown";
-    }
-    current = candidate.cause;
+    if (errno === sqlstate)
+      return typeof constraint === "string" ? constraint : "unknown";
+    current = cause;
   }
   return undefined;
 }

@@ -81,7 +81,9 @@ async function setVariants(
       flagId,
       key: variant.key,
       name: variant.name,
-      value: variant.value,
+      // `::text` first: Bun SQL binds a boolean or number as that type,
+      // which Postgres refuses for jsonb.
+      value: sql`${JSON.stringify(variant.value)}::text::jsonb`,
       weight: variant.weight,
       position,
     })),

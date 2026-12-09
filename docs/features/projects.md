@@ -263,9 +263,8 @@ The page never loads every rule, grant or link:
   naks with a 5 s delay. No lock is needed: deletes racing on one app
   (the route, this job, the app's job) each re-check the row (Read
   Committed), so the app is returned once.
-- The tests run on PGlite, a single connection, so they cannot interleave
-  transactions: they check the results of the deletes, not their locks.
-  The lock interplay was checked by hand on Postgres, with two sessions.
+- The tests run on Postgres with a pool of connections, so concurrent
+  requests interleave their transactions as in production.
 - Creating a project or an app forgets nothing: the new links reach every
   cached source, and no cached answer is for a project that did not exist.
   A grant or rule write calls `forget(keys.scopes)`. A project or app

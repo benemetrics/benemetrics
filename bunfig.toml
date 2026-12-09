@@ -1,8 +1,8 @@
 [serve.static]
 plugins = ["bun-plugin-tailwind", "./frontend/auth-env-plugin.ts"]
 
+# Each suite names its own preload (package.json scripts).
 [test]
-preload = ["./e2e/preload.ts"]
 coveragePathIgnorePatterns = [
   "backend/tests/**",
   "e2e/**",

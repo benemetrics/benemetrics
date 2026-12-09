@@ -8,7 +8,6 @@
  */
 
 import { describe, it, expect } from "bun:test";
-import { uniqueViolationConstraint } from "db/pg-errors";
 import { appSdkDAO, appDAO } from "db/dao/apps";
 import { projectDAO } from "db/dao/projects";
 import { alertRuleDAO } from "db/dao/alerts/rules";
@@ -35,83 +34,6 @@ async function makeApp(projectId: string) {
     platform: "frontend",
   }).then((app) => app!);
 }
-
-describe("uniqueViolationConstraint", () => {
-  it("reads the constraint from the code + constraint fields", () => {
-    expect(
-      uniqueViolationConstraint(
-        Object.assign(new Error("duplicate"), {
-          code: "23505",
-          constraint: "users_email_key",
-        }),
-      ),
-    ).toBe("users_email_key");
-    expect(
-      uniqueViolationConstraint(
-        Object.assign(new Error("duplicate"), {
-          code: 23505,
-          constraint: "numeric_code",
-        }),
-      ),
-    ).toBe("numeric_code");
-  });
-
-  it("falls back to the PostgreSQL message", () => {
-    expect(
-      uniqueViolationConstraint(
-        Object.assign(
-          new Error(
-            'duplicate key value violates unique constraint "releases_app_id_version_index"',
-          ),
-          { code: "23505" },
-        ),
-      ),
-    ).toBe("releases_app_id_version_index");
-  });
-
-  it("walks the cause chain", () => {
-    const inner = Object.assign(new Error("duplicate"), {
-      code: "23505",
-      constraint: "nested_constraint",
-    });
-    const outer = Object.assign(new Error("wrapped"), { cause: inner });
-    expect(uniqueViolationConstraint(outer)).toBe("nested_constraint");
-  });
-
-  it("returns undefined for non-objects, other codes and missing constraints", () => {
-    expect(uniqueViolationConstraint("not an error")).toBeUndefined();
-    expect(uniqueViolationConstraint(null)).toBeUndefined();
-    expect(
-      uniqueViolationConstraint(
-        Object.assign(new Error("foreign key"), {
-          code: "23503",
-          constraint: "fk",
-        }),
-      ),
-    ).toBeUndefined();
-    expect(
-      uniqueViolationConstraint(
-        Object.assign(new Error("duplicate with no constraint"), {
-          code: "23505",
-        }),
-      ),
-    ).toBeUndefined();
-    // A non-string message cannot be scanned; the constraint stays unknown.
-    expect(
-      uniqueViolationConstraint({ code: "23505", message: 42 }),
-    ).toBeUndefined();
-  });
-
-  it("stops after ten cause levels", () => {
-    const inner = Object.assign(new Error("duplicate"), {
-      code: "23505",
-      constraint: "too_deep",
-    });
-    let outer: { cause?: unknown } = inner;
-    for (let depth = 0; depth < 10; depth += 1) outer = { cause: outer };
-    expect(uniqueViolationConstraint(outer)).toBeUndefined();
-  });
-});
 
 describe("rotatePublicKey", () => {
   it("mints a fresh database-side key", async () => {

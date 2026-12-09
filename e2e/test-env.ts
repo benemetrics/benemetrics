@@ -9,6 +9,11 @@
  * before any backend import; test-env is imported by preload.)
  */
 import { acquireTestLock } from "./test-lock";
+import { testDatabase } from "../db/test-database";
+
+// A database of its own for this file, dropped by the preload's afterAll.
+export const database = await testDatabase();
+process.env.DATABASE_URL = database.url;
 
 // The object store is S3-required (compose RustFS). These must come before
 // any backend import: Bun's global `s3` client reads them at first use, and

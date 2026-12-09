@@ -5,7 +5,10 @@
   "private": true,
   "scripts": {
     "typecheck": "bun check",
-    "test": "bun test --parallel=1 --timeout=30000 backend/tests/ e2e/",
+    "test": "bun run test:unit && bun run test:dao && bun run test:integration",
+    "test:unit": "bun test --parallel --preload ./backend/unit/preload.ts backend/unit/",
+    "test:dao": "bun test --parallel --preload ./db/tests/preload.ts db/tests/",
+    "test:integration": "bun test --parallel=1 --timeout=30000 --preload ./e2e/preload.ts backend/tests/ e2e/",
     "dev": "bun --hot backend/index.ts",
     "start": "bun backend/index.ts",
     "postinstall": "bun install --cwd frontend --silent",
@@ -16,7 +19,6 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1164.0",
     "@clickhouse/client": "^1.24.1",
-    "@electric-sql/pglite": "^0.5.10",
     "@elysia/cron": "^1.4.2",
     "@elysiajs/eden": "^1.4.9",
     "@elysiajs/static": "^1.4.12",

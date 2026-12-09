@@ -4,7 +4,6 @@
  */
 import { describe, it, expect } from "bun:test";
 import { projectDAO } from "db/dao/projects";
-import { foreignKeyViolationConstraint } from "db/pg-errors";
 import { resolveSegments } from "../domain/flag-validation";
 import { mergeParams, raw, where } from "clickhouse/params";
 import { handleFetch, TEST_ORIGIN, uniq } from "./test-helpers";
@@ -52,25 +51,3 @@ describe("auth guards", () => {
   });
 });
 
-describe("FK error extraction", () => {
-  it("extracts foreign-key constraint names from nested errors", () => {
-    expect(
-      foreignKeyViolationConstraint({ code: "23503", constraint: "fk_direct" }),
-    ).toBe("fk_direct");
-    expect(
-      foreignKeyViolationConstraint({
-        code: 23503,
-        message:
-          'insert or update violates foreign key constraint "fk_message"',
-      }),
-    ).toBe("fk_message");
-    expect(foreignKeyViolationConstraint({ code: "23503" })).toBe("unknown");
-    expect(
-      foreignKeyViolationConstraint({
-        cause: { code: "23503", constraint: "fk_nested" },
-      }),
-    ).toBe("fk_nested");
-    expect(foreignKeyViolationConstraint(null)).toBeUndefined();
-    expect(foreignKeyViolationConstraint({ code: "other" })).toBeUndefined();
-  });
-});

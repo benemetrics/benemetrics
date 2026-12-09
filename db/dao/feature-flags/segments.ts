@@ -61,7 +61,9 @@ async function setSegmentRules(
       position,
       attribute: rule.attribute,
       operator: rule.operator,
-      value: rule.value ?? null,
+      // `::text` first: Bun SQL binds a boolean or number as that type,
+      // which Postgres refuses for jsonb.
+      value: sql`${JSON.stringify(rule.value ?? null)}::text::jsonb`,
     })),
   );
 }

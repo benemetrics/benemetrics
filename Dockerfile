@@ -28,13 +28,9 @@ RUN OIDC_ISSUER="$OIDC_ISSUER" \
     OIDC_ALLOW_INSECURE_HTTP="$OIDC_ALLOW_INSECURE_HTTP" \
     bun run build
 
-# Drizzle reads db/migrations and the PGlite fallback loads its WASM/data
-# assets from disk at runtime, relative to the bundle directory
-RUN cp -r db/migrations dist/migrations \
- && cp node_modules/@electric-sql/pglite/dist/pglite.data \
-       node_modules/@electric-sql/pglite/dist/pglite.wasm \
-       node_modules/@electric-sql/pglite/dist/initdb.wasm \
-       dist/
+# Drizzle reads db/migrations from disk at runtime, relative to the bundle
+# directory
+RUN cp -r db/migrations dist/migrations
 
 # Production stage
 FROM oven/bun:1-slim

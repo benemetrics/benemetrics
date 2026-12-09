@@ -1,5 +1,5 @@
 # Frontend unit tests use Bun's test runner and touch no backend services.
-# This local config intentionally defines an empty [test] section so the
-# repository-root bunfig.toml preload (NATS/ClickHouse/PGlite) is not
-# inherited when running `bun test src/test` from this package.
+# This local config intentionally defines an empty [test] section so no
+# repository-root test settings are inherited when running `bun test
+# src/test` from this package.
 [test]

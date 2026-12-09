@@ -1,8 +1,8 @@
 /**
  * Hop 5: live views. The issue tracker publishes each ingest batch, and
  * ingest each event, to the LIVE stream; `GET /api/apps/:appId/issues/live`
- * and `/events/live` stream the app's lines to the browser as JSON lines,
- * behind the same token and access checks as every app route.
+ * and `/events/live` stream the app's lines to the browser as JSON lines.
+ * Their token and access checks are unit tested (backend/unit/apps.test.ts).
  */
 
 import { describe, it, expect } from "bun:test";
@@ -30,18 +30,22 @@ const digest = (title: string): IssueDigest => ({
   tags: {},
 });
 
-const live = (path: string, since: string, headers: object = ADMIN_HEADERS) =>
-  handleFetch(`${TEST_ORIGIN}/api/apps/${path}/live?since=${encodeURIComponent(since)}`, {
-    headers: headers as Record<string, string>,
-  });
+const live = (path: string, since: string) =>
+  handleFetch(
+    `${TEST_ORIGIN}/api/apps/${path}/live?since=${encodeURIComponent(since)}`,
+    { headers: ADMIN_HEADERS },
+  );
 
 /** The stream's first `count` lines, parsed; the stream is closed afterwards. */
 async function lines(response: Response, count: number) {
   expect(response.status).toBe(200);
   expect(response.headers.get("content-type")).toBe("application/x-ndjson");
-  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  const reader = response
+    .body!.pipeThrough(new TextDecoderStream())
+    .getReader();
   let text = "";
-  while (text.split("\n").length <= count) text += (await reader.read()).value ?? "";
+  while (text.split("\n").length <= count)
+    text += (await reader.read()).value ?? "";
   await reader.cancel();
   return text
     .split("\n")
@@ -50,31 +54,34 @@ async function lines(response: Response, count: number) {
 }
 
 describe("Hop 5: live views", () => {
-  it("asks for a token and for access to the app", async () => {
-    const app = await startTestApp();
-    const since = new Date().toISOString();
-    expect((await live(`${app.appId}/issues`, since, {})).status).toBe(401);
-    expect((await live(`${crypto.randomUUID()}/issues`, since)).status).toBe(404);
-    expect((await live(`${app.appId}/events`, since, {})).status).toBe(401);
-    expect((await live(`${crypto.randomUUID()}/events`, since)).status).toBe(404);
-  });
-
   it("streams the app's issue batches, resuming from `since`", async () => {
     const app = await startTestApp();
     const other = await startTestApp();
     const since = new Date().toISOString();
     // Another app's batch first: it must not reach this app's stream.
-    await applyIngestedEvent(other.appId, [digest("elsewhere")], since, other.projectId);
+    await applyIngestedEvent(
+      other.appId,
+      [digest("elsewhere")],
+      since,
+      other.projectId,
+    );
     const opened = digest("live one");
     await applyIngestedEvent(app.appId, [opened], since, app.projectId);
 
-    const [start, line] = await lines(await live(`${app.appId}/issues`, since), 2);
+    const [start, line] = await lines(
+      await live(`${app.appId}/issues`, since),
+      2,
+    );
     // First the start time, to resume from.
     expect(start).toEqual({ receivedAt: since });
     expect(line.receivedAt).toBe(since);
     expect(line.digests).toEqual([opened]);
     expect(line.newIssues).toEqual([
-      { id: expect.any(String), fingerprint: opened.fingerprint, title: "live one" },
+      {
+        id: expect.any(String),
+        fingerprint: opened.fingerprint,
+        title: "live one",
+      },
     ]);
     expect(line.regressions).toEqual([]);
   });
@@ -93,11 +100,20 @@ describe("Hop 5: live views", () => {
       type: "store" as const,
     });
     const elsewhere = message(other.appId, other.projectId);
-    await dispatchIngestedEvent({ projectId: other.projectId, id: other.appId }, elsewhere);
+    await dispatchIngestedEvent(
+      { projectId: other.projectId, id: other.appId },
+      elsewhere,
+    );
     const event = message(app.appId, app.projectId);
-    await dispatchIngestedEvent({ projectId: app.projectId, id: app.appId }, event);
+    await dispatchIngestedEvent(
+      { projectId: app.projectId, id: app.appId },
+      event,
+    );
 
-    const [start, line] = await lines(await live(`${app.appId}/events`, since), 2);
+    const [start, line] = await lines(
+      await live(`${app.appId}/events`, since),
+      2,
+    );
     expect(start).toEqual({ receivedAt: since });
     expect(line).toEqual({
       id: event.id,

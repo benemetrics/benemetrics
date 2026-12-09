@@ -73,4 +73,32 @@ describe("Hop 2: NATS -> ClickHouse", () => {
     });
     expect(data.filter((event) => event.id === eventId)).toHaveLength(1);
   });
+
+  // An SDK retry is a new message for the same event id, received later.
+  it.todo("stores a retried event id once", async () => {
+    const app = await startTestApp();
+    const eventId = crypto.randomUUID();
+    for (const offset of [0, 1000]) {
+      const { seq } = await publishEventMessage(
+        {
+          id: eventId,
+          projectId: app.projectId,
+          appId: app.appId,
+          envelopeHeader: JSON.stringify({ event_id: eventId }),
+          envelopeItems: "[]",
+          receivedAt: new Date(Date.now() + offset).toISOString(),
+          type: "envelope",
+        },
+        app.projectId,
+        app.appId,
+      );
+      await waitForConsumerAck("clickhouse-events", seq);
+    }
+
+    const data = await eventsDAO.list({
+      projectId: app.projectId,
+      limit: 100,
+    });
+    expect(data.filter((event) => event.id === eventId)).toHaveLength(1);
+  });
 });

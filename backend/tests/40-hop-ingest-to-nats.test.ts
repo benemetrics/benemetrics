@@ -97,18 +97,6 @@ describe("Hop 1: ingest -> NATS", () => {
     expect(digests[0]!.type).toBe("message");
   }, 20000);
 
-  it("rejects an event without a DSN key (401)", async () => {
-    const response = await fetch(`${TEST_ORIGIN}/api/000000/store/`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        event_id: crypto.randomUUID(),
-        message: "unknown app",
-      }),
-    });
-    expect(response.status).toBe(401);
-  });
-
   it("publishes the extracted metric samples to benemetrics.metrics", async () => {
     const app = await startTestApp();
     const eventId = crypto.randomUUID();
@@ -192,92 +180,5 @@ describe("Hop 1: ingest -> NATS", () => {
     expect(byMetric.get("custom_metric")?.value).toBe(7);
     // Transactions carry no error sentinels.
     expect(byMetric.has("error_count")).toBe(false);
-  }, 20000);
-
-  it("publishes error sentinels only for error and fatal levels", async () => {
-    const app = await startTestApp();
-    const errorId = crypto.randomUUID();
-    const infoId = crypto.randomUUID();
-    const fatalId = crypto.randomUUID();
-    const ingestedIds: string[] = [errorId, infoId, fatalId];
-
-    const received: string[] = [];
-    const subscription = nats.subscribe(TEST_METRICS_SUBJECT);
-    const pump = (async () => {
-      for await (const message of subscription) {
-        received.push(new TextDecoder().decode(message.data));
-      }
-    })();
-    await nats.flush();
-
-    const ingest = async (eventId: string, level: string) => {
-      const url = new URL(`${TEST_ORIGIN}/api/1/envelope/`);
-      url.searchParams.set("sentry_key", app.publicKey);
-      const envelope = [
-        JSON.stringify({
-          event_id: eventId,
-          sent_at: new Date().toISOString(),
-        }),
-        JSON.stringify({ type: "event", length: 0 }),
-        JSON.stringify({
-          event_id: eventId,
-          level,
-          message: `level ${level}`,
-          timestamp: Math.floor(Date.now() / 1000),
-        }),
-      ].join("\n");
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-sentry-envelope" },
-        body: envelope,
-      });
-      expect(response.status).toBe(200);
-    };
-
-    await ingest(errorId, "error");
-    await ingest(infoId, "info");
-    await ingest(fatalId, "fatal");
-
-    interface SampleRow {
-      eventId: string;
-      metric: string;
-      value: number;
-      dimension: string;
-    }
-    const rows = await waitFor(
-      async () =>
-        received
-          .flatMap((payload) => payload.trim().split("\n"))
-          .flatMap((line) => {
-            const parsed: unknown = JSON.parse(line);
-            return (Array.isArray(parsed) ? parsed : [parsed]) as SampleRow[];
-          })
-          .filter((row) => ingestedIds.includes(row.eventId)),
-      // Every event's samples must be in before absences mean anything.
-      (mine) =>
-        mine.some((row) => row.eventId === infoId) &&
-        mine.some(
-          (row) => row.eventId === errorId && row.metric === "error_count",
-        ) &&
-        mine.some(
-          (row) => row.eventId === fatalId && row.metric === "fatal_count",
-        ),
-    );
-    subscription.unsubscribe();
-    await pump;
-
-    const metricsFor = (eventId: string) =>
-      new Set(
-        rows.filter((row) => row.eventId === eventId).map((row) => row.metric),
-      );
-
-    // error_count is 1 when level = error, fatal_count when level = fatal.
-    expect(metricsFor(errorId).has("error_count")).toBe(true);
-    expect(metricsFor(errorId).has("fatal_count")).toBe(false);
-    expect(metricsFor(infoId).has("event_count")).toBe(true);
-    expect(metricsFor(infoId).has("error_count")).toBe(false);
-    expect(metricsFor(infoId).has("fatal_count")).toBe(false);
-    expect(metricsFor(fatalId).has("fatal_count")).toBe(true);
-    expect(metricsFor(fatalId).has("error_count")).toBe(false);
   }, 20000);
 });

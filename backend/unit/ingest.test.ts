@@ -1,7 +1,8 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { appDAO } from "db/dao/apps";
 import { events, metrics, TOPICS } from "../nats";
 import { api } from "../api";
+import type { BenemetricsEventMessage } from "../protocol/events";
 
 const projectId = "0190f5a0-0000-7000-8000-000000000001";
 const appId = "0190f5a0-0000-7000-8000-00000000000a";
@@ -17,28 +18,60 @@ function sdkApp() {
     logConfig: null,
   });
   const pushed = spyOn(events, "push").mockReturnValue(undefined as never);
-  spyOn(metrics, "push").mockReturnValue(undefined as never);
-  return pushed;
+  const samples = spyOn(metrics, "push").mockReturnValue(undefined as never);
+  return { pushed, samples };
 }
 
-const ingest = (path: string, body: string) =>
+const ingest = (path: string, body: string, key = `sentry_key=${publicKey}`) =>
   api.handle(
-    new Request(`http://unit/api/1/${path}?sentry_key=${publicKey}`, {
-      method: "POST",
-      body,
-    }),
+    new Request(`http://unit/api/1/${path}?${key}`, { method: "POST", body }),
   );
 
+/** The messages pushed to the events subject, parsed. */
+const stored = (pushed: ReturnType<typeof sdkApp>["pushed"]) =>
+  pushed.mock.calls
+    .filter(([subject]) => subject === `${TOPICS.EVENTS}.${projectId}.${appId}`)
+    .map(([, message]) => message as BenemetricsEventMessage);
+
 describe("ingest input", () => {
-  it("refuses a store body that is not a JSON object, and an envelope header that is not one (400)", async () => {
-    const pushed = sdkApp();
+  it("refuses a store body that is not a JSON object, and an envelope that is empty or malformed (400)", async () => {
+    const { pushed } = sdkApp();
     for (const body of ["null", "[1]", "5", '"x"', "not json"])
       expect((await ingest("store/", body)).status).toBe(400);
-    for (const header of ["null", "[1]"])
-      expect(
-        (await ingest("envelope/", `${header}\n{"type":"event"}\n{}\n`)).status,
-      ).toBe(400);
+    for (const body of [
+      "",
+      "not json\n{}",
+      'null\n{"type":"event"}\n{}\n',
+      '[1]\n{"type":"event"}\n{}\n',
+    ])
+      expect((await ingest("envelope/", body)).status).toBe(400);
     expect(pushed).not.toHaveBeenCalled();
+  });
+
+  it("refuses a request without a known DSN key (401)", async () => {
+    spyOn(appDAO, "findByPublicKey").mockResolvedValue(undefined);
+    for (const [path, key] of [
+      ["store/", ""],
+      ["store/", `sentry_key=${"f".repeat(32)}`],
+      ["otlp/v1/traces", ""],
+    ] as const)
+      expect((await ingest(path, "{}", key)).status).toBe(401);
+  });
+
+  it("picks the app by the public key alone, whatever the path segment", async () => {
+    const { pushed } = sdkApp();
+    for (const segment of [projectId, crypto.randomUUID(), "1"])
+      expect(
+        (
+          await api.handle(
+            new Request(
+              `http://unit/api/${segment}/store/?sentry_key=${publicKey}`,
+              { method: "POST", body: '{"message":"x"}' },
+            ),
+          )
+        ).status,
+      ).toBe(200);
+    expect(stored(pushed)).toHaveLength(3);
   });
 
   it("stores span items whose payload is null or holds null spans", async () => {
@@ -54,20 +87,179 @@ describe("ingest input", () => {
       ).toBe(200);
   });
 
-  it("replaces an event_id longer than 64 characters or not a string", async () => {
-    const pushed = sdkApp();
+  it("replaces an event_id longer than 64 characters or not a string, and answers a retry with the same id", async () => {
+    const { pushed } = sdkApp();
     for (const id of [`"${"a".repeat(65)}"`, "5"]) {
       const response = await ingest(
         "envelope/",
         `{"event_id":${id}}\n{"type":"event"}\n{}\n`,
       );
       expect(response.status).toBe(200);
-      const { id: stored } = (await response.json()) as { id: string };
-      expect(stored).toMatch(/^[0-9a-f-]{36}$/);
-      expect(pushed).toHaveBeenCalledWith(
-        `${TOPICS.EVENTS}.${projectId}.${appId}`,
-        expect.objectContaining({ id: stored }),
-      );
+      const { id: kept } = (await response.json()) as { id: string };
+      expect(kept).toMatch(/^[0-9a-f-]{36}$/);
+      expect(stored(pushed).at(-1)?.id).toBe(kept);
     }
+    const id = crypto.randomUUID();
+    for (let attempt = 0; attempt < 2; attempt++)
+      expect(
+        await (
+          await ingest(
+            "envelope/",
+            `{"event_id":"${id}"}\n{"type":"event"}\n{}`,
+          )
+        ).json(),
+      ).toEqual({ id });
+  });
+});
+
+describe("ingest caps", () => {
+  afterEach(() => {
+    delete process.env.INGEST_MAX_ENVELOPE_ITEMS;
+    delete process.env.INGEST_MAX_REPLAY_ITEMS;
+    delete process.env.INGEST_MAX_OTLP_SPANS;
+  });
+
+  const envelope = (type: string, count: number) =>
+    [
+      JSON.stringify({ event_id: crypto.randomUUID() }),
+      ...Array.from({ length: count }, () => `{"type":"${type}"}\n{}`),
+    ].join("\n");
+
+  it("caps the envelope items, and replay envelopes at the replay cap (413)", async () => {
+    sdkApp();
+    process.env.INGEST_MAX_ENVELOPE_ITEMS = "2";
+    process.env.INGEST_MAX_REPLAY_ITEMS = "3";
+
+    for (const [type, count, status] of [
+      ["event", 2, 200],
+      ["event", 3, 413],
+      ["replay_recording", 3, 200],
+      ["replay_recording", 4, 413],
+    ] as const)
+      expect((await ingest("envelope/", envelope(type, count))).status).toBe(
+        status,
+      );
+  });
+
+  it("caps the OTLP spans across traces and within one (413)", async () => {
+    const { pushed } = sdkApp();
+    process.env.INGEST_MAX_OTLP_SPANS = "1";
+    for (const traces of [
+      ["a", "b"],
+      ["a", "a"],
+    ]) {
+      const spans = traces.map((traceId, i) => ({ traceId, spanId: `s${i}` }));
+      expect(
+        (
+          await ingest(
+            "otlp/v1/traces",
+            JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans }] }] }),
+          )
+        ).status,
+      ).toBe(413);
+    }
+    expect(pushed).not.toHaveBeenCalled();
+  });
+});
+
+describe("OTLP traces", () => {
+  const hex = (length: number) =>
+    Buffer.from(crypto.getRandomValues(new Uint8Array(length / 2))).toString(
+      "hex",
+    );
+
+  it("stores each trace as a transaction message and its metric samples", async () => {
+    const { pushed, samples } = sdkApp();
+    const [rootId, childId, otherId] = [hex(16), hex(16), hex(16)];
+    const traceId = hex(32);
+    const span = (extra: Record<string, unknown>) => ({
+      traceId,
+      name: "GET /api/orders",
+      kind: 2,
+      startTimeUnixNano: "1700000000000000000",
+      endTimeUnixNano: "1700000000150000000",
+      ...extra,
+    });
+
+    const response = await ingest(
+      "otlp/v1/traces",
+      JSON.stringify({
+        resourceSpans: [
+          {
+            resource: {
+              attributes: [
+                { key: "service.name", value: { stringValue: "checkout" } },
+              ],
+            },
+            scopeSpans: [
+              {
+                spans: [
+                  span({
+                    spanId: rootId,
+                    attributes: [
+                      {
+                        key: "sentry.measurement.custom",
+                        value: { doubleValue: 7 },
+                      },
+                    ],
+                  }),
+                  span({ spanId: childId, parentSpanId: rootId }),
+                  span({ spanId: otherId, traceId: hex(32) }),
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(await response.json()).toEqual({ ids: [rootId, otherId] });
+    const [message] = stored(pushed);
+    expect(message).toMatchObject({
+      id: rootId,
+      projectId,
+      appId,
+      type: "envelope",
+    });
+    expect(JSON.parse(message!.envelopeItems)).toMatchObject([
+      {
+        header: { type: "transaction" },
+        payload: {
+          transaction: "GET /api/orders",
+          trace_id: traceId,
+          tags: { "service.name": "checkout" },
+          spans: [{ span_id: childId }],
+        },
+      },
+    ]);
+    const rows = samples.mock.calls
+      .filter(([subject]) => subject === TOPICS.METRICS)
+      .flatMap(
+        ([, batch]) =>
+          batch as {
+            eventId: string;
+            metric: string;
+            value: number;
+            dimension: string;
+          }[],
+      )
+      .filter(({ eventId }) => eventId === rootId);
+    const byMetric = new Map(rows.map((row) => [row.metric, row]));
+    expect(byMetric.get("event_count")).toMatchObject({
+      value: 1,
+      dimension: "GET /api/orders",
+    });
+    expect(byMetric.get("duration")?.value).toBeCloseTo(150, 3);
+    expect(byMetric.get("custom")?.value).toBe(7);
+  });
+
+  it("accepts an empty batch, and rejects a payload that is not OTLP/JSON (400)", async () => {
+    const { pushed } = sdkApp();
+    expect(
+      await (await ingest("otlp/v1/traces", '{"resourceSpans":[]}')).json(),
+    ).toEqual({ ids: [] });
+    for (const body of ['{"foo":"bar"}', "0a120a08011200"])
+      expect((await ingest("otlp/v1/traces", body)).status).toBe(400);
+    expect(pushed).not.toHaveBeenCalled();
   });
 });

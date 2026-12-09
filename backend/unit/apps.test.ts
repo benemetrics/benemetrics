@@ -1,10 +1,12 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it, mock, spyOn } from "bun:test";
 import { appDAO, appSdkDAO, appServiceDAO } from "db/dao/apps";
 import { scopeDAO } from "db/dao/permissions/scope";
 import * as cache from "../cache";
 import { natsStream, TOPICS } from "../nats";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import { api } from "../api";
+import * as objectStoreModule from "../object-store";
+import { replayObjectPrefix } from "../domain/ingest";
 import { call, signIn } from "./helpers";
 
 const appId = "0190f5a0-0000-7000-8000-00000000000a";
@@ -435,5 +437,95 @@ describe("admin source map token routes", () => {
     expect((await rotate()).status).toBe(400);
     rotateToken.mockResolvedValue(undefined);
     expect((await rotate()).status).toBe(404);
+  });
+});
+
+describe("app replay route", () => {
+  const replayId = "r-1";
+  const prefix = replayObjectPrefix(projectId, appId, replayId);
+  const replay = (query = "") =>
+    call("GET", `/api/apps/${appId}/replays/${replayId}${query}`);
+
+  it("lists the app's own segments a page at a time, with presigned URLs", async () => {
+    signIn();
+    reach();
+    const list = mock(async () => ({
+      contents: [
+        { key: `${prefix}1.json`, size: 3 },
+        { key: `${prefix}2.json` },
+      ],
+      isTruncated: true,
+    }));
+    spyOn(objectStoreModule, "objectStore").mockReturnValue({
+      list,
+      presign: (key: string) => `https://s3/${key}`,
+    } as never);
+
+    const body = (await (
+      await replay(`?limit=500&cursor=${prefix}0.json`)
+    ).json()) as {
+      available: boolean;
+      expiresAt: string;
+      segments: unknown[];
+      nextCursor: string;
+      hasMore: boolean;
+    };
+
+    // The prefix comes from the scope-checked app, never the request.
+    expect(list).toHaveBeenCalledWith({
+      prefix,
+      maxKeys: 50,
+      startAfter: `${prefix}0.json`,
+    });
+    expect(body).toMatchObject({
+      available: true,
+      segments: [
+        { key: `${prefix}1.json`, url: `https://s3/${prefix}1.json`, bytes: 3 },
+        { key: `${prefix}2.json`, url: `https://s3/${prefix}2.json`, bytes: 0 },
+      ],
+      nextCursor: `${prefix}2.json`,
+      hasMore: true,
+    });
+    expect(Date.parse(body.expiresAt)).toBeGreaterThan(Date.now());
+  });
+
+  it("refuses a cursor outside the app's replay (400)", async () => {
+    signIn();
+    reach();
+    const other = replayObjectPrefix(projectId, crypto.randomUUID(), replayId);
+    expect((await replay(`?cursor=${other}1.json`)).status).toBe(400);
+  });
+
+  it("reports the replay unavailable when object storage fails", async () => {
+    signIn();
+    reach();
+    spyOn(console, "error").mockImplementation(() => {});
+    spyOn(objectStoreModule, "objectStore").mockReturnValue({
+      list: async () => Promise.reject(new Error("down")),
+    } as never);
+
+    expect(await (await replay()).json()).toEqual({
+      replayId,
+      available: false,
+      expiresAt: null,
+      segments: [],
+      nextCursor: null,
+      hasMore: false,
+    });
+  });
+});
+
+describe("app live routes", () => {
+  it("ask for a token (401) and for access to the app (404)", async () => {
+    for (const path of ["issues/live", "events/live"])
+      expect((await call("GET", `/api/apps/${appId}/${path}`)).status).toBe(
+        401,
+      );
+    signIn();
+    spyOn(scopeDAO, "app").mockResolvedValue(undefined);
+    for (const path of ["issues/live", "events/live"])
+      expect((await call("GET", `/api/apps/${appId}/${path}`)).status).toBe(
+        404,
+      );
   });
 });

@@ -151,6 +151,64 @@ describe("convertOtlpToEnvelopes", () => {
     expect(transaction.spans).toHaveLength(1);
   });
 
+  it("times the trace, nests its child spans and maps an error status, one envelope per trace", () => {
+    const span = (extra: Record<string, unknown>) => ({
+      traceId: "trace-1",
+      name: "GET /api/orders",
+      kind: 2,
+      startTimeUnixNano: "1700000000000000000",
+      endTimeUnixNano: "1700000000150000000",
+      ...extra,
+    });
+    const envelopes = convertOtlpToEnvelopes({
+      resourceSpans: [
+        {
+          scopeSpans: [
+            {
+              spans: [
+                span({
+                  spanId: "root",
+                  status: { code: 2, message: "internal error" },
+                }),
+                span({
+                  spanId: "child",
+                  parentSpanId: "root",
+                  name: "SELECT orders",
+                  kind: 3,
+                }),
+                span({ traceId: "trace-2", spanId: "other" }),
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(envelopes.map(({ id }) => id)).toEqual(["root", "other"]);
+    const transaction = envelopes[0]!.items[0]!.payload as {
+      duration: number;
+      spans: unknown[];
+    };
+    expect(transaction).toMatchObject({
+      status: "error",
+      start_timestamp: 1700000000,
+      contexts: { trace: { trace_id: "trace-1", status: "error" } },
+      spans: [{ name: "SELECT orders", parent_span_id: "root", op: "client" }],
+    });
+    expect(transaction.duration).toBeCloseTo(0.15);
+  });
+
+  it("gives a span whose id is not a usable event id a random one", () => {
+    for (const spanId of [12345, "x".repeat(65)]) {
+      const [envelope] = convertOtlpToEnvelopes({
+        resourceSpans: [
+          { scopeSpans: [{ spans: [{ traceId: "t", spanId }] }] },
+        ],
+      } as never);
+      expect(envelope!.id).toMatch(/^[0-9a-f]{16}$/);
+    }
+  });
+
   it("handles missing ids and non-numeric timestamps", () => {
     const envelopes = convertOtlpToEnvelopes({
       resourceSpans: [

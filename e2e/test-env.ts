@@ -27,6 +27,9 @@ process.env.NATS_AUTH_PASSWORD ??= "sentries-dev-auth-pass";
 process.env.NATS_AUTH_KEY_SEED ??=
   "SAAICRLV2CKHUW4DJ4UWKWWZOXS7K4AZ7F3DWLXHXA5FUVBM2OUZ3O3ITM";
 process.env.REDIS_URL ??= "redis://localhost:6379/15";
+// The OFREP stream's keepalive (and its key re-check) every 200ms instead
+// of every 20s, so stream tests see a ping without waiting.
+process.env.OFREP_PING_INTERVAL_MS ??= "200";
 
 // Serialize concurrent test processes before touching the shared Redis +
 // NATS streams/consumers. This must run before the flush/purge below and

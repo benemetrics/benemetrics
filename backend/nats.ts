@@ -66,12 +66,9 @@ export const TOPICS = {
   ISSUES: "benemetrics.issues",
   METRICS: "benemetrics.metrics",
   FLAGS_CHANGED: "flags.changed",
-  FLAGS_PING: "flags.ping",
   NOTIFY: "snotify.deliver",
   APP_PURGE: "benemetrics.apps.purge",
 };
-
-export const FLAG_PING = TOPICS.FLAGS_PING;
 
 export { STREAM_CONSUMERS as CONSUMERS };
 

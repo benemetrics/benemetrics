@@ -16,7 +16,6 @@ import {
   isSegmentMatch,
   matchedSegmentIds,
 } from "../domain/flag-evaluation";
-import { FLAG_PING, nats } from "../nats";
 import {
   handleFetch as fetch,
   startTestApp,
@@ -649,9 +648,6 @@ describe("SSE keepalive", () => {
     const reader = response.body!.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
-    const timer = setInterval(() => {
-      void nats.publish(FLAG_PING);
-    }, 100);
 
     try {
       const deadline = Date.now() + 20000;
@@ -662,7 +658,6 @@ describe("SSE keepalive", () => {
         if (buffer.includes('"type":"ping"')) break;
       }
     } finally {
-      clearInterval(timer);
       await reader.cancel();
     }
 

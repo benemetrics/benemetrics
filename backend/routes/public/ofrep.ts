@@ -1,7 +1,7 @@
 import { Elysia, sse, status } from "elysia";
 import { type as arktype } from "arktype";
-import { cron } from "@elysia/cron";
-import { FLAG_PING, nats, TOPICS } from "../../nats";
+import { env } from "bun";
+import { nats, TOPICS } from "../../nats";
 import { flagExposureDAO } from "clickhouse/dao/flag-exposures";
 import { flagMetricDAO } from "clickhouse/dao/flag-metrics";
 import { authorizedApp } from "../../auth";
@@ -14,17 +14,6 @@ import {
 } from "../../domain/flag-evaluation";
 
 export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
-  .use(
-    cron({
-      name: "heartbeat",
-      pattern: "*/20 * * * * *",
-      run() {
-        // A cron outlives a closed connection (shutdown, or a test file's
-        // teardown); publishing on it throws.
-        if (!nats.isClosed()) nats.publish(FLAG_PING);
-      },
-    }),
-  )
   .resolve(authorizedApp)
   .post(
     "/evaluate/flags/:key",
@@ -107,44 +96,49 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
   .get(
     "/events",
     async function* ({ request, app: { projectId } }) {
-      const pingSub = nats.subscribe(FLAG_PING);
-      const changeSub = nats.subscribe(`${TOPICS.FLAGS_CHANGED}.${projectId}`);
-      // Both subscriptions run concurrently: PING is the keepalive (every
-      // 20s), the change subject fires on every mutation of this project's
-      // flags and carries the new ETag. Whichever message arrives first is
-      // yielded; the loop never exits.
+      // Two sources feed one queue that the loop drains in order: this
+      // stream's own keepalive timer, and the project's change messages,
+      // which carry the new ETag. The keepalive is local: it keeps this
+      // connection alive and re-checks the key, so it needs no broker and
+      // ticks once per stream whatever the replica count. A null ends the
+      // stream: the change subscription closed (NATS shutdown), so the
+      // client reconnects instead of waiting for changes that never come.
+      type Event =
+        { type: "ping" } | { type: "refetchEvaluation"; etag: string };
+      const queue: (Event | null)[] = [];
+      let wake = () => {};
+      const push = (event: Event | null) => {
+        queue.push(event);
+        wake();
+      };
+      const timer = setInterval(
+        () => push({ type: "ping" }),
+        Number(env.OFREP_PING_INTERVAL_MS ?? 20_000),
+      );
+      const changes = nats.subscribe(`${TOPICS.FLAGS_CHANGED}.${projectId}`);
+      void (async () => {
+        for await (const message of changes)
+          push({ type: "refetchEvaluation", etag: message.string() });
+        push(null);
+      })();
       // Unsubscribe on the way out so a disconnected client leaves no
       // server-side subscription behind.
       try {
-        const pings = pingSub[Symbol.asyncIterator]();
-        const changes = changeSub[Symbol.asyncIterator]();
-        let pingNext = pings.next();
-        let changeNext = changes.next();
         for (;;) {
-          const winner = await Promise.race([
-            pingNext.then((result) => ({ kind: "ping" as const, result })),
-            changeNext.then((result) => ({ kind: "change" as const, result })),
-          ]);
-          if (winner.kind === "ping") {
-            if (winner.result.done) break;
-            if (!(await authorizedApp({ request }).catch(() => null))) break;
-            pingNext = pings.next();
-            yield sse({ event: "message", data: { type: "ping" } });
-          } else {
-            if (winner.result.done) break;
-            changeNext = changes.next();
-            yield sse({
-              event: "message",
-              data: {
-                type: "refetchEvaluation",
-                etag: winner.result.value.string(),
-              },
-            });
-          }
+          if (queue.length === 0)
+            await new Promise<void>((resolve) => (wake = resolve));
+          const event = queue.shift();
+          if (!event) break;
+          if (
+            event.type === "ping" &&
+            !(await authorizedApp({ request }).catch(() => null))
+          )
+            break;
+          yield sse({ event: "message", data: event });
         }
       } finally {
-        pingSub.unsubscribe();
-        changeSub.unsubscribe();
+        clearInterval(timer);
+        changes.unsubscribe();
       }
     },
     {},

@@ -267,6 +267,7 @@ describe("appSdkDAO", () => {
     const project = await projectId();
     const app = await appOf(project, "frontend");
     const first = (await appSdkDAO.rotateToken(app.id))!;
+    expect(first.token).toMatch(/^smt_/);
     expect(first.oldTokenHash).toBeNull();
     const second = (await appSdkDAO.rotateToken(app.id))!;
     expect(second.oldTokenHash).toBe(Bun.SHA256.hash(first.token, "hex"));

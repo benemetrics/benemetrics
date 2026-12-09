@@ -392,6 +392,17 @@ describe("app routes", () => {
 });
 
 describe("admin source map token routes", () => {
+  it("returns the current token's prefix and last use, or 404 when none", async () => {
+    signIn({ groups: ["admin"] });
+    const token = { tokenPrefix: "smt_abcd", lastUsedAt: null };
+    const findToken = spyOn(appSdkDAO, "findToken").mockResolvedValue(token);
+    const get = () => call("GET", `/api/apps/${appId}/source-map-token`);
+
+    expect(await (await get()).json()).toEqual(token);
+    findToken.mockResolvedValue(undefined);
+    expect((await get()).status).toBe(404);
+  });
+
   it("rotates an SDK app's token and forgets the old one", async () => {
     signIn({ groups: ["admin"] });
     spyOn(appSdkDAO, "rotateToken").mockResolvedValue({

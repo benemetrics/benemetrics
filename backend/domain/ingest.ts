@@ -1,5 +1,5 @@
 import { events, metrics, nats, TOPICS } from "../nats";
-import { extractMetricSamples } from "./metrics-samples";
+import { derivedCounters, extractMetricSamples } from "./metrics-samples";
 import type { BenemetricsEventMessage } from "../protocol/events";
 import type { ItemHeader } from "../protocol/item-header";
 import {
@@ -122,7 +122,9 @@ export async function dispatchIngestedEvent(
     receivedAt: message.receivedAt,
   });
   metrics.push(TOPICS.METRICS, samples);
-  if (samples.some((sample) => !sample.metric.startsWith("session_"))) {
+  // The performance page refetches on this; the counters derived from every
+  // event and session are not on it, so they alone do not wake it.
+  if (samples.some((sample) => !derivedCounters.includes(sample.metric))) {
     void nats.publish(`${TOPICS.METRICS}.${app.projectId}.${app.id}`);
   }
 }

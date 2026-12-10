@@ -8,6 +8,7 @@ import { derivedCounters } from "./metrics-samples";
 export interface ScrapedSample {
   metric: string;
   value: number;
+  dimension: string;
   tags: Record<string, string>;
 }
 
@@ -34,21 +35,28 @@ export async function parsePrometheusText(
       continue;
     const value = Number(match[3]);
     if (!Number.isFinite(value)) continue;
+    const labels = [
+      ...(match[2] ?? "").matchAll(
+        /([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\]|\\.)*)"/g,
+      ),
+    ]
+      .map((label): [string, string] => [
+        label[1]!,
+        label[2]!.replace(/\\(\\|"|n)/g, (_, c: string) =>
+          c === "n" ? "\n" : c,
+        ),
+      ])
+      .sort(([a], [b]) => (a < b ? -1 : 1));
     samples.push({
       metric: name,
       value,
-      tags: Object.fromEntries(
-        [
-          ...(match[2] ?? "").matchAll(
-            /([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\]|\\.)*)"/g,
-          ),
-        ].map((label) => [
-          label[1]!,
-          label[2]!.replace(/\\(\\|"|n)/g, (_, c: string) =>
-            c === "n" ? "\n" : c,
-          ),
-        ]),
-      ),
+      // The label set is the series' identity. The store keeps one row per
+      // metric, dimension and scrape, so without it every series of a
+      // metric would collapse into one.
+      dimension: labels
+        .map(([key, label]) => `${key}=${JSON.stringify(label)}`)
+        .join(","),
+      tags: Object.fromEntries(labels),
     });
     if (samples.length >= 1000) break;
   }
@@ -98,7 +106,7 @@ async function scrapeTarget(target: {
       eventId,
       metric: sample.metric,
       value: sample.value,
-      dimension: "",
+      dimension: sample.dimension,
       tags: sample.tags,
       receivedAt,
     })),

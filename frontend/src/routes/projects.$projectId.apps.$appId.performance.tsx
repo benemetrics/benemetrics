@@ -18,7 +18,8 @@ function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | nul
   const first = p95.findIndex((v) => v !== null);
   const last = p95.length - 1 - [...p95].reverse().findIndex((v) => v !== null);
   const ms = (v: number | null | undefined) => (v == null ? "—" : `${v}ms`);
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(max * f));
+  // A small scale rounds several quarters to one label: keep each once.
+  const ticks = [...new Set([0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(max * f)))];
   const hourLabel = (i: number) => (i === n - 1 ? "now" : `-${n - 1 - i}h`);
   return (
     <div className="mt-3">
@@ -124,24 +125,26 @@ function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | nul
 
 export default function PerformancePage() {
   const { app } = useOutletContext<AppOutlet>();
-  const { transactions, vitals, loading, error, reload } = useAppPerformance(app.id);
+  const { data, loading, error, reload } = useAppPerformance(app.id);
   const live = useLiveMetrics(app.projectId, app.id, reload);
   const [selected, setSelected] = useState<string | null>(null);
 
-  if (loading) {
+  // A live refetch keeps the current numbers on screen until it lands.
+  if (!data && loading) {
     return (
       <div className="panel p-6 text-sm text-muted-foreground">Loading performance metrics…</div>
     );
   }
-  if (error) {
+  if (error || !data) {
     return (
       <div role="alert" className="panel space-y-3 p-4 text-sm text-destructive">
-        <p>{error}</p>
+        <p>{error ?? "Failed to load performance metrics."}</p>
         <Btn onClick={reload}>Retry</Btn>
       </div>
     );
   }
 
+  const { transactions, vitals } = data;
   const tx = transactions.find((t) => t.name === selected) ?? transactions[0];
   if (!tx) {
     return (

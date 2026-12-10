@@ -201,7 +201,8 @@ export const metricsDAO = {
   },
 
   // `projectId` is the sort-key prefix: without it the read scans every
-  // project's parts.
+  // project's parts. No FINAL: redelivered rows do not change the distinct
+  // names, and FINAL would merge the app's whole history on every page.
   async listMeasurements(options: {
     projectId: string;
     appId: string;
@@ -212,7 +213,7 @@ export const metricsDAO = {
       await chQuery<{ metric: string }>(
         raw(
           `SELECT DISTINCT metric
-           FROM ${metrics.qualifiedName} FINAL
+           FROM ${metrics.qualifiedName}
           WHERE projectId = {projectId:String}
             AND appId = {appId:String}
             AND metric > {cursor:String}

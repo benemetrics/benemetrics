@@ -26,7 +26,7 @@ newest first (ties broken by version, descending). Per release:
 | `regressedIssueCount`  | Of those, issues that regressed in this release (below).                                    |
 | `unresolvedIssueCount` | Of those, issues whose status is `unresolved` now.                                          |
 | `fatalCount`           | Of those, issues with a `fatal` event in this release.                                      |
-| `userCount`            | Distinct users on the release's issue events: users who hit an error, not all users.        |
+| `userCount`            | Distinct users on the release's issue events, shown as "affected users": not all users.      |
 | `replayCount`          | Distinct replays linked from the release's issue events.                                    |
 | `sessionCount`         | Sessions started (`init`) with that version.                                                |
 | `crashedSessionCount`  | Session updates with status `crashed`. `abnormal` is not a crash.                           |

@@ -1,0 +1,49 @@
+import { afterEach, expect, it } from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+
+GlobalRegistrator.register({ url: "http://localhost/" });
+const { cleanup, render, screen } = await import("@testing-library/react");
+const { createMemoryRouter, RouterProvider } = await import("react-router-dom");
+const { default: ReleasesPage } = await import(
+  "@/routes/projects.$projectId.apps.$appId.releases"
+);
+const { setSessionTokens } = await import("@/lib/api");
+
+const now = new Date().toISOString();
+globalThis.fetch = (async () =>
+  Response.json([
+    {
+      version: "1.0.0",
+      firstSeen: now,
+      lastSeen: now,
+      eventCount: 5,
+      issueCount: 1,
+      newIssueCount: 1,
+      regressedIssueCount: 0,
+      unresolvedIssueCount: 1,
+      userCount: 3,
+      fatalCount: 0,
+      replayCount: 0,
+      sessionCount: 0,
+      crashedSessionCount: 0,
+      trend: [],
+    },
+  ])) as unknown as typeof fetch;
+
+afterEach(cleanup);
+
+it("labels a release's user count as the users who hit an error", async () => {
+  setSessionTokens({ idToken: `h.${btoa(JSON.stringify({ groups: [] }))}.s` });
+  const router = createMemoryRouter(
+    [
+      {
+        path: "/projects/:projectId/apps/:appId/releases",
+        element: <ReleasesPage />,
+      },
+    ],
+    { initialEntries: ["/projects/p/apps/a1/releases"] },
+  );
+  render(<RouterProvider router={router} />);
+
+  expect(await screen.findByText("affected users")).toBeTruthy();
+});

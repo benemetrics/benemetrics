@@ -178,7 +178,7 @@ function ActiveRow({
         <Metric label="issues" value={release.issueCount} />
         <Metric label="new issues" value={release.newIssueCount} />
         <Metric label="regressed" value={release.regressedIssueCount} />
-        <Metric label="users" value={compact(release.userCount)} />
+        <Metric label="affected users" value={compact(release.userCount)} />
         <Metric label="replays" value={release.replayCount} />
         <Metric
           label="crash-free"

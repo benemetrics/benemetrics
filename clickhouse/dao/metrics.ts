@@ -3,6 +3,7 @@ import { raw, mergeParams, where, type Fragment } from "../params";
 import { chLimit } from "../cursor";
 import { metrics, type MetricSample } from "../schema/metrics";
 import { toIsoTimestamp } from "../time";
+import type { MetricSummary } from "shared/metric-cards";
 
 interface MetricReadFilter {
   metric: string;
@@ -149,6 +150,93 @@ export const metricsDAO = {
       p75: Number(row.p75),
       p95: Number(row.p95),
       p99: Number(row.p99),
+    }));
+  },
+
+  // Every summary of each requested (metric, dimension) pair in one read; a
+  // null dimension covers all of the metric's dimensions. A pair without
+  // samples has no row. `latest` sums the values at the pair's last
+  // `receivedAt` (one scrape of every series); `increase` sums, per series,
+  // the rises between consecutive samples, a drop being a counter reset.
+  async summary(options: {
+    projectId: string;
+    appId: string;
+    cards: { metric: string; dimension: string | null }[];
+    from: string;
+    to: string;
+  }): Promise<MetricSummary[]> {
+    const rows = await chQuery<{
+      metric: string;
+      dimension: string;
+      everyDimension: number;
+      count: string | number;
+      mean: number;
+      p50: number;
+      p75: number;
+      p95: number;
+      p99: number;
+      latest: number;
+      increase: number;
+    }>(
+      raw(
+        `SELECT pair.1 AS metric, pair.2 AS dimension, pair.3 AS everyDimension,
+                count() AS count,
+                avg(value) AS mean,
+                quantile(0.5)(value) AS p50,
+                quantile(0.75)(value) AS p75,
+                quantile(0.95)(value) AS p95,
+                quantile(0.99)(value) AS p99,
+                sumIf(value, receivedAt = lastAt) AS latest,
+                sum(step) AS increase
+           FROM (
+             SELECT pair, value, receivedAt,
+                    max(receivedAt) OVER (PARTITION BY pair) AS lastAt,
+                    if(row_number() OVER series = 1, 0,
+                       if(value >= lagInFrame(value) OVER series,
+                          value - lagInFrame(value) OVER series,
+                          value)) AS step
+               FROM (
+                 SELECT metric, dimension, value, receivedAt
+                   FROM ${metrics.qualifiedName} FINAL
+                  WHERE projectId = {projectId:String}
+                    AND appId = {appId:String}
+                    AND metric IN {metrics:Array(String)}
+                    AND receivedAt >= parseDateTime64BestEffort({from:String}, 3)
+                    AND receivedAt <= parseDateTime64BestEffort({to:String}, 3)
+               )
+              ARRAY JOIN arrayFilter(
+                p -> p.1 = metric AND (p.3 = 1 OR p.2 = dimension),
+                arrayZip({pairMetrics:Array(String)}, {pairDimensions:Array(String)}, {pairEvery:Array(UInt8)})
+              ) AS pair
+             WINDOW series AS (PARTITION BY pair, dimension ORDER BY receivedAt
+                               ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)
+           )
+          GROUP BY pair`,
+        {
+          projectId: options.projectId,
+          appId: options.appId,
+          from: options.from,
+          to: options.to,
+          metrics: [...new Set(options.cards.map((card) => card.metric))],
+          pairMetrics: options.cards.map((card) => card.metric),
+          pairDimensions: options.cards.map((card) => card.dimension ?? ""),
+          pairEvery: options.cards.map((card) =>
+            card.dimension === null ? 1 : 0,
+          ),
+        },
+      ),
+    );
+    return rows.map((row) => ({
+      metric: row.metric,
+      dimension: Number(row.everyDimension) === 1 ? null : row.dimension,
+      count: Number(row.count),
+      mean: Number(row.mean),
+      p50: Number(row.p50),
+      p75: Number(row.p75),
+      p95: Number(row.p95),
+      p99: Number(row.p99),
+      latest: Number(row.latest),
+      increase: Number(row.increase),
     }));
   },
 

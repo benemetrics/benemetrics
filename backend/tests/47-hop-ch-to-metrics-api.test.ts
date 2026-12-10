@@ -10,6 +10,7 @@
 import { describe, it, expect } from "bun:test";
 import { oidcProvider } from "e2e/oidc-provider";
 import { metricsDAO } from "clickhouse";
+import type { MetricSummary } from "shared/metric-cards";
 import {
   ADMIN_HEADERS,
   handleFetch as fetch,
@@ -287,6 +288,84 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
       )
     ).json()) as BreakdownBody;
     expect(empty.data).toEqual([]);
+  }, 20000);
+
+  it("summarises several metrics in one read", async () => {
+    const app = await startTestApp("service");
+    const base = Math.floor(Date.now() / 60_000) * 60_000 - 10 * 60_000;
+    // Four scrapes a minute apart, each with its own eventId and receivedAt.
+    const scrapes: Array<Array<[string, string, number]>> = [
+      [
+        ["jobs_total", 'queue="a"', 10],
+        ["jobs_total", 'queue="b"', 1],
+      ],
+      [
+        ["jobs_total", 'queue="a"', 15],
+        ["jobs_total", 'queue="b"', 4],
+      ],
+      [
+        ["jobs_total", 'queue="a"', 3],
+        ["queue_depth", 'code="500",route="/pay"', 5],
+        ["queue_depth", 'queue="b"', 7],
+      ],
+      [
+        ["jobs_total", 'queue="a"', 8],
+        ["queue_depth", 'code="500",route="/pay"', 2],
+        ["queue_depth", 'queue="b"', 4],
+      ],
+    ];
+    await metricsDAO.insert(
+      scrapes.flatMap((samples, index) => {
+        const eventId = crypto.randomUUID();
+        const receivedAt = new Date(base + index * 60_000).toISOString();
+        return samples.map(([metric, dimension, value]) => ({
+          projectId: app.projectId,
+          appId: app.appId,
+          eventId,
+          metric,
+          value,
+          dimension,
+          tags: {},
+          receivedAt,
+        }));
+      }),
+    );
+    const summary = (cards: unknown) =>
+      fetch(
+        `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/summary?cards=${encodeURIComponent(
+          typeof cards === "string" ? cards : JSON.stringify(cards),
+        )}&from=${new Date(base - 60_000).toISOString()}&to=${new Date().toISOString()}`,
+        { headers: ADMIN_HEADERS },
+      );
+
+    const response = await summary([
+      { metric: "jobs_total" },
+      { metric: "jobs_total", dimension: 'queue="a"' },
+      { metric: "queue_depth" },
+      { metric: "queue_depth", dimension: 'code="500",route="/pay"' },
+      { metric: "lcp" },
+    ]);
+    expect(response.status).toBe(200);
+    const rows = ((await response.json()) as { data: MetricSummary[] }).data;
+    const row = (metric: string, dimension: string | null) =>
+      rows.find((r) => r.metric === metric && r.dimension === dimension);
+    // A drop (15 -> 3) is a counter reset: 5 + 3 + 5 on "a", 3 on "b".
+    expect(row("jobs_total", null)?.increase).toBe(16);
+    expect(row("jobs_total", 'queue="a"')?.increase).toBe(13);
+    expect(row("queue_depth", null)).toMatchObject({
+      count: 4,
+      mean: 4.5,
+      latest: 6,
+    });
+    expect(row("queue_depth", 'code="500",route="/pay"')?.latest).toBe(2);
+    expect(rows.some((r) => r.metric === "lcp")).toBe(false);
+
+    expect((await summary([])).status).toBe(400);
+    expect(
+      (await summary(Array.from({ length: 13 }, () => ({ metric: "x" }))))
+        .status,
+    ).toBe(400);
+    expect((await summary("not-json")).status).toBe(400);
   }, 20000);
 
   it("rejects an inverted range and unknown apps", async () => {

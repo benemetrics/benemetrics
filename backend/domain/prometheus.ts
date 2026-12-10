@@ -1,5 +1,5 @@
 import { appServiceDAO } from "db/dao/apps";
-import { metrics, TOPICS } from "../nats";
+import { metrics, nats, TOPICS } from "../nats";
 import type { MetricSample } from "clickhouse";
 import type { ScrapeConfig } from "shared/apps";
 import { fetchEgress } from "./egress";
@@ -111,6 +111,8 @@ async function scrapeTarget(target: {
       receivedAt,
     })),
   );
+  // The performance page's cards can show scraped metrics.
+  void nats.publish(`${TOPICS.METRICS}.${target.projectId}.${target.id}`);
 }
 
 export async function scrapeDueTargets(): Promise<void> {

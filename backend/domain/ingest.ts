@@ -1,5 +1,5 @@
 import { events, metrics, nats, TOPICS } from "../nats";
-import { derivedCounters, extractMetricSamples } from "./metrics-samples";
+import { extractMetricSamples } from "./metrics-samples";
 import type { BenemetricsEventMessage } from "../protocol/events";
 import type { ItemHeader } from "../protocol/item-header";
 import {
@@ -122,9 +122,9 @@ export async function dispatchIngestedEvent(
     receivedAt: message.receivedAt,
   });
   metrics.push(TOPICS.METRICS, samples);
-  // The performance page refetches on this; the counters derived from every
-  // event and session are not on it, so they alone do not wake it.
-  if (samples.some((sample) => !derivedCounters.includes(sample.metric))) {
+  // The performance page refetches on this. Its cards can show any metric,
+  // so every sample wakes it; the page throttles the refetches.
+  if (samples.length > 0) {
     void nats.publish(`${TOPICS.METRICS}.${app.projectId}.${app.id}`);
   }
 }

@@ -122,13 +122,12 @@ in the browser.
 
 ### Live refresh
 
-When an ingest yields a sample the page shows (anything but the derived
-counters), the backend publishes `benemetrics.metrics.<projectId>.<appId>` on
-core NATS. The page subscribes over the live-feed connection (the auth callout
-allows `benemetrics.metrics.<projectId>.*` for the user's projects) and
-refetches, throttled to once per 2 seconds. A refetch keeps the current
-numbers on screen until it lands. Scraped series do not publish: the page does
-not show them.
+Every ingest that yields samples, and every scrape, publishes
+`benemetrics.metrics.<projectId>.<appId>` on core NATS: the page's cards can
+show any metric. The page subscribes over the live-feed connection (the auth
+callout allows `benemetrics.metrics.<projectId>.*` for the user's projects)
+and refetches, throttled to once per 2 seconds. A refetch keeps the current
+numbers on screen until it lands.
 
 ## Alerts
 

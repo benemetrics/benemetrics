@@ -7,16 +7,43 @@ import {
   featureFlags,
   flagSegments,
   flagVariants,
+  segmentRules,
+  segments,
 } from "db/schema/feature-flags";
-import { and, desc, eq, getColumns, sql, type SQL } from "drizzle-orm";
+import { projects } from "db/schema/project";
+import {
+  and,
+  desc,
+  eq,
+  getColumns,
+  inArray,
+  lt,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import type { PgInsertValue } from "drizzle-orm/pg-core";
 import { cursorLimit } from "../cursor";
-import { one } from "db/utils";
+import { one, whereNotNull } from "db/utils";
+import type { SegmentRow } from "./segments";
 
 export type FeatureFlagRow = typeof featureFlags.$inferSelect & {
   segments: string[];
   variants: FeatureFlagVariant[];
 };
+
+// The fields evaluation reads; OFREP serves them from the cache.
+export type ServingFlag = Pick<
+  FeatureFlagRow,
+  | "id"
+  | "key"
+  | "type"
+  | "value"
+  | "status"
+  | "projectId"
+  | "segments"
+  | "variants"
+>;
+export type ServingSegment = Pick<SegmentRow, "id" | "match" | "rules">;
 
 export type FeatureFlagPatch = Partial<
   Omit<PgInsertValue<typeof featureFlags>, "id">
@@ -113,38 +140,100 @@ export const featureFlagDAO = {
     });
   },
 
-  findById: (id: string) =>
-    selectFlags(eq(featureFlags.id, id))
+  // Scoped to the project in the WHERE: a flag of another project is not
+  // found, the same as a missing one.
+  findById: (id: string, projectId: string) =>
+    selectFlags(
+      and(eq(featureFlags.id, id), eq(featureFlags.projectId, projectId)),
+    )
       .limit(1)
       .then(([row]) => row),
 
-  findByKeyForScope: async (key: string, projectId: string) => {
-    const [row] = await selectFlags(
-      and(eq(featureFlags.key, key), eq(featureFlags.projectId, projectId)),
-    ).limit(1);
-    return row;
-  },
+  findByIds: (ids: string[], projectId: string) =>
+    selectFlags(
+      and(inArray(featureFlags.id, ids), eq(featureFlags.projectId, projectId)),
+    ),
 
-  listForScope: async (projectId: string) =>
-    selectFlags(eq(featureFlags.projectId, projectId)),
-
-  // The configuration version (the OFREP ETag): a digest of every flag's
-  // id, status and updatedAt. Segment and variant edits bump updatedAt.
-  configVersion: async (projectId: string) => {
-    const [row] = await db
+  // The flags page header: how many flags the project has in each status.
+  countByStatus: (projectId: string) =>
+    db
       .select({
-        version: sql<string>`md5(coalesce(string_agg(${featureFlags.id}::text || ':' || ${featureFlags.status} || ':' || ${featureFlags.updatedAt}::text, '|' order by ${featureFlags.id}), ''))`,
+        status: featureFlags.status,
+        count: sql<number>`count(*)::int`,
       })
       .from(featureFlags)
-      .where(eq(featureFlags.projectId, projectId));
-    return `"${row!.version}"`;
+      .where(eq(featureFlags.projectId, projectId))
+      .groupBy(featureFlags.status),
+
+  // Everything OFREP serves for a project, read in one statement so the
+  // flags, segments and ETag come from the same snapshot. The ETag is a
+  // digest of every flag's id, status and updatedAt; segment and variant
+  // edits bump updatedAt. No row means the project is gone.
+  servingConfig: async (projectId: string) => {
+    const [row] = await db
+      .select({
+        flags: sql<ServingFlag[]>`coalesce((
+          select jsonb_agg(jsonb_build_object(
+            'id', ${featureFlags.id},
+            'key', ${featureFlags.key},
+            'type', ${featureFlags.type},
+            'value', ${featureFlags.value},
+            'status', ${featureFlags.status},
+            'projectId', ${featureFlags.projectId},
+            'segments', coalesce((
+              select jsonb_agg(${flagSegments.segmentId} order by ${flagSegments.position}, ${flagSegments.segmentId})
+              from ${flagSegments}
+              where ${flagSegments.flagId} = ${featureFlags.id}
+            ), '[]'::jsonb),
+            'variants', coalesce((
+              select jsonb_agg(jsonb_build_object(
+                'key', ${flagVariants.key},
+                'name', ${flagVariants.name},
+                'value', ${flagVariants.value},
+                'weight', ${flagVariants.weight}
+              ) order by ${flagVariants.position})
+              from ${flagVariants}
+              where ${flagVariants.flagId} = ${featureFlags.id}
+            ), '[]'::jsonb)
+          ) order by ${featureFlags.id})
+          from ${featureFlags}
+          where ${featureFlags.projectId} = ${projectId}
+        ), '[]'::jsonb)`,
+        segments: sql<ServingSegment[]>`coalesce((
+          select jsonb_agg(jsonb_build_object(
+            'id', ${segments.id},
+            'match', ${segments.match},
+            'rules', coalesce((
+              select jsonb_agg(jsonb_build_object(
+                'attribute', ${segmentRules.attribute},
+                'operator', ${segmentRules.operator},
+                'value', ${segmentRules.value}
+              ) order by ${segmentRules.position})
+              from ${segmentRules}
+              where ${segmentRules.segmentId} = ${segments.id}
+            ), '[]'::jsonb)
+          ))
+          from ${segments}
+          where ${segments.projectId} = ${projectId}
+        ), '[]'::jsonb)`,
+        etag: sql<string>`(
+          select '"' || md5(coalesce(string_agg(${featureFlags.id}::text || ':' || ${featureFlags.status} || ':' || ${featureFlags.updatedAt}::text, '|' order by ${featureFlags.id}), '')) || '"'
+          from ${featureFlags}
+          where ${featureFlags.projectId} = ${projectId}
+        )`,
+      })
+      .from(projects)
+      .where(eq(projects.id, projectId));
+    return row;
   },
 
   // Serialises a read-merge-write under a row lock. Two concurrent PATCHes
   // queue on `FOR UPDATE`, so the second merges onto the first's result
-  // instead of overwriting it.
+  // instead of overwriting it. The lock is scoped to the project: a flag of
+  // another project is not found (undefined), the same as a missing one.
   updateMerged: async (
     id: string,
+    projectId: string,
     build: (
       current: FeatureFlagRow,
       tx: DbConn,
@@ -155,7 +244,9 @@ export const featureFlagDAO = {
       const [locked] = await tx
         .select({ id: featureFlags.id })
         .from(featureFlags)
-        .where(eq(featureFlags.id, id))
+        .where(
+          and(eq(featureFlags.id, id), eq(featureFlags.projectId, projectId)),
+        )
         .for("update");
       if (!locked) return;
       const { segments, variants, ...values } = await build(
@@ -188,37 +279,49 @@ export const featureFlagDAO = {
     const filters = [];
     if (options.status) filters.push(eq(featureFlags.status, options.status));
     if (options.type) filters.push(eq(featureFlags.type, options.type));
-    if (options.search)
+    if (options.search) {
+      // LIKE's own wildcards in the search are matched literally.
+      const pattern = `%${options.search.toLowerCase().replace(/[\\%_]/g, "\\$&")}%`;
       filters.push(
-        sql`lower(${featureFlags.key}) like ${`%${options.search.toLowerCase()}%`}`,
+        sql`(lower(${featureFlags.key}) like ${pattern} or lower(coalesce(${featureFlags.description}, '')) like ${pattern})`,
       );
-
-    let after: SQL | undefined;
-    if (options.cursor) {
-      const [cursorRow] = await db
-        .select({ updatedAt: featureFlags.updatedAt })
-        .from(featureFlags)
-        .where(and(eq(featureFlags.id, options.cursor), scope))
-        .limit(1);
-      if (!cursorRow) return [];
-      after = sql`(${featureFlags.updatedAt}, ${featureFlags.id}) < (${cursorRow.updatedAt}::timestamptz, ${options.cursor}::uuid)`;
     }
 
-    return await selectFlags(and(scope, ...filters, after))
-      .orderBy(desc(featureFlags.updatedAt), desc(featureFlags.id))
+    // Newest first by id (a uuidv7, so creation order): edits never move a
+    // flag, and the cursor is the last row's id.
+    return await selectFlags(
+      and(scope, ...filters, whereNotNull(lt, featureFlags.id, options.cursor)),
+    )
+      .orderBy(desc(featureFlags.id))
       .limit(limit);
   },
 
-  // Only drafts: the status check sits in the WHERE so a flag activated
-  // concurrently is never removed.
-  delete: (id: string, projectId: string) =>
-    db
-      .delete(featureFlags)
+  // Only drafts: the status check sits in the DELETE's WHERE so a flag
+  // activated concurrently is never removed. One statement returns the flag
+  // as it stood and whether it went; no row means it was never in the project.
+  delete: async (id: string, projectId: string) => {
+    const deleted = db.$with("deleted").as(
+      db
+        .delete(featureFlags)
+        .where(
+          and(
+            eq(featureFlags.id, id),
+            eq(featureFlags.status, "draft"),
+            eq(featureFlags.projectId, projectId),
+          ),
+        )
+        .returning({ id: featureFlags.id }),
+    );
+    const [row] = await db
+      .with(deleted)
+      .select({
+        status: featureFlags.status,
+        deleted: sql<boolean>`exists (select 1 from ${deleted})`,
+      })
+      .from(featureFlags)
       .where(
-        and(
-          eq(featureFlags.id, id),
-          eq(featureFlags.status, "draft"),
-          eq(featureFlags.projectId, projectId),
-        ),
-      ),
+        and(eq(featureFlags.id, id), eq(featureFlags.projectId, projectId)),
+      );
+    return row;
+  },
 };

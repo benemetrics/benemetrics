@@ -12,10 +12,12 @@ export function FlagGroups({
   flag,
   groups,
   onChange,
+  disabled,
 }: {
   flag: Pick<FlagView, "flagId" | "key" | "groups" | "variants" | "defaultValue">;
   groups: Segment[];
   onChange: (groupIds: string[]) => void;
+  disabled?: boolean;
 }) {
   const { projectId } = useParams();
   const [preview, setPreview] = useState<Record<string, string>>({});
@@ -90,6 +92,7 @@ export function FlagGroups({
                 type="checkbox"
                 className="accent-primary"
                 checked={on}
+                disabled={disabled}
                 aria-label={`Attach ${g.name} to ${flag.key}`}
                 onChange={(e) => {
                   onChange(

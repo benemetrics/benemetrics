@@ -10,13 +10,12 @@
 import { describe, it, expect, beforeAll } from "bun:test";
 import { segmentDAO } from "db/dao/feature-flags/segments";
 import { projectDAO } from "db/dao/projects";
-import type { FeatureFlagRow } from "db/dao/feature-flags";
+import { featureFlagDAO, type FeatureFlagRow } from "db/dao/feature-flags";
 import {
   evaluateFlag,
   isSegmentMatch,
   matchedSegmentIds,
 } from "../domain/flag-evaluation";
-import { FLAG_PING, nats } from "../nats";
 import {
   handleFetch as fetch,
   startTestApp,
@@ -24,6 +23,7 @@ import {
   type TestApp,
   makeApiRequest,
   uniq,
+  waitFor,
 } from "./test-helpers";
 const admin = makeApiRequest(() => TEST_ORIGIN);
 
@@ -31,6 +31,11 @@ let sharedApp: Promise<TestApp> | null = null;
 function testApp(): Promise<TestApp> {
   sharedApp ??= startTestApp();
   return sharedApp;
+}
+
+// Straight from the database: these tests add segments between evaluations.
+async function projectSegments(projectId: string) {
+  return (await featureFlagDAO.servingConfig(projectId))!.segments;
 }
 
 function makeFlag(overrides: Partial<FeatureFlagRow> = {}): FeatureFlagRow {
@@ -338,7 +343,9 @@ describe("Segments", () => {
     const hit = await evaluateFlag(
       flag,
       "u",
-      await matchedSegmentIds(project.id, "u", { plan: "pro" }),
+      matchedSegmentIds(await projectSegments(project.id), "u", {
+        plan: "pro",
+      }),
     );
     expect(hit.reason).toBe("SPLIT");
     expect(hit.variantKey).toBe("treatment");
@@ -347,7 +354,9 @@ describe("Segments", () => {
     const miss = await evaluateFlag(
       flag,
       "u",
-      await matchedSegmentIds(project.id, "u", { plan: "free" }),
+      matchedSegmentIds(await projectSegments(project.id), "u", {
+        plan: "free",
+      }),
     );
     expect(miss.reason).toBe("DEFAULT");
     expect(miss.variantKey).toBe("default");
@@ -357,7 +366,7 @@ describe("Segments", () => {
     const missing = await evaluateFlag(
       makeFlag({ projectId: project.id, segments: [crypto.randomUUID()] }),
       "u",
-      await matchedSegmentIds(project.id, "u"),
+      matchedSegmentIds(await projectSegments(project.id), "u"),
     );
     expect(missing.reason).toBe("DEFAULT");
     expect(missing.variantKey).toBe("default");
@@ -377,7 +386,9 @@ describe("Segments", () => {
     const foreignResult = await evaluateFlag(
       foreignFlag,
       "u",
-      await matchedSegmentIds(project.id, "u", { plan: "pro" }),
+      matchedSegmentIds(await projectSegments(project.id), "u", {
+        plan: "pro",
+      }),
     );
     expect(foreignResult.reason).toBe("DEFAULT");
     expect(foreignResult.variantKey).toBe("default");
@@ -399,7 +410,7 @@ describe("Segments", () => {
         ],
       }),
       "u",
-      await matchedSegmentIds(project.id, "u"),
+      matchedSegmentIds(await projectSegments(project.id), "u"),
     );
     expect(emptyResult.reason).toBe("SPLIT");
     expect(emptyResult.variantKey).toBe("treatment");
@@ -414,7 +425,9 @@ describe("Segments", () => {
         rules: [],
       });
     }
-    expect((await matchedSegmentIds(project.id, "u")).size).toBe(25);
+    expect(matchedSegmentIds(await projectSegments(project.id), "u").size).toBe(
+      25,
+    );
   });
 
   it("matches any condition when the group uses match any", async () => {
@@ -452,7 +465,9 @@ describe("Segments", () => {
     const hit = await evaluateFlag(
       flag,
       "u",
-      await matchedSegmentIds(project.id, "u", { plan: "beta" }),
+      matchedSegmentIds(await projectSegments(project.id), "u", {
+        plan: "beta",
+      }),
     );
     expect(hit.reason).toBe("SPLIT");
     expect(hit.variantKey).toBe("treatment");
@@ -460,7 +475,9 @@ describe("Segments", () => {
     const miss = await evaluateFlag(
       flag,
       "u",
-      await matchedSegmentIds(project.id, "u", { plan: "free" }),
+      matchedSegmentIds(await projectSegments(project.id), "u", {
+        plan: "free",
+      }),
     );
     expect(miss.reason).toBe("DEFAULT");
     expect(miss.variantKey).toBe("default");
@@ -632,9 +649,6 @@ describe("SSE keepalive", () => {
     const reader = response.body!.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
-    const timer = setInterval(() => {
-      void nats.publish(FLAG_PING);
-    }, 100);
 
     try {
       const deadline = Date.now() + 20000;
@@ -645,7 +659,6 @@ describe("SSE keepalive", () => {
         if (buffer.includes('"type":"ping"')) break;
       }
     } finally {
-      clearInterval(timer);
       await reader.cancel();
     }
 
@@ -719,6 +732,27 @@ describe("Flag metric tracking", () => {
     );
   }
 
+  // Conversions reach ClickHouse through NATS, so the stats catch up a
+  // moment after /track: poll the flag's results until `settled` holds.
+  type Results = {
+    featureFlagId: string;
+    primaryMetric: string;
+    variants: Array<{ key: string; conversions: number }>;
+  };
+  async function settledResults(
+    flagId: string,
+    settled: (results: Results | undefined) => boolean,
+  ): Promise<Results> {
+    return (await waitFor(async () => {
+      const response = await admin(
+        "GET",
+        `/api/projects/${app.projectId}/feature-flags/${flagId}/results`,
+      );
+      expect(response.status).toBe(200);
+      return (await response.json()) as Results;
+    }, settled))!;
+  }
+
   beforeAll(async () => {
     app = await testApp();
   });
@@ -732,21 +766,11 @@ describe("Flag metric tracking", () => {
     const tracked = await track(flag.key, userId, "conversion", 1);
     expect(tracked.status).toBe(200);
 
-    const batch = await admin(
-      "GET",
-      `/api/projects/${app.projectId}/feature-flags/results`,
+    const body = await settledResults(
+      flag.id,
+      (results) =>
+        results?.variants.some((variant) => variant.conversions > 0) ?? false,
     );
-    expect(batch.status).toBe(200);
-    const body = (
-      (await batch.json()) as Record<
-        string,
-        {
-          featureFlagId: string;
-          primaryMetric: string;
-          variants: Array<{ conversions: number }>;
-        }
-      >
-    )[flag.id]!;
     expect(body.featureFlagId).toBe(flag.id);
     expect(body.primaryMetric).toBe("conversion");
     expect(
@@ -763,17 +787,11 @@ describe("Flag metric tracking", () => {
     expect(response.status).toBe(200);
     const tracked = (await response.json()) as { variantKey: string };
     expect(tracked.variantKey).toBe("default");
-    const batch = await admin(
-      "GET",
-      `/api/projects/${app.projectId}/feature-flags/results`,
+    const results = await settledResults(
+      flag.id,
+      (results) =>
+        results?.variants.some((variant) => variant.conversions > 0) ?? false,
     );
-    expect(batch.status).toBe(200);
-    const results = (
-      (await batch.json()) as Record<
-        string,
-        { variants: Array<{ key: string; conversions: number }> }
-      >
-    )[flag.id]!;
     expect(
       results.variants.find((variant) => variant.key === "default")
         ?.conversions,

@@ -6,6 +6,10 @@ import {
 } from "@nats-io/jetstream";
 import { env } from "bun";
 import { STREAM_CONSUMERS } from "./stream-consumers";
+import { natsEvents } from "clickhouse/schema/events";
+import { natsFlagExposures } from "clickhouse/schema/flag-exposures";
+import { natsFlagMetrics } from "clickhouse/schema/flag-metrics";
+import { natsMetrics } from "clickhouse/schema/metrics";
 
 class Bucket {
   private buffers = new Map<string, unknown[]>();
@@ -65,14 +69,12 @@ export const TOPICS = {
   EVENTS: "benemetrics.events",
   ISSUES: "benemetrics.issues",
   METRICS: "benemetrics.metrics",
+  FLAG_EXPOSURES: natsFlagExposures.spec.subject,
+  FLAG_METRICS: natsFlagMetrics.spec.subject,
   FLAGS_CHANGED: "flags.changed",
-  FLAGS_PING: "flags.ping",
   NOTIFY: "snotify.deliver",
   APP_PURGE: "benemetrics.apps.purge",
 };
-
-export const FLAG_CHANGE_SUBJECT = TOPICS.FLAGS_CHANGED;
-export const FLAG_PING = TOPICS.FLAGS_PING;
 
 export { STREAM_CONSUMERS as CONSUMERS };
 
@@ -111,7 +113,12 @@ async function ensureStream(
 
 await ensureStream({
   name: "CONSUMERS",
-  subjects: [`${TOPICS.EVENTS}.*.*`, TOPICS.METRICS],
+  subjects: [
+    `${TOPICS.EVENTS}.*.*`,
+    TOPICS.METRICS,
+    TOPICS.FLAG_EXPOSURES,
+    TOPICS.FLAG_METRICS,
+  ],
   allow_batched: true,
   retention: RetentionPolicy.Interest,
 });
@@ -145,10 +152,16 @@ await ensureStream({
 
 export const natsStream = manager.jetstream();
 
-// Durable consumers for backend consumers (consumer.ts). JetStream validates
-// that stream and consumer names do not contain dots, so these names are
-// dot-free. Idempotent: re-running against existing consumers is a no-op.
-const consumerConfigs = [
+// Durable consumers for the backend consumers (consumer.ts) and the
+// ClickHouse engine tables. JetStream validates that stream and consumer
+// names do not contain dots, so these names are dot-free. Idempotent:
+// re-running against existing consumers reconciles their config.
+const consumerConfigs: Array<{
+  stream: string;
+  name: string;
+  subject: string;
+  maxDeliver?: number;
+}> = [
   {
     stream: STREAMS.CONSUMERS,
     name: STREAM_CONSUMERS.events,
@@ -167,6 +180,16 @@ const consumerConfigs = [
     name: STREAM_CONSUMERS.appPurges,
     subject: TOPICS.APP_PURGE,
   },
+  // Every ClickHouse NATS engine table pulls from its own durable consumer.
+  // ClickHouse never creates it, and the engine table attaches by name at
+  // ClickHouse init, so it is created here, before.
+  ...[natsEvents, natsMetrics, natsFlagExposures, natsFlagMetrics].map(
+    ({ spec }) => ({
+      stream: STREAMS.CONSUMERS,
+      name: spec.consumer,
+      subject: spec.subject,
+    }),
+  ),
 ];
 for (const { stream, name, subject, maxDeliver } of consumerConfigs) {
   const config = {

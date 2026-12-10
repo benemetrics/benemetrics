@@ -7,11 +7,12 @@ import {
   targetingOperators,
   validateGroupCondition,
 } from "@/lib/flag-targeting";
-import { toBackendRules } from "@/lib/flag-view";
+import { toBackendRules, toSegmentView, type BackendSegment } from "@/lib/flag-view";
 import { api } from "@/lib/api";
 import { Btn } from "./ui-kit";
 import { ConfirmAction } from "./confirm-action";
 import { cn } from "@/lib/utils";
+import { useCursorList } from "@/hooks/use-cursor-list";
 
 const input =
   "w-full min-w-0 rounded-md border bg-card px-2 py-1.5 text-sm outline-none focus:border-primary";
@@ -57,13 +58,13 @@ const toRules = (rows: Row[]): TargetingRule[] =>
 export function Segments({
   projectId,
   segments,
-  flags,
   onChange,
+  onSaved,
 }: {
   projectId: string;
   segments: Segment[];
-  flags: { key: string; groups: string[] }[];
   onChange: () => void;
+  onSaved: (segment: BackendSegment) => void;
 }) {
   const [selected, setSelected] = useState<string | "new">(segments[0]?.id ?? "new");
   const [draft, setDraft] = useState<Draft>(() =>
@@ -79,7 +80,6 @@ export function Segments({
     setDraft(toDraft(id === "new" ? null : (segments.find((s) => s.id === id) ?? null)));
     setShowErrors(false);
   };
-  const usedBy = (id: string) => flags.filter((f) => f.groups.includes(id));
 
   const save = async () => {
     const rules = toRules(draft.rows);
@@ -110,18 +110,23 @@ export function Segments({
         match: draft.match,
         rules: toBackendRules(rules),
       };
-      let id = draft.id;
       if (draft.id) {
-        await api.patch(`/api/projects/${projectId}/feature-flags/segments/${draft.id}`, body);
+        const updated = await api.patch<BackendSegment>(
+          `/api/projects/${projectId}/feature-flags/segments/${draft.id}`,
+          body,
+        );
+        onSaved(updated);
+        setDraft(toDraft(toSegmentView(updated)));
       } else {
-        const created = await api.post<{ id: string }>(
+        const created = await api.post<BackendSegment>(
           `/api/projects/${projectId}/feature-flags/segments`,
           body,
         );
-        id = created.id;
+        onChange();
+        setSelected(created.id);
+        setDraft(toDraft(toSegmentView(created)));
+        setShowErrors(false);
       }
-      onChange();
-      pick(id ?? "new");
       toast.success(`Saved ${draft.name.trim()}`);
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Cannot save user group");
@@ -153,8 +158,8 @@ export function Segments({
             >
               <span className="font-medium">{s.name}</span>
               <span className="text-[11px] text-muted-foreground">
-                {s.rules.length === 0 ? "everyone" : `${s.rules.length} conditions`} ·{" "}
-                {usedBy(s.id).length} flags
+                {s.rules.length === 0 ? "everyone" : `${s.rules.length} conditions`} · {s.flagCount}{" "}
+                flags
               </span>
             </button>
           ))}
@@ -172,10 +177,11 @@ export function Segments({
 
         <GroupEditor
           key={String(selected)}
+          projectId={projectId}
           draft={draft}
           setDraft={setDraft}
           showErrors={showErrors}
-          usedBy={draft.id ? usedBy(draft.id).map((f) => f.key) : []}
+          usedBy={segments.find((s) => s.id === draft.id)?.flagCount ?? 0}
           saving={saving}
           onCancel={() => pick(selected)}
           onDelete={
@@ -223,22 +229,46 @@ export function Segments({
   );
 }
 
-function UsedBy({ flags }: { flags: string[] }) {
+function UsedBy({
+  count,
+  projectId,
+  segmentId,
+}: {
+  count: number;
+  projectId: string;
+  segmentId: string;
+}) {
+  const flags = useCursorList<{ id: string; key: string }>(
+    `/api/projects/${projectId}/feature-flags/segments/${segmentId}/flags`,
+    (flag) => flag.id,
+    20,
+  );
   return (
-    <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-      Used by:
-      {flags.length
-        ? flags.map((k) => (
-            <span key={k} className="rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">
-              {k}
-            </span>
-          ))
-        : " no flags yet"}
-    </p>
+    <div className="space-y-1 text-xs text-muted-foreground">
+      <p>Used by {count === 0 ? "no flags yet" : count === 1 ? "1 flag" : `${count} flags`}</p>
+      {flags.rows.length > 0 && (
+        <p className="break-words font-mono">{flags.rows.map((flag) => flag.key).join(", ")}</p>
+      )}
+      {flags.loading && <p>Loading flags…</p>}
+      {flags.error && (
+        <p role="alert">
+          Could not load flags.{" "}
+          <button type="button" className="underline" onClick={flags.reload}>
+            Retry
+          </button>
+        </p>
+      )}
+      {flags.hasMore && (
+        <Btn type="button" disabled={flags.loadingMore} onClick={() => void flags.loadMore()}>
+          {flags.loadingMore ? "Loading…" : "Load more flags"}
+        </Btn>
+      )}
+    </div>
   );
 }
 
 function GroupEditor({
+  projectId,
   draft,
   setDraft,
   showErrors,
@@ -248,10 +278,11 @@ function GroupEditor({
   onCancel,
   onDelete,
 }: {
+  projectId: string;
   draft: Draft;
   setDraft: (d: Draft) => void;
   showErrors: boolean;
-  usedBy: string[];
+  usedBy: number;
   saving: boolean;
   onSave: () => void;
   onCancel: () => void;
@@ -386,8 +417,17 @@ function GroupEditor({
       </div>
 
       <div className="space-y-1 rounded-lg border bg-muted/20 p-3 text-xs">
-        <UsedBy flags={usedBy} />
-        {usedBy.length > 0 && (
+        {draft.id ? (
+          <UsedBy
+            key={`${draft.id}:${usedBy}`}
+            count={usedBy}
+            projectId={projectId}
+            segmentId={draft.id}
+          />
+        ) : (
+          <p className="text-muted-foreground">Used by no flags yet</p>
+        )}
+        {usedBy > 0 && (
           <p className="text-muted-foreground">Saving changes who sees these flags right away.</p>
         )}
       </div>

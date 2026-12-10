@@ -4,7 +4,7 @@ import { projectDAO } from "db/dao/projects";
 import { appDAO, appServiceDAO } from "db/dao/apps";
 import { eventsDAO } from "clickhouse/dao/events";
 import { cached, forget, keys, version } from "../cache";
-import { FLAG_PING, nats, natsStream, TOPICS } from "../nats";
+import { natsStream, TOPICS } from "../nats";
 import { STREAM_CONSUMERS } from "../stream-consumers";
 import { jetstream } from "@nats-io/jetstream";
 import {
@@ -788,17 +788,13 @@ describe("Projects & Apps Management", () => {
         platform: "frontend",
       })
     ).json()) as AppResponse;
-    const timer = setInterval(() => nats.publish(FLAG_PING), 100);
     const stream = await fetch(
       `${baseUrl}/ofrep/v1/events?sentry_key=${app.publicKey}`,
     );
     await apiRequest("DELETE", `/api/projects/${project.id}`);
+    // The stream's keepalive re-checks the key and ends the stream.
     const reader = stream.body!.getReader();
-    try {
-      while (!(await reader.read()).done);
-    } finally {
-      clearInterval(timer);
-    }
+    while (!(await reader.read()).done);
   }, 10000);
 
   it("drops a queued event whose project was deleted", async () => {

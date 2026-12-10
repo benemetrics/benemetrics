@@ -1,7 +1,4 @@
-/** A queued app delete (benemetrics.apps.delete). */
+/** A queued app delete (the `app.delete` job): its issues and source maps. */
 export interface AppDelete {
-  projectId: string;
   appId: string;
-  /** Also queue the purge of the app's stored data. */
-  purge: boolean;
 }

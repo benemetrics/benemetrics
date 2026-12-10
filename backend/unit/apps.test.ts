@@ -2,7 +2,6 @@ import { describe, expect, it, mock, spyOn } from "bun:test";
 import { appDAO, appSdkDAO, appServiceDAO } from "db/dao/apps";
 import { scopeDAO } from "db/dao/permissions/scope";
 import * as cache from "../cache";
-import { natsStream, TOPICS } from "../nats";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import { api } from "../api";
 import * as objectStoreModule from "../object-store";
@@ -294,22 +293,16 @@ describe("app routes", () => {
     expect(set).not.toHaveBeenCalled();
   });
 
-  it("queues an app's delete job, then deletes it and forgets its keys", async () => {
+  it("deletes an app, its purge due in an hour if asked, forgetting its keys", async () => {
     signIn();
     reachProject();
-    const publish = spyOn(natsStream, "publish").mockResolvedValue({} as never);
     const remove = spyOn(appDAO, "delete").mockResolvedValue([
       { id: appId, publicKey, tokenHash: "h" },
     ]);
     const forget = spyOn(cache, "forget");
 
     expect((await call("DELETE", `${appPath}?purge=true`)).status).toBe(200);
-    expect(publish).toHaveBeenCalledWith(
-      TOPICS.APP_DELETE,
-      JSON.stringify({ projectId, appId, purge: true }),
-      { msgID: `app-delete:${appId}:true` },
-    );
-    expect(remove).toHaveBeenCalledWith(appId, projectId);
+    expect(remove).toHaveBeenCalledWith(appId, projectId, 3_600_000);
     expect(forget).toHaveBeenCalledWith(
       cache.keys.scopes,
       cache.keys.apps.byPublicKey(publicKey),
@@ -317,31 +310,15 @@ describe("app routes", () => {
     );
   });
 
-  it("queues the delete of an app already gone, so a repeat can purge it", async () => {
+  it("answers 200 for an app already gone, forgetting nothing", async () => {
     signIn();
     reachProject();
-    const publish = spyOn(natsStream, "publish").mockResolvedValue({} as never);
-    spyOn(appDAO, "delete").mockResolvedValue([]);
+    const remove = spyOn(appDAO, "delete").mockResolvedValue([]);
     const forget = spyOn(cache, "forget");
 
-    expect((await call("DELETE", `${appPath}?purge=true`)).status).toBe(200);
-    expect(publish).toHaveBeenCalledWith(
-      TOPICS.APP_DELETE,
-      JSON.stringify({ projectId, appId, purge: true }),
-      { msgID: `app-delete:${appId}:true` },
-    );
-    // Nothing deleted, nothing to forget.
+    expect((await call("DELETE", appPath)).status).toBe(200);
+    expect(remove).toHaveBeenCalledWith(appId, projectId, undefined);
     expect(forget).not.toHaveBeenCalled();
-  });
-
-  it("keeps an app whose delete job cannot be queued (500)", async () => {
-    signIn();
-    reachProject();
-    spyOn(natsStream, "publish").mockRejectedValue(new Error("NATS down"));
-    const remove = spyOn(appDAO, "delete");
-
-    expect((await call("DELETE", appPath)).status).toBe(500);
-    expect(remove).not.toHaveBeenCalled();
   });
 
   it("refuses an app delete without write access (403), or out of reach (200)", async () => {
@@ -349,21 +326,21 @@ describe("app routes", () => {
     const check = spyOn(scopeDAO, "check").mockResolvedValue({
       writable: false,
     });
-    const publish = spyOn(natsStream, "publish");
+    const remove = spyOn(appDAO, "delete");
 
     expect((await call("DELETE", appPath)).status).toBe(403);
     check.mockResolvedValue(undefined);
     expect((await call("DELETE", appPath)).status).toBe(200);
-    expect(publish).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it("refuses an unknown purge value (400)", async () => {
     signIn();
     reachProject();
-    const publish = spyOn(natsStream, "publish");
+    const remove = spyOn(appDAO, "delete");
 
     expect((await call("DELETE", `${appPath}?purge=yes`)).status).toBe(400);
-    expect(publish).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it("answers an app out of reach with 404", async () => {

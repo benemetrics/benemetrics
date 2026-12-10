@@ -144,14 +144,11 @@ describe("issueDAO", () => {
     });
     const find = (options: { included?: string[]; excluded?: string[] }) =>
       issueDAO
-        .findFingerprintsByStatus(app.id, { ...options, limit: 10 })
+        .findFingerprintsByStatus(app.id, options)
         .then((list) => list.sort());
     expect(await find({ included: ["ignored"] })).toEqual(["c", "d"]);
     expect(await find({ excluded: ["ignored"] })).toEqual(["a", "b"]);
     expect(await find({})).toEqual(["a", "b", "c", "d"]);
-    expect(
-      await issueDAO.findFingerprintsByStatus(app.id, { limit: 3 }),
-    ).toHaveLength(3);
   });
 
   it("advances last_seen when an issue repeats", async () => {

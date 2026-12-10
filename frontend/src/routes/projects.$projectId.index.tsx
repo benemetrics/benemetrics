@@ -6,11 +6,18 @@ import { AppForm, ProjectForm, type AppFormResult } from "@/components/create-fo
 import { ConfirmAction } from "@/components/confirm-action";
 import { ProjectChannels } from "@/components/project-channels";
 import { NotFoundPage } from "@/components/not-found";
-import { Btn, Crumbs, Pill, Stat } from "@/components/ui-kit";
+import { Btn, Crumbs, Pending, Pill, Stat } from "@/components/ui-kit";
 import { compact, issueCount } from "@/lib/data";
 import { api } from "@/lib/api";
 import { currentUser } from "@/lib/oidc";
-import { useProjectApps, useProjectDetail, type ProjectRecord } from "@/hooks/use-projects";
+import {
+  useAppReleases,
+  useProjectApps,
+  useProjectDetail,
+  useProjectEvents,
+  type ProjectApp,
+  type ProjectRecord,
+} from "@/hooks/use-projects";
 
 export default function ProjectPage() {
   const { projectId } = useParams();
@@ -112,7 +119,7 @@ export default function ProjectPage() {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Apps" value={p.appCount} />
         <Stat label="Open issues" value={issueCount(p.openIssues)} />
-        <Stat label="Events 24h" value={compact(p.events24h)} />
+        <ProjectEvents projectId={p.id} />
         <Link
           to="/projects/$projectId/flags"
           params={{ projectId: p.id }}
@@ -161,7 +168,7 @@ export default function ProjectPage() {
         open={deleting}
         onClose={() => setDeleting(false)}
         title={`Delete ${p.name}?`}
-        description="This removes the project and all of its apps, feature flags and alert channels. The apps' stored events, metrics and replays become inaccessible and are kept until the retention period expires them."
+        description="This removes the project and all of its apps, feature flags, segments and alert channels. The apps' stored events, metrics and replays become inaccessible and are kept until the retention period expires them."
         label="Delete project"
         danger
         onConfirm={async () => {
@@ -221,29 +228,8 @@ function ProjectApps({ projectId }: { projectId: string }) {
   return (
     <>
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-        {data?.apps.map((a) => (
-          <Link
-            key={a.id}
-            to="/projects/$projectId/apps/$appId"
-            params={{ projectId, appId: a.id }}
-            className="panel panel-hover block p-4"
-          >
-            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
-              <div className="flex min-w-0 items-center gap-2 font-semibold">
-                <Code2 className="h-4 w-4 shrink-0 text-primary" />
-                <span className="truncate">{a.name}</span>
-              </div>
-              <Pill>{a.platform}</Pill>
-            </div>
-            <div className="mt-3 flex items-end justify-between">
-              <div className="space-y-1 text-xs text-muted-foreground">
-                <div>
-                  <span className="text-destructive">{issueCount(a.openIssues)}</span> unresolved
-                </div>
-                <div className="font-mono">{a.release || "no releases"}</div>
-              </div>
-            </div>
-          </Link>
+        {data?.pages.map((apps) => (
+          <AppsPage key={apps[0]?.id ?? "empty"} projectId={projectId} apps={apps} />
         ))}
       </div>
       {data?.more && (
@@ -253,4 +239,50 @@ function ProjectApps({ projectId }: { projectId: string }) {
       )}
     </>
   );
+}
+
+/** The project's events of the last day, loaded on its own. */
+function ProjectEvents({ projectId }: { projectId: string }) {
+  const { data, loading, error } = useProjectEvents(projectId);
+  return (
+    <Stat
+      label="Events 24h"
+      value={data ? compact(data.count) : <Pending loading={loading} error={error} />}
+    />
+  );
+}
+
+/** A page of the project's apps: their releases load after the page, inline. */
+function AppsPage({ projectId, apps }: { projectId: string; apps: ProjectApp[] }) {
+  const releases = useAppReleases(projectId, apps);
+  return apps.map((a) => (
+    <Link
+      key={a.id}
+      to="/projects/$projectId/apps/$appId"
+      params={{ projectId, appId: a.id }}
+      className="panel panel-hover block p-4"
+    >
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2 font-semibold">
+          <Code2 className="h-4 w-4 shrink-0 text-primary" />
+          <span className="truncate">{a.name}</span>
+        </div>
+        <Pill>{a.platform}</Pill>
+      </div>
+      <div className="mt-3 flex items-end justify-between">
+        <div className="space-y-1 text-xs text-muted-foreground">
+          <div>
+            <span className="text-destructive">{issueCount(a.openIssues)}</span> unresolved
+          </div>
+          <div className="font-mono">
+            {releases.data ? (
+              releases.data.get(a.id) || "no releases"
+            ) : (
+              <Pending loading={releases.loading} error={releases.error} />
+            )}
+          </div>
+        </div>
+      </div>
+    </Link>
+  ));
 }

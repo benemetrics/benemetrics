@@ -6,13 +6,13 @@ import {
   index,
   uuid,
   boolean,
-  jsonb,
   primaryKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
 import { apps } from "./apps";
 import { projects } from "./project";
+import { channelConfig, configuredSecrets } from "./channel-config";
 import type {
   AlertChannelType,
   AlertMetric,
@@ -28,10 +28,6 @@ export const alertChannels = pgTable(
       .primaryKey(),
     name: text("name").notNull(),
     type: text("type").notNull(),
-    config: jsonb("config")
-      .$type<Record<string, unknown>>()
-      .notNull()
-      .default({}),
     projectId: uuid("project_id")
       .notNull()
       .references(() => projects.id, {
@@ -45,11 +41,6 @@ export const alertChannels = pgTable(
   (table) => [index().on(table.projectId)],
 );
 
-export type AlertChannelInsert = Omit<
-  typeof alertChannels.$inferInsert,
-  "updatedAt"
->;
-
 export const channelPublicFields = {
   id: alertChannels.id,
   name: alertChannels.name,
@@ -58,13 +49,10 @@ export const channelPublicFields = {
   updatedAt: alertChannels.updatedAt,
 };
 
-/**
- * Full row for delivery internals. API responses must pass through
- * `redactChannelConfig` first.
- */
 export const channelWithConfigFields = {
   ...channelPublicFields,
-  config: alertChannels.config,
+  config: channelConfig(sql`${alertChannels.id}`, sql`${alertChannels.type}`),
+  secretsConfigured: configuredSecrets(sql`${alertChannels.id}`, sql`${alertChannels.type}`),
 };
 
 export const alertRules = pgTable(

@@ -1,6 +1,4 @@
-/** A queued project delete (benemetrics.projects.delete). */
+/** A queued project delete (the `project.delete` job): its apps. */
 export interface ProjectDelete {
   projectId: string;
-  /** Also queue the purge of the project's stored data. */
-  purge: boolean;
 }

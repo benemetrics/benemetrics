@@ -6,6 +6,7 @@ import { alertChannelDAO } from "db/dao/alerts/channels";
 import { appDAO } from "db/dao/apps";
 import { apps } from "db/schema/apps";
 import { alertRules } from "db/schema/alerts";
+import { sql } from "drizzle-orm";
 
 describe("alertRuleDAO.listThresholdApps", () => {
   it("lists each app with an enabled threshold rule once, 200 at a time", async () => {
@@ -49,6 +50,32 @@ describe("alertRuleDAO.listThresholdApps", () => {
     expect(await alertRuleDAO.listThresholdApps(second.at(-1)!.appId)).toEqual(
       [],
     );
+  });
+
+  it("skips the apps of a deleted project", async () => {
+    const { id: projectId } = await projectDAO.create({ name: "p" });
+    const app = await appDAO.create({
+      projectId,
+      name: "a",
+      platform: "service",
+    });
+    await db.insert(alertRules).values({
+      name: "r",
+      metric: "error_count",
+      operator: ">",
+      threshold: 1,
+      windowSeconds: 60,
+      appId: app!.id,
+      trigger: "threshold",
+    });
+    // After the project id: the ids are uuidv7, so this skips the apps of
+    // the tests before and starts at this one.
+    expect(await alertRuleDAO.listThresholdApps(projectId)).toEqual([
+      { appId: app!.id, projectId },
+    ]);
+
+    await projectDAO.delete(projectId);
+    expect(await alertRuleDAO.listThresholdApps(projectId)).toEqual([]);
   });
 });
 
@@ -125,6 +152,90 @@ const ruleOf = (appId: string, channelIds: string[] = [], name = "r") =>
   );
 
 describe("alertChannelDAO", () => {
+  it("stores each channel type and its secrets separately, and deletes both on type change", async () => {
+    const { projectId } = await scope();
+    const cases = [
+      ["slack", { channel: "ops", token: "secret" }, "token"],
+      ["email", { host: "smtp", password: "secret" }, "password"],
+      [
+        "pagerduty",
+        { severity: "warning", routing_key: "secret" },
+        "routing_key",
+      ],
+      ["webhook", { url: "https://example.com", secret: "secret" }, "secret"],
+      ["rocketchat", { webhookUrl: "secret" }, "webhookUrl"],
+      ["opsgenie", { priority: "P2", api_key: "secret" }, "api_key"],
+      ["msteams", { webhookUrl: "secret" }, "webhookUrl"],
+      ["victorops", { routing_key: "team", api_key: "secret" }, "api_key"],
+    ] as const;
+    for (const [type, config, secret] of cases) {
+      const channel = await alertChannelDAO.create({
+        projectId,
+        name: type,
+        type,
+        config,
+      });
+      const publicConfig = Object.fromEntries(
+        Object.entries(config).filter(([key]) => key !== secret),
+      );
+      expect(channel?.config).toEqual(publicConfig);
+      expect(channel?.secretsConfigured).toEqual([secret]);
+      const publicTable = sql.identifier(`alert_channel_${type}`);
+      const secretTable = sql.identifier(`alert_channel_${type}_secrets`);
+      const [stored] = await db.execute<{
+        public: Record<string, unknown>;
+        secrets: Record<string, unknown>;
+      }>(sql`
+        select to_jsonb(c) as public, to_jsonb(s) as secrets from ${publicTable} c
+        join ${secretTable} s using (channel_id) where c.channel_id = ${channel?.id}::uuid`);
+      expect(stored?.public).not.toHaveProperty(secret);
+      expect(stored?.secrets[secret]).toBe("secret");
+      await alertChannelDAO.update(projectId, channel!.id, { name: "updated" });
+      expect((await alertChannelDAO.findById(channel!.id))?.config).toEqual(
+        config,
+      );
+      expect(
+        (await alertChannelDAO.findForDelivery(projectId, channel!.id))?.config,
+      ).toEqual(config);
+      expect(
+        await alertChannelDAO.findForDelivery(crypto.randomUUID(), channel!.id),
+      ).toBeUndefined();
+      expect(
+        (await alertChannelDAO.findInProject(projectId, channel!.id))?.config,
+      ).toEqual(publicConfig);
+      expect(
+        (await alertChannelDAO.list(projectId, {})).find(
+          (row) => row.id === channel!.id,
+        )?.config,
+      ).toEqual(publicConfig);
+      await alertChannelDAO.update(projectId, channel!.id, {
+        config: { [secret]: "rotated" },
+      });
+      expect(
+        (await alertChannelDAO.findById(channel!.id))?.config[secret],
+      ).toBe("rotated");
+      expect(
+        (
+          await alertChannelDAO.update(projectId, channel!.id, {
+            config: { [secret]: "" },
+          })
+        )?.secretsConfigured,
+      ).toEqual([]);
+      if (type !== "email") {
+        await alertChannelDAO.update(projectId, channel!.id, {
+          type: "email",
+          config: { host: "new" },
+        });
+        const old = await db.execute(
+          sql`select 1 from ${publicTable} where channel_id = ${channel!.id}::uuid`,
+        );
+        expect(old).toHaveLength(0);
+        expect((await alertChannelDAO.findById(channel!.id))?.config).toEqual({
+          host: "new",
+        });
+      }
+    }
+  });
   it("lets one project hold channels of the same name", async () => {
     const { projectId } = await scope();
     await Promise.all(
@@ -145,7 +256,8 @@ describe("alertChannelDAO", () => {
     ]);
     expect(await alertChannelDAO.findInProject(projectId, id)).toMatchObject({
       name: "renamed",
-      config: { url: "http://h/1", secret: "s" },
+      config: { url: "http://h/1" },
+      secretsConfigured: ["secret"],
     });
 
     expect(
@@ -209,7 +321,7 @@ describe("alertRuleDAO", () => {
     expect(await alertRuleDAO.listPaged({ appId, limit: 1 })).toEqual([
       expect.objectContaining({
         id: rule.id,
-        channels: [{ id: first.id, name: "a" }],
+        channels: [{ id: first.id, name: "a", type: "webhook" }],
       }),
     ]);
 

@@ -1,4 +1,4 @@
-// Side-effects worker: the issue/alert consumers.
+// Side-effects worker: the issue/alert consumers and the background jobs.
 // The API (`backend/index.ts`) never starts these; run this file as its own
 // process (Helm `consumer` Deployment, `bun backend/consumer-entry.ts` in
 // dev). `startConsumers` attaches the loops; the open NATS subscriptions
@@ -6,11 +6,17 @@
 // (see `db/index.ts`); ClickHouse tables are ensured by the API boot, which
 // the chart's wait-for-api gate orders first.
 const { startConsumers, stopConsumers } = await import("./consumer");
+const { jobs } = await import("./jobs");
+const { jobHandlers } = await import("./jobs/handlers");
 startConsumers();
+// The background jobs (backend/jobs). Safe on any number of processes: each
+// job goes to one worker.
+await jobs.start(jobHandlers);
 
 const shutdown = async () => {
   try {
     await stopConsumers();
+    await jobs.stop();
   } finally {
     process.exit(0);
   }

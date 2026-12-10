@@ -1,5 +1,4 @@
-import { mock, spyOn } from "bun:test";
-import type { JsMsg } from "@nats-io/jetstream";
+import { spyOn } from "bun:test";
 import * as auth from "../auth";
 import { api } from "../api";
 
@@ -24,21 +23,3 @@ export function call(method: string, path: string, body?: unknown) {
   );
 }
 
-/** A queued job's message, whose ack, nak and working are spies. */
-export function message(body: unknown, deliveryCount = 1) {
-  const text = typeof body === "string" ? body : JSON.stringify(body);
-  return {
-    data: new TextEncoder().encode(text),
-    headers: undefined,
-    info: { deliveryCount },
-    string: () => text,
-    json: () => JSON.parse(text),
-    ack: mock(),
-    nak: mock(),
-    working: mock(),
-  } as unknown as JsMsg & {
-    ack: ReturnType<typeof mock>;
-    nak: ReturnType<typeof mock>;
-    working: ReturnType<typeof mock>;
-  };
-}

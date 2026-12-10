@@ -1,4 +1,5 @@
 import { issueDAO } from "db/dao/issues";
+import { MAX_LIMIT } from "db/dao/cursor";
 import { issueEventsDAO, type IssueListRow } from "clickhouse";
 import { status } from "elysia";
 import { type as arktype } from "arktype";
@@ -6,7 +7,6 @@ import { stringArray } from "./route-schemas";
 
 export const PAGE_SIZE = 20;
 const BATCH_SIZE = 100;
-const MAX_BATCHES = 5;
 
 export const issueFiltersSchema = arktype({
   statuses: stringArray.optional(),
@@ -123,27 +123,28 @@ export async function listIssues(
     (includedStatuses.size === 0 || includedStatuses.has(status)) &&
     !excludedStatuses.has(status);
   // The status lives in Postgres, not ClickHouse: pre-resolve the
-  // matching fingerprints so the event scan covers only them. They
-  // travel as URL parameters, so the pre-filter is capped at 500;
-  // past the cap the scan filters after pagination and pages can come
-  // back short. The in-loop check below stays as the safety net.
+  // matching fingerprints so the event scan covers only them. The read is
+  // capped at 200: a full page may be cut short, so then the scan filters
+  // after pagination instead, and pages can come back short. The in-loop
+  // check below stays as the safety net.
   const statusMatches =
     includedStatuses.size > 0 || excludedStatuses.size > 0
       ? await issueDAO.findFingerprintsByStatus(appId, {
           included: filter.statuses,
           excluded: filter.excludedStatuses,
-          limit: 501,
         })
       : undefined;
   const statusFingerprints =
-    statusMatches && statusMatches.length <= 500 ? statusMatches : undefined;
+    statusMatches && statusMatches.length < MAX_LIMIT
+      ? statusMatches
+      : undefined;
   if (statusFingerprints?.length === 0) {
     return { data: [], meta: { sort: sortValue } };
   }
   let nextCursor: string | undefined;
   let after = decodeCursor(cursor, sortValue);
 
-  for (let batchIndex = 0; batchIndex < MAX_BATCHES; batchIndex += 1) {
+  for (let batchIndex = 0; batchIndex < 5; batchIndex += 1) {
     const batch = await issueEventsDAO.list({
       appId,
       filter,

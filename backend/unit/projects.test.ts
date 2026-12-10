@@ -3,7 +3,6 @@ import { projectDAO } from "db/dao/projects";
 import { appDAO } from "db/dao/apps";
 import { scopeDAO } from "db/dao/permissions/scope";
 import * as cache from "../cache";
-import { natsStream, TOPICS } from "../nats";
 import { eventsDAO } from "clickhouse";
 import { api } from "../api";
 import { call, signIn } from "./helpers";
@@ -68,12 +67,13 @@ describe("project routes", () => {
   it("caches the access per user and project", async () => {
     signIn({ id: "ana" });
     reach(false);
-    spyOn(projectDAO, "findById").mockResolvedValue(project);
+    const counted = { ...project, appCount: 2, openIssues: 1, flags: 0 };
+    spyOn(projectDAO, "findById").mockResolvedValue(counted);
     const cached = spyOn(cache, "cached");
 
     const response = await call("GET", `/api/projects/${projectId}`);
 
-    expect(await response.json()).toEqual({ ...project, canWrite: false });
+    expect(await response.json()).toEqual({ ...counted, canWrite: false });
     expect(cached.mock.calls[0]![0]).toBe(cache.keys.scopes);
     expect(Object.keys(cached.mock.calls[0]![1])).toEqual([`ana:${projectId}`]);
   });
@@ -172,75 +172,59 @@ describe("project routes", () => {
     signIn();
     reach(true);
     spyOn(projectDAO, "update").mockResolvedValue(undefined);
-    spyOn(projectDAO, "overview").mockResolvedValue(undefined);
-    spyOn(eventsDAO, "projectEvents").mockResolvedValue([]);
+    spyOn(projectDAO, "findById").mockResolvedValue(undefined);
 
     expect(
       (await call("PATCH", `/api/projects/${projectId}`, { name: "x" })).status,
     ).toBe(404);
-    expect(
-      (await call("GET", `/api/projects/${projectId}/overview`)).status,
-    ).toBe(404);
+    expect((await call("GET", `/api/projects/${projectId}`)).status).toBe(404);
   });
 
-  it("reads the releases of the page's apps only, none when ClickHouse fails", async () => {
+  it("counts the project's events since a given time", async () => {
     signIn();
-    reach(true);
-    const apps = [
-      { id: projectId, name: "a", platform: "backend", openIssues: 2 },
-    ];
-    const overviews = spyOn(appDAO, "overviews").mockResolvedValue(apps);
+    reach(false);
+    const count = spyOn(eventsDAO, "countProjectEvents").mockResolvedValue({
+      count: 5,
+    });
+    const events = (query: string) =>
+      call("GET", `/api/projects/${projectId}/events/count${query}`);
+
+    const day = new Date(Date.now() - 86_400_000).toISOString();
+    const response = await events(`?since=${day}`);
+    expect(await response.json()).toEqual({ count: 5 });
+    expect(count).toHaveBeenCalledWith(projectId, day);
+    count.mockClear();
+    for (const query of ["", "?since=yesterday"])
+      expect((await events(query)).status).toBe(400);
+    expect(count).not.toHaveBeenCalled();
+
+    // A ClickHouse failure is the status, not an empty count.
+    count.mockRejectedValue(new Error("down"));
+    expect((await events(`?since=${day}`)).status).toBe(500);
+  });
+
+  it("reads the latest releases of up to 200 listed apps", async () => {
+    signIn();
+    reach(false);
     const releases = [{ appId: projectId, release: "1.0" }];
     const appReleases = spyOn(eventsDAO, "appReleases").mockResolvedValue(
       releases,
     );
-    const page = () =>
-      call("GET", `/api/projects/${projectId}/overview/apps?limit=20`);
+    const read = (ids: string[]) =>
+      call(
+        "GET",
+        `/api/projects/${projectId}/releases?${ids.map((id) => `appIds=${id}`).join("&")}`,
+      );
 
-    expect(await (await page()).json()).toEqual({ apps, releases });
-    expect(overviews).toHaveBeenCalledWith(projectId, { limit: 20 });
+    expect(await (await read([projectId])).json()).toEqual(releases);
     expect(appReleases).toHaveBeenCalledWith(projectId, [projectId]);
-    appReleases.mockRejectedValue(new Error("down"));
-    expect(await (await page()).json()).toEqual({ apps, releases: [] });
-  });
-
-  it("reads the events of the listed projects only, none when ClickHouse fails", async () => {
-    signIn();
-    spyOn(scopeDAO, "page").mockReturnValue(
-      {} as ReturnType<typeof scopeDAO.page>,
-    );
-    const projects = [{ ...project, appCount: 1, openIssues: 0, apps: [] }];
-    spyOn(projectDAO, "overviews").mockResolvedValue(projects as never);
-    const events = [{ projectId, events24h: 5 }];
-    const projectEvents = spyOn(eventsDAO, "projectEvents").mockResolvedValue(
-      events,
-    );
-    const list = () => call("GET", "/api/projects/overview");
-
-    expect(await (await list()).json()).toEqual({ projects, events });
-    expect(projectEvents).toHaveBeenCalledWith([projectId]);
-    projectEvents.mockRejectedValue(new Error("down"));
-    expect(await (await list()).json()).toEqual({ projects, events: [] });
-  });
-
-  it("serves the overview with 0 events when ClickHouse fails", async () => {
-    signIn();
-    reach(true);
-    spyOn(projectDAO, "overview").mockResolvedValue({
-      ...project,
-      appCount: 2,
-      openIssues: 1,
-      flags: 0,
-    });
-    spyOn(eventsDAO, "projectEvents").mockRejectedValue(new Error("down"));
-
-    const response = await call("GET", `/api/projects/${projectId}/overview`);
-
-    expect(await response.json()).toMatchObject({
-      appCount: 2,
-      canWrite: true,
-      events24h: 0,
-    });
+    const other = "0190f5a0-0000-7000-8000-000000000002";
+    await read([projectId, other]);
+    expect(appReleases).toHaveBeenLastCalledWith(projectId, [projectId, other]);
+    appReleases.mockClear();
+    for (const ids of [[], ["x"], Array.from({ length: 201 }, () => other)])
+      expect((await read(ids)).status).toBe(400);
+    expect(appReleases).not.toHaveBeenCalled();
   });
 });
 
@@ -285,35 +269,39 @@ describe("admin project routes", () => {
     expect(remove).not.toHaveBeenCalled();
   });
 
-  it("deletes a project and queues its job inside the transaction", async () => {
+  it("deletes a project, its purge due in an hour if asked", async () => {
     signIn({ groups: ["admin"] });
-    const remove = spyOn(projectDAO, "delete").mockImplementation(
-      async (_id, queue) => void (await queue()),
-    );
-    const publish = spyOn(natsStream, "publish").mockResolvedValue({} as never);
+    const remove = spyOn(projectDAO, "delete").mockResolvedValue({
+      id: projectId,
+    });
     const forget = spyOn(cache, "forget");
 
-    const response = await call(
-      "DELETE",
-      `/api/projects/${projectId}?purge=true`,
-    );
-
-    expect(response.status).toBe(200);
-    expect(remove.mock.calls[0]![0]).toBe(projectId);
-    // No message id: a repeat after a rollback queues its own job.
-    expect(publish).toHaveBeenCalledWith(
-      TOPICS.PROJECT_DELETE,
-      JSON.stringify({ projectId, purge: true }),
-    );
+    expect(
+      (await call("DELETE", `/api/projects/${projectId}?purge=true`)).status,
+    ).toBe(200);
+    expect(remove).toHaveBeenCalledWith(projectId, 3_600_000);
     expect(forget).toHaveBeenCalledWith(cache.keys.scopes);
+
+    expect((await call("DELETE", `/api/projects/${projectId}`)).status).toBe(
+      200,
+    );
+    expect(remove).toHaveBeenLastCalledWith(projectId, undefined);
   });
 
-  it("answers 500 and forgets nothing when the job cannot be queued", async () => {
+  it("forgets nothing when the delete finds no project", async () => {
     signIn({ groups: ["admin"] });
-    spyOn(projectDAO, "delete").mockImplementation(
-      async (_id, queue) => void (await queue()),
+    spyOn(projectDAO, "delete").mockResolvedValue(undefined);
+    const forget = spyOn(cache, "forget");
+
+    expect((await call("DELETE", `/api/projects/${projectId}`)).status).toBe(
+      200,
     );
-    spyOn(natsStream, "publish").mockRejectedValue(new Error("NATS down"));
+    expect(forget).not.toHaveBeenCalled();
+  });
+
+  it("answers 500 and forgets nothing when the delete fails", async () => {
+    signIn({ groups: ["admin"] });
+    spyOn(projectDAO, "delete").mockRejectedValue(new Error("down"));
     const forget = spyOn(cache, "forget");
 
     expect((await call("DELETE", `/api/projects/${projectId}`)).status).toBe(
@@ -322,11 +310,10 @@ describe("admin project routes", () => {
     expect(forget).not.toHaveBeenCalled();
   });
 
-  it("duplicates a project and queues the copy of its apps", async () => {
+  it("duplicates a project", async () => {
     signIn({ groups: ["admin"] });
     const copy = { ...project, id: "0190f5a0-0000-7000-8000-000000000002" };
     const duplicate = spyOn(projectDAO, "duplicate").mockResolvedValue(copy);
-    const publish = spyOn(natsStream, "publish").mockResolvedValue({} as never);
 
     const response = await call(
       "POST",
@@ -336,21 +323,14 @@ describe("admin project routes", () => {
 
     expect(await response.json()).toEqual(copy);
     expect(duplicate).toHaveBeenCalledWith(projectId, { name: "Shop 2" });
-    expect(publish).toHaveBeenCalledWith(
-      TOPICS.PROJECT_DUPLICATE,
-      JSON.stringify({ sourceId: projectId, projectId: copy.id }),
-      { msgID: `project-duplicate:${copy.id}` },
-    );
   });
 
-  it("answers 404 for a missing source, queueing nothing", async () => {
+  it("answers 404 for a missing source", async () => {
     signIn({ groups: ["admin"] });
     spyOn(projectDAO, "duplicate").mockResolvedValue(undefined);
-    const publish = spyOn(natsStream, "publish");
 
     expect(
       (await call("POST", `/api/projects/${projectId}/duplicate`, {})).status,
     ).toBe(404);
-    expect(publish).not.toHaveBeenCalled();
   });
 });

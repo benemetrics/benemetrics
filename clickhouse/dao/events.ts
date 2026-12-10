@@ -102,22 +102,26 @@ export const eventsDAO = {
     )[0];
   },
 
-  // Each project's events in the last 24 hours, for the projects page: one
-  // row per project, read from the last day only, which the
-  // (projectId, receivedAt) sort key bounds. No FINAL: redelivered rows
-  // share an id, so uniqExact dedups the count. It counts every app of the
-  // project, a deleted one's last day included.
-  projectEvents: (projectIds: string[]) =>
-    chQuery<{ projectId: string; events24h: number }>(
+  // A project's events received since `since`, at most the last 24 hours: an
+  // older `since` counts from 24 hours ago (the browser's clock may be off,
+  // so it is clamped, not refused). The range is read only, which the
+  // (projectId, receivedAt) sort key bounds, so a count reads at most a day
+  // of the project's rows. count() reads no column beyond the key; a
+  // redelivered event counts twice until merges drop the duplicate (no
+  // FINAL, no uniq(id), which would read every id). It counts every app of
+  // the project, a deleted one's events included. An aggregate without
+  // GROUP BY always returns its one row.
+  countProjectEvents: (projectId: string, since: string) =>
+    chQuery<{ count: number }>(
       raw(
-        `SELECT projectId, toUInt32(uniqExact(id)) AS events24h
+        `SELECT toUInt32(count()) AS count
            FROM ${events.qualifiedName}
-          WHERE projectId IN {projectIds:Array(String)}
-            AND receivedAt >= now64(3) - INTERVAL 1 DAY
-          GROUP BY projectId`,
-        { projectIds },
+          WHERE projectId = {projectId:String}
+            AND receivedAt >= greatest(parseDateTime64BestEffort({since:String}, 3),
+                                       now64(3) - INTERVAL 1 DAY)`,
+        { projectId, since },
       ),
-    ),
+    ).then(([row]) => ({ count: row?.count ?? 0 })),
 
   // A page of a project's apps: each app's latest release, the newest by
   // first event or session, as on the releases page. The first events come

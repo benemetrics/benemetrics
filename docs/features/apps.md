@@ -180,38 +180,35 @@ of them.
 - **Delete with `purge=true`:** a background job deletes the app's events,
   metrics, issue events and replays after `APP_PURGE_DELAY_MS`
   (default 1 hour). The delay lets events already in flight land first.
-  The app delete job queues it once the app's row is gone, and the purge
-  still skips an app that exists. The delete route lives under the project
-  (`DELETE /api/projects/:projectId/apps/:appId`), whose access outlives
-  the app, so a repeat with `purge=true` after a plain delete still queues
-  the purge. Deleting a project with `purge=true`
-  queues one purge of the whole project instead, from the project delete
-  job ([projects.md](projects.md#lifecycle)).
-- **How the delete runs:** the route (writers of the project) queues the
-  app delete job (`benemetrics.apps.delete` on the QUEUE stream,
-  `{ projectId, appId, purge }`, message id `app-delete:<appId>:<purge>`),
-  then deletes the app's row if it is in the project (`appDAO.delete`; its
-  SDK token, setups and alert rules cascade) and forgets its keys and the
-  scopes (`forgetApps`, nothing when no row went). Queued first, so a
-  failed publish changes nothing (500) and a failed delete still leaves
-  the job to delete the row. The app id comes from the request, so the
-  job deletes the row only within the project (then forgets as the route
-  does: the route's delete failed) and stops at once for an app that
-  still exists, which is another project's. Then it deletes the app's
-  issues 1000 per statement (`appDAO.deleteIssues`),
-  then its source map rows 1000 per statement (`sourceMapDAO.deleteByApp`),
-  then their bodies (`sourcemaps/<appId>/` in the bucket), then, with
-  `purge`, queues the purge. The rows go before the bodies, so a
-  symbolication that found a row finds its body or nothing. The message
-  carries the app's id, so a redelivery resumes wherever a failure
-  stopped. Issues and source maps hold no foreign key to their app, so the
-  row goes at once whatever their number. `issueDAO.insert` reads the
-  app's row, and `sourceMapDAO.create` its SDK row, under a key-share
-  lock, so an insert makes the delete wait for it (the job then deletes
-  the rows) and a deleted app gets none. An upload that finds its app
-  deleted deletes the bodies it just wrote, as the job may have run
-  already. The app's upload chunks are left to the bucket lifecycle (a
-  day).
+  The route queues it with the delete, from the deleted row: the purge is
+  asked with the delete, and a repeat, an unknown id or another project's
+  app deletes nothing and queues nothing. Each purge is a ClickHouse
+  mutation, so no request may queue one for an app it did not delete. An
+  app deleted without a purge keeps its data until retention expires it.
+  Deleting a project with `purge=true`
+  queues one purge of the whole project instead
+  ([projects.md](projects.md#lifecycle)).
+- **How the delete runs:** the route (writers of the project) deletes the
+  app's row if it is in the project, and from the deleted row queues its
+  `app.delete` job `{ appId }` (with `purge`, also the `app.purge` job
+  `{ projectId, appId }`, due after the delay), in one statement
+  (`appDAO.delete`; its SDK token, setups and alert rules cascade). Then
+  it forgets the app's keys and the scopes (`forgetApps`, nothing when no
+  row went). The jobs commit with the delete or not at all, and exist only
+  when a row went ([jobs.md](jobs.md)). The job deletes the app's issues
+  1000 per statement (`appDAO.deleteIssues`), then its source map rows
+  1000 per statement
+  (`sourceMapDAO.deleteByApp`), then their bodies (`sourcemaps/<appId>/`
+  in the bucket). The rows go before the bodies, so a symbolication that
+  found a row finds its body or nothing. A failure is retried, and the
+  rerun resumes with what is left. Issues and source maps hold no foreign
+  key to their app, so the row goes at once whatever their number.
+  `issueDAO.insert` reads the app's row, and `sourceMapDAO.create` its SDK
+  row, under a key-share lock, so an insert makes the delete wait for it
+  (the job then deletes the rows) and a deleted app gets none. An upload
+  that finds its app deleted deletes the bodies it just wrote, as the job
+  may have run already. The app's upload chunks are left to the bucket
+  lifecycle (a day).
 - **Duplicate project:** copies app names and platforms only. New keys are
   generated, and log setup, metrics setup, rules and data are not copied.
   This is by design: a duplicate starts unconfigured.
@@ -277,9 +274,9 @@ live here.
   waits on it.
 - Event-store reads pass the app's `projectId`: it is the prefix of the
   ClickHouse sort key.
-- A purge job's NATS message id is `app-purge:<appId>`, or
-  `project-purge:<projectId>` for a project's, so repeated deletes queue
-  one purge.
+- Only a delete that removed the app queues its purge: a repeat queues
+  none. A purge that runs twice (a retried job) deletes nothing more: the
+  deletes are idempotent.
 - `purgeApp` deletes with `ALTER TABLE … DELETE`, a background mutation,
   never a lightweight `DELETE`: `benemetrics_events` and
   `benemetrics_metrics` carry the `releases` projection, a lightweight

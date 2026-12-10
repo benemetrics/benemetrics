@@ -21,19 +21,20 @@ reaches it and writes when any of those links can write. Admins (the
 built-in writable rule linked to every project, which the permission
 routes neither list nor change.
 
-| Route                                | Who                   |
-| ------------------------------------ | --------------------- |
-| `GET /api/projects`                  | Any user: their scope |
-| `GET /api/projects/overview`         | Any user: their scope |
-| `GET /api/projects/:id`, `/overview` | Readers               |
-| `GET /api/projects/:id/overview/apps`| Readers               |
-| `PATCH /api/projects/:id`            | Writers               |
-| `POST /api/projects/:id/apps`        | Writers               |
-| `DELETE /api/projects/:id/apps/:appId` | Writers             |
-| `POST /api/projects`                 | Admins                |
-| `POST /api/projects/:id/duplicate`   | Admins                |
-| `DELETE /api/projects/:id`           | Admins                |
-| `GET /api/projects/search`           | Admins                |
+| Route                                   | Who                   |
+| --------------------------------------- | --------------------- |
+| `GET /api/projects`                     | Any user: their scope |
+| `GET /api/projects/:id`                 | Readers               |
+| `GET /api/projects/:id/apps`            | Readers               |
+| `GET /api/projects/:id/events/count`    | Readers               |
+| `GET /api/projects/:id/releases`        | Readers               |
+| `PATCH /api/projects/:id`               | Writers               |
+| `POST /api/projects/:id/apps`           | Writers               |
+| `DELETE /api/projects/:id/apps/:appId`  | Writers               |
+| `POST /api/projects`                    | Admins                |
+| `POST /api/projects/:id/duplicate`      | Admins                |
+| `DELETE /api/projects/:id`              | Admins                |
+| `GET /api/projects/search`              | Admins                |
 
 An id outside the caller's scope is a 404, a write without write access a
 403, and a DELETE outside the scope a 200 with no body.
@@ -50,6 +51,13 @@ An id outside the caller's scope is a 404, a write without write access a
   page at a time, so its apps appear as the job runs. Keys, setups, flags,
   channels and data are not copied (see [apps.md](apps.md#lifecycle)). A
   missing source is a 404.
+- **A copy is not a snapshot:** it takes the source's apps as the job
+  reaches them, so it reflects the source while it is being copied. An app
+  added to the source during the copy is copied too (its id comes after
+  the job's cursor); one deleted before the job reaches it is not; one
+  renamed before the job reaches it is copied with its new name. A
+  snapshot would read every app in one transaction, which no page bound
+  allows for a project of any size.
 - **Delete:** deletes the project at once, with its flags, segments,
   channels and every grant and rule link, the admin rule's included, so no
   one reaches it from the 200 on. Its apps are dead from then on: they take
@@ -58,34 +66,40 @@ An id outside the caller's scope is a 404, a write without write access a
   job then deletes the apps one at a time, each with its own app delete job
   for its issues.
   `purge=true` also queues the purge of the project's stored data, keyed on
-  the project, so a purge asked after a delete without one still runs.
+  the project. The purge is asked with the delete: a repeat finds no
+  project, so it queues nothing, and a project deleted without a purge
+  keeps its data until retention expires it.
 
-## Overviews
+## Pages
 
-The projects page loads its projects in one request; a project's page
-loads the project, its apps and its alert channels in a request each:
+The pages call plain routes, each serving one resource or collection, and
+show an inline loader for each piece while it loads; there is no endpoint
+that bundles a page. Separate requests can be served by different read
+replicas, and one slow or failed piece (a dash, its error on hover) does
+not hold back the rest.
 
-- `GET /api/projects/overview`, the projects page: a page of the projects in
-  the caller's scope (cursor and limit as for the plain list).
-- `GET /api/projects/:id/overview`, a project's page: that project with
-  `canWrite`.
-- `GET /api/projects/:id/overview/apps`, a page of the project's apps,
-  oldest first (cursor and limit as for the plain list).
+- `GET /api/projects`: a page of the projects in the caller's scope,
+  newest first (`cursor`, `limit`), each with `canWrite`.
+- `GET /api/projects/:id`: one project, with `canWrite`.
+- `GET /api/projects/:id/apps`: a page of the project's apps, oldest first
+  (`cursor`, `limit`), each with its unresolved issues as `openIssues`.
+- `GET /api/projects/:id/events/count?since=`: `{ count }`, the project's
+  events received since `since` (ISO 8601), over the last 24 hours at
+  most: an older `since` counts from 24 hours ago. The browser picks it:
+  the pages show the last 24 hours.
+- `GET /api/projects/:id/releases?appIds=`: the latest release of each
+  listed app (1 to 200 ids, `appIds` repeated), `[{ appId, release }]`, a
+  row per app with events or sessions, `release` empty when none carries
+  one.
 
-Each project carries its totals: `appCount` and unresolved issues as
-`openIssues` (counted up to 1000, shown as "1,000+"). A project's page adds its number of feature flags and its
-events in the last 24 hours as `events24h`; the projects page adds the
-names of its first 8 apps (`apps: [{ id, name }]`), and the card counts
-the rest, and answers `{ projects, events }`, with `events` holding each
-listed project's events in the last 24 hours. The apps page answers
-`{ apps, releases }`: each app's `id`, `name`, `platform` and
-`openIssues`, and each one's latest release from ClickHouse. The browser
-matches `events` and `releases` to their rows by id. When ClickHouse
-fails they are empty (or `events24h` is 0) and the rest is still
-served.
-
-`GET /api/projects/:id` stays a plain row: the app layout and the flags page
-read it on every load for the name and `canWrite`, and need no counts.
+A project, listed or alone, carries its totals: `appCount`, unresolved
+issues as `openIssues` (counted up to 1000, shown as "1,000+") and its
+number of feature flags as `flags`. The projects page loads a page of
+projects, then each card loads its events and its first 8 apps
+(`/apps?limit=8`), and counts the rest from `appCount`. A project's page
+loads the project, its events, its alert channels and its apps a page at
+a time; each page of apps then loads its releases. A ClickHouse failure is
+the route's error status, never an empty answer.
 
 ## Search
 
@@ -128,6 +142,14 @@ The page never loads every rule, grant or link:
 
 ## Implementation notes
 
+- Alert channels keep their shared identity and type in `alert_channels`.
+  Each type stores its supported configuration in its own table and its
+  credentials in a one-to-one secrets table. API queries return only public
+  fields and the names of configured secrets; delivery reads both rows.
+  Changing a channel's type removes
+  the old configuration and secrets. Only supported configuration fields
+  are stored. No existing configuration is migrated.
+
 - The row's first 8 projects and the Linked pages walk the link table's
   `(source, project_id)` index: 8 or 50 entries whatever the number of
   links, which is why they come in project-id order. Name order would
@@ -137,7 +159,7 @@ The page never loads every rule, grant or link:
   `(lower(identity_id) collate "C", id)`, the same range scan as the
   project search below.
 - The search reads the `projects_search_index` btree on `(lower(name)
-  collate "C", id)`. A trigram index cannot serve a prefix of one or two
+collate "C", id)`. A trigram index cannot serve a prefix of one or two
   letters; a C-collation btree serves any prefix. The prefix is a range of
   the index (from the greater of the prefix and the cursor, to below the
   prefix followed by the highest code point) rather than a `^@` filter: a
@@ -152,8 +174,7 @@ The page never loads every rule, grant or link:
   query finds the sources itself, however many there are, in the statement
   that reads the links: `scopeDAO.check` probes one project, `scopeDAO.app`
   an app's project, and `scopeDAO.page` builds a page of `(projectId,
-  writable)` as a CTE that `projectDAO.list` and `projectDAO.overviews`
-  join. A grant walks only the grant links and a rule only the rule links.
+writable)` as a CTE that `projectDAO.list` joins. A grant walks only the grant links and a rule only the rule links.
   Each source reads at most a page of its own links, newest first, so a page
   costs sources × limit index entries however many projects exist, and a
   check one index probe per source. There is no cap on the sources: a cap
@@ -177,7 +198,7 @@ The page never loads every rule, grant or link:
   moves project, so its answer depends only on the scopes, and every check
   is two round trips on a hit (the version, then the value) and one query on
   a miss. A list is never cached: `access.scope(page)` only builds the CTE
-  for `projectDAO.list` and `projectDAO.overviews`. Caching it would store a
+  for `projectDAO.list`. Caching it would store a
   key per listed project (up to 200 a page), most of them never opened.
 - A project has no app limit and no app counter: the totals are counted
   when read (`apps` is indexed on `(project_id, id)`, which also serves
@@ -188,87 +209,87 @@ The page never loads every rule, grant or link:
   the issues index (which `last_seen` updates keep churning). Both are
   counted when read: a stored counter would add a write to every ingested
   issue and status change.
-- The route inserts the copy from the source row and links the admin rule
-  in one statement (`projectDAO.duplicate`; no row is the 404), then
-  publishes `{ sourceId, projectId }` (`benemetrics.projects.duplicate` on
-  the QUEUE stream, message id `project-duplicate:<projectId>`). A failed
-  publish answers 500 and leaves the copy without apps, for the admin to
-  delete.
-- The duplicate job (`backend/consumer.ts`) copies 200 apps per statement
-  (`projectDAO.copyApps`), in source id order, until none is left or the
-  copy is gone. A copy's id is its source app's id with the first 48 bits,
-  the UUIDv7 timestamp, taken from the copy's project id, the time of the
-  duplication: fixed for the job, so a redelivery starts over and its
-  already copied pages insert nothing (`ON CONFLICT DO NOTHING`). Known
-  and accepted: a copied app deleted between a failed run and its
-  redelivery is copied again, as nothing records which copies existed. The
-  copies sort by their random bits among themselves, not in the source's
-  order. The copy's row is read under a key-share lock, as `appDAO.create`
-  does, so a delete of the copy waits for the page, and its delete job
-  then takes the page's apps too. Two copies collide only if both share a
-  millisecond and a source app: the same project duplicated twice in one
-  millisecond, or an app created in the millisecond of its project's
-  duplication; the colliding app is then not copied.
-- The overviews are one Postgres query each: scalar subqueries for the
-  counts and the first 8 app names (`projectDAO.overviews` for a page of
-  projects, `projectDAO.overview` for one, `appDAO.overviews` for a page
-  of apps). Then one ClickHouse query: `projectEvents` counts the listed
-  projects' last day, which the `(projectId, receivedAt)` sort key bounds.
-  It counts a deleted app's last day too, until it ages out. `appReleases`
-  reads only the page's apps, so it waits for the Postgres query, and does
-  not read every stored event or session: each release's first event and
-  first session come from the `releases` projections on
-  `benemetrics_events` and `benemetrics_metrics` (ClickHouse migration
-  0014, one row per project, app and release or metric dimension). The
-  projections need `deduplicate_merge_projection_mode` set to `rebuild`
-  (the tables are ReplacingMergeTree), and `purgeApp` must use `ALTER
-  TABLE … DELETE`, not a lightweight `DELETE` (see apps.md). The
-  subqueries name their tables with aliases: Drizzle drops table names from
-  columns in a single-table select, which makes correlated references
-  ambiguous.
-- The route deletes the project row and publishes the job,
-  `{ projectId, purge }`, in one transaction (`projectDAO.delete`, one
-  statement and the publish); then it forgets the scopes. Flags, segments,
-  channels and links cascade, and their cascade is bounded (links: one per
-  source). A failed publish rolls the delete back and answers 500: nothing
-  changed. The publish has no message id: a repeat after a rollback must
-  queue its own job, which a duplicate window would drop. A repeat after
-  success queues a job that finds no app left.
-- The job may run before the transaction commits (the publish comes first).
-  Its first step, `projectDAO.exists`, reads the project row under a
-  key-share lock, which waits for the uncommitted delete: no row once it
-  commits, the row once it rolls back (the publish succeeded but the
-  commit failed), and then the job acks and does nothing.
+- The route inserts the copy from the source row, links the admin rule and
+  queues the `project.duplicate` job `{ sourceId, projectId }` from the
+  inserted row, in one statement (`projectDAO.duplicate`; no row is the
+  404, with no job) ([jobs.md](jobs.md)). The job commits with the copy or
+  not at all: no copy is left without its job.
+- The duplicate job (`backend/jobs/handlers.ts`) copies 200 apps per
+  statement (`projectDAO.copyApps`), in source id order, until none is
+  left or the copy is gone. Each copy gets a new id (`uuidv7()`). The same
+  statement moves the job's cursor to the page's last source app, matching
+  the job's claim: the page and the cursor commit together, so a rerun
+  goes on after the last page copied and never copies an app twice (nor
+  one deleted since), and a worker whose claim lapsed copies nothing. Any
+  number of copies of one source, at once or not, each get their own apps.
+  The copy's row is read under a key-share lock, as `appDAO.create` does,
+  so a delete of the copy waits for the page, and its delete job then
+  takes the page's apps too.
+- The counts are scalar subqueries in the one Postgres query of each route
+  (`projectDAO.list` for a page of projects, `projectDAO.findById` for
+  one, `appDAO.listByProject` for a page of apps). The subqueries name
+  their tables with aliases: Drizzle drops table names from columns in a
+  single-table select, which makes correlated references ambiguous.
+- The event count (`eventsDAO.countProjectEvents`) is one ClickHouse query
+  over the project's range since `since`, which the `(projectId,
+  receivedAt)` sort key bounds. The range starts at the later of `since`
+  and 24 hours ago, so a count reads at most a day of the project's rows
+  (the projects page runs one per card). It is clamped rather than
+  refused: the browser's clock may be off. It is a plain `count()`, which
+  reads no column beyond the key: a redelivered event counts twice until
+  merges drop the duplicate, a rare error the rounded number ("7.2k")
+  hides. Deduplicating (`uniq(id)`) would read every id of the range, the
+  widest column. For projects of millions of events a day, a per-hour
+  count projection (as for the releases) would make the read constant. It
+  counts a deleted app's events too, until they age out.
+- The releases (`eventsDAO.appReleases`) read only the listed apps, and not
+  every stored event or session: each release's first event and first
+  session come from the `releases` projections on `benemetrics_events` and
+  `benemetrics_metrics` (ClickHouse migration 0014, one row per project,
+  app and release or metric dimension). The projections need
+  `deduplicate_merge_projection_mode` set to `rebuild` (the tables are
+  ReplacingMergeTree), and `purgeApp` must use `ALTER TABLE … DELETE`, not
+  a lightweight `DELETE` (see apps.md).
+- The route deletes the project row and, from the deleted row, queues
+  the `project.delete` job `{ projectId }`, and with `purge` the
+  `app.purge` job `{ projectId }` due an hour later, in one statement
+  (`projectDAO.delete`); then, if a row went, it forgets the scopes.
+  Flags, segments, channels and links cascade, and their cascade is
+  bounded (links: one per source). The jobs commit with the delete or not
+  at all, and a job is only claimed once committed, so it never runs
+  before its delete. A repeat deletes no row, so it queues no job and
+  forgets nothing.
 - Apps hold no foreign key to their project, so the row goes at once,
   whatever the number of apps. An app whose project is gone is dead because
   every read of an app goes through its project: the DSN lookup
   (`appDAO.findByPublicKey`) and the upload token lookup
   (`appSdkDAO.findByTokenHash`) join `projects`, the alert rules
-  (`alertRuleDAO.listEnabled`) require the project, and access goes through
+  (`alertRuleDAO.listEnabled`) and the threshold sweeper's apps
+  (`alertRuleDAO.listThresholdApps`) require the project, and access goes through
   the project's links, which cascaded. The cached DSN and upload lookups
   keep answering for up to 300 s: the job forgets each app's keys only as
   it deletes it. `appDAO.create` inserts from the project row under a
   key-share lock: a project delete waits for the insert to commit (and the
   job, which waits for the delete, then takes the app), and an insert after
   the delete finds no project and adds nothing (the route's 404).
-- The delete job (`benemetrics.projects.delete` on the QUEUE stream,
-  `backend/consumer.ts`) handles what the route cannot bound: the apps,
-  each app's cached keys, and their issues. With `purge`, it first queues
-  one purge for the whole project (`queueAppPurge(projectId)`, message id
-  `project-purge:<projectId>`), which deletes the project's rows and
-  replays by project, not by app. Then it takes the apps one at a time,
-  since much cascades from each: it queues the app's delete job without
-  purge (see [apps.md](apps.md#lifecycle); that job deletes the app's
-  issues and source maps), then deletes the app's row (`appDAO.delete`),
-  forgets the app's own keys (`appRoots`: the route already retired the
-  scopes, and the project's apps are out of everyone's reach, so retiring
-  them again per app would empty every user's access cache once per app),
-  and calls `working()` to extend the ack deadline, until none is
-  left. Queued first, so a crash between the two leaves the app to the
-  redelivery, whose repeat publish the duplicate window drops. A failure
-  naks with a 5 s delay. No lock is needed: deletes racing on one app
-  (the route, this job, the app's job) each re-check the row (Read
-  Committed), so the app is returned once.
+- The delete job (`project.delete`, `backend/jobs/handlers.ts`) handles
+  what the route cannot bound: the apps, each app's cached keys, and their
+  issues. The project's purge, if asked, was queued with the delete, keyed on
+  the project, not its apps: it deletes the project's rows and replays by
+  project. The job takes the apps one at a time, since much cascades from
+  each: one statement (`appDAO.deleteNext`) deletes the next app after the
+  job's cursor, queues its `app.delete` job (see
+  [apps.md](apps.md#lifecycle); that job deletes the app's issues and
+  source maps) and moves the cursor to it, matching the job's claim. Then
+  the job forgets the app's own keys (`appRoots`: the route already
+  retired the scopes, and the project's apps are out of everyone's reach,
+  so retiring them again per app would empty every user's access cache
+  once per app), until none is left. A failure is retried
+  ([jobs.md](jobs.md)), and the rerun goes on after the last app deleted;
+  a crash between a delete and its `forget` leaves that app's cached keys
+  to their 300 s TTL. No lock is needed: deletes racing on one app (the
+  route, this job) each re-check the row (Read Committed), so the app is
+  returned once.
 - The tests run on Postgres with a pool of connections, so concurrent
   requests interleave their transactions as in production.
 - Creating a project or an app forgets nothing: the new links reach every

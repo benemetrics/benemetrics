@@ -11,8 +11,4 @@ const prefix = env.NODE_ENV === "test" ? "test-" : "";
 export const STREAM_CONSUMERS = {
   events: `${prefix}benemetrics-backend-consumer-events`,
   notifications: `${prefix}benemetrics-backend-consumer-notifications`,
-  appPurges: `${prefix}benemetrics-backend-consumer-app-purges`,
-  appDeletes: `${prefix}benemetrics-backend-consumer-app-deletes`,
-  projectDeletes: `${prefix}benemetrics-backend-consumer-project-deletes`,
-  projectDuplicates: `${prefix}benemetrics-backend-consumer-project-duplicates`,
 } as const;

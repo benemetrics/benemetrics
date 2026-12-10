@@ -4,6 +4,7 @@ import { cron } from "@elysia/cron";
 import { FLAG_CHANGE_SUBJECT, FLAG_PING, nats } from "../../nats";
 import { assertFound } from "../../domain/route-schemas";
 import { featureFlagDAO } from "db/dao/feature-flags";
+import { pages } from "db/dao/cursor";
 import { flagExposureDAO } from "clickhouse/dao/flag-exposures";
 import { flagMetricDAO } from "clickhouse/dao/flag-metrics";
 import { authorizedApp } from "../../auth";
@@ -71,11 +72,13 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
         set.status = 304;
         return;
       }
-      const [rows, matched] = await Promise.all([
-        featureFlagDAO.listForScope(projectId),
-        matchedSegmentIds(projectId, targetingKey, context),
-      ]);
-      const flags = await evaluateMany(rows, targetingKey, matched);
+      const matched = await matchedSegmentIds(projectId, targetingKey, context);
+      // Every flag, evaluated a page at a time.
+      const flags = [];
+      for await (const rows of pages((after) =>
+        featureFlagDAO.listForScope(projectId, after),
+      ))
+        flags.push(...(await evaluateMany(rows, targetingKey, matched)));
       set.headers["Cache-Control"] = "no-cache";
       const events = new URL("/ofrep/v1/events", request.url);
       events.searchParams.set("sentry_key", publicKey);

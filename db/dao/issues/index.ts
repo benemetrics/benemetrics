@@ -2,6 +2,7 @@ import { db, type DbConn } from "db";
 import { and, eq, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
 import { issuePublicFields, issues } from "db/schema/issues";
 import { apps } from "db/schema/apps";
+import { MAX_LIMIT } from "../cursor";
 
 export const issueDAO = {
   insert: (
@@ -72,6 +73,7 @@ export const issueDAO = {
       .limit(1)
       .then(([row]) => row),
 
+  // The issues of up to 200 fingerprints; a caller with more asks in chunks.
   // The fingerprints go as one JSON parameter: a list can exceed Postgres's
   // 65,535 bind parameters per statement. `::text` first: Bun SQL would
   // JSON-encode a string bound straight to jsonb.
@@ -89,11 +91,13 @@ export const issueDAO = {
                 sql`(SELECT jsonb_array_elements_text(${JSON.stringify(fingerprints)}::text::jsonb))`,
               ),
             ),
-          ),
+          )
+          .limit(MAX_LIMIT),
 
+  // Up to 200 of the app's fingerprints in (or out of) the statuses.
   findFingerprintsByStatus: (
     appId: string,
-    options: { included?: string[]; excluded?: string[]; limit: number },
+    options: { included?: string[]; excluded?: string[] },
   ): Promise<string[]> =>
     db
       .select({ fingerprint: issues.fingerprint })
@@ -109,7 +113,7 @@ export const issueDAO = {
             : undefined,
         ),
       )
-      .limit(options.limit)
+      .limit(MAX_LIMIT)
       .then((rows) => rows.map(({ fingerprint }) => fingerprint)),
 
   countByStatus: async (

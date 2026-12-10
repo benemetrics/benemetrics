@@ -1,5 +1,5 @@
 // Projects and apps across the services: ingest through an app's DSN, the
-// Redis cache in front of it, the delete and duplicate jobs on NATS, the
+// Redis cache in front of it, the delete and duplicate jobs (backend/jobs), the
 // flag stream and ClickHouse. Routes alone are covered by
 // backend/unit/{projects,apps}.test.ts, the SQL by db/tests/.
 import { describe, it, expect, spyOn } from "bun:test";
@@ -84,19 +84,23 @@ describe("Projects & Apps across services", () => {
     expect(ingested.ok).toBe(true);
     await waitForStoredEvent(eventId);
 
+    const since = new Date(Date.now() - 86_400_000).toISOString();
     expect(
       await (
-        await apiRequest("GET", `/api/projects/${project.id}/overview`)
+        await apiRequest(
+          "GET",
+          `/api/projects/${project.id}/events/count?since=${since}`,
+        )
       ).json(),
-    ).toMatchObject({ flags: 0, appCount: 1, events24h: 1 });
+    ).toEqual({ count: 1 });
     expect(
       await (
-        await apiRequest("GET", `/api/projects/${project.id}/overview/apps`)
+        await apiRequest(
+          "GET",
+          `/api/projects/${project.id}/releases?appIds=${app.id}`,
+        )
       ).json(),
-    ).toMatchObject({
-      apps: [{ id: app.id }],
-      releases: [{ appId: app.id, release: "1.2.0" }],
-    });
+    ).toEqual([{ appId: app.id, release: "1.2.0" }]);
 
     expect(
       (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
@@ -264,11 +268,31 @@ describe("Projects & Apps across services", () => {
     }
   }, 10000);
 
-  it("reads project events and app releases from ClickHouse", async () => {
-    expect(await eventsDAO.projectEvents([])).toEqual([]);
+  it("counts a project's events of the last 24 hours at most", async () => {
+    const projectId = crypto.randomUUID();
+    const daysAgo = (days: number) =>
+      new Date(Date.now() - days * 86_400_000).toISOString();
+    await eventsDAO.insert(
+      [daysAgo(2), daysAgo(0.5)].map((receivedAt) => ({
+        id: crypto.randomUUID(),
+        projectId,
+        appId: crypto.randomUUID(),
+        envelopeHeader: "{}",
+        envelopeItems: "[]",
+        release: "",
+        receivedAt,
+      })),
+    );
+    // An older `since` counts from 24 hours ago: the 2-day-old event is out.
+    expect(await eventsDAO.countProjectEvents(projectId, daysAgo(3))).toEqual(
+      { count: 1 },
+    );
     expect(
-      await eventsDAO.projectEvents([crypto.randomUUID(), crypto.randomUUID()]),
-    ).toEqual([]);
+      await eventsDAO.countProjectEvents(projectId, daysAgo(0.25)),
+    ).toEqual({ count: 0 });
+  });
+
+  it("reads app releases from ClickHouse", async () => {
     expect(await eventsDAO.appReleases(crypto.randomUUID(), [])).toEqual([]);
     expect(
       await eventsDAO.appReleases(crypto.randomUUID(), [crypto.randomUUID()]),

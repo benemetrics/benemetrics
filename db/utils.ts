@@ -6,6 +6,7 @@ export const whereNotNull = <T extends unknown[], R>(
   return operator(...values);
 };
 
-export function one<T>(rows: T[]): T {
-  return rows[0]!;
+export function requiredRow<T>(row: T | undefined): T {
+  if (row === undefined) throw new Error("Expected a database row");
+  return row;
 }

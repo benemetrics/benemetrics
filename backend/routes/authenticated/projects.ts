@@ -4,11 +4,10 @@ import { projectDAO } from "db/dao/projects";
 import { appDAO } from "db/dao/apps";
 import { eventsDAO } from "clickhouse";
 import { alertChannelDAO } from "db/dao/alerts/channels";
-import { toChannelResponse } from "../../alert-channels/helpers";
 import { notifiers } from "../../alert-channels";
 import { buildChannelTestNotification } from "../../domain/alerting/notifications";
 import { forgetApps, isMutation } from "../../auth";
-import { queueAppDelete } from "../../domain/app-delete";
+import { purgeDelayMs } from "../../domain/app-purge";
 import type { Authenticated } from ".";
 import { featureFlagRoutes, segmentRoutes } from "./feature-flags";
 import {
@@ -58,21 +57,18 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
   )
   .get(
     "/channels",
-    async ({ params: { projectId: id }, query }) =>
-      (await alertChannelDAO.list(id, query)).map(toChannelResponse),
+    ({ params: { projectId: id }, query }) => alertChannelDAO.list(id, query),
     { query: idCursorQuery },
   )
   .post(
     "/channels",
-    async ({ params: { projectId: id }, body }) =>
-      toChannelResponse(
-        await assertFound(
-          alertChannelDAO.create({
-            ...body,
-            config: body.config ?? {},
-            projectId: id,
-          }),
-        ),
+    ({ params: { projectId: id }, body }) =>
+      assertFound(
+        alertChannelDAO.create({
+          ...body,
+          config: body.config ?? {},
+          projectId: id,
+        }),
       ),
     {
       body: arktype({
@@ -84,18 +80,14 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
   )
   .get(
     "/channels/:channelId",
-    async ({ params: { projectId: id, channelId } }) =>
-      toChannelResponse(
-        await assertFound(alertChannelDAO.findInProject(id, channelId)),
-      ),
+    ({ params: { projectId: id, channelId } }) =>
+      assertFound(alertChannelDAO.findInProject(id, channelId)),
     { params: channelParams },
   )
   .patch(
     "/channels/:channelId",
-    async ({ params: { projectId: id, channelId }, body }) =>
-      toChannelResponse(
-        await assertFound(alertChannelDAO.update(id, channelId, body)),
-      ),
+    ({ params: { projectId: id, channelId }, body }) =>
+      assertFound(alertChannelDAO.update(id, channelId, body)),
     {
       params: channelParams,
       body: arktype({
@@ -124,7 +116,7 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
     "/channels/:channelId/test",
     async ({ params: { projectId: id, channelId } }) => {
       const channel = await assertFound(
-        alertChannelDAO.findInProject(id, channelId),
+        alertChannelDAO.findForDelivery(id, channelId),
       );
       const base = {
         channelId: channel.id,
@@ -156,36 +148,28 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
     ...(await assertFound(projectDAO.findById(id))),
     canWrite: project.writable,
   }))
-  // The project's counts, and its events of the last day from ClickHouse
-  // (0 when ClickHouse fails). Its apps come a page at a time from
-  // /overview/apps.
-  .get("/overview", async ({ params: { projectId: id }, project }) => {
-    const [row, events] = await Promise.all([
-      projectDAO.overview(id),
-      eventsDAO.projectEvents([id]).catch(() => []),
-    ]);
-    return {
-      ...(await assertFound(row)),
-      canWrite: project.writable,
-      events24h: events[0]?.events24h ?? 0,
-    };
-  })
-  // A page of the project's apps, and their latest releases from ClickHouse
-  // (empty when it fails), matched to the apps by the browser. After the
-  // page: the releases read only its apps.
+  // The project's events since `since` (the browser picks it: the last day
+  // on the projects pages), counted over the last 24 hours at most.
   .get(
-    "/overview/apps",
-    async ({ params: { projectId: id }, query }) => {
-      const apps = await appDAO.overviews(id, query);
-      const releases = await eventsDAO
-        .appReleases(
-          id,
-          apps.map((app) => app.id),
-        )
-        .catch(() => []);
-      return { apps, releases };
+    "/events/count",
+    ({ params: { projectId: id }, query: { since } }) =>
+      eventsDAO.countProjectEvents(id, since),
+    { query: arktype({ since: "string.date.iso" }) },
+  )
+  // The latest release of each listed app of the project (a page of its
+  // apps, at most 200): a row per listed app with events or sessions, its
+  // release empty when none carries one.
+  .get(
+    "/releases",
+    ({ params: { projectId: id }, query: { appIds } }) =>
+      eventsDAO.appReleases(id, appIds),
+    {
+      query: arktype({
+        appIds: arktype("string.uuid | string.uuid[]")
+          .pipe((ids) => (Array.isArray(ids) ? ids : [ids]))
+          .to("string[] <= 200"),
+      }),
     },
-    { query: idCursorQuery },
   )
   .patch(
     "/",
@@ -209,23 +193,21 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
       }),
     },
   )
-  // Queued, then deleted at once: the job deletes the app's issues and
-  // source maps a page at a time and, with `purge`, queues its purge.
-  // Queued first, so a failed publish changes nothing (500) and a failed
-  // delete still leaves the job to delete the app. Under the project, whose
-  // access outlives the app, so a repeat with `purge=true` after a plain
-  // delete still purges. The job and the purge skip an app of another
-  // project.
+  // Deleted at once, in the statement that queues its job (backend/jobs),
+  // which deletes the app's issues and source maps a page at a time, and
+  // with `purge` its purge, an hour later. The purge is asked with the
+  // delete: a repeat, an unknown id or another project's app deletes
+  // nothing, so it queues nothing.
   .delete(
     "/apps/:appId",
-    async ({ params: { projectId, appId }, query }) => {
-      await queueAppDelete({
-        projectId,
-        appId,
-        purge: query.purge === "true",
-      });
-      await forgetApps(await appDAO.delete(appId, projectId));
-    },
+    async ({ params: { projectId, appId }, query }) =>
+      forgetApps(
+        await appDAO.delete(
+          appId,
+          projectId,
+          query.purge === "true" ? purgeDelayMs() : undefined,
+        ),
+      ),
     {
       params: arktype({ projectId: "string.uuid", appId: "string.uuid" }),
       query: arktype({ purge: "'true' | 'false'?" }),
@@ -235,22 +217,7 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
 export const projectRoutes = new Elysia<"/projects", Authenticated>({
   prefix: "/projects",
 })
-  .get(
-    "/",
-    ({ query, access }) => projectDAO.list(access.scope(query)),
-    { query: idCursorQuery },
-  )
-  .get(
-    "/overview",
-    async ({ query, access }) => {
-      const projects = await projectDAO.overviews(access.scope(query));
-      // Each listed project's events of the last day, matched by the
-      // browser; empty when ClickHouse fails.
-      const events = await eventsDAO
-        .projectEvents(projects.map(({ id }) => id))
-        .catch(() => []);
-      return { projects, events };
-    },
-    { query: idCursorQuery },
-  )
+  .get("/", ({ query, access }) => projectDAO.list(access.scope(query)), {
+    query: idCursorQuery,
+  })
   .use(projectScope);

@@ -163,7 +163,24 @@ describe("matchedSegmentIds", () => {
     expect(await matchedSegmentIds(projectId, "u", { plan: "free" })).toEqual(
       new Set(["everyone"]),
     );
-    expect(listForScope).toHaveBeenCalledWith(projectId);
+    expect(listForScope).toHaveBeenCalledWith(projectId, undefined);
+  });
+
+  it("walks the project's segments a page at a time", async () => {
+    const segments = Array.from({ length: 201 }, (_, i) => ({
+      id: `s-${String(i).padStart(3, "0")}`,
+      match: "all",
+      rules: [],
+    }));
+    const listForScope = spyOn(segmentDAO, "listForScope")
+      .mockResolvedValueOnce(segments.slice(0, 200) as never)
+      .mockResolvedValueOnce(segments.slice(200) as never);
+
+    expect((await matchedSegmentIds(projectId, "u")).size).toBe(201);
+    expect(listForScope.mock.calls).toEqual([
+      [projectId, undefined],
+      [projectId, "s-199"],
+    ]);
   });
 });
 
@@ -375,7 +392,7 @@ describe("OFREP evaluation", () => {
       metadata: unknown;
       eventStreams: Array<{ url: string }>;
     };
-    expect(listForScope).toHaveBeenCalledWith(projectId);
+    expect(listForScope).toHaveBeenCalledWith(projectId, undefined);
     const served = evaluateFlag(active, "u", new Set([audience]));
     expect(flags).toEqual([
       {

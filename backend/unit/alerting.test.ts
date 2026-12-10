@@ -22,7 +22,8 @@ const channel = {
   name: "ops",
   type: "slack" as const,
   projectId,
-  config: { token: "xoxb-secret", channel: "#alerts" },
+  config: { channel: "#alerts" },
+  secretsConfigured: ["token"],
   updatedAt: "2026-12-09T00:00:00.000Z",
 };
 const rule = {
@@ -40,7 +41,7 @@ const rule = {
   lastTriggeredAt: null as string | null,
   updatedAt: "2026-12-09T00:00:00.000Z",
   channelIds: [] as string[],
-  channels: [] as { id: string; name: string }[],
+  channels: [] as { id: string; name: string; type: "webhook" }[],
 };
 const threshold = {
   name: "Errors",
@@ -97,7 +98,7 @@ describe("channel routes", () => {
     });
   });
 
-  it("redacts secrets when reading or listing channels", async () => {
+  it("returns the public channel fields when reading or listing channels", async () => {
     projectWriter();
     spyOn(alertChannelDAO, "findInProject").mockResolvedValue(channel);
     const list = spyOn(alertChannelDAO, "list").mockResolvedValue([channel]);
@@ -165,7 +166,7 @@ describe("channel routes", () => {
 
   it("tests a channel, reporting a failure without its transport detail", async () => {
     projectWriter();
-    spyOn(alertChannelDAO, "findInProject").mockResolvedValue({
+    spyOn(alertChannelDAO, "findForDelivery").mockResolvedValue({
       ...channel,
       type: "webhook",
       config: { url: "http://hooks.example.com" },
@@ -481,17 +482,74 @@ describe("evaluateThresholdRules", () => {
     }
   });
 
-  it("publishes nothing when another sweep claimed the firing, or the rule has no channel", async () => {
-    const { claim, publish } = sweep([
-      {},
-      { channelIds: [crypto.randomUUID()] },
-    ]);
+  it("publishes nothing when another sweep claimed the firing", async () => {
+    const { claim, publish } = sweep([{}]);
     claim.mockResolvedValue(false);
-    spyOn(console, "error").mockReturnValue();
 
     await evaluateThresholdRules(appId, projectId);
     expect(claim).toHaveBeenCalledTimes(1);
     expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("sends a rule to its own channels without reading the project's", async () => {
+    const { publish } = sweep([{ channels: [identity] }]);
+    const identities = spyOn(alertChannelDAO, "listIdentities");
+
+    await evaluateThresholdRules(appId, projectId);
+    expect(sent(publish).map(({ channel }) => channel)).toEqual([identity]);
+    expect(identities).not.toHaveBeenCalled();
+  });
+
+  it("sends an all-channels rule to every project channel a page at a time", async () => {
+    const { publish } = sweep([{}]);
+    const channels = Array.from({ length: 201 }, (_, i) => ({
+      ...identity,
+      id: `c-${String(i).padStart(3, "0")}`,
+    }));
+    const identities = spyOn(alertChannelDAO, "listIdentities")
+      .mockResolvedValueOnce(channels.slice(0, 200))
+      .mockResolvedValueOnce(channels.slice(200));
+
+    await evaluateThresholdRules(appId, projectId);
+    expect(identities.mock.calls.map(([, after]) => after)).toEqual([
+      undefined,
+      "c-199",
+    ]);
+    expect(publish).toHaveBeenCalledTimes(201);
+  });
+
+  it("walks the app's rules a page at a time", async () => {
+    sweep([]);
+    const page = (from: number, count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        ...rule,
+        id: `r-${String(from + i).padStart(3, "0")}`,
+        threshold: 10,
+      }));
+    const listEnabled = spyOn(alertRuleDAO, "listEnabled")
+      .mockResolvedValueOnce(page(0, 200) as never)
+      .mockResolvedValueOnce(page(200, 1) as never);
+
+    await evaluateThresholdRules(appId, projectId);
+    expect(listEnabled.mock.calls.map(([, , after]) => after)).toEqual([
+      undefined,
+      "r-199",
+    ]);
+  });
+
+  it("releases the claim when the project has no channel to send to", async () => {
+    const { publish } = sweep([
+      { lastTriggeredAt: "2026-01-01T00:00:00.000Z" },
+    ]);
+    spyOn(alertChannelDAO, "listIdentities").mockResolvedValue([]);
+    const release = spyOn(alertRuleDAO, "recordTriggered").mockResolvedValue(
+      undefined as never,
+    );
+    spyOn(console, "error").mockReturnValue();
+
+    await evaluateThresholdRules(appId, projectId);
+    expect(publish).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledWith(ruleId, "2026-01-01T00:00:00.000Z");
   });
 
   it("releases the claim when the publish fails, so the next sweep retries", async () => {

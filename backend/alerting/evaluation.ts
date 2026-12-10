@@ -3,6 +3,7 @@ import { metricsDAO } from "clickhouse";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import { issueDAO } from "db/dao/issues";
+import { pages } from "db/dao/cursor";
 import { natsStream, TOPICS } from "../nats";
 import type { AlertMetric, AlertNotification } from "../protocol/alerting";
 import type { TrackedIssue } from "../protocol/issues";
@@ -14,37 +15,42 @@ import {
 const COOLDOWN_MS = 3_600_000;
 
 type Rule = Awaited<ReturnType<typeof alertRuleDAO.listEnabled>>[number];
-type Channel = Awaited<
-  ReturnType<typeof alertChannelDAO.listIdentities>
->[number];
 
-function selectChannels(rule: Rule, channels: Channel[]): Channel[] {
-  const ids = new Set(rule.channelIds);
-  const selected =
-    ids.size === 0 ? channels : channels.filter((c) => ids.has(c.id));
-  if (selected.length === 0) {
+/**
+ * Publishes each notification to the rule's channels or, for a rule that
+ * names none, to every project channel a page at a time. False when there
+ * was no channel to send to.
+ *
+ * The message carries the channel identity only: the consumer resolves the
+ * config at delivery time, so secrets never sit in JetStream history or the
+ * DLQ stream. The message id dedupes republishes of the same firing.
+ */
+async function deliver(
+  rule: Rule,
+  projectId: string,
+  notifications: { notification: AlertNotification; msgID: string }[],
+  conn?: DbConn,
+): Promise<boolean> {
+  let sent = false;
+  for await (const channels of rule.channels.length > 0
+    ? [rule.channels]
+    : pages((after) =>
+        alertChannelDAO.listIdentities(projectId, after, conn),
+      )) {
+    for (const { notification, msgID } of notifications)
+      for (const channel of channels)
+        await natsStream.publish(
+          TOPICS.NOTIFY,
+          JSON.stringify({ channel, notification }),
+          { msgID: `${msgID}:${channel.id}` },
+        );
+    sent = true;
+  }
+  if (!sent)
     console.error(
       `[alerting] rule "${rule.name}" (${rule.id}) has no channels; skipped`,
     );
-  }
-  return selected;
-}
-
-// The message carries the channel identity only: the consumer resolves the
-// config at delivery time, so secrets never sit in JetStream history or the
-// DLQ stream. The message id dedupes republishes of the same firing.
-async function publish(
-  channels: Channel[],
-  notification: AlertNotification,
-  msgID: string,
-): Promise<void> {
-  for (const channel of channels) {
-    await natsStream.publish(
-      TOPICS.NOTIFY,
-      JSON.stringify({ channel, notification }),
-      { msgID: `${msgID}:${channel.id}` },
-    );
-  }
+  return sent;
 }
 
 async function computeRuleValue(
@@ -74,78 +80,82 @@ async function computeRuleValue(
   }
 }
 
+/** Fires one threshold rule when its value crosses the threshold. */
+async function evaluateThresholdRule(
+  rule: Rule,
+  appId: string,
+  projectId: string,
+): Promise<void> {
+  const { metric, operator, threshold, windowSeconds } = rule;
+  if (
+    metric === null ||
+    operator === null ||
+    threshold === null ||
+    windowSeconds === null ||
+    (rule.lastTriggeredAt &&
+      Date.parse(rule.lastTriggeredAt) > Date.now() - COOLDOWN_MS)
+  ) {
+    return;
+  }
+  const value = await computeRuleValue(
+    projectId,
+    appId,
+    metric,
+    windowSeconds,
+    rule.measurement,
+    rule.percentile,
+  );
+  // A latency with no samples has no value to compare.
+  if (
+    value === null ||
+    !(operator === "gt" ? value > threshold : value < threshold)
+  ) {
+    return;
+  }
+  const now = new Date().toISOString();
+  if (
+    !(await alertRuleDAO.claimFiring(
+      rule.id,
+      now,
+      new Date(Date.now() - COOLDOWN_MS).toISOString(),
+    ))
+  ) {
+    return;
+  }
+  // Released when nothing went out, so the next sweep retries the firing.
+  let sent = false;
+  try {
+    sent = await deliver(rule, projectId, [
+      {
+        notification: buildAlertNotification(
+          { ...rule, metric, operator, threshold, windowSeconds },
+          value,
+          appId,
+          now,
+        ),
+        msgID: `${rule.id}:${now}`,
+      },
+    ]);
+  } finally {
+    if (!sent)
+      await alertRuleDAO.recordTriggered(rule.id, rule.lastTriggeredAt);
+  }
+}
+
 export async function evaluateThresholdRules(
   appId: string,
   projectId: string,
 ): Promise<void> {
-  const [rules, channels] = await Promise.all([
-    alertRuleDAO.listEnabled(appId, "threshold"),
-    alertChannelDAO.listIdentities(projectId),
-  ]);
-
-  for (const rule of rules) {
-    const { metric, operator, threshold, windowSeconds } = rule;
-    if (
-      metric === null ||
-      operator === null ||
-      threshold === null ||
-      windowSeconds === null ||
-      (rule.lastTriggeredAt &&
-        Date.parse(rule.lastTriggeredAt) > Date.now() - COOLDOWN_MS)
-    ) {
-      continue;
-    }
-    try {
-      const value = await computeRuleValue(
-        projectId,
-        appId,
-        metric,
-        windowSeconds,
-        rule.measurement,
-        rule.percentile,
+  for await (const rules of pages((after) =>
+    alertRuleDAO.listEnabled(appId, "threshold", after),
+  ))
+    for (const rule of rules)
+      await evaluateThresholdRule(rule, appId, projectId).catch((err) =>
+        console.error(
+          `[alerting] threshold rule "${rule.name}" (${rule.id}) failed:`,
+          err instanceof Error ? err.message : err,
+        ),
       );
-      // A latency with no samples has no value to compare.
-      if (
-        value === null ||
-        !(operator === "gt" ? value > threshold : value < threshold)
-      ) {
-        continue;
-      }
-      const selected = selectChannels(rule, channels);
-      const now = new Date().toISOString();
-      if (
-        selected.length === 0 ||
-        !(await alertRuleDAO.claimFiring(
-          rule.id,
-          now,
-          new Date(Date.now() - COOLDOWN_MS).toISOString(),
-        ))
-      ) {
-        continue;
-      }
-      try {
-        await publish(
-          selected,
-          buildAlertNotification(
-            { ...rule, metric, operator, threshold, windowSeconds },
-            value,
-            appId,
-            now,
-          ),
-          `${rule.id}:${now}`,
-        );
-      } catch (err) {
-        // Release the claim so the next sweep retries the firing.
-        await alertRuleDAO.recordTriggered(rule.id, rule.lastTriggeredAt);
-        throw err;
-      }
-    } catch (err) {
-      console.error(
-        `[alerting] threshold rule "${rule.name}" (${rule.id}) failed:`,
-        err instanceof Error ? err.message : err,
-      );
-    }
-  }
 }
 
 /**
@@ -162,28 +172,27 @@ export async function fireIssueTriggerRules(
   trigger: "new_issue" | "regression",
   issues: TrackedIssue[],
 ): Promise<void> {
-  const [rules, channels] = await Promise.all([
-    alertRuleDAO.listEnabled(scope.appId, trigger, tx),
-    alertChannelDAO.listIdentities(scope.projectId, tx),
-  ]);
   const now = new Date().toISOString();
-
-  for (const rule of rules) {
-    const selected = selectChannels(rule, channels);
-    if (selected.length === 0) continue;
-    for (const issue of issues) {
-      await publish(
-        selected,
-        buildIssueAlertNotification(
-          rule.name,
-          trigger,
-          { fingerprint: issue.fingerprint, title: issue.title },
-          scope.appId,
-          now,
-        ),
-        `${rule.id}:${issue.id}:${scope.receivedAt}`,
-      );
-    }
-    await alertRuleDAO.recordTriggered(rule.id, now, tx);
-  }
+  for await (const rules of pages((after) =>
+    alertRuleDAO.listEnabled(scope.appId, trigger, after, tx),
+  ))
+    for (const rule of rules)
+      if (
+        await deliver(
+          rule,
+          scope.projectId,
+          issues.map((issue) => ({
+            notification: buildIssueAlertNotification(
+              rule.name,
+              trigger,
+              { fingerprint: issue.fingerprint, title: issue.title },
+              scope.appId,
+              now,
+            ),
+            msgID: `${rule.id}:${issue.id}:${scope.receivedAt}`,
+          })),
+          tx,
+        )
+      )
+        await alertRuleDAO.recordTriggered(rule.id, now, tx);
 }

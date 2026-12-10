@@ -32,6 +32,9 @@ const { startConsumers, stopConsumers } = await import("../backend/consumer");
 startConsumers();
 // After `test-env` set DATABASE_URL to this file's database.
 const { closeDb } = await import("db");
+const { jobs } = await import("../backend/jobs");
+const { jobHandlers } = await import("../backend/jobs/handlers");
+await jobs.start(jobHandlers);
 
 // WebView profile cleanup and test lifecycle hooks below; NATS stream
 // purges and test consumer setup live in ./test-env.ts so they run before
@@ -104,6 +107,7 @@ afterAll(async () => {
   // re-runs per file, so a leftover loop would keep pulling messages meant
   // for the next file (and write them into a closed database).
   await stopConsumers();
+  await jobs.stop();
   await closeClickHouse();
   await closeDb();
   await database.drop();

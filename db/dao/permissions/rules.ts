@@ -8,7 +8,7 @@ import {
 import { and, asc, desc, eq, gt, inArray, lt, ne, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { projects } from "db/schema/project";
-import { one, whereNotNull } from "db/utils";
+import { requiredRow, whereNotNull } from "db/utils";
 
 interface PermissionRuleInput {
   name: string;
@@ -52,7 +52,7 @@ export const permissionRuleDAO = {
       .with(rule, links)
       .select()
       .from(rule)
-      .then((rows) => ({ ...one(rows), projectIds }));
+      .then((rows) => ({ ...requiredRow(rows[0]), projectIds }));
   },
 
   // A page of rules, each with its number of links and its first 8 linked

@@ -8,8 +8,10 @@ import { apps } from "db/schema/apps";
 import { adminRuleId, permissionsRulesProjects } from "db/schema/permissions";
 import { and, eq, desc, gt, sql } from "drizzle-orm";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
-import { one, whereNotNull } from "db/utils";
+import { requiredRow, whereNotNull } from "db/utils";
 import type { Scope } from "../permissions/scope";
+import type { JobClaim } from "backend/jobs";
+import { jobs } from "db/schema/jobs";
 
 export const projectDAO = {
   create: (data: ProjectInsert) => {
@@ -30,11 +32,16 @@ export const projectDAO = {
           .from(project),
       ),
     );
-    return db.with(project, adminLink).select().from(project).then(one);
+    return db
+      .with(project, adminLink)
+      .select()
+      .from(project)
+      .then((rows) => requiredRow(rows[0]));
   },
 
-  // The copy of a project, and its admin link, in one statement; its apps
-  // are copied by the duplicate job (copyApps). No source: undefined (404).
+  // The copy of a project, its admin link and the duplicate job that copies
+  // its apps (copyApps), in one statement, so the job commits with the copy.
+  // No source: undefined (404), and no job.
   duplicate: (
     sourceId: string,
     overrides: { name?: string; description?: string },
@@ -72,24 +79,40 @@ export const projectDAO = {
           .from(project),
       ),
     );
+    const job = db.$with("job").as(
+      db.insert(jobs).select(
+        db
+          .select({
+            name: sql<"project.duplicate">`'project.duplicate'`.as("name"),
+            payload: sql<{
+              sourceId: string;
+              projectId: string;
+            }>`jsonb_build_object('sourceId', ${sourceId}::uuid, 'projectId', ${project.id})`.as(
+              "payload",
+            ),
+          })
+          .from(project),
+      ),
+    );
     return db
-      .with(project, adminLink)
+      .with(project, adminLink, job)
       .select()
       .from(project)
       .then(([row]) => row);
   },
 
   /**
-   * The duplicate job: copies a page of the source's apps (up to 200, in id
-   * order, after `after`) into the copy, and returns the page's last source
-   * app id; undefined once none is left, or once the copy is deleted. A
-   * copy's id is its source app's with the timestamp (the first 48 bits) of
-   * the copy's project id, the time of the duplication: the same on every
-   * run, so a redelivered page inserts nothing twice. The copy's row is read
-   * under a key-share lock, as `appDAO.create` does, so a delete of the copy
-   * waits for the page, and its job then deletes the page's apps too.
+   * The duplicate job's step: copies a page of the source's apps (up to 200,
+   * in id order, after the job's cursor) into the copy, each with a new id,
+   * and moves the cursor to the page's last source app, in one statement:
+   * the page and the cursor commit together, so a rerun goes on after the
+   * last page copied and never copies an app twice. Returns the new cursor;
+   * undefined once no app is left, once the copy is deleted, or once the
+   * claim lapsed (another worker took the job). The copy's row is read under
+   * a key-share lock, as `appDAO.create` does, so a delete of the copy waits
+   * for the page, and its job then deletes the page's apps too.
    */
-  copyApps: (sourceId: string, projectId: string, after?: string) => {
+  copyApps: (sourceId: string, projectId: string, job: JobClaim) => {
     const page = db.$with("page").as(
       db
         .select({
@@ -99,7 +122,10 @@ export const projectDAO = {
         })
         .from(apps)
         .where(
-          and(eq(apps.projectId, sourceId), whereNotNull(gt, apps.id, after)),
+          and(
+            eq(apps.projectId, sourceId),
+            whereNotNull(gt, apps.id, job.cursor ?? undefined),
+          ),
         )
         .orderBy(apps.id)
         .limit(200),
@@ -111,38 +137,57 @@ export const projectDAO = {
         .where(eq(projects.id, projectId))
         .for("key share"),
     );
-    const copies = db.$with("copies").as(
+    const moved = db.$with("moved").as(
       db
-        .insert(apps)
-        .select(
-          db
-            .select({
-              id: sql<string>`(left(replace(${target.targetId}::text, '-', ''), 12)
-                || substr(replace(${page.sourceId}::text, '-', ''), 13))::uuid`.as(
-                "id",
-              ),
-              projectId: sql<string>`${target.targetId}`.as("project_id"),
-              name: page.name,
-              platform: page.platform,
-            })
-            .from(page)
-            .crossJoin(target),
+        .update(jobs)
+        .set({
+          cursor: sql`(select source_id::text from page order by source_id desc limit 1)`,
+        })
+        .where(
+          and(
+            eq(jobs.id, job.id),
+            eq(jobs.attempts, job.attempts),
+            sql`exists (select 1 from page) and exists (select 1 from target)`,
+          ),
         )
-        .onConflictDoNothing(),
+        .returning({ cursor: jobs.cursor }),
+    );
+    const copies = db.$with("copies").as(
+      db.insert(apps).select(
+        db
+          .select({
+            projectId: sql<string>`${target.targetId}`.as("project_id"),
+            name: page.name,
+            platform: page.platform,
+          })
+          .from(page)
+          .crossJoin(target)
+          .crossJoin(moved)
+          .orderBy(page.sourceId),
+      ),
     );
     return db
-      .with(page, target, copies)
-      .select({ last: page.sourceId })
-      .from(page)
-      .crossJoin(target)
-      .orderBy(desc(page.sourceId))
-      .limit(1)
-      .then(([row]) => row?.last);
+      .with(page, target, moved, copies)
+      .select({ cursor: moved.cursor })
+      .from(moved)
+      .then(([row]) => row?.cursor ?? undefined);
   },
 
+  /**
+   * The project, with its app count, unresolved issues and flag count. The
+   * subqueries alias their tables: Drizzle drops table names from columns in
+   * a single-table select, which makes correlated references ambiguous.
+   */
   findById: (id: string) =>
     db
-      .select(projectPublicFields)
+      .select({
+        ...projectPublicFields,
+        appCount: sql<number>`(select count(*)::int from apps a where a.project_id = projects.id)`,
+        // Counted up to 1000 (shown as "1,000+").
+        openIssues: sql<number>`(select count(*)::int from (select 1 from apps a join issues i on i.app_id = a.id
+          where a.project_id = projects.id and i.status = 'unresolved' limit 1000) i)`,
+        flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = projects.id)`,
+      })
       .from(projects)
       .where(eq(projects.id, id))
       .limit(1)
@@ -159,24 +204,11 @@ export const projectDAO = {
       .returning(projectPublicFields)
       .then(([row]) => row),
 
-  /** The page of projects in the scope, with whether the caller can write each. */
-  list: (scope: Scope) =>
-    db
-      .with(scope)
-      .select({ ...projectPublicFields, canWrite: scope.writable })
-      .from(scope)
-      .innerJoin(projects, eq(projects.id, scope.projectId))
-      .orderBy(desc(projects.id))
-      .limit(MAX_LIMIT),
-
   /**
-   * The projects page: the scope's page of projects, each with its app
-   * count, its unresolved issues and the names of its first 8 apps (a
-   * project holds any number). The subqueries alias their tables: Drizzle
-   * drops table names from columns in a single-table select, which makes
-   * correlated references ambiguous.
+   * The page of projects in the scope, each with its counts (as findById)
+   * and whether the caller can write it.
    */
-  overviews: (scope: Scope) =>
+  list: (scope: Scope) =>
     db
       .with(scope)
       .select({
@@ -185,10 +217,7 @@ export const projectDAO = {
         // Counted up to 1000 (shown as "1,000+").
         openIssues: sql<number>`(select count(*)::int from (select 1 from apps a join issues i on i.app_id = a.id
           where a.project_id = projects.id and i.status = 'unresolved' limit 1000) i)`,
-        apps: sql<{ id: string; name: string }[]>`coalesce((
-          select jsonb_agg(jsonb_build_object('id', a.id, 'name', a.name) order by a.id)
-          from (select id, name from apps where project_id = projects.id order by id limit 8) a
-        ), '[]'::jsonb)`,
+        flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = projects.id)`,
         canWrite: scope.writable,
       })
       .from(scope)
@@ -243,47 +272,54 @@ export const projectDAO = {
       .orderBy(sql`lower(${projects.name}) collate "C"`, projects.id)
       .limit(cursorLimit(page.limit)),
 
-  /**
-   * A project's page: its app count, unresolved issues and flag count; its
-   * apps come a page at a time (appDAO.overviews).
-   */
-  overview: (id: string) =>
-    db
-      .select({
-        ...projectPublicFields,
-        appCount: sql<number>`(select count(*)::int from apps a where a.project_id = projects.id)`,
-        // Counted up to 1000 (shown as "1,000+").
-        openIssues: sql<number>`(select count(*)::int from (select 1 from apps a join issues i on i.app_id = a.id
-          where a.project_id = projects.id and i.status = 'unresolved' limit 1000) i)`,
-        flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = projects.id)`,
-      })
-      .from(projects)
-      .where(eq(projects.id, id))
-      .limit(1)
-      .then(([row]) => row),
-
   // The project delete (the route): the row, with its flags, segments,
   // channels and every grant and rule link (cascade), so nobody reaches it
   // or its apps from the commit on. The apps hold no foreign key: the
-  // project delete job deletes them, one at a time. The links' tables hold
-  // one row per (source, project), so their cascade is bounded by the
-  // number of sources. `queue` publishes the job inside the transaction: a
-  // failed publish rolls the delete back, and the job waits for the commit
-  // (`exists`).
-  delete: (id: string, queue: () => Promise<unknown>) =>
-    db.transaction(async (tx) => {
-      await tx.delete(projects).where(eq(projects.id, id));
-      await queue();
-    }),
-
-  // The project delete job: whether the project is still there. Under a
-  // key-share lock, so a delete still in its transaction is waited for: a
-  // row is a delete rolled back.
-  exists: (id: string) =>
-    db
-      .select({ id: projects.id })
-      .from(projects)
-      .where(eq(projects.id, id))
-      .for("key share")
-      .then(([row]) => row !== undefined),
+  // project delete job deletes them one at a time. The same statement
+  // queues it from the deleted row, and given `purgeAfterMs` the project's
+  // purge, due then: the jobs commit with the delete, and a delete that
+  // finds no row (a repeat, an unknown id) queues nothing. Returns the
+  // deleted row's id, if any. The links' tables hold one row per (source,
+  // project), so their cascade is bounded by the number of sources.
+  delete: (id: string, purgeAfterMs?: number) => {
+    const gone = db.$with("gone").as(
+      db
+        .delete(projects)
+        .where(eq(projects.id, id))
+        .returning({ id: sql<string>`${projects.id}`.as("id") }),
+    );
+    const deleteJob = db.$with("delete_job").as(
+      db.insert(jobs).select(
+        db
+          .select({
+            name: sql<"project.delete">`'project.delete'`.as("name"),
+            payload: sql<{
+              projectId: string;
+            }>`jsonb_build_object('projectId', ${gone.id})`.as("payload"),
+          })
+          .from(gone),
+      ),
+    );
+    const purgeJob = db.$with("purge_job").as(
+      db.insert(jobs).select(
+        db
+          .select({
+            name: sql<"app.purge">`'app.purge'`.as("name"),
+            payload: sql<{
+              projectId: string;
+            }>`jsonb_build_object('projectId', ${gone.id})`.as("payload"),
+            runAfter:
+              sql<string>`now() + ${purgeAfterMs ?? 0} * interval '1 millisecond'`.as(
+                "run_after",
+              ),
+          })
+          .from(gone),
+      ),
+    );
+    return db
+      .with(gone, deleteJob, ...(purgeAfterMs === undefined ? [] : [purgeJob]))
+      .select()
+      .from(gone)
+      .then(([row]) => row);
+  },
 };

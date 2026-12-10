@@ -8,10 +8,10 @@ import {
   flagSegments,
   flagVariants,
 } from "db/schema/feature-flags";
-import { and, desc, eq, getColumns, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, getColumns, gt, sql, type SQL } from "drizzle-orm";
 import type { PgInsertValue } from "drizzle-orm/pg-core";
-import { cursorLimit } from "../cursor";
-import { one } from "db/utils";
+import { cursorLimit, MAX_LIMIT } from "../cursor";
+import { requiredRow, whereNotNull } from "db/utils";
 
 export type FeatureFlagRow = typeof featureFlags.$inferSelect & {
   segments: string[];
@@ -100,15 +100,13 @@ export const featureFlagDAO = {
   ) => {
     const { segments = [], variants = [], ...values } = data;
     return db.transaction(async (tx) => {
-      const created = one(
-        await tx
+      const created = requiredRow((await tx
           .insert(featureFlags)
           .values(values)
-          .returning({ id: featureFlags.id }),
-      );
+          .returning({ id: featureFlags.id }))[0]);
       await setSegments(created.id, segments, tx);
       await setVariants(created.id, variants, tx);
-      return one(await selectFlags(eq(featureFlags.id, created.id), tx));
+      return requiredRow((await selectFlags(eq(featureFlags.id, created.id), tx))[0]);
     });
   },
 
@@ -124,8 +122,17 @@ export const featureFlagDAO = {
     return row;
   },
 
-  listForScope: async (projectId: string) =>
-    selectFlags(eq(featureFlags.projectId, projectId)),
+  // A page of the project's flags (up to 200, in id order, after `after`);
+  // a caller that needs them all walks the pages.
+  listForScope: (projectId: string, after?: string) =>
+    selectFlags(
+      and(
+        eq(featureFlags.projectId, projectId),
+        whereNotNull(gt, featureFlags.id, after),
+      ),
+    )
+      .orderBy(featureFlags.id)
+      .limit(MAX_LIMIT),
 
   // The configuration version (the OFREP ETag): a digest of every flag's
   // id, status and updatedAt. Segment and variant edits bump updatedAt.
@@ -158,7 +165,7 @@ export const featureFlagDAO = {
         .for("update");
       if (!locked) return;
       const { segments, variants, ...values } = await build(
-        one(await selectFlags(eq(featureFlags.id, id), tx)),
+        requiredRow((await selectFlags(eq(featureFlags.id, id), tx))[0]),
         tx,
       );
       // updatedAt is always set (it versions the ETag), so the SET is never

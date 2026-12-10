@@ -6,7 +6,8 @@ import {
   alertRulePublicFields,
 } from "db/schema/alerts";
 import { apps } from "db/schema/apps";
-import type { AlertTrigger } from "backend/protocol/alerting";
+import { projects } from "db/schema/project";
+import type { AlertChannelType, AlertTrigger } from "backend/protocol/alerting";
 import {
   and,
   desc,
@@ -20,18 +21,21 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
-import { one, whereNotNull } from "db/utils";
+import { requiredRow, whereNotNull } from "db/utils";
 
-// The rule with its target channels: their ids for the evaluator, and named
-// for the alerts page, which then needs no channel list to show them. A
-// rule targets at most 100 (ruleFields).
+// The rule with its target channels: their ids for the edit form, and
+// named and typed for the alerts page and the evaluator, which then need
+// no channel list. A rule targets at most 100 (ruleFields); none means
+// every project channel.
 const alertRuleWithChannels = {
   ...alertRulePublicFields,
   channelIds: sql<
     string[]
   >`coalesce(jsonb_agg(${alertRuleChannels.channelId} order by ${alertRuleChannels.channelId}) filter (where ${alertRuleChannels.channelId} is not null), '[]'::jsonb)`,
-  channels: sql<{ id: string; name: string }[]>`coalesce((
-    select jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name) order by c.name, c.id)
+  channels: sql<
+    { id: string; name: string; type: AlertChannelType }[]
+  >`coalesce((
+    select jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name, 'type', c.type) order by c.name, c.id)
     from alert_rule_channels rc join alert_channels c on c.id = rc.channel_id
     where rc.rule_id = alert_rules.id
   ), '[]'::jsonb)`,
@@ -64,16 +68,20 @@ async function setChannels(
 export const alertRuleDAO = {
   create: async (data: Omit<AlertRuleInsert, "id">, channelIds: string[]) => {
     const { id } = await db.transaction(async (tx) => {
-      const row = one(
-        await tx
-          .insert(alertRules)
-          .values(data)
-          .returning({ id: alertRules.id }),
+      const row = requiredRow(
+        (
+          await tx
+            .insert(alertRules)
+            .values(data)
+            .returning({ id: alertRules.id })
+        )[0],
       );
       await setChannels(row.id, channelIds, tx);
       return row;
     });
-    return one(await selectRulesWithChannels(eq(alertRules.id, id)).limit(1));
+    return requiredRow(
+      (await selectRulesWithChannels(eq(alertRules.id, id)).limit(1))[0],
+    );
   },
 
   findById: (id: string) =>
@@ -91,26 +99,37 @@ export const alertRuleDAO = {
       .orderBy(desc(alertRules.id))
       .limit(cursorLimit(options.limit)),
 
-  // A deleted project's apps send no more alerts.
-  listEnabled: (appId: string, trigger: AlertTrigger, conn: DbConn = db) =>
+  // A page of the app's enabled rules of one trigger (up to 200, in id
+  // order, after `after`). A deleted project's apps send no more alerts.
+  listEnabled: (
+    appId: string,
+    trigger: AlertTrigger,
+    after?: string,
+    conn: DbConn = db,
+  ) =>
     selectRulesWithChannels(
       and(
         eq(alertRules.appId, appId),
         eq(alertRules.trigger, trigger),
         eq(alertRules.isEnabled, true),
+        whereNotNull(gt, alertRules.id, after),
         sql`exists (select 1 from apps a join projects p on p.id = a.project_id
           where a.id = ${appId})`,
       ),
       conn,
-    ),
+    )
+      .orderBy(alertRules.id)
+      .limit(MAX_LIMIT),
 
   // The sweeper: a page of the apps with an enabled threshold rule (up to
-  // 200, in app id order, after `after`).
+  // 200, in app id order, after `after`). A deleted project's apps are
+  // skipped: they send no more alerts.
   listThresholdApps: (after?: string) =>
     db
       .selectDistinct({ appId: alertRules.appId, projectId: apps.projectId })
       .from(alertRules)
       .innerJoin(apps, eq(alertRules.appId, apps.id))
+      .innerJoin(projects, eq(projects.id, apps.projectId))
       .where(
         and(
           eq(alertRules.trigger, "threshold"),

@@ -11,13 +11,14 @@ import {
   desc,
   eq,
   getColumns,
+  gt,
   inArray,
   lt,
   sql,
   type SQL,
 } from "drizzle-orm";
-import { cursorLimit } from "../cursor";
-import { one, whereNotNull } from "db/utils";
+import { cursorLimit, MAX_LIMIT } from "../cursor";
+import { requiredRow, whereNotNull } from "db/utils";
 
 type SegmentInsert = typeof segments.$inferInsert;
 type SegmentPatch = Partial<
@@ -94,11 +95,9 @@ export const segmentDAO = {
   ) =>
     db.transaction(async (tx) => {
       const { rules = [], ...values } = data;
-      const created = one(
-        await tx.insert(segments).values(values).returning({ id: segments.id }),
-      );
+      const created = requiredRow((await tx.insert(segments).values(values).returning({ id: segments.id }))[0]);
       await setSegmentRules(created.id, rules, tx);
-      return one(await selectSegments(eq(segments.id, created.id), tx));
+      return requiredRow((await selectSegments(eq(segments.id, created.id), tx))[0]);
     }),
 
   findById: (id: string) =>
@@ -116,8 +115,17 @@ export const segmentDAO = {
         )
     ).map((row) => row.id),
 
-  listForScope: (projectId: string) =>
-    selectSegments(eq(segments.projectId, projectId)),
+  // A page of the project's segments (up to 200, in id order, after
+  // `after`); a caller that needs them all walks the pages.
+  listForScope: (projectId: string, after?: string) =>
+    selectSegments(
+      and(
+        eq(segments.projectId, projectId),
+        whereNotNull(gt, segments.id, after),
+      ),
+    )
+      .orderBy(segments.id)
+      .limit(MAX_LIMIT),
 
   update: (id: string, patch: SegmentPatch) =>
     db.transaction(async (tx) => {
@@ -133,7 +141,7 @@ export const segmentDAO = {
       if (rules !== undefined) await setSegmentRules(id, rules, tx);
       if (rules !== undefined || values.match !== undefined)
         await touchFlagsForSegment(id, tx);
-      return one(await selectSegments(eq(segments.id, id), tx));
+      return requiredRow((await selectSegments(eq(segments.id, id), tx))[0]);
     }),
 
   delete: (id: string, projectId: string) =>

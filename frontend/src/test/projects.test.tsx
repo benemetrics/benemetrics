@@ -13,11 +13,12 @@ const { default: SettingsPermissionsPage } = await import("../routes/settings.pe
 const { AlertRules } = await import("../components/alert-rules");
 
 // Every request goes through `routes`: a body, a Response, a promise of
-// either (a request still running), or [] when unlisted.
+// either (a request still running), or [] when unlisted. A `since` the
+// page computes from the clock is keyed as `since=SINCE`.
 let routes: Record<string, unknown> = {};
 const calls: string[] = [];
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
-  const key = `${init?.method ?? "GET"} ${path}`;
+  const key = `${init?.method ?? "GET"} ${path}`.replace(/since=[^&]+/, "since=SINCE");
   calls.push(key);
   const out = await routes[key];
   return out instanceof Response ? out : Response.json(out ?? []);
@@ -35,9 +36,9 @@ const show = (path: string, pattern: string, element: ReactNode) =>
       router={createMemoryRouter([{ path: pattern, element }], { initialEntries: [path] })}
     />,
   );
-const stats = { appCount: 0, openIssues: 0, flags: 0, apps: [] };
+const stats = { appCount: 0, openIssues: 0, flags: 0 };
 const projectRoutes = (canWrite: boolean) => ({
-  "GET /api/projects/p/overview": {
+  "GET /api/projects/p": {
     id: "p",
     name: "Proj",
     description: "",
@@ -70,36 +71,50 @@ it("reads admin from the groups claim the way the backend does", () => {
   }
 });
 
-it("loads the project overview in one request", async () => {
+it("loads each card's events and apps on their own, each with an inline loader", async () => {
   signIn(["admin"]);
+  let answer = (_: unknown) => {};
   routes = {
-    "GET /api/projects/overview?limit=24": {
-      projects: [
-        {
-          id: "a",
-          name: "Kept",
-          description: "",
-          updatedAt: "",
-          appCount: 10,
-          openIssues: 3,
-          apps: [{ id: "x", name: "web" }],
-        },
-      ],
-      events: [{ projectId: "a", events24h: 7 }],
-    },
+    "GET /api/projects?limit=24": [
+      { id: "a", name: "Kept", description: "", updatedAt: "", ...stats, appCount: 10, openIssues: 3 },
+    ],
+    "GET /api/projects/a/apps?limit=8": [{ id: "x", name: "web" }],
+    "GET /api/projects/a/events/count?since=SINCE": new Promise((resolve) => (answer = resolve)),
   };
   show("/", "/", <IndexPage />);
   expect(await screen.findByText("Kept")).toBeTruthy();
   expect(screen.getByText("10 apps")).toBeTruthy();
   expect(screen.getByText("3 open issues")).toBeTruthy();
-  expect(screen.getByText("7 events 24h")).toBeTruthy();
-  // A card names the first apps and counts the rest.
-  expect(screen.getByText("web")).toBeTruthy();
+  // A card names the first apps and counts the rest, while its events load.
+  expect(await screen.findByText("web")).toBeTruthy();
   expect(screen.getByText("+9 more")).toBeTruthy();
-  expect(calls).toEqual(["GET /api/projects/overview?limit=24"]);
+  expect(screen.getByLabelText("Loading")).toBeTruthy();
+  answer({ count: 7 });
+  expect(await screen.findByText("7 events 24h")).toBeTruthy();
+  expect(screen.queryByLabelText("Loading")).toBeNull();
+  expect([...calls].sort()).toEqual([
+    "GET /api/projects/a/apps?limit=8",
+    "GET /api/projects/a/events/count?since=SINCE",
+    "GET /api/projects?limit=24",
+  ]);
 });
 
-it("loads a project's apps a page at a time, with their releases", async () => {
+it("ends a card's loaders on a 404, and asks no apps of a project without any", async () => {
+  signIn(["dev"]);
+  routes = {
+    "GET /api/projects?limit=24": [
+      { id: "e", name: "Empty", description: "", updatedAt: "", ...stats },
+    ],
+    "GET /api/projects/e/events/count?since=SINCE": Response.json("", { status: 404 }),
+  };
+  show("/", "/", <IndexPage />);
+  // Gone while the page was open: a dash, not a spinner that never stops.
+  expect(await screen.findByText("—")).toBeTruthy();
+  expect(screen.queryByLabelText("Loading")).toBeNull();
+  expect(calls).not.toContain("GET /api/projects/e/apps?limit=8");
+});
+
+it("loads a project's apps a page at a time, each page with its releases", async () => {
   signIn(["dev"]);
   const app = (id: string) => ({
     id,
@@ -110,14 +125,12 @@ it("loads a project's apps a page at a time, with their releases", async () => {
   const first = Array.from({ length: 48 }, (_, i) => app(String(100 + i)));
   routes = {
     ...projectRoutes(false),
-    "GET /api/projects/p/overview/apps?limit=48": {
-      apps: first,
-      releases: [{ appId: "100", release: "2.0" }],
-    },
-    "GET /api/projects/p/overview/apps?limit=48&cursor=147": {
-      apps: [app("200")],
-      releases: [],
-    },
+    "GET /api/projects/p/apps?limit=48": first,
+    [`GET /api/projects/p/releases?${first.map(({ id }) => `appIds=${id}`).join("&")}`]: [
+      { appId: "100", release: "2.0" },
+    ],
+    "GET /api/projects/p/apps?limit=48&cursor=147": [app("200")],
+    "GET /api/projects/p/releases?appIds=200": Response.json({}, { status: 500 }),
   };
   show("/projects/p", "/projects/:projectId", <ProjectPage />);
   expect(await screen.findByText("2.0")).toBeTruthy();
@@ -126,6 +139,9 @@ it("loads a project's apps a page at a time, with their releases", async () => {
   expect(await screen.findByText("App 200")).toBeTruthy();
   await waitFor(() => expect(screen.queryByText("Load more apps")).toBeNull());
   expect(screen.getAllByText(/^App /)).toHaveLength(49);
+  // The second page's releases failed: a dash, the first page's stay.
+  expect(await screen.findByText("—")).toBeTruthy();
+  expect(screen.getByText("2.0")).toBeTruthy();
 });
 
 it("loads the next page of projects after the last one shown", async () => {
@@ -139,8 +155,8 @@ it("loads the next page of projects after the last one shown", async () => {
   });
   const first = Array.from({ length: 24 }, (_, i) => project(String(99 - i)));
   routes = {
-    "GET /api/projects/overview?limit=24": { projects: first, events: [] },
-    "GET /api/projects/overview?limit=24&cursor=76": { projects: [project("1")], events: [] },
+    "GET /api/projects?limit=24": first,
+    "GET /api/projects?limit=24&cursor=76": [project("1")],
   };
   show("/", "/", <IndexPage />);
   fireEvent.click(await screen.findByText("Load more projects"));
@@ -154,7 +170,7 @@ it("shows New project, Duplicate and Delete to admins only", async () => {
   for (const isAdmin of [true, false]) {
     signIn(isAdmin ? ["admin"] : ["dev"]);
     routes = {
-      "GET /api/projects/overview?limit=24": { projects: [], events: [] },
+      "GET /api/projects?limit=24": [],
       ...projectRoutes(true),
     };
     show("/", "/", <IndexPage />);
@@ -198,7 +214,7 @@ it("opens no form of the source project on its copy", async () => {
   routes = {
     ...projectRoutes(true),
     "POST /api/projects/p/duplicate": { id: "q" },
-    "GET /api/projects/q/overview": {
+    "GET /api/projects/q": {
       id: "q",
       name: "Copy",
       description: "",
@@ -417,7 +433,7 @@ it("renders Not Found for a malformed project or app id", async () => {
 
   signIn(["admin"]);
   routes = {
-    [`GET /api/projects/${projectId}/overview`]: {
+    [`GET /api/projects/${projectId}`]: {
       id: projectId,
       name: "Valid project",
       description: "",

@@ -83,8 +83,9 @@ backend:
 
 consumer:
   # The side-effects consumer applies the Postgres transitions (issues,
-  # alerts, releases). It is a singleton: the durable JetStream pull
-  # consumer distributes the events across the replicas.
+  # alerts, releases) and runs the background jobs (docs/features/jobs.md).
+  # It is a singleton: the durable JetStream pull consumer distributes the
+  # events across the replicas. The jobs would run on any number of them.
   enabled: true
   replicaCount: 1
   resources:

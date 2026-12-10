@@ -15,7 +15,6 @@ import { extractMetricSamples } from "../domain/metrics-samples";
 import { validRelease } from "../domain/envelope";
 import { convertOtlpToEnvelopes } from "../domain/otlp-convert";
 import type { ParsedItem } from "../domain/envelope";
-import { redactChannelConfig } from "../alert-channels/helpers";
 import {
   assertSafeEgressUrl,
   fetchEgress,
@@ -443,54 +442,6 @@ describe("parsePrometheusText", () => {
     }
     expect(await parsePrometheusText(endless())).toHaveLength(1000);
     expect(read).toBe(1000);
-  });
-});
-
-describe("channel config redaction", () => {
-  it("strips secret values but reports them by key", async () => {
-    const redacted = redactChannelConfig("slack", {
-      token: "xoxb-secret",
-      channel: "#alerts",
-    });
-    expect(redacted.config).toEqual({ channel: "#alerts" });
-    expect(redacted.secretsConfigured).toEqual(["token"]);
-  });
-
-  it("redacts SMTP passwords and notifier-only keys", async () => {
-    expect(
-      redactChannelConfig("email", {
-        host: "smtp",
-        from: "a@b",
-        to: "c@d",
-        user: "u",
-        password: "p",
-      }),
-    ).toEqual({
-      config: { host: "smtp", from: "a@b", to: "c@d", user: "u" },
-      secretsConfigured: ["password"],
-    });
-    expect(
-      redactChannelConfig("webhook", {
-        url: "https://hooks.example.com/a",
-        secret: "s3cret",
-        headers: { Authorization: "Bearer x" },
-      }),
-    ).toEqual({
-      config: { url: "https://hooks.example.com/a" },
-      secretsConfigured: ["secret", "headers"],
-    });
-    expect(
-      redactChannelConfig("slack", {
-        token: "xoxb-secret",
-        webhookUrl: "https://hooks.slack.com/x",
-      }).secretsConfigured,
-    ).toEqual(["token", "webhookUrl"]);
-  });
-
-  it("echoes non-secret keys untouched", async () => {
-    expect(
-      redactChannelConfig("opsgenie", { api_key: "k", priority: "P2" }),
-    ).toEqual({ config: { priority: "P2" }, secretsConfigured: ["api_key"] });
   });
 });
 

@@ -81,14 +81,6 @@ await redis.flushdb();
     ["CONSUMERS", "clickhouse-metrics", "benemetrics.metrics"],
     ["CONSUMERS", STREAM_CONSUMERS.events, "benemetrics.events.*.*"],
     ["QUEUE", STREAM_CONSUMERS.notifications, "snotify.deliver"],
-    ["QUEUE", STREAM_CONSUMERS.appPurges, "benemetrics.apps.purge"],
-    ["QUEUE", STREAM_CONSUMERS.appDeletes, "benemetrics.apps.delete"],
-    ["QUEUE", STREAM_CONSUMERS.projectDeletes, "benemetrics.projects.delete"],
-    [
-      "QUEUE",
-      STREAM_CONSUMERS.projectDuplicates,
-      "benemetrics.projects.duplicate",
-    ],
   ] as const) {
     try {
       await manager.consumers.delete(stream, name);

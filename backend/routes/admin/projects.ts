@@ -2,9 +2,7 @@ import { Elysia } from "elysia";
 import { type as arktype } from "arktype";
 import { projectDAO } from "db/dao/projects";
 import { forget, keys } from "../../cache";
-import { natsStream, TOPICS } from "../../nats";
-import type { ProjectDelete } from "../../protocol/project-delete";
-import type { ProjectDuplicate } from "../../protocol/project-duplicate";
+import { purgeDelayMs } from "../../domain/app-purge";
 import {
   displayName,
   assertFound,
@@ -42,46 +40,30 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
     (project) =>
       project
         // Deleted at once, with its flags, segments, channels and links, in
-        // one transaction with the queueing of the job (consumer.ts), which
-        // deletes the apps left behind, whatever their number. A failed
-        // publish rolls the delete back (500). No message id: a repeat
-        // after a rollback must queue its own job; a repeat job finds no
-        // app left.
+        // the statement that queues its job (backend/jobs), which deletes
+        // the apps left behind, whatever their number, and with `purge` its
+        // purge, an hour later. The purge is asked with the delete: a
+        // repeat deletes nothing, so it queues nothing and forgets nothing.
         .delete(
           "/",
           async ({ params: { projectId }, query }) => {
-            await projectDAO.delete(projectId, () =>
-              natsStream.publish(
-                TOPICS.PROJECT_DELETE,
-                JSON.stringify({
-                  projectId,
-                  purge: query.purge === "true",
-                } satisfies ProjectDelete),
-              ),
-            );
-            await forget(keys.scopes);
+            if (
+              await projectDAO.delete(
+                projectId,
+                query.purge === "true" ? purgeDelayMs() : undefined,
+              )
+            )
+              await forget(keys.scopes);
           },
           { query: arktype({ purge: "'true' | 'false'?" }) },
         )
-        // The copy at once, its apps by the job (consumer.ts), a page at a
-        // time, whatever their number. A failed publish answers 500 and
-        // leaves the copy without apps, for the admin to delete.
+        // The copy at once, in the statement that queues its job
+        // (backend/jobs), which copies its apps a page at a time, whatever
+        // their number.
         .post(
           "/duplicate",
-          async ({ params: { projectId: sourceId }, body }) => {
-            const project = await assertFound(
-              projectDAO.duplicate(sourceId, body),
-            );
-            await natsStream.publish(
-              TOPICS.PROJECT_DUPLICATE,
-              JSON.stringify({
-                sourceId,
-                projectId: project.id,
-              } satisfies ProjectDuplicate),
-              { msgID: `project-duplicate:${project.id}` },
-            );
-            return project;
-          },
+          ({ params: { projectId: sourceId }, body }) =>
+            assertFound(projectDAO.duplicate(sourceId, body)),
           {
             body: arktype({
               "name?": displayName,

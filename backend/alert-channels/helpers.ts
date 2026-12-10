@@ -4,52 +4,6 @@ import { metricLabel } from "../domain/alerting/notifications";
 /** Every vendor call is bounded: the consumer delivers one message at a time. */
 export const DELIVERY_TIMEOUT_MS = 10_000;
 
-// Keys that must never leave the server in API responses: tokens, signing
-// secrets, SMTP credentials and raw webhook URLs that act as bearer tokens.
-// Mirrors the UI's `secret` flags (frontend/src/lib/channels.ts) plus the
-// notifier-only keys the form never shows (slack incoming webhooks, webhook
-// signing secret/headers). Unknown keys are echoed as-is: they are
-// caller-managed metadata, not credentials the system uses.
-const SECRET_CONFIG_KEYS: Record<AlertChannelType, readonly string[]> = {
-  slack: ["token", "webhookUrl"],
-  email: ["password"],
-  pagerduty: ["routing_key"],
-  webhook: ["secret", "headers"],
-  rocketchat: ["webhookUrl"],
-  opsgenie: ["api_key"],
-  msteams: ["webhookUrl"],
-  victorops: ["api_key"],
-};
-
-export function redactChannelConfig(
-  type: AlertChannelType,
-  config: Record<string, unknown>,
-): { config: Record<string, unknown>; secretsConfigured: string[] } {
-  const visible: Record<string, unknown> = {};
-  const configured: string[] = [];
-  for (const [key, value] of Object.entries(config)) {
-    if (SECRET_CONFIG_KEYS[type].includes(key)) {
-      if (value !== undefined && value !== null && value !== "") {
-        configured.push(key);
-      }
-      continue;
-    }
-    visible[key] = value;
-  }
-  return { config: visible, secretsConfigured: configured };
-}
-
-export function toChannelResponse(row: {
-  id: string;
-  name: string;
-  type: AlertChannelType;
-  projectId: string;
-  config: Record<string, unknown>;
-  updatedAt: string;
-}) {
-  return { ...row, ...redactChannelConfig(row.type, row.config) };
-}
-
 export function requireString(
   config: Record<string, unknown>,
   key: string,

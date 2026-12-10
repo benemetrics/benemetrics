@@ -43,7 +43,8 @@ const digest = (
 });
 
 describe("applyIngestedEvent", () => {
-  function track(rules: { id: string; name: string; channelIds: string[] }[]) {
+  type Channel = { id: string; name: string; type: "webhook" };
+  function track(rules: { id: string; name: string; channels: Channel[] }[]) {
     const tx = { tx: true };
     spyOn(db, "transaction").mockImplementation((async (
       run: (conn: unknown) => unknown,
@@ -78,7 +79,7 @@ describe("applyIngestedEvent", () => {
         .map(([, line]) => JSON.parse(line as string));
     return { tx, listEnabled, recordTriggered, notified, live };
   }
-  const rule = { id: ruleId, name: "Issues", channelIds: [channelId] };
+  const rule = { id: ruleId, name: "Issues", channels: [identity] };
 
   it("opens one issue per new fingerprint and fires the new-issue rules once each", async () => {
     const { tx, listEnabled, recordTriggered, notified, live } = track([rule]);
@@ -104,7 +105,7 @@ describe("applyIngestedEvent", () => {
       [{ appId, fingerprint: "b", firstRelease: null, receivedAt }, tx],
     ] as never);
     expect(regress).not.toHaveBeenCalled();
-    expect(listEnabled.mock.calls).toEqual([[appId, "new_issue", tx]] as never);
+    expect(listEnabled.mock.calls).toEqual([[appId, "new_issue", undefined, tx]] as never);
     expect(
       notified().map(({ channel, notification, msgID }) => [
         channel.id,
@@ -188,18 +189,38 @@ describe("applyIngestedEvent", () => {
     expect(live()).toMatchObject([{ newIssues: [], regressions: [] }]);
   });
 
-  it("sends a rule's chosen channels only, and skips a rule left without any", async () => {
+  it("sends a rule to its own channels, and an all-channels rule to every project channel", async () => {
     const { recordTriggered, notified } = track([
       rule,
-      { id: "lost", name: "Lost", channelIds: ["deleted"] },
+      { id: "all", name: "All", channels: [] },
     ]);
+    spyOn(issueDAO, "insert").mockResolvedValue({ id: "id", created: true });
+
+    await applyIngestedEvent(appId, [digest("a")], receivedAt, projectId);
+
+    expect(notified().map(({ channel }) => channel.id)).toEqual([
+      channelId,
+      channelId,
+      "other",
+    ]);
+    expect(recordTriggered.mock.calls.map(([id]) => id)).toEqual([
+      ruleId,
+      "all",
+    ]);
+  });
+
+  it("skips an all-channels rule when the project has no channel", async () => {
+    const { recordTriggered, notified } = track([
+      { id: "all", name: "All", channels: [] },
+    ]);
+    spyOn(alertChannelDAO, "listIdentities").mockResolvedValue([]);
     spyOn(console, "error").mockImplementation(() => {});
     spyOn(issueDAO, "insert").mockResolvedValue({ id: "id", created: true });
 
     await applyIngestedEvent(appId, [digest("a")], receivedAt, projectId);
 
-    expect(notified().map(({ channel }) => channel.id)).toEqual([channelId]);
-    expect(recordTriggered.mock.calls.map(([id]) => id)).toEqual([ruleId]);
+    expect(notified()).toEqual([]);
+    expect(recordTriggered).not.toHaveBeenCalled();
   });
 
   it("drops a failed live publish", async () => {
@@ -327,7 +348,6 @@ describe("listIssues", () => {
     expect(matching).toHaveBeenCalledWith(appId, {
       included: ["unresolved"],
       excluded: ["ignored"],
-      limit: 501,
     });
     expect(list.mock.calls[0]![0]).toMatchObject({ fingerprints: ["a"] });
 
@@ -340,10 +360,10 @@ describe("listIssues", () => {
     expect(list).not.toHaveBeenCalled();
   });
 
-  it("past 500 status matches, scans every issue and filters each row", async () => {
+  it("at 200 status matches, which may be cut short,, scans every issue and filters each row", async () => {
     const list = scan([[row("a"), row("b")]]);
     spyOn(issueDAO, "findFingerprintsByStatus").mockResolvedValue(
-      Array.from({ length: 501 }, (_, i) => `f${i}`),
+      Array.from({ length: 200 }, (_, i) => `f${i}`),
     );
     spyOn(issueDAO, "findByIdentity").mockResolvedValue([
       issue("a", "resolved"),

@@ -7,10 +7,6 @@ export const TOPICS = {
   FLAGS_CHANGED: "flags.changed",
   FLAGS_PING: "flags.ping",
   NOTIFY: "snotify.deliver",
-  APP_PURGE: "benemetrics.apps.purge",
-  APP_DELETE: "benemetrics.apps.delete",
-  PROJECT_DELETE: "benemetrics.projects.delete",
-  PROJECT_DUPLICATE: "benemetrics.projects.duplicate",
 };
 
 export const FLAG_CHANGE_SUBJECT = TOPICS.FLAGS_CHANGED;

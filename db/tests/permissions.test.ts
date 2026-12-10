@@ -381,7 +381,7 @@ describe("permissionRuleDAO", () => {
       projectIds: [dropped],
     });
 
-    await projectDAO.delete(dropped, async () => {});
+    await projectDAO.delete(dropped);
     expect(await ruleLinks(rule.id)).toEqual([kept]);
     expect(await grantLinks(grant.id)).toEqual([]);
 

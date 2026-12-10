@@ -293,11 +293,13 @@ describe("Releases (auto-created from ingestion)", () => {
       eventCount: 0,
     });
     // The project's apps page agrees on the app's latest release.
-    const page = await json<{
-      releases: Array<{ appId: string; release: string }>;
-    }>(await apiRequest("GET", `/api/projects/${projectId}/overview/apps`));
-    expect(page.releases.find((row) => row.appId === appId)?.release).toBe(
-      "7.0.0",
-    );
+    expect(
+      await json(
+        await apiRequest(
+          "GET",
+          `/api/projects/${projectId}/releases?appIds=${appId}`,
+        ),
+      ),
+    ).toEqual([{ appId, release: "7.0.0" }]);
   });
 });

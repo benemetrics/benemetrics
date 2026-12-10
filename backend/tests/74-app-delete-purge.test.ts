@@ -6,8 +6,6 @@ import { events, issueEvents } from "clickhouse/schema/events";
 import { metrics } from "clickhouse/schema/metrics";
 import { replayObjectPrefix } from "../domain/ingest";
 import { objectStore } from "../object-store";
-import { appDAO } from "db/dao/apps";
-import { natsStream, TOPICS } from "../nats";
 import {
   ADMIN_HEADERS,
   handleFetch,
@@ -100,7 +98,7 @@ describe("App delete", () => {
   it("deletes the stored data after the purge delay with purge=true", async () => {
     const app = await startTestApp();
     const key = await seed(app);
-    // The delay stays set until the delete job has queued the purge with it.
+    // The route reads the delay as it queues the purge.
     process.env.APP_PURGE_DELAY_MS = "1500";
     try {
       expect((await deleteApp(app, "?purge=true")).status).toBe(200);
@@ -126,57 +124,6 @@ describe("App delete", () => {
     }
   });
 
-  it("purges an app deleted earlier without purge", async () => {
-    const app = await startTestApp();
-    const key = await seed(app);
-    expect((await deleteApp(app)).status).toBe(200);
-    process.env.APP_PURGE_DELAY_MS = "500";
-    try {
-      // Access is the project's, so the repeat reaches the route.
-      expect((await deleteApp(app, "?purge=true")).status).toBe(200);
-      expect(
-        await waitFor(
-          () => stored(app, key),
-          (state) => !state.replay && state.counts.every((c) => c === 0),
-        ),
-      ).toEqual({ counts: [0, 0, 0], replay: false });
-    } finally {
-      delete process.env.APP_PURGE_DELAY_MS;
-    }
-  });
-
-  it("purges nothing for an app that still exists", async () => {
-    const kept = await startTestApp();
-    const keptKey = await seed(kept);
-    await natsStream.publish(
-      TOPICS.APP_PURGE,
-      JSON.stringify({
-        projectId: kept.projectId,
-        appId: kept.appId,
-        purgeAfter: new Date().toISOString(),
-      }),
-    );
-    const deleted = await startTestApp();
-    const deletedKey = await seed(deleted);
-    process.env.APP_PURGE_DELAY_MS = "500";
-    try {
-      await deleteApp(deleted, "?purge=true");
-      expect(
-        await waitFor(
-          () => stored(deleted, deletedKey),
-          (state) => !state.replay,
-        ),
-      ).toMatchObject({ replay: false });
-    } finally {
-      delete process.env.APP_PURGE_DELAY_MS;
-    }
-    expect(await stored(kept, keptKey)).toEqual({
-      counts: [1, 1, 1],
-      replay: true,
-    });
-    await objectStore().delete(keptKey);
-  });
-
   it("purges a project deleted with purge=true", async () => {
     const app = await startTestApp();
     const key = await seed(app);
@@ -190,38 +137,6 @@ describe("App delete", () => {
           )
         ).status,
       ).toBe(200);
-      // The delay stays set until the job has queued the purge with it.
-      expect(
-        await waitFor(
-          () => stored(app, key),
-          (state) => !state.replay && state.counts.every((c) => c === 0),
-        ),
-      ).toEqual({ counts: [0, 0, 0], replay: false });
-    } finally {
-      delete process.env.APP_PURGE_DELAY_MS;
-    }
-  });
-
-  it("purges a project deleted with purge=true after a delete without it", async () => {
-    const app = await startTestApp();
-    const key = await seed(app);
-    const deleteProject = (purge: boolean) =>
-      handleFetch(
-        `${TEST_ORIGIN}/api/projects/${app.projectId}?purge=${purge}`,
-        { method: "DELETE", headers: ADMIN_HEADERS },
-      );
-    expect((await deleteProject(false)).status).toBe(200);
-    await waitFor(
-      () => appDAO.findById(app.appId),
-      (row) => row === undefined,
-    );
-    expect(await stored(app, key)).toEqual({ counts: [1, 1, 1], replay: true });
-
-    // The apps are gone; the purge keys on the project, so it still runs.
-    // The delay stays set until the job has queued the purge with it.
-    process.env.APP_PURGE_DELAY_MS = "500";
-    try {
-      expect((await deleteProject(true)).status).toBe(200);
       expect(
         await waitFor(
           () => stored(app, key),

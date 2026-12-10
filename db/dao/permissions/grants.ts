@@ -8,7 +8,7 @@ import {
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import { projects } from "db/schema/project";
 import { cursorLimit } from "../cursor";
-import { one, whereNotNull } from "db/utils";
+import { requiredRow, whereNotNull } from "db/utils";
 
 export const permissionGrantDAO = {
   // The grant and its links in one statement; a missing project fails the
@@ -41,7 +41,7 @@ export const permissionGrantDAO = {
       .with(grant, links)
       .select()
       .from(grant)
-      .then((rows) => ({ ...one(rows), projectIds }));
+      .then((rows) => ({ ...requiredRow(rows[0]), projectIds }));
   },
 
   /**
@@ -117,7 +117,11 @@ export const permissionGrantDAO = {
       .where(
         and(
           eq(permissionsGrantsProjects.permissionGrantId, id),
-          whereNotNull(gt, permissionsGrantsProjects.projectId, options?.cursor),
+          whereNotNull(
+            gt,
+            permissionsGrantsProjects.projectId,
+            options?.cursor,
+          ),
         ),
       )
       .orderBy(asc(permissionsGrantsProjects.projectId))
@@ -138,17 +142,15 @@ export const permissionGrantDAO = {
     const added = addProjectIds.filter(
       (projectId) => !removeProjectIds.includes(projectId),
     );
-    const grant = db
-      .$with("saved")
-      .as(
-        db
-          .update(permissionGrants)
-          // updatedAt is always set, so a patch of the projects alone still
-          // returns the row the link writes hang off.
-          .set({ ...values, updatedAt: sql`now()` })
-          .where(eq(permissionGrants.id, id))
-          .returning(permissionGrantPublicFields),
-      );
+    const grant = db.$with("saved").as(
+      db
+        .update(permissionGrants)
+        // updatedAt is always set, so a patch of the projects alone still
+        // returns the row the link writes hang off.
+        .set({ ...values, updatedAt: sql`now()` })
+        .where(eq(permissionGrants.id, id))
+        .returning(permissionGrantPublicFields),
+    );
     const dropped = db
       .$with("dropped")
       .as(
@@ -173,10 +175,9 @@ export const permissionGrantDAO = {
               permissionGrantId: sql<string>`${grant.id}`.as(
                 "permission_grant_id",
               ),
-              projectId:
-                sql<string>`unnest(${sql.param(added)}::uuid[])`.as(
-                  "project_id",
-                ),
+              projectId: sql<string>`unnest(${sql.param(added)}::uuid[])`.as(
+                "project_id",
+              ),
             })
             .from(grant),
         )

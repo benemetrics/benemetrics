@@ -1,5 +1,6 @@
 import { flagExposureDAO } from "clickhouse/dao/flag-exposures";
 import { segmentDAO } from "db/dao/feature-flags/segments";
+import { pages } from "db/dao/cursor";
 import type { OfrepEvaluationSuccess } from "shared/feature-flags";
 import type { FeatureFlagRow } from "db/dao/feature-flags";
 
@@ -139,18 +140,21 @@ export async function matchedSegmentIds(
   targetingKey: string,
   context?: Record<string, unknown>,
 ): Promise<Set<string>> {
-  return new Set(
-    (await segmentDAO.listForScope(projectId))
-      .filter((segment) =>
+  const matched = new Set<string>();
+  for await (const segments of pages((after) =>
+    segmentDAO.listForScope(projectId, after),
+  ))
+    for (const segment of segments)
+      if (
         isSegmentMatch(
           segment.rules,
           targetingKey,
           context,
           segment.match === "any" ? "any" : "all",
-        ),
+        )
       )
-      .map((segment) => segment.id),
-  );
+        matched.add(segment.id);
+  return matched;
 }
 
 /** Stateless serving: a pure function of config + targeting key. The same

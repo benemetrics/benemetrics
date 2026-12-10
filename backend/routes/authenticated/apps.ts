@@ -9,6 +9,7 @@ import {
   ruleFields,
 } from "../../domain/alerting/rules";
 import { issueDAO } from "db/dao/issues";
+import { MAX_LIMIT } from "db/dao/cursor";
 import { eventsDAO, metricsDAO, releaseEventsDAO } from "clickhouse";
 import { summarizeReleases } from "../../domain/releases";
 import { replayObjectPrefix } from "../../domain/ingest";
@@ -158,16 +159,23 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
   )
   .get("/releases", async ({ app }) => {
     const releases = await releaseEventsDAO.list(app.projectId, app.id);
-    return summarizeReleases(
-      releases,
-      await issueDAO.findByIdentity(app.id, [
-        ...new Set(
-          releases.flatMap((release) =>
-            release.issues.map((issue) => issue.fingerprint),
-          ),
+    const fingerprints = [
+      ...new Set(
+        releases.flatMap((release) =>
+          release.issues.map((issue) => issue.fingerprint),
         ),
-      ]),
-    );
+      ),
+    ];
+    // The issue states, read 200 fingerprints at a time.
+    const states = [];
+    for (let i = 0; i < fingerprints.length; i += MAX_LIMIT)
+      states.push(
+        ...(await issueDAO.findByIdentity(
+          app.id,
+          fingerprints.slice(i, i + MAX_LIMIT),
+        )),
+      );
+    return summarizeReleases(releases, states);
   })
   .post("/rotate-key", async ({ app }) => {
     const rotated = await appDAO.rotatePublicKey(app.id);

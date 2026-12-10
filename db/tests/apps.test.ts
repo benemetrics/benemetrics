@@ -7,7 +7,8 @@ import { alertRuleDAO } from "db/dao/alerts/rules";
 import { sourceMapDAO } from "db/dao/source-maps";
 import { apps, appSdks } from "db/schema/apps";
 import { issues } from "db/schema/issues";
-import { eq } from "drizzle-orm";
+import { jobs as jobRows } from "db/schema/jobs";
+import { eq, sql } from "drizzle-orm";
 
 const projectId = async () => (await projectDAO.create({ name: "p" })).id;
 
@@ -76,17 +77,15 @@ describe("appDAO", () => {
     );
     // No cap: one more still goes in.
     await appOf(project);
-    for (const list of [appDAO.listByProject, appDAO.overviews]) {
-      const seen: string[] = [];
-      for (let cursor: string | undefined; ;) {
-        const page = await list(project, { limit: 200, cursor });
-        seen.push(...page.map(({ id }) => id));
-        if (page.length < 200) break;
-        cursor = page.at(-1)!.id;
-      }
-      expect(seen).toHaveLength(251);
-      expect(seen).toEqual([...new Set(seen)].sort());
+    const seen: string[] = [];
+    for (let cursor: string | undefined; ;) {
+      const page = await appDAO.listByProject(project, { limit: 200, cursor });
+      seen.push(...page.map(({ id }) => id));
+      cursor = page.at(-1)?.id;
+      if (page.length < 200) break;
     }
+    expect(seen).toHaveLength(251);
+    expect(seen).toEqual([...new Set(seen)].sort());
   });
 
   it("counts an app's open issues up to 1000", async () => {
@@ -104,8 +103,8 @@ describe("appDAO", () => {
         .set({ status: "resolved" })
         .where(eq(issues.fingerprint, "0")),
     );
-    expect(await appDAO.overviews(app.projectId)).toEqual([
-      { id: app.id, name: "a", platform: "service", openIssues: 1000 },
+    expect(await appDAO.listByProject(app.projectId)).toEqual([
+      { ...app, openIssues: 1000 },
     ]);
   });
 
@@ -130,6 +129,100 @@ describe("appDAO", () => {
     expect(deleted.flat().find(({ id }) => id === ids[0])!.tokenHash).toMatch(
       /^[0-9a-f]{64}$/,
     );
+  });
+
+  it("queues an app's jobs only when its delete removes the row", async () => {
+    const app = await appOf(await projectId());
+    const queued = () =>
+      db
+        .select({
+          name: sql<string>`${jobRows.name}`,
+          payload: sql<unknown>`${jobRows.payload}`,
+          delayed: sql<boolean>`${jobRows.runAfter} > now() + interval '59 minutes'`,
+        })
+        .from(jobRows)
+        .where(sql`${jobRows.payload}->>'appId' = ${app.id}`)
+        .orderBy(jobRows.name);
+
+    // Another project's app: kept, and nothing queued.
+    expect(
+      await appDAO.delete(app.id, await projectId(), 3_600_000),
+    ).toEqual([]);
+    expect(await appDAO.findById(app.id)).toBeDefined();
+    expect(await queued()).toEqual([]);
+
+    expect(await appDAO.delete(app.id, app.projectId, 3_600_000)).toEqual([
+      { id: app.id, publicKey: app.publicKey, tokenHash: null },
+    ]);
+    expect(await appDAO.findById(app.id)).toBeUndefined();
+    const both = [
+      { name: "app.delete", payload: { appId: app.id }, delayed: false },
+      {
+        name: "app.purge",
+        payload: { projectId: app.projectId, appId: app.id },
+        delayed: true,
+      },
+    ];
+    expect(await queued()).toEqual(both);
+
+    // A repeat, purge asked or not, deletes and queues nothing.
+    expect(await appDAO.delete(app.id, app.projectId, 0)).toEqual([]);
+    expect(await queued()).toEqual(both);
+  });
+
+  it("queues no purge for a delete without one", async () => {
+    const app = await appOf(await projectId());
+    await appDAO.delete(app.id, app.projectId);
+    expect(
+      await db
+        .select({ name: jobRows.name })
+        .from(jobRows)
+        .where(sql`${jobRows.payload}->>'appId' = ${app.id}`),
+    ).toEqual([{ name: "app.delete" }]);
+  });
+
+  it("deletes a deleted project's apps one at a time, each with its job and the cursor", async () => {
+    const project = await projectId();
+    const [first, second] = [await appOf(project), await appOf(project)];
+    await projectDAO.delete(project);
+    const [job] = await db
+      .insert(jobRows)
+      .values({ name: "project.delete", payload: { projectId: project } })
+      .returning({
+        id: jobRows.id,
+        attempts: jobRows.attempts,
+        cursor: jobRows.cursor,
+      });
+    const claim = job!;
+
+    // A worker whose claim lapsed deletes nothing.
+    expect(
+      await appDAO.deleteNext(project, { ...claim, attempts: 1 }),
+    ).toBeUndefined();
+    expect(await appDAO.findById(first.id)).toBeDefined();
+
+    const step = await appDAO.deleteNext(project, claim);
+    expect(step).toEqual({
+      cursor: first.id,
+      publicKey: expect.any(String),
+      tokenHash: null,
+    });
+    expect(await appDAO.findById(first.id)).toBeUndefined();
+    const queued = () =>
+      db
+        .select({ payload: jobRows.payload })
+        .from(jobRows)
+        .where(sql`${jobRows.payload}->>'appId' = ${first.id}`);
+    expect(await queued()).toEqual([{ payload: { appId: first.id } }]);
+
+    // The second app went by another delete: none is left.
+    await appDAO.delete(second.id, project);
+    claim.cursor = step!.cursor;
+    expect(await appDAO.deleteNext(project, claim)).toEqual({
+      cursor: null,
+      publicKey: null,
+      tokenHash: null,
+    });
   });
 
   it("deletes an app only from its own project", async () => {
@@ -175,7 +268,7 @@ describe("appDAO", () => {
     expect(await appSdkDAO.findByTokenHash(tokenHash)).toBeDefined();
     expect(await alertRuleDAO.listEnabled(app.id, "threshold")).toHaveLength(1);
 
-    await projectDAO.delete(project, async () => {});
+    await projectDAO.delete(project);
 
     expect(await appDAO.findByPublicKey(app.publicKey)).toBeUndefined();
     expect(await appSdkDAO.findByTokenHash(tokenHash)).toBeUndefined();
@@ -248,7 +341,7 @@ describe("appServiceDAO", () => {
       await appServiceDAO.set(id, { scrapeConfig: scrape });
     const gone = await projectId();
     await appServiceDAO.set((await appOf(gone)).id, { scrapeConfig: scrape });
-    await projectDAO.delete(gone, async () => {});
+    await projectDAO.delete(gone);
 
     const first = await appServiceDAO.claimDueScrapes();
     expect(first).toHaveLength(200);

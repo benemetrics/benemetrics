@@ -8,6 +8,7 @@ import {
   targetingRuleSchema,
 } from "shared/feature-flags";
 import { featureFlagDAO } from "db/dao/feature-flags";
+import { pages } from "db/dao/cursor";
 import type { ProjectScoped } from "./projects";
 import {
   assertTargetingRules,
@@ -155,9 +156,15 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
       }),
     },
   )
-  .get("/results", async ({ project }) =>
-    computeResults(await featureFlagDAO.listForScope(project.id)),
-  )
+  // Every flag's results, a page of flags at a time.
+  .get("/results", async ({ project }) => {
+    const results = {};
+    for await (const flags of pages((after) =>
+      featureFlagDAO.listForScope(project.id, after),
+    ))
+      Object.assign(results, await computeResults(flags));
+    return results;
+  })
   .group("/:id", { params: idParams }, (group) =>
     group
       .resolve(async ({ params: { id }, project }) => {

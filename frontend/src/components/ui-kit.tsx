@@ -1,5 +1,5 @@
 import { Link } from "@/components/app-link";
-import { MonitorPlay } from "lucide-react";
+import { Loader2, MonitorPlay } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Level } from "@/lib/data";
 import { cn } from "@/lib/utils";
@@ -72,6 +72,18 @@ export function ReplayBadge({
     >
       {content}
     </button>
+  );
+}
+
+/**
+ * A piece of a page without its data: a spinner while it loads, then a dash
+ * (it failed, or was not found), the error on hover.
+ */
+export function Pending({ loading, error }: { loading: boolean; error: string | null }) {
+  return loading ? (
+    <Loader2 role="status" aria-label="Loading" className="inline h-3 w-3 animate-spin" />
+  ) : (
+    <span title={error ?? "Not found"}>—</span>
   );
 }
 

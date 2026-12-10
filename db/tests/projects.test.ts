@@ -8,12 +8,30 @@ import { permissionGrantDAO } from "db/dao/permissions/grants";
 import { apps } from "db/schema/apps";
 import { issues } from "db/schema/issues";
 import { featureFlags } from "db/schema/feature-flags";
-import { eq } from "drizzle-orm";
+import { jobs as jobRows } from "db/schema/jobs";
+import { eq, sql } from "drizzle-orm";
 
 // The admin rule's group, as the migration seeds it.
 const admin = scopeDAO.page.bind(null, "nobody", ["admin"]);
 
 const project = (name = "p") => projectDAO.create({ name });
+
+const duplicate = (
+  sourceId: string,
+  overrides: { name?: string; description?: string } = {},
+) => projectDAO.duplicate(sourceId, overrides);
+
+// The jobs queued for a project, by name.
+const queuedFor = (projectId: string) =>
+  db
+    .select({
+      name: jobRows.name,
+      payload: jobRows.payload,
+      delayed: sql<boolean>`${jobRows.runAfter} > now() + interval '59 minutes'`,
+    })
+    .from(jobRows)
+    .where(sql`${jobRows.payload}->>'projectId' = ${projectId}`)
+    .orderBy(jobRows.name);
 
 const appOf = async (projectId: string, platform = "service") =>
   (await appDAO.create({ projectId, name: "a", platform }))!;
@@ -32,7 +50,12 @@ describe("projectDAO", () => {
   it("creates a project the admin rule reaches", async () => {
     const created = await project("Shop");
     expect(created).toMatchObject({ name: "Shop", description: "" });
-    expect(await projectDAO.findById(created.id)).toEqual(created);
+    expect(await projectDAO.findById(created.id)).toEqual({
+      ...created,
+      appCount: 0,
+      openIssues: 0,
+      flags: 0,
+    });
     expect(await scopeDAO.check("nobody", ["admin"], created.id)).toEqual({
       writable: true,
     });
@@ -67,91 +90,155 @@ describe("projectDAO", () => {
     expect(() => projectDAO.update(id, {})).toThrow("No values to set");
   });
 
-  it("duplicates a project, keeping a default name within 200 characters", async () => {
+  it("duplicates a project with its job, keeping a default name within 200 characters", async () => {
     const source = await projectDAO.create({
       name: "x".repeat(200),
       description: "kept",
     });
-    const copy = (await projectDAO.duplicate(source.id, {}))!;
+    const copy = (await duplicate(source.id))!;
     expect(copy).toMatchObject({
       name: `${"x".repeat(193)} (copy)`,
       description: "kept",
     });
     expect(copy.id > source.id).toBe(true);
     expect(await scopeDAO.check("nobody", ["admin"], copy.id)).toBeDefined();
+    expect(await queuedFor(copy.id)).toEqual([
+      {
+        name: "project.duplicate",
+        payload: { sourceId: source.id, projectId: copy.id },
+        delayed: false,
+      },
+    ]);
     expect(
-      await projectDAO.duplicate(source.id, { name: "named", description: "" }),
+      await duplicate(source.id, { name: "named", description: "" }),
     ).toMatchObject({ name: "named", description: "" });
-    expect(await projectDAO.duplicate(crypto.randomUUID(), {})).toBeUndefined();
+    // No source, no copy and no job.
+    const before = await db.$count(jobRows);
+    expect(await duplicate(crypto.randomUUID())).toBeUndefined();
+    expect(await db.$count(jobRows)).toBe(before);
   });
 
-  it("copies the source's apps a page at a time, once each", async () => {
+  it("copies the source's apps a page at a time, each page with the cursor", async () => {
     const source = await project();
-    const sourceApps = await db
-      .insert(apps)
-      .values(
-        Array.from({ length: 450 }, (_, i) => ({
-          projectId: source.id,
-          name: `a${i}`,
-          platform: "service" as const,
-        })),
-      )
-      .returning({ id: apps.id });
-    const copy = (await projectDAO.duplicate(source.id, {}))!;
-    const copyAll = async () => {
-      let pages = 0;
-      for (
-        let after = await projectDAO.copyApps(source.id, copy.id);
-        after;
-        after = await projectDAO.copyApps(source.id, copy.id, after)
-      )
-        pages += 1;
-      return pages;
-    };
+    await db.insert(apps).values(
+      Array.from({ length: 450 }, (_, i) => ({
+        projectId: source.id,
+        name: `a${String(i).padStart(3, "0")}`,
+        platform: "service" as const,
+      })),
+    );
+    const copy = (await duplicate(source.id))!;
+    // The job's row, as a claim hands it to the job.
+    const claim = () =>
+      db
+        .select({
+          id: jobRows.id,
+          attempts: jobRows.attempts,
+          cursor: jobRows.cursor,
+        })
+        .from(jobRows)
+        .where(sql`${jobRows.payload}->>'projectId' = ${copy.id}`)
+        .then(([row]) => row!);
+    const copied = () =>
+      db
+        .select({ id: apps.id, name: apps.name })
+        .from(apps)
+        .where(eq(apps.projectId, copy.id))
+        .orderBy(apps.name);
 
-    expect(await copyAll()).toBe(3);
-    const hex = (id: string) => id.replaceAll("-", "");
-    const copies = await db
-      .select({ id: apps.id })
-      .from(apps)
-      .where(eq(apps.projectId, copy.id));
-    // Each copy is its source app with the duplication's timestamp.
-    expect(copies.map(({ id }) => hex(id).slice(12)).sort()).toEqual(
-      sourceApps.map(({ id }) => hex(id).slice(12)).sort(),
+    // One page, then the job fails: its cursor committed with the page.
+    const job = await claim();
+    job.cursor = (await projectDAO.copyApps(source.id, copy.id, job))!;
+    expect(await claim()).toEqual(job);
+    expect(await copied()).toHaveLength(200);
+
+    // A worker whose claim lapsed copies nothing and moves nothing.
+    expect(
+      await projectDAO.copyApps(source.id, copy.id, {
+        ...job,
+        attempts: job.attempts + 1,
+      }),
+    ).toBeUndefined();
+    expect(await copied()).toHaveLength(200);
+
+    // The rerun goes on after the last page copied.
+    const rerun = await claim();
+    let pages = 0;
+    for (
+      let cursor = await projectDAO.copyApps(source.id, copy.id, rerun);
+      cursor;
+      cursor = await projectDAO.copyApps(source.id, copy.id, rerun)
+    ) {
+      rerun.cursor = cursor;
+      pages += 1;
+    }
+    expect(pages).toBe(2);
+    const copies = await copied();
+    expect(copies.map(({ name }) => name)).toEqual(
+      Array.from({ length: 450 }, (_, i) => `a${String(i).padStart(3, "0")}`),
     );
-    expect(new Set(copies.map(({ id }) => hex(id).slice(0, 12)))).toEqual(
-      new Set([hex(copy.id).slice(0, 12)]),
-    );
-    // A redelivered job starts over and copies nothing twice.
-    expect(await copyAll()).toBe(3);
-    expect(await db.$count(apps, eq(apps.projectId, copy.id))).toBe(450);
+    // Each copy has an id of its own.
+    expect(new Set(copies.map(({ id }) => id)).size).toBe(450);
+
     // A deleted copy stops the job.
-    await projectDAO.delete(copy.id, async () => {});
-    expect(await projectDAO.copyApps(source.id, copy.id)).toBeUndefined();
+    await projectDAO.delete(copy.id);
+    expect(
+      await projectDAO.copyApps(source.id, copy.id, { ...rerun, cursor: null }),
+    ).toBeUndefined();
   });
 
-  it("deletes a project with its job's queueing, or not at all", async () => {
+  it("copies the same source twice at once into two copies", async () => {
+    const source = await project();
+    await appOf(source.id);
+    const copies = await Promise.all([
+      duplicate(source.id),
+      duplicate(source.id),
+    ]);
+    for (const copy of copies) {
+      const [job] = await db
+        .select({
+          id: jobRows.id,
+          attempts: jobRows.attempts,
+          cursor: jobRows.cursor,
+        })
+        .from(jobRows)
+        .where(sql`${jobRows.payload}->>'projectId' = ${copy!.id}`);
+      expect(
+        await projectDAO.copyApps(source.id, copy!.id, job!),
+      ).toBeDefined();
+      expect(await db.$count(apps, eq(apps.projectId, copy!.id))).toBe(1);
+    }
+  });
+
+  it("deletes a project with its jobs in one statement", async () => {
     const { id } = await project();
     const app = await appOf(id);
 
-    await expect(
-      projectDAO.delete(id, () => Promise.reject(new Error("NATS down"))),
-    ).rejects.toThrow("NATS down");
-    expect(await projectDAO.exists(id)).toBe(true);
-
-    await projectDAO.delete(id, async () => {});
-    expect(await projectDAO.exists(id)).toBe(false);
+    expect(await projectDAO.delete(id, 3_600_000)).toEqual({ id });
     expect(await projectDAO.findById(id)).toBeUndefined();
     expect(await scopeDAO.check("nobody", ["admin"], id)).toBeUndefined();
+    expect(await queuedFor(id)).toEqual([
+      { name: "app.purge", payload: { projectId: id }, delayed: true },
+      { name: "project.delete", payload: { projectId: id }, delayed: false },
+    ]);
     // The apps are left for the job.
     expect(await appDAO.findById(app.id)).toBeDefined();
     // Nothing links or copies it any more.
     await expect(
       permissionRuleDAO.create({ name: "r", group: "g", projectIds: [id] }),
     ).rejects.toThrow();
-    expect(await projectDAO.duplicate(id, {})).toBeUndefined();
-    // A repeat deletes nothing and fails nothing.
-    await projectDAO.delete(id, async () => {});
+    expect(await duplicate(id)).toBeUndefined();
+    // A repeat, purge asked or not, deletes and queues nothing.
+    expect(await projectDAO.delete(id, 0)).toBeUndefined();
+    expect(await queuedFor(id)).toHaveLength(2);
+  });
+
+  it("queues no purge for a delete without one", async () => {
+    const { id } = await project();
+    await projectDAO.delete(id);
+    expect(await queuedFor(id)).toEqual([
+      { name: "project.delete", payload: { projectId: id }, delayed: false },
+    ]);
   });
 
   it("counts a project's apps, flags and open issues", async () => {
@@ -166,59 +253,38 @@ describe("projectDAO", () => {
       { projectId: other.id, key: "a", type: "boolean" },
     ]);
 
-    expect(await projectDAO.overview(counted.id)).toEqual({
-      id: counted.id,
-      name: "Counted",
-      description: "",
+    const counts = { appCount: 1, openIssues: 2, flags: 1 };
+    expect(await projectDAO.findById(counted.id)).toEqual({
+      ...counted,
       updatedAt: expect.any(String),
-      appCount: 1,
-      openIssues: 2,
-      flags: 1,
+      ...counts,
     });
     expect(
-      (await projectDAO.overviews(admin({ limit: 200 }))).find(
+      (await projectDAO.list(admin({ limit: 200 }))).find(
         ({ id }) => id === counted.id,
       ),
     ).toEqual({
-      id: counted.id,
-      name: "Counted",
-      description: "",
+      ...counted,
       updatedAt: expect.any(String),
-      appCount: 1,
-      openIssues: 2,
-      apps: [{ id: app.id, name: "a" }],
+      ...counts,
       canWrite: true,
     });
-    expect(await projectDAO.overview(crypto.randomUUID())).toBeUndefined();
+    expect(await projectDAO.findById(crypto.randomUUID())).toBeUndefined();
   });
 
-  it("stops counting open issues at 1000 and names a card's first 8 apps", async () => {
+  it("stops counting open issues at 1000", async () => {
     const noisy = await project();
-    const appIds = (
-      await db
-        .insert(apps)
-        .values(
-          Array.from({ length: 10 }, (_, i) => ({
-            projectId: noisy.id,
-            name: `a${i}`,
-            platform: "service" as const,
-          })),
-        )
-        .returning({ id: apps.id })
-    ).map(({ id }) => id);
-    await openIssues(appIds[0]!, 1001);
+    const app = await appOf(noisy.id);
+    await openIssues(app.id, 1001);
 
-    expect(await projectDAO.overview(noisy.id)).toMatchObject({
-      appCount: 10,
+    expect(await projectDAO.findById(noisy.id)).toMatchObject({
       openIssues: 1000,
     });
-    const card = (await projectDAO.overviews(admin({ limit: 200 }))).find(
-      ({ id }) => id === noisy.id,
-    )!;
-    expect(card).toMatchObject({ appCount: 10, openIssues: 1000 });
-    expect(card.apps.map(({ id }) => id)).toEqual(
-      appIds.toSorted().slice(0, 8),
-    );
+    expect(
+      (await projectDAO.list(admin({ limit: 200 }))).find(
+        ({ id }) => id === noisy.id,
+      ),
+    ).toMatchObject({ openIssues: 1000 });
   });
 });
 

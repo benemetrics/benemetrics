@@ -31,7 +31,7 @@ import {
 const apiRequest = makeApiRequest(() => TEST_ORIGIN);
 const baseUrl = TEST_ORIGIN;
 
-import type { summarizeReleases } from "../domain/releases";
+import { summarizeReleases } from "../domain/releases";
 
 // Mirrors the endpoint shape without retyping it.
 type ReleaseResponse = ReturnType<typeof summarizeReleases>[number];
@@ -322,7 +322,10 @@ describe("Releases (auto-created from ingestion)", () => {
     expect(summary61.userCount).toBe(1);
     expect(summary61.fatalCount).toBe(1);
     expect(summary61.replayCount).toBe(1);
-    expect(summary61.trend.length).toBeGreaterThan(0);
+    // Both 6.1.0 events fall in the last 24 hours.
+    expect(
+      summary61.trend.reduce((sum, bucket) => sum + bucket.count, 0),
+    ).toBe(2);
 
     expect(summary60.issueCount).toBe(2);
     expect(summary60.newIssueCount).toBe(2);
@@ -379,5 +382,48 @@ describe("Releases (auto-created from ingestion)", () => {
     // The app is out of scope after deletion, so its releases are gone too.
     const after = await apiRequest("GET", `/api/apps/${appId}/releases`);
     expect(after.status).toBe(404);
+  });
+});
+
+describe("summarizeReleases", () => {
+  const release = {
+    version: "1.0.0",
+    eventCount: 3,
+    firstSeen: "2026-01-01T00:00:00.000Z",
+    lastSeen: "2026-01-02T00:00:00.000Z",
+    userCount: 0,
+    replayCount: 0,
+    sessionCount: 0,
+    crashedSessionCount: 0,
+    trend: [],
+  };
+
+  it("counts only issues that still exist, fatal ones included", () => {
+    const [summary] = summarizeReleases(
+      [
+        {
+          ...release,
+          issues: [
+            { fingerprint: "kept", firstSeen: release.firstSeen, fatal: true },
+            { fingerprint: "gone", firstSeen: release.firstSeen, fatal: true },
+          ],
+        },
+      ],
+      [
+        {
+          fingerprint: "kept",
+          firstRelease: "1.0.0",
+          status: "unresolved",
+          resolvedAt: null,
+        },
+      ],
+    );
+    expect(summary).toMatchObject({
+      issueCount: 1,
+      newIssueCount: 1,
+      unresolvedIssueCount: 1,
+      fatalCount: 1,
+    });
+    expect(summary).not.toHaveProperty("issues");
   });
 });

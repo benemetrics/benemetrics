@@ -17,6 +17,7 @@ export function summarizeReleases(
     let newIssueCount = 0;
     let regressedIssueCount = 0;
     let unresolvedIssueCount = 0;
+    let fatalCount = 0;
     for (const issue of issues) {
       const state = stateByFingerprint.get(issue.fingerprint);
       if (!state) continue;
@@ -25,6 +26,7 @@ export function summarizeReleases(
       else if (state.resolvedAt !== null && issue.firstSeen > state.resolvedAt)
         regressedIssueCount += 1;
       if (state.status === "unresolved") unresolvedIssueCount += 1;
+      if (issue.fatal) fatalCount += 1;
     }
     return {
       ...release,
@@ -32,6 +34,7 @@ export function summarizeReleases(
       newIssueCount,
       regressedIssueCount,
       unresolvedIssueCount,
+      fatalCount,
     };
   });
 }

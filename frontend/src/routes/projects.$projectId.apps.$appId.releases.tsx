@@ -216,7 +216,7 @@ function DeadCard({
         </span>
       </div>
       <div className="min-w-0 font-mono text-[11px] text-muted-foreground">
-        quiet for {Math.max(1, Math.round(hoursSinceReal(release.lastSeen) / 24))}d ·{" "}
+        quiet for {Math.round(hoursSinceReal(release.lastSeen) / 24)}d ·{" "}
         {release.issueCount} issues · {release.replayCount} replays ·{" "}
         {crashFree(release.sessionCount, release.crashedSessionCount)} crash-free
         <div>

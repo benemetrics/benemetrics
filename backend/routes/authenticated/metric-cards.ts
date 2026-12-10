@@ -7,8 +7,8 @@ import type { AppScoped } from "./apps";
 
 const card = arktype({
   label: displayName,
-  metric: "0 < string <= 200",
-  "dimension?": "string | null",
+  metric: arktype("string.trim").to("0 < string <= 200"),
+  "dimension?": "string <= 200 | null",
   summary: arktype.enumerated(...cardSummaries),
   format: arktype.enumerated(...cardFormats),
   "suffix?": "string <= 20",

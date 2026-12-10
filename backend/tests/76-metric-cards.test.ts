@@ -71,6 +71,26 @@ describe("metric cards", () => {
     expect(cards.at(-1)!.position).toBeGreaterThan(cards[0]!.position);
   }, 30000);
 
+  it("trims the metric and caps the dimension", async () => {
+    const app = await startTestApp("service");
+    const url = `/api/apps/${app.appId}/metric-cards`;
+    const added = await admin("POST", url, {
+      label: "Paint",
+      metric: " lcp ",
+      summary: "p75",
+      format: "duration",
+    });
+    expect((await json<MetricCard>(added)).metric).toBe("lcp");
+    const long = await admin("POST", url, {
+      label: "Long",
+      metric: "lcp",
+      dimension: "x".repeat(201),
+      summary: "p75",
+      format: "duration",
+    });
+    expect(long.status).toBe(400);
+  }, 30000);
+
   it("edits and moves a card, scoped to its app", async () => {
     const app = await startTestApp("frontend");
     const other = await startTestApp("frontend");

@@ -113,7 +113,7 @@ export const metricsDAO = {
   },
 
   async breakdown(
-    options: MetricReadFilter & { limit: number; total?: boolean },
+    options: MetricReadFilter & { limit: number },
   ): Promise<MetricBreakdownRow[]> {
     const filters = metricsWhere(options);
     return (
@@ -127,7 +127,7 @@ export const metricsDAO = {
         p99: number;
       }>(
         raw(
-          `SELECT ${options.total ? "''" : "dimension"} AS key,
+          `SELECT dimension AS key,
                 count() AS count,
                 avg(value) AS mean,
                 quantile(0.5)(value) AS p50,
@@ -165,6 +165,15 @@ export const metricsDAO = {
     from: string;
     to: string;
   }): Promise<MetricSummary[]> {
+    // Two cards on one pair would match every sample twice: one pair each.
+    const pairs = [
+      ...new Map(
+        options.cards.map((card) => [
+          JSON.stringify([card.metric, card.dimension]),
+          card,
+        ]),
+      ).values(),
+    ];
     const rows = await chQuery<{
       metric: string;
       dimension: string;
@@ -217,12 +226,10 @@ export const metricsDAO = {
           appId: options.appId,
           from: options.from,
           to: options.to,
-          metrics: [...new Set(options.cards.map((card) => card.metric))],
-          pairMetrics: options.cards.map((card) => card.metric),
-          pairDimensions: options.cards.map((card) => card.dimension ?? ""),
-          pairEvery: options.cards.map((card) =>
-            card.dimension === null ? 1 : 0,
-          ),
+          metrics: [...new Set(pairs.map((pair) => pair.metric))],
+          pairMetrics: pairs.map((pair) => pair.metric),
+          pairDimensions: pairs.map((pair) => pair.dimension ?? ""),
+          pairEvery: pairs.map((pair) => (pair.dimension === null ? 1 : 0)),
         },
       ),
     );

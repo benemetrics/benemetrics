@@ -233,10 +233,10 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
 
     const from = new Date(base - 10 * 60_000).toISOString();
     const to = new Date(base + 60_000).toISOString();
-    const breakdown = async (appId: string, limit?: number, total = false) =>
+    const breakdown = async (appId: string, limit?: number) =>
       (await (
         await fetch(
-          `${TEST_ORIGIN}/api/apps/${appId}/metrics/breakdown?metric=duration&from=${from}&to=${to}&total=${total}${limit ? `&limit=${limit}` : ""}`,
+          `${TEST_ORIGIN}/api/apps/${appId}/metrics/breakdown?metric=duration&from=${from}&to=${to}${limit ? `&limit=${limit}` : ""}`,
           { headers: ADMIN_HEADERS },
         )
       ).json()) as BreakdownBody;
@@ -271,19 +271,21 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
       },
     ]);
 
-    // `total` folds every dimension of the scope into one row.
-    const total = await breakdown(app.appId, undefined, true);
-    expect(total.data).toHaveLength(1);
-    expect(total.data[0]).toMatchObject({
-      dimension: "",
-      count: 4,
-      mean: 27.5,
-    });
-    expect(total.data[0]!.p75).toBeCloseTo(35);
+    // There is no `total` mode: the summary read folds dimensions instead.
+    const folded = (await (
+      await fetch(
+        `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/breakdown?metric=duration&from=${from}&to=${to}&total=true`,
+        { headers: ADMIN_HEADERS },
+      )
+    ).json()) as BreakdownBody;
+    expect(folded.data.map((row) => row.dimension)).toEqual([
+      "GET /checkout",
+      "POST /orders",
+    ]);
     // No samples: no row (not a row of NaN quantiles).
     const empty = (await (
       await fetch(
-        `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/breakdown?metric=no_such_metric&total=true`,
+        `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/breakdown?metric=no_such_metric`,
         { headers: ADMIN_HEADERS },
       )
     ).json()) as BreakdownBody;
@@ -359,6 +361,15 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
     });
     expect(row("queue_depth", 'code="500",route="/pay"')?.latest).toBe(2);
     expect(rows.some((r) => r.metric === "lcp")).toBe(false);
+
+    // Two cards on one (metric, dimension) share one row, counted once.
+    const twice = await summary([
+      { metric: "queue_depth" },
+      { metric: "queue_depth" },
+    ]);
+    expect(((await twice.json()) as { data: MetricSummary[] }).data).toEqual([
+      expect.objectContaining({ count: 4, latest: 6, dimension: null }),
+    ]);
 
     expect((await summary([])).status).toBe(400);
     expect(

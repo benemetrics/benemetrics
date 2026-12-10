@@ -140,7 +140,7 @@ export const metricsRoutes = new Elysia<"/metrics", AppScoped>({
         // be safe.
         cards: arktype({
           metric: "0 < string <= 200",
-          "dimension?": "string | null",
+          "dimension?": "string <= 200 | null",
         })
           .array()
           .moreThanLength(0)
@@ -169,7 +169,6 @@ export const metricsRoutes = new Elysia<"/metrics", AppScoped>({
         from,
         to,
         limit,
-        total: query.total === "true",
       });
       return { data };
     },
@@ -177,7 +176,6 @@ export const metricsRoutes = new Elysia<"/metrics", AppScoped>({
       query: arktype({
         ...readQuery,
         limit: "string.integer.parse?",
-        total: "'true' | 'false'?",
       }),
     },
   );

@@ -93,9 +93,9 @@ last bucket can be partial. The response also carries the metric's `unit`
 ### `GET /metrics/breakdown`
 
 One row per dimension: `count`, `mean`, `p50`, `p75`, `p95`, `p99`, ordered by
-count (then name), at most `limit` rows (1–100, default 10). `total=true`
-folds every dimension into one row; with no samples there is no row (not a row
-of `NaN`s). Same `metric`, `dimension`, `from` and `to` as the series.
+count (then name), at most `limit` rows (1–100, default 10). With no samples
+there are no rows. Same `metric`, `dimension`, `from` and `to` as the series;
+the summary read (below) folds every dimension into one row instead.
 
 ### `GET /measurements`
 

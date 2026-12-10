@@ -8,6 +8,8 @@
  */
 
 import { describe, it, expect } from "bun:test";
+import { projectDAO } from "db/dao/projects";
+import { featureFlagDAO } from "db/dao/feature-flags";
 import {
   handleFetch as fetch,
   startTestApp,
@@ -295,6 +297,31 @@ describe("Flag measurement / A/B testing", () => {
 
     expect(results.recommendation.winner).toBe("treatment");
     expect(results.recommendation.action).toBe("implement");
+    const otherProject = await projectDAO.create({
+      name: `other-${Date.now()}`,
+    });
+    const otherFlag = await featureFlagDAO.create({
+      projectId: otherProject.id,
+      key: "other",
+      type: "boolean",
+    });
+    expect(
+      (
+        await featureFlagDAO.findByIds(
+          [flag.id, otherFlag.id],
+          await flagProjectId(),
+        )
+      ).map((row) => row.id),
+    ).toEqual([flag.id]);
+    const winners = await adminRequest(
+      "GET",
+      `/api/projects/${await flagProjectId()}/feature-flags/winners?ids=${flag.id}%7C${otherFlag.id}`,
+    );
+    const winnerBody = await winners.json();
+    expect({ status: winners.status, body: winnerBody }).toEqual({
+      status: 200,
+      body: { [flag.id]: results.recommendation.winner },
+    });
     // 200 sequential evaluations plus ~120 tracked conversions over HTTP.
   }, 60000);
 

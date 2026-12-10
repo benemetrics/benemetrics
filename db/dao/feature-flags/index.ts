@@ -11,7 +11,7 @@ import {
   segments,
 } from "db/schema/feature-flags";
 import { projects } from "db/schema/project";
-import { and, desc, eq, getColumns, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, getColumns, inArray, sql, type SQL } from "drizzle-orm";
 import { alias, type PgInsertValue } from "drizzle-orm/pg-core";
 import { cursorLimit } from "../cursor";
 import { one } from "db/utils";
@@ -62,9 +62,20 @@ const featureFlagWithSegments = {
   ), '[]'::jsonb)`,
 };
 
-function selectFlags(where: SQL | undefined, conn: DbConn = db) {
+function selectFlags(
+  where: SQL | undefined,
+  conn: DbConn = db,
+  includeCursor = false,
+) {
   return conn
-    .select(featureFlagWithSegments)
+    .select({
+      ...featureFlagWithSegments,
+      ...(includeCursor
+        ? {
+            cursor: sql<string>`to_char(${featureFlags.updatedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '|' || ${featureFlags.id}::text`,
+          }
+        : {}),
+    })
     .from(featureFlags)
     .leftJoin(flagSegments, eq(flagSegments.flagId, featureFlags.id))
     .where(where)
@@ -139,6 +150,11 @@ export const featureFlagDAO = {
     )
       .limit(1)
       .then(([row]) => row),
+
+  findByIds: (ids: string[], projectId: string) =>
+    selectFlags(
+      and(inArray(featureFlags.id, ids), eq(featureFlags.projectId, projectId)),
+    ),
 
   // The flags page header: how many flags the project has in each status.
   countByStatus: (projectId: string) =>
@@ -276,19 +292,23 @@ export const featureFlagDAO = {
     // The cursor row is read in the same statement; a cursor outside the
     // project matches no row, so the comparison is NULL and the page empty.
     const cursorRow = alias(featureFlags, "cursor_row");
-    const after = options.cursor
-      ? sql`(${featureFlags.updatedAt}, ${featureFlags.id}) < (${db
-          .select({ updatedAt: cursorRow.updatedAt, id: cursorRow.id })
-          .from(cursorRow)
-          .where(
-            and(
-              eq(cursorRow.id, options.cursor),
-              eq(cursorRow.projectId, options.projectId),
-            ),
-          )})`
-      : undefined;
+    const [cursorTime, cursorId] = options.cursor?.split("|") ?? [];
+    const after =
+      cursorId && cursorTime && !Number.isNaN(Date.parse(cursorTime))
+        ? sql`(${featureFlags.updatedAt}, ${featureFlags.id}) < (${cursorTime}::timestamptz, ${cursorId}::uuid)`
+        : options.cursor
+          ? sql`(${featureFlags.updatedAt}, ${featureFlags.id}) < (${db
+              .select({ updatedAt: cursorRow.updatedAt, id: cursorRow.id })
+              .from(cursorRow)
+              .where(
+                and(
+                  eq(cursorRow.id, options.cursor),
+                  eq(cursorRow.projectId, options.projectId),
+                ),
+              )})`
+          : undefined;
 
-    return await selectFlags(and(scope, ...filters, after))
+    return await selectFlags(and(scope, ...filters, after), db, true)
       .orderBy(desc(featureFlags.updatedAt), desc(featureFlags.id))
       .limit(limit);
   },

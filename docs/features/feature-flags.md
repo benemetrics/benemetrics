@@ -57,8 +57,14 @@ change first) with search (key and description) and the status filter
 applied in SQL; segments come 100 at a time and each carries its
 `flagCount`, so the "N flags" labels need no flag list. The header counts
 come from `GET /feature-flags/counts`. Results load only for the selected
-flag (`GET /feature-flags/:id/results`) and refetch when it changes. A live
-update reloads from the first page.
+flag (`GET /feature-flags/:id/results`), refetch when it changes, and refresh
+every 30 seconds while its detail panel is open. The
+settings page updates an edited entity after the save succeeds; changes made elsewhere appear
+when the page is reloaded. The selected flag's attached groups and
+their rules load separately, so its audience and preview remain complete even
+when those groups are outside the current group page. Sidebar winners are
+requested in batches of at most 50 loaded flags and refreshed every 30 seconds.
+The group editor loads the selected group's flag keys in pages of 20.
 
 ## Measurement
 

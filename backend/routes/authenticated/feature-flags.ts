@@ -15,7 +15,7 @@ import {
   assertVariants,
   resolveSegments,
 } from "../../domain/flag-validation";
-import { computeResults } from "../../domain/flag-stats";
+import { computeResults, computeWinners } from "../../domain/flag-stats";
 import { assertFound, cursorQuery } from "../../domain/route-schemas";
 import {
   evaluateFlag,
@@ -56,6 +56,17 @@ export const segmentRoutes = new Elysia<
         limit: query.limit,
       }),
     { query: cursorQuery },
+  )
+  .get(
+    "/:id/flags",
+    ({ params: { id }, query, project }) =>
+      segmentDAO.listFlags({
+        segmentId: id,
+        projectId: project.id,
+        cursor: query.cursor,
+        limit: query.limit,
+      }),
+    { params: idParams, query: cursorQuery },
   )
   .patch(
     "/:id",
@@ -153,8 +164,29 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
     },
   )
   .get("/counts", ({ project }) => featureFlagDAO.countByStatus(project.id))
+  .get(
+    "/winners",
+    async ({ query, project }) => {
+      const ids = query.ids.split("|");
+      if (
+        ids.length > 50 ||
+        ids.some(
+          (id) =>
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+              id,
+            ),
+        )
+      )
+        throw status(400, { error: "Provide up to 50 flag IDs" });
+      return computeWinners(await featureFlagDAO.findByIds(ids, project.id));
+    },
+    { query: arktype({ ids: "string" }) },
+  )
   .group("/:id", { params: idParams }, (group) =>
     group
+      .get("/segments", ({ params: { id }, project }) =>
+        segmentDAO.listForFlag(id, project.id),
+      )
       // The writes read the flag under their own row lock, scoped to the
       // project, so they need no lookup first.
       .patch(

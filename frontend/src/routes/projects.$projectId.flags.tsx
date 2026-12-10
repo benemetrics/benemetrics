@@ -21,7 +21,8 @@ import { ConfirmAction } from "@/components/confirm-action";
 import { useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
 import { api } from "@/lib/api";
-import { useProjectFlags, useFlagLiveUpdates, useFlagResults } from "@/hooks/use-flags";
+import { useProjectFlags, useFlagResults, useFlagWinners } from "@/hooks/use-flags";
+import { useResource } from "@/hooks/use-resource";
 import { useCursorList } from "@/hooks/use-cursor-list";
 import {
   encodeDefaultValue,
@@ -60,7 +61,7 @@ export default function FlagsPage() {
   });
   const flags = useCursorList<BackendFlag>(
     `/api/projects/${projectId}/feature-flags?${flagQuery}`,
-    (flag) => flag.id,
+    (flag) => flag.cursor ?? `${flag.updatedAt}|${flag.id}`,
     50,
   );
   const segments = useCursorList<BackendSegment>(
@@ -76,22 +77,42 @@ export default function FlagsPage() {
     reloadFlags();
     reloadSegments();
   }, [reloadHeader, reloadFlags, reloadSegments]);
-  const live = useFlagLiveUpdates(header.data?.livePublicKey ?? null, reload);
   const [form, setForm] = useState<FlagView | "new" | null>(null);
   const [remove, setRemove] = useState<FlagView | null>(null);
   const [promote, setPromote] = useState<{ flag: FlagView; key: string } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [groupsOpen, setGroupsOpen] = useState(false);
-  const [groupOverrides, setGroupOverrides] = useState<Record<string, string[]>>({});
+  const [savingGroups, setSavingGroups] = useState(false);
+
+  const selectedFlag = flags.rows.find((flag) => flag.id === selected) ?? flags.rows[0];
+  const winners = useFlagWinners(projectId, flags.rows);
+  const attached = useResource(
+    async (signal) => ({
+      flagId: selectedFlag!.id,
+      groups: await api.get<BackendSegment[]>(
+        `/api/projects/${projectId}/feature-flags/${selectedFlag!.id}/segments`,
+        signal,
+      ),
+    }),
+    [projectId, selectedFlag?.id, selectedFlag?.updatedAt],
+    { enabled: !!selectedFlag },
+  );
 
   const { data } = header;
-  const error = header.error ?? flags.error ?? segments.error;
+  const error = header.error ?? flags.error ?? segments.error ?? attached.error;
   if (header.notFound) return <NotFoundPage />;
   if (error) {
     return (
       <div role="alert" className="panel space-y-3 p-4 text-sm text-destructive">
         <p>{error}</p>
-        <Btn onClick={reload}>Retry</Btn>
+        <Btn
+          onClick={() => {
+            reload();
+            attached.reload();
+          }}
+        >
+          Retry
+        </Btn>
       </div>
     );
   }
@@ -101,15 +122,52 @@ export default function FlagsPage() {
 
   const { project, counts } = data;
   const list = flags.rows.map((flag) => toFlagView(flag));
-  const segmentViews = segments.rows.map(toSegmentView);
+  const attachedGroups =
+    attached.data && attached.data.flagId === selectedFlag?.id ? attached.data.groups : [];
+  const segmentViews = [
+    ...segments.rows,
+    ...attachedGroups.filter((group) => !segments.rows.some((row) => row.id === group.id)),
+  ].map(toSegmentView);
   const f = list.find((x) => x.flagId === selected) ?? list[0] ?? null;
   const raw = flags.rows.find((flag) => flag.id === f?.flagId);
   const count = (s: FlagStatus) => counts.find((row) => row.status === s)?.count ?? 0;
 
+  const updateFlag = (updated: BackendFlag) => {
+    const previous = flags.rows.find((row) => row.id === updated.id);
+    const matches =
+      (filter === "all" || updated.status === filter) &&
+      (!search ||
+        `${updated.key}\n${updated.description ?? ""}`
+          .toLowerCase()
+          .includes(search.toLowerCase()));
+    flags.setRows((rows) =>
+      rows.flatMap((row) => (row.id === updated.id ? (matches ? [updated] : []) : [row])),
+    );
+    if (!previous) return;
+    if (previous.status !== updated.status) {
+      header.mutate((current) => ({
+        ...current,
+        counts: ["draft", "active", "paused", "archived"].map((status) => ({
+          status: status as typeof updated.status,
+          count:
+            (current.counts.find((row) => row.status === status)?.count ?? 0) +
+            (status === updated.status ? 1 : 0) -
+            (status === previous.status ? 1 : 0),
+        })),
+      }));
+    }
+    segments.setRows((rows) =>
+      rows.map((row) => {
+        const difference =
+          Number(updated.segments.includes(row.id)) - Number(previous.segments.includes(row.id));
+        return difference ? { ...row, flagCount: (row.flagCount ?? 0) + difference } : row;
+      }),
+    );
+  };
+
   const run = async (action: Promise<unknown>, done: string, failed: string) => {
     try {
       await action;
-      reload();
       toast.success(done);
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : failed);
@@ -117,29 +175,31 @@ export default function FlagsPage() {
   };
 
   const saveGroups = async (flag: FlagView, ids: string[]) => {
-    setGroupOverrides((current) => ({ ...current, [flag.flagId]: ids }));
+    setSavingGroups(true);
     try {
-      await api.patch(`/api/projects/${project.id}/feature-flags/${flag.flagId}`, {
-        segments: ids,
-      });
-      reload();
+      const updated = await api.patch<BackendFlag>(
+        `/api/projects/${project.id}/feature-flags/${flag.flagId}`,
+        {
+          segments: ids,
+        },
+      );
+      updateFlag(updated);
     } catch (cause) {
-      setGroupOverrides((current) => {
-        const next = { ...current };
-        delete next[flag.flagId];
-        return next;
-      });
       toast.error(cause instanceof Error ? cause.message : "Could not save groups");
+    } finally {
+      setSavingGroups(false);
     }
   };
 
   const giveAll = (flag: FlagView, index: number) =>
     run(
-      api.patch(`/api/projects/${project.id}/feature-flags/${flag.flagId}`, {
-        variants: toBackendVariants(
-          flag.variants.map((v, j) => ({ ...v, weight: j === index ? 100 : 0 })),
-        ),
-      }),
+      api
+        .patch<BackendFlag>(`/api/projects/${project.id}/feature-flags/${flag.flagId}`, {
+          variants: toBackendVariants(
+            flag.variants.map((v, j) => ({ ...v, weight: j === index ? 100 : 0 })),
+          ),
+        })
+        .then(updateFlag),
       `Everyone in the attached groups now gets ${flag.variants[index]?.key}`,
       "Could not update split",
     );
@@ -148,13 +208,17 @@ export default function FlagsPage() {
     const variants = toBackendVariants(input.variants);
     const value = encodeDefaultValue(input.type, input.defaultValue);
     if (existing) {
-      await api.patch(`/api/projects/${project.id}/feature-flags/${existing.flagId}`, {
-        description: input.description,
-        value,
-        variants,
-        segments: input.groups ?? existing.groups,
-        primaryMetric: input.primaryMetric,
-      });
+      const updated = await api.patch<BackendFlag>(
+        `/api/projects/${project.id}/feature-flags/${existing.flagId}`,
+        {
+          description: input.description,
+          value,
+          variants,
+          segments: input.groups ?? existing.groups,
+          primaryMetric: input.primaryMetric,
+        },
+      );
+      updateFlag(updated);
       toast.success("Flag saved");
     } else {
       const created = await api.post<{ id: string }>(`/api/projects/${project.id}/feature-flags`, {
@@ -168,8 +232,8 @@ export default function FlagsPage() {
       });
       setSelected(created.id);
       toast.success("Flag created");
+      reload();
     }
-    reload();
   };
 
   return (
@@ -185,7 +249,6 @@ export default function FlagsPage() {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-bold">Feature flags</h1>
-            {live && <Pill tone="primary">live</Pill>}
           </div>
           <p className="text-sm text-muted-foreground">
             {count("active")} live · {count("paused")} paused · {count("draft")} drafts
@@ -201,7 +264,7 @@ export default function FlagsPage() {
         <div className="flex flex-wrap items-center gap-2">
           <Users className="h-4 w-4 text-primary" />
           <span className="text-sm font-medium">User groups</span>
-          {segmentViews.map((s) => (
+          {segments.rows.map(toSegmentView).map((s) => (
             <Pill key={s.id}>
               {s.name} · {s.flagCount} flags
             </Pill>
@@ -223,7 +286,22 @@ export default function FlagsPage() {
           </Btn>
         </div>
         {groupsOpen && (
-          <Segments projectId={project.id} segments={segmentViews} onChange={reload} />
+          <Segments
+            projectId={project.id}
+            segments={segments.rows.map(toSegmentView)}
+            onChange={reload}
+            onSaved={(updated) => {
+              segments.setRows((rows) =>
+                rows.map((row) =>
+                  row.id === updated.id ? { ...updated, flagCount: row.flagCount } : row,
+                ),
+              );
+              attached.mutate((current) => ({
+                ...current,
+                groups: current.groups.map((group) => (group.id === updated.id ? updated : group)),
+              }));
+            }}
+          />
         )}
       </section>
 
@@ -288,6 +366,12 @@ export default function FlagsPage() {
                       )}
                     />
                     <span className="min-w-0 flex-1 truncate font-mono text-sm">{x.key}</span>
+                    {winners[x.flagId] && (
+                      <Trophy
+                        aria-label={`Winner: ${winners[x.flagId]}`}
+                        className="h-3.5 w-3.5 text-primary"
+                      />
+                    )}
                   </div>
                   <div className="truncate text-[11px] text-muted-foreground">
                     {x.type} · {x.groups.length ? `${x.groups.length} groups` : "no audience"} ·{" "}
@@ -308,17 +392,18 @@ export default function FlagsPage() {
           )}
         </aside>
 
-        {form ? (
+        {selectedFlag &&
+        form !== "new" &&
+        (!attached.data || attached.data.flagId !== selectedFlag.id) ? (
+          <p className="panel py-12 text-center text-muted-foreground">Loading groups…</p>
+        ) : form ? (
           <FlagForm
             key={form === "new" ? "new" : form.flagId}
             segments={segmentViews}
             {...(form === "new" ? {} : { flag: form })}
             onCancel={() => setForm(null)}
             submit={saveFlag}
-            onDone={() => {
-              setForm(null);
-              reload();
-            }}
+            onDone={() => setForm(null)}
           />
         ) : !f || !raw ? (
           <p className="panel py-12 text-center text-muted-foreground">
@@ -333,17 +418,23 @@ export default function FlagsPage() {
             key={f.flagId}
             projectId={project.id}
             flag={raw}
-            groups={groupOverrides[f.flagId] ?? f.groups}
+            groups={f.groups}
+            savingGroups={savingGroups}
             segments={segmentViews}
-            onEdit={() => setForm({ ...f, groups: groupOverrides[f.flagId] ?? f.groups })}
+            onEdit={() => setForm(f)}
             onDelete={() => setRemove(f)}
             onPromote={(key) => setPromote({ flag: f, key })}
             onGroups={(ids) => void saveGroups(f, ids)}
             onStatus={(s) =>
               void run(
-                api.post(`/api/projects/${project.id}/feature-flags/${f.flagId}/status`, {
-                  status: s,
-                }),
+                api
+                  .post<BackendFlag>(
+                    `/api/projects/${project.id}/feature-flags/${f.flagId}/status`,
+                    {
+                      status: s,
+                    },
+                  )
+                  .then(updateFlag),
                 `${f.key} is now ${s}`,
                 "Could not update the status",
               )
@@ -365,6 +456,7 @@ export default function FlagsPage() {
             api.delete(`/api/projects/${project.id}/feature-flags/${remove.flagId}`).then(() => {
               setRemove(null);
               setSelected(null);
+              reload();
             }),
             "Flag deleted",
             "Could not delete flag",
@@ -381,10 +473,16 @@ export default function FlagsPage() {
           promote &&
           run(
             api
-              .post(`/api/projects/${project.id}/feature-flags/${promote.flag.flagId}/promote`, {
-                key: promote.key,
-              })
-              .then(() => setPromote(null)),
+              .post<BackendFlag>(
+                `/api/projects/${project.id}/feature-flags/${promote.flag.flagId}/promote`,
+                {
+                  key: promote.key,
+                },
+              )
+              .then((updated) => {
+                updateFlag(updated);
+                setPromote(null);
+              }),
             "Winner promoted",
             "Could not promote winner",
           )
@@ -398,6 +496,7 @@ function FlagDetail({
   projectId,
   flag,
   groups,
+  savingGroups,
   segments,
   onEdit,
   onDelete,
@@ -409,6 +508,7 @@ function FlagDetail({
   projectId: string;
   flag: BackendFlag;
   groups: string[];
+  savingGroups: boolean;
   segments: Segment[];
   onEdit: () => void;
   onDelete: () => void;
@@ -496,7 +596,7 @@ function FlagDetail({
 
       <div className="space-y-4 p-4">
         <EditStep n={1} title="Who">
-          <FlagGroups flag={f} groups={segments} onChange={onGroups} />
+          <FlagGroups flag={f} groups={segments} onChange={onGroups} disabled={savingGroups} />
         </EditStep>
 
         <EditStep

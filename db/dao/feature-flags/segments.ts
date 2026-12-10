@@ -84,6 +84,43 @@ async function touchFlagsForSegment(segmentId: string, conn: DbConn) {
 }
 
 export const segmentDAO = {
+  listFlags: (options: {
+    projectId: string;
+    segmentId: string;
+    cursor?: string;
+    limit?: number;
+  }) =>
+    db
+      .select({ id: featureFlags.id, key: featureFlags.key })
+      .from(flagSegments)
+      .innerJoin(featureFlags, eq(featureFlags.id, flagSegments.flagId))
+      .innerJoin(segments, eq(segments.id, flagSegments.segmentId))
+      .where(
+        and(
+          eq(segments.id, options.segmentId),
+          eq(segments.projectId, options.projectId),
+          eq(featureFlags.projectId, options.projectId),
+          whereNotNull(lt, featureFlags.id, options.cursor),
+        ),
+      )
+      .orderBy(desc(featureFlags.id))
+      .limit(cursorLimit(options.limit)),
+
+  listForFlag: (flagId: string, projectId: string) =>
+    db
+      .select(segmentWithRules)
+      .from(segments)
+      .innerJoin(flagSegments, eq(flagSegments.segmentId, segments.id))
+      .innerJoin(featureFlags, eq(featureFlags.id, flagSegments.flagId))
+      .where(
+        and(
+          eq(featureFlags.id, flagId),
+          eq(featureFlags.projectId, projectId),
+          eq(segments.projectId, projectId),
+        ),
+      )
+      .orderBy(flagSegments.position),
+
   create: (
     data: Omit<SegmentInsert, "id"> & {
       id?: string;

@@ -20,6 +20,7 @@ export interface BackendFlag {
   primaryMetric: string;
   projectId: string;
   updatedAt: string;
+  cursor?: string;
 }
 
 export interface BackendSegment {
@@ -29,7 +30,7 @@ export interface BackendSegment {
   description: string;
   match?: "all" | "any";
   rules: BackendTargetingRule[];
-  flagCount: number;
+  flagCount?: number;
 }
 
 export interface FlagView extends Flag {
@@ -213,7 +214,7 @@ export function toSegmentView(segment: BackendSegment): Segment {
           : [String(rule.value)],
     })),
     match: segment.match === "any" ? "any" : "all",
-    flagCount: segment.flagCount,
+    flagCount: segment.flagCount ?? 0,
   };
 }
 

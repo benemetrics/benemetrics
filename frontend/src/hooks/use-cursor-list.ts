@@ -12,6 +12,7 @@ export function useCursorList<T>(path: string, cursorOf: (row: T) => string, pag
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const signal = useRef(new AbortController().signal);
+  const cursor = useRef<string | undefined>(undefined);
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
 
   const pageUrl = (cursor?: string) => {
@@ -30,6 +31,7 @@ export function useCursorList<T>(path: string, cursorOf: (row: T) => string, pag
       .get<T[]>(pageUrl(), controller.signal)
       .then((page) => {
         setRows(page);
+        cursor.current = page.length ? cursorOf(page[page.length - 1]!) : undefined;
         setHasMore(page.length === pageSize);
       })
       .catch((cause: unknown) => {
@@ -44,13 +46,13 @@ export function useCursorList<T>(path: string, cursorOf: (row: T) => string, pag
   }, [path, pageSize, reloadKey]);
 
   const loadMore = async () => {
-    const last = rows.at(-1);
-    if (!last) return;
+    if (!cursor.current) return;
     const current = signal.current;
     setLoadingMore(true);
     try {
-      const page = await api.get<T[]>(pageUrl(cursorOf(last)), current);
+      const page = await api.get<T[]>(pageUrl(cursor.current), current);
       setRows((loaded) => [...loaded, ...page]);
+      if (page.length) cursor.current = cursorOf(page[page.length - 1]!);
       setHasMore(page.length === pageSize);
     } catch (cause) {
       if (!current.aborted) setError(cause instanceof Error ? cause.message : "Request failed.");
@@ -59,5 +61,5 @@ export function useCursorList<T>(path: string, cursorOf: (row: T) => string, pag
     }
   };
 
-  return { rows, hasMore, loading, loadingMore, error, reload, loadMore };
+  return { rows, setRows, hasMore, loading, loadingMore, error, reload, loadMore };
 }

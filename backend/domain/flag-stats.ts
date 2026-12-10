@@ -2,6 +2,10 @@ import type { FlagResults } from "shared/feature-flags";
 import { flagExposureDAO } from "clickhouse/dao/flag-exposures";
 import { flagMetricDAO } from "clickhouse/dao/flag-metrics";
 import type { FeatureFlagRow } from "db/dao/feature-flags";
+import { chQuery } from "clickhouse/client";
+import { raw } from "clickhouse/params";
+import { flagExposures } from "clickhouse/schema/flag-exposures";
+import { flagMetrics } from "clickhouse/schema/flag-metrics";
 
 type VariantStats = FlagResults["variants"][number];
 
@@ -48,6 +52,60 @@ export async function computeResults(
     flagExposureDAO.countByFlag(flag.projectId, flag.id),
     flagMetricDAO.countByFlag(flag.projectId, flag.id, flag.primaryMetric),
   ]);
+  return buildResults(flag, participants, conversions);
+}
+
+export async function computeWinners(
+  flags: FeatureFlagRow[],
+): Promise<Record<string, string>> {
+  if (!flags.length) return {};
+  const rows = await chQuery<{
+    flagId: string;
+    variantKey: string;
+    kind: string;
+    count: string | number;
+  }>(
+    raw(
+      `SELECT flagId, variantKey, 'participants' AS kind, countDistinct(userId) AS count
+      FROM ${flagExposures.qualifiedName}
+      WHERE projectId = {projectId:String} AND flagId IN {ids:Array(String)}
+      GROUP BY flagId, variantKey
+      UNION ALL
+      SELECT flagId, variantKey, 'conversions' AS kind, countDistinct(userId) AS count
+      FROM ${flagMetrics.qualifiedName}
+      WHERE projectId = {projectId:String} AND (flagId, metricName) IN arrayZip({ids:Array(String)}, {metrics:Array(String)})
+      GROUP BY flagId, variantKey`,
+      {
+        projectId: flags[0]!.projectId,
+        ids: flags.map((flag) => flag.id),
+        metrics: flags.map((flag) => flag.primaryMetric),
+      },
+    ),
+  );
+  return Object.fromEntries(
+    flags.flatMap((flag) => {
+      const counts = (kind: string) =>
+        rows
+          .filter((row) => row.flagId === flag.id && row.kind === kind)
+          .map((row) => ({
+            variantKey: row.variantKey,
+            count: Number(row.count),
+          }));
+      const winner = buildResults(
+        flag,
+        counts("participants"),
+        counts("conversions"),
+      ).recommendation.winner;
+      return winner ? [[flag.id, winner]] : [];
+    }),
+  );
+}
+
+function buildResults(
+  flag: FeatureFlagRow,
+  participants: { variantKey: string; count: number }[],
+  conversions: { variantKey: string; count: number }[],
+): FlagResults {
   const participantMap = new Map(
     participants.map((row) => [row.variantKey, row.count]),
   );

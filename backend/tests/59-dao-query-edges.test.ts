@@ -25,6 +25,79 @@ beforeAll(async () => {
 });
 
 describe("feature-flag list filters", () => {
+  it("pages the flags using a group and scopes the lookup to the project", async () => {
+    const project = await projectDAO.create({ name: `Group-flags-${uniq()}` });
+    const other = await projectDAO.create({ name: `Other-${uniq()}` });
+    const group = await segmentDAO.create({
+      projectId: project.id,
+      name: "audience",
+    });
+    const first = await featureFlagDAO.create({
+      projectId: project.id,
+      key: `first-${uniq()}`,
+      type: "boolean",
+      segments: [group.id],
+    });
+    const second = await featureFlagDAO.create({
+      projectId: project.id,
+      key: `second-${uniq()}`,
+      type: "boolean",
+      segments: [group.id],
+    });
+    await featureFlagDAO.create({
+      projectId: project.id,
+      key: `unrelated-${uniq()}`,
+      type: "boolean",
+    });
+    const url = `/api/projects/${project.id}/feature-flags/segments/${group.id}/flags`;
+    const page = await json<Array<{ id: string; key: string }>>(
+      await admin("GET", `${url}?limit=1`),
+    );
+    const next = await json<Array<{ id: string; key: string }>>(
+      await admin("GET", `${url}?limit=1&cursor=${page[0]!.id}`),
+    );
+    expect([...page, ...next].map((flag) => flag.id).sort()).toEqual(
+      [first.id, second.id].sort(),
+    );
+    expect(page[0]?.key).toBeDefined();
+    expect(
+      await segmentDAO.listFlags({ projectId: other.id, segmentId: group.id }),
+    ).toEqual([]);
+  });
+
+  it("loads attached groups outside the current page with their rules, scoped to the project", async () => {
+    const project = await projectDAO.create({ name: `Audience-${uniq()}` });
+    const other = await projectDAO.create({ name: `Other-${uniq()}` });
+    const rule = {
+      attribute: "user.country",
+      operator: "equals" as const,
+      value: "PT",
+    };
+    await segmentDAO.create({
+      projectId: project.id,
+      name: "first",
+      rules: [rule],
+    });
+    await segmentDAO.create({
+      projectId: project.id,
+      name: "second",
+      rules: [rule],
+    });
+    const all = await segmentDAO.list({ projectId: project.id });
+    const page = await segmentDAO.list({ projectId: project.id, limit: 1 });
+    const hidden = all.find((group) => group.id !== page[0]?.id)!;
+    const flag = await featureFlagDAO.create({
+      projectId: project.id,
+      key: `audience-${uniq()}`,
+      type: "boolean",
+      segments: [hidden.id],
+    });
+    expect(await segmentDAO.listForFlag(flag.id, project.id)).toMatchObject([
+      { id: hidden.id, name: hidden.name, rules: [rule] },
+    ]);
+    expect(await segmentDAO.listForFlag(flag.id, other.id)).toEqual([]);
+  });
+
   it("filters by type within the project", async () => {
     const ids: Record<string, string> = {};
     for (const type of ["boolean", "string"] as const) {
@@ -171,5 +244,42 @@ describe("scoped flag lookup", () => {
       cursor: second[0]!.id,
     });
     expect(third.map((row) => row.id)).toEqual([older!.id]);
+    const savedCursor = `${second[0]!.updatedAt}|${second[0]!.id}`;
+    await featureFlagDAO.updateMerged(middle.id, project.id, () => ({
+      description: "edited",
+    }));
+    const afterEdit = await featureFlagDAO.list({
+      projectId: project.id,
+      limit: 1,
+      cursor: savedCursor,
+    });
+    expect(afterEdit.map((row) => row.id)).toEqual([older.id]);
+  });
+
+  it("keeps timestamp precision when paging flags within the same millisecond", async () => {
+    const project = await projectDAO.create({ name: `Precision-${uniq()}` });
+    const older = await featureFlagDAO.create({
+      projectId: project.id,
+      key: `older-${uniq()}`,
+      type: "boolean",
+      updatedAt: "2025-01-01T00:00:00.123400Z",
+    });
+    const newer = await featureFlagDAO.create({
+      projectId: project.id,
+      key: `newer-${uniq()}`,
+      type: "boolean",
+      updatedAt: "2025-01-01T00:00:00.123900Z",
+    });
+    const first = await featureFlagDAO.list({
+      projectId: project.id,
+      limit: 1,
+    });
+    expect(first[0]?.id).toBe(newer.id);
+    const next = await featureFlagDAO.list({
+      projectId: project.id,
+      limit: 1,
+      cursor: first[0]!.cursor,
+    });
+    expect(next.map((row) => row.id)).toEqual([older.id]);
   });
 });

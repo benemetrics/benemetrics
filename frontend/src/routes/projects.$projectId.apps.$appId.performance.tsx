@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import type { AppOutlet } from "@/hooks/use-apps";
-import { Btn, Pill, Stat } from "@/components/ui-kit";
+import { Btn, Pill } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
 import { useAppPerformance, useLiveMetrics } from "@/hooks/use-performance";
+import { useCardSummaries, useMetricCards } from "@/hooks/use-metric-cards";
+import { MetricCardsRow } from "@/components/metric-cards";
 
 function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | null)[] }) {
   const [hover, setHover] = useState<number | null>(null);
@@ -124,44 +126,30 @@ function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | nul
 }
 
 export default function PerformancePage() {
-  const { app } = useOutletContext<AppOutlet>();
-  const { data, loading, error, reload } = useAppPerformance(app.id);
-  const live = useLiveMetrics(app.projectId, app.id, reload);
+  const { app, canWrite } = useOutletContext<AppOutlet>();
+  const performance = useAppPerformance(app.id);
+  const cards = useMetricCards(app.id);
+  const summaries = useCardSummaries(app.id, cards.data);
+  const { reload: reloadPerformance } = performance;
+  const { reload: reloadSummaries } = summaries;
+  // Stable, or the live subscription would reconnect on every render.
+  const refetch = useCallback(() => {
+    reloadPerformance();
+    reloadSummaries();
+  }, [reloadPerformance, reloadSummaries]);
+  const live = useLiveMetrics(app.projectId, app.id, refetch);
   const [selected, setSelected] = useState<string | null>(null);
 
   // A live refetch keeps the current numbers on screen until it lands.
-  if (!data && loading) {
+  if (!cards.data && !performance.data && (cards.loading || performance.loading)) {
     return (
       <div className="panel p-6 text-sm text-muted-foreground">Loading performance metrics…</div>
     );
   }
-  if (error || !data) {
-    return (
-      <div role="alert" className="panel space-y-3 p-4 text-sm text-destructive">
-        <p>{error ?? "Failed to load performance metrics."}</p>
-        <Btn onClick={reload}>Retry</Btn>
-      </div>
-    );
-  }
 
-  const { transactions, vitals } = data;
+  const transactions = performance.data ?? [];
   const tx = transactions.find((t) => t.name === selected) ?? transactions[0];
-  if (!tx) {
-    return (
-      <p className="panel p-6 text-center text-sm text-muted-foreground">
-        No transaction metrics in the last 24 hours.
-      </p>
-    );
-  }
-
-  const vital = (v: number | null, good: number, poor: number) =>
-    v === null
-      ? "text-muted-foreground"
-      : v <= good
-        ? "text-success"
-        : v <= poor
-          ? "text-warning"
-          : "text-destructive";
+  const errors = [cards.error, summaries.error, performance.error].filter(Boolean);
 
   return (
     <div className="space-y-6">
@@ -170,90 +158,87 @@ export default function PerformancePage() {
           <Pill tone="primary">live</Pill>
         </div>
       )}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Stat
-          label="LCP"
-          value={
-            <span className={vital(vitals.lcp, 2.5, 4)}>
-              {vitals.lcp === null ? "—" : `${vitals.lcp}s`}
-            </span>
-          }
-          hint="Largest paint"
+      {errors.length > 0 && (
+        <div role="alert" className="panel space-y-3 p-4 text-sm text-destructive">
+          {errors.map((error) => (
+            <p key={error}>{error}</p>
+          ))}
+          <Btn
+            onClick={() => {
+              cards.reload();
+              refetch();
+            }}
+          >
+            Retry
+          </Btn>
+        </div>
+      )}
+      {cards.data && (
+        <MetricCardsRow
+          appId={app.id}
+          cards={cards.data}
+          summaries={summaries.data ?? []}
+          canWrite={canWrite}
+          onChange={cards.reload}
         />
-        <Stat
-          label="INP"
-          value={
-            <span className={vital(vitals.inp, 200, 500)}>
-              {vitals.inp === null ? "—" : `${vitals.inp}ms`}
-            </span>
-          }
-          hint="Interaction delay"
-        />
-        <Stat
-          label="CLS"
-          value={
-            <span className={vital(vitals.cls, 0.1, 0.25)}>
-              {vitals.cls === null ? "—" : vitals.cls}
-            </span>
-          }
-          hint="Layout shift"
-        />
-      </div>
+      )}
 
-      <section className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-        <div className="panel overflow-x-auto">
-          <table className="w-full min-w-[520px] text-sm">
-            <thead className="border-b text-left font-mono text-[11px] uppercase text-muted-foreground">
-              <tr>
-                <th className="p-3 font-normal">Transaction</th>
-                <th className="font-normal">tpm</th>
-                <th className="font-normal">p50</th>
-                <th className="font-normal">p95</th>
-                <th className="pr-3 font-normal">fail</th>
-              </tr>
-            </thead>
-            <tbody className="font-mono text-xs">
-              {transactions.map((t) => (
-                <tr
-                  key={t.name}
-                  onClick={() => setSelected(t.name)}
-                  className={cn(
-                    "cursor-pointer border-b last:border-0 hover:bg-muted/60",
-                    t === tx && "bg-accent",
-                  )}
-                >
-                  <td className="p-3 font-sans text-sm font-medium">{t.name}</td>
-                  <td>{t.throughput}</td>
-                  <td>{t.p50}ms</td>
-                  <td className={cn(t.p95 > 1000 && "text-destructive")}>{t.p95}ms</td>
-                  <td
+      {tx && (
+        <section className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+          <div className="panel overflow-x-auto">
+            <table className="w-full min-w-[520px] text-sm">
+              <thead className="border-b text-left font-mono text-[11px] uppercase text-muted-foreground">
+                <tr>
+                  <th className="p-3 font-normal">Transaction</th>
+                  <th className="font-normal">tpm</th>
+                  <th className="font-normal">p50</th>
+                  <th className="font-normal">p95</th>
+                  <th className="pr-3 font-normal">fail</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono text-xs">
+                {transactions.map((t) => (
+                  <tr
+                    key={t.name}
+                    onClick={() => setSelected(t.name)}
                     className={cn(
-                      t.failureRate !== null && t.failureRate > 2 && "text-destructive",
+                      "cursor-pointer border-b last:border-0 hover:bg-muted/60",
+                      t === tx && "bg-accent",
                     )}
                   >
-                    {t.failureRate === null ? "—" : `${t.failureRate}%`}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="panel p-4">
-          <div className="font-mono text-[11px] uppercase text-muted-foreground">
-            Response time · last 24h, hourly
+                    <td className="p-3 font-sans text-sm font-medium">{t.name}</td>
+                    <td>{t.throughput}</td>
+                    <td>{t.p50}ms</td>
+                    <td className={cn(t.p95 > 1000 && "text-destructive")}>{t.p95}ms</td>
+                    <td
+                      className={cn(
+                        t.failureRate !== null && t.failureRate > 2 && "text-destructive",
+                      )}
+                    >
+                      {t.failureRate === null ? "—" : `${t.failureRate}%`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-          <div className="mt-1 font-semibold">{tx.name}</div>
-          <p className="text-xs text-muted-foreground">
-            How long requests took. p50 = typical user, p95 = slowest 5%. Pick a row to compare.
-          </p>
-          <LatencyChart p95={tx.series} p50={tx.p50Series} />
-          <div className="flex justify-between font-mono text-[11px] text-muted-foreground">
-            <span>p50 {tx.p50}ms</span>
-            <span>p95 {tx.p95}ms</span>
-            <span>p99 {tx.p99}ms</span>
+          <div className="panel p-4">
+            <div className="font-mono text-[11px] uppercase text-muted-foreground">
+              Response time · last 24h, hourly
+            </div>
+            <div className="mt-1 font-semibold">{tx.name}</div>
+            <p className="text-xs text-muted-foreground">
+              How long requests took. p50 = typical user, p95 = slowest 5%. Pick a row to compare.
+            </p>
+            <LatencyChart p95={tx.series} p50={tx.p50Series} />
+            <div className="flex justify-between font-mono text-[11px] text-muted-foreground">
+              <span>p50 {tx.p50}ms</span>
+              <span>p95 {tx.p95}ms</span>
+              <span>p99 {tx.p99}ms</span>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
     </div>
   );
 }

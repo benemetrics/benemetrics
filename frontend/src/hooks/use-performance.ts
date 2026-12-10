@@ -38,26 +38,18 @@ interface PerformanceTransaction {
   p50Series: (number | null)[];
 }
 
-interface PerformanceVitals {
-  lcp: number | null;
-  inp: number | null;
-  cls: number | null;
-}
-
 async function fetchBreakdown(
   appId: string,
   metric: string,
   from: string,
   to: string,
   signal: AbortSignal,
-  total = false,
 ): Promise<PerfBreakdownRow[]> {
   const params = new URLSearchParams({
     metric,
     from,
     to,
     limit: "100",
-    total: String(total),
   });
   const response = await api.get<{ data: PerfBreakdownRow[] }>(
     `/api/apps/${appId}/metrics/breakdown?${params.toString()}`,
@@ -88,36 +80,20 @@ async function fetchTransactionSeries(
   return response.points;
 }
 
-async function fetchVitalP75(
-  appId: string,
-  metric: string,
-  from: string,
-  to: string,
-  signal: AbortSignal,
-): Promise<number | null> {
-  const [row] = await fetchBreakdown(appId, metric, from, to, signal, true);
-  return row && row.count > 0 ? row.p75 : null;
-}
-
 export function useAppPerformance(appId: string) {
   return useResource(
-    async (
-      signal,
-    ): Promise<{ transactions: PerformanceTransaction[]; vitals: PerformanceVitals }> => {
+    async (signal): Promise<PerformanceTransaction[]> => {
       const to = new Date();
       const fromIso = new Date(to.getTime() - WINDOW_MS).toISOString();
       const toIso = to.toISOString();
       // `failure_rate` has one sample per timed transaction, like
       // `duration`, so both breakdowns rank the same transactions.
-      const [duration, failures, points, lcp, inp, cls] = await Promise.all([
+      const [duration, failures, points] = await Promise.all([
         fetchBreakdown(appId, "duration", fromIso, toIso, signal),
         fetchBreakdown(appId, "failure_rate", fromIso, toIso, signal),
         // The charts are secondary: a failed series read leaves them empty
-        // instead of failing the table and the vitals.
+        // instead of failing the table.
         fetchTransactionSeries(appId, fromIso, toIso, signal).catch((): SeriesPoint[] => []),
-        fetchVitalP75(appId, "lcp", fromIso, toIso, signal),
-        fetchVitalP75(appId, "inp", fromIso, toIso, signal),
-        fetchVitalP75(appId, "cls", fromIso, toIso, signal),
       ]);
       const failureByDimension = new Map(failures.map((row) => [row.dimension, row.mean]));
       // Every hour of the window gets a slot, so an hour without samples
@@ -139,7 +115,7 @@ export function useAppPerformance(appId: string) {
         return slots;
       };
 
-      const transactions = duration
+      return duration
         .filter((row) => row.dimension.length > 0)
         .map((row): PerformanceTransaction => {
           const failureRate = failureByDimension.get(row.dimension);
@@ -155,14 +131,6 @@ export function useAppPerformance(appId: string) {
           };
         })
         .sort((a, b) => b.throughput - a.throughput || b.p95 - a.p95);
-      return {
-        transactions,
-        vitals: {
-          lcp: lcp === null ? null : Math.round((lcp / 1000) * 100) / 100,
-          inp: inp === null ? null : Math.round(inp),
-          cls: cls === null ? null : Math.round(cls * 100) / 100,
-        },
-      };
     },
     [appId],
     { fallbackError: "Failed to load performance metrics." },

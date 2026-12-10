@@ -2,8 +2,9 @@
 
 Numeric samples (transaction durations, failure rates, web vitals, SDK
 measurements, scraped Prometheus series) stored per app in ClickHouse and read
-back as time series and breakdowns. The **Performance** tab shows them for the
-last 24 hours; threshold alerts read the same store.
+back as time series, breakdowns and summaries. The **Performance** tab shows
+each app's own editable metric cards and its transactions for the last 24
+hours; threshold alerts read the same store.
 
 ## Where samples come from
 
@@ -100,13 +101,63 @@ of `NaN`s). Same `metric`, `dimension`, `from` and `to` as the series.
 
 The distinct metric names of the app, cursor-paged by name, without the
 derived counters and `failure_rate`. The alert-rule form offers them for
-latency alerts.
+latency alerts, and the metric-card form for cards.
 
 Quantiles are ClickHouse's `quantile` (sampled, approximate), not exact.
 
 ## The Performance tab
 
-`useAppPerformance` (frontend) reads the last 24 hours in parallel:
+The tab shows the app's **metric cards** on top and, when the app has
+transactions, the transaction table and latency chart below. Everything
+covers the last 24 hours, and all derivation (picking a card's value,
+formatting, hour slots, throughput, failure percentage) happens in the
+browser.
+
+### Metric cards
+
+Each card is one number: a metric, optionally one dimension of it (a
+transaction, a release, or a scraped label set like `queue="emails"`), how to
+summarise it, and how to show it. Cards are rows of `metric_cards` (Postgres),
+one per card, ordered by `position` (ties by id); an app holds at most 12.
+
+| Summary               | Value                                                                                         |
+| --------------------- | --------------------------------------------------------------------------------------------- |
+| `p50` … `p99`, `mean` | over every sample in the window                                                               |
+| `latest`              | the sum of the values at the last `receivedAt`: a gauge's last scrape, summed over its series |
+| `per_minute`          | samples per minute (throughput for `duration`, events for `event_count`)                      |
+| `increase_per_minute` | a Prometheus counter's increase per minute; a drop is a counter reset                         |
+
+Formats: `duration` (milliseconds, shown as `ms` below a second, `s` above),
+`percent` (a 0–1 ratio), `number` (compact, 3 significant digits, with an
+optional suffix). There are no colours or thresholds.
+
+**Defaults.** Creating an app inserts its platform's default cards in the same
+statement; "Reset to defaults" deletes the app's cards and inserts the
+defaults again, in one statement. The defaults live in
+`shared/metric-cards.ts`, so changing one reaches only new apps and apps that
+reset.
+
+| Platform | Default cards                                                      |
+| -------- | ------------------------------------------------------------------ |
+| frontend | LCP (`lcp` p75), INP (`inp` p75), CLS (`cls` p75)                  |
+| mobile   | Cold start, Warm start (p75), Slow frames, Frozen frames (average) |
+| backend  | p95 latency, Failure rate (`failure_rate` average), Requests/min   |
+| service  | none: a service's metric names are its own                         |
+
+**Editing.** Anyone with write access to the app adds, edits, moves and
+removes cards (`POST`, `PATCH`, `DELETE /api/apps/:appId/metric-cards[/:id]`,
+`POST …/metric-cards/reset`); everyone who can read the app sees them
+(`GET …/metric-cards`). A 13th card is a 409. A move is a `PATCH` of one
+card's `position` to the midpoint of its new neighbours, so it rewrites only
+that card. The card form offers the app's measurement names.
+
+**Values.** `GET /api/apps/:appId/metrics/summary?cards=<JSON>&from&to` reads
+every card's summaries in one ClickHouse query: `cards` is a JSON array of
+1–12 `{ metric, dimension? }`, and each pair with samples gets a row with
+`count`, `mean`, `p50`–`p99`, `latest` and `increase`. A card without samples
+shows `—`.
+
+### Transactions
 
 - `duration` and `failure_rate` breakdowns (100 rows each) for the transaction
   table: throughput (samples per minute), p50, p95 and failure rate. Both have
@@ -114,11 +165,6 @@ Quantiles are ClickHouse's `quantile` (sampled, approximate), not exact.
 - an hourly `duration` series for the top 100 transactions, for the selected
   row's latency chart. A failed series read leaves the charts empty instead of
   failing the page.
-- `lcp`, `inp` and `cls` breakdowns with `total=true`; the tiles show p75,
-  colored by the web-vitals thresholds.
-
-All derivation (hour slots, rounding, throughput, failure percentage) is done
-in the browser.
 
 ### Live refresh
 

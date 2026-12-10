@@ -8,6 +8,7 @@
 import * as Sentry from "@sentry/bun";
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
+  ADMIN_HEADERS,
   ADMIN_JWT,
   initSentryForTest,
   primeSession,
@@ -37,9 +38,13 @@ describe("Performance UI", () => {
     testServer?.stop();
   });
 
-  it("shows the empty state when there are no transactions", async () => {
+  it("shows the platform's default cards before any data", async () => {
     await view.navigate(url);
-    await waitForTextInUI(view, "No transaction metrics in the last 24 hours.");
+    await waitForTextInUI(view, "LCP");
+    const text = await bodyText(view);
+    for (const label of ["LCP", "INP", "CLS"]) expect(text).toContain(label);
+    expect(text).toContain("—");
+    expect(text).not.toContain("No transaction metrics");
   }, 30000);
 
   it("lists an ingested transaction", async () => {
@@ -60,6 +65,26 @@ describe("Performance UI", () => {
       (text) => text.includes(TRANSACTION_NAME),
       30000,
     );
-    expect(body).not.toContain("No transaction metrics");
+    expect(body).toContain("LCP");
   }, 60000);
+
+  it("shows a card added through the API", async () => {
+    const added = await fetch(
+      `${testServer.baseUrl}/api/apps/${testServer.appId}/metric-cards`,
+      {
+        method: "POST",
+        headers: ADMIN_HEADERS,
+        body: JSON.stringify({
+          label: "Txn p95",
+          metric: "duration",
+          summary: "p95",
+          format: "duration",
+        }),
+      },
+    );
+    expect(added.status).toBe(200);
+    await view.navigate(url);
+    await waitForTextInUI(view, "Txn p95");
+    expect(await bodyText(view)).toMatch(/txn p95\s+\d+(\.\d+)? m?s/i);
+  }, 30000);
 });

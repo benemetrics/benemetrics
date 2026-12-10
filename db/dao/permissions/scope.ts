@@ -25,7 +25,7 @@ export const scopeDAO = {
             where r."group" = any(${sql.param(groups)}::text[]) and r.is_enabled
         ) s`,
       )
-      .having(sql`count(*) > 0`)
+      .having(sql`count(*) > 0 and exists (select 1 from projects p where p.id = ${projectId}::uuid and p.active)`)
       .then(([row]) => row),
 
   /** The app's project, if the user reaches it, and whether they can write it. */
@@ -47,7 +47,7 @@ export const scopeDAO = {
               on l.permission_rule_id = r.id and l.project_id = a.project_id
             where r."group" = any(${sql.param(groups)}::text[]) and r.is_enabled
         ) s
-        where a.id = ${appId}`,
+        where a.id = ${appId} and exists (select 1 from projects p where p.id = a.project_id and p.active)`,
       )
       .groupBy(sql`a.project_id`)
       .then(([row]) => row),
@@ -77,6 +77,7 @@ export const scopeDAO = {
               cross join lateral (
                 select project_id from permission_grants_projects
                 where permission_grant_id = g.id and project_id < ${before}
+                  and exists (select 1 from projects p where p.id = permission_grants_projects.project_id and p.active)
                 order by project_id desc limit ${limit}
               ) l
               where g.identity_id = ${identityId} and g.is_enabled
@@ -85,6 +86,7 @@ export const scopeDAO = {
               cross join lateral (
                 select project_id from permission_rules_projects
                 where permission_rule_id = r.id and project_id < ${before}
+                  and exists (select 1 from projects p where p.id = permission_rules_projects.project_id and p.active)
                 order by project_id desc limit ${limit}
               ) l
               where r."group" = any(${sql.param(groups)}::text[]) and r.is_enabled

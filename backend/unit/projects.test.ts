@@ -1,6 +1,7 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { projectDAO } from "db/dao/projects";
 import { appDAO } from "db/dao/apps";
+import { jobDAO } from "db/dao/jobs";
 import { scopeDAO } from "db/dao/permissions/scope";
 import * as cache from "../cache";
 import { eventsDAO } from "clickhouse";
@@ -203,6 +204,22 @@ describe("project routes", () => {
     expect((await events(`?since=${day}`)).status).toBe(500);
   });
 
+  it("reads a copy's duplication progress, 404 once done", async () => {
+    signIn();
+    reach(false);
+    const duplication = spyOn(projectDAO, "duplication").mockResolvedValue({
+      copied: 120,
+      remaining: 360,
+    });
+    const read = () =>
+      call("GET", `/api/projects/${projectId}/duplication`);
+
+    expect(await (await read()).json()).toEqual({ copied: 120, remaining: 360 });
+    expect(duplication).toHaveBeenCalledWith(projectId);
+    duplication.mockResolvedValue(undefined);
+    expect((await read()).status).toBe(404);
+  });
+
   it("reads the latest releases of up to 200 listed apps", async () => {
     signIn();
     reach(false);
@@ -332,5 +349,31 @@ describe("admin project routes", () => {
     expect(
       (await call("POST", `/api/projects/${projectId}/duplicate`, {})).status,
     ).toBe(404);
+  });
+});
+
+describe("admin job routes", () => {
+  it("lists the failing jobs a page at a time, to admins only", async () => {
+    signIn({ groups: ["admin"] });
+    const jobs = [
+      {
+        id: projectId,
+        name: "app.purge" as const,
+        payload: { projectId },
+        attempts: 4,
+        runAfter: "2026-12-10T00:00:00.000Z",
+        lastError: "ClickHouse down",
+      },
+    ];
+    const list = spyOn(jobDAO, "listFailing").mockResolvedValue(jobs);
+
+    const response = await call("GET", `/api/jobs?limit=5&cursor=${projectId}`);
+    expect(await response.json()).toEqual(jobs);
+    expect(list).toHaveBeenCalledWith({ limit: 5, cursor: projectId });
+
+    list.mockClear();
+    signIn({ groups: ["ops"] });
+    expect((await call("GET", "/api/jobs")).status).toBe(403);
+    expect(list).not.toHaveBeenCalled();
   });
 });

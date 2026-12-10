@@ -62,12 +62,13 @@ export const permissionGrantDAO = {
       .select({
         ...permissionGrantPublicFields,
         projectCount: sql<number>`(select count(*)::int from permission_grants_projects l
-          where l.permission_grant_id = permission_grants.id)`,
+          where l.permission_grant_id = permission_grants.id and exists (select 1 from projects p where p.id = l.project_id and p.active))`,
         projects: sql<{ id: string; name: string }[]>`coalesce((
           select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
           from (
             select l.project_id from permission_grants_projects l
             where l.permission_grant_id = permission_grants.id
+              and exists (select 1 from projects p where p.id = l.project_id and p.active)
             order by l.project_id limit 8
           ) l
           join projects p on p.id = l.project_id
@@ -92,12 +93,13 @@ export const permissionGrantDAO = {
       .select({
         ...permissionGrantPublicFields,
         projectCount: sql<number>`(select count(*)::int from permission_grants_projects l
-          where l.permission_grant_id = permission_grants.id)`,
+          where l.permission_grant_id = permission_grants.id and exists (select 1 from projects p where p.id = l.project_id and p.active))`,
         projects: sql<{ id: string; name: string }[]>`coalesce((
           select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
           from (
             select l.project_id from permission_grants_projects l
             where l.permission_grant_id = permission_grants.id
+              and exists (select 1 from projects p where p.id = l.project_id and p.active)
             order by l.project_id limit 8
           ) l
           join projects p on p.id = l.project_id
@@ -113,7 +115,7 @@ export const permissionGrantDAO = {
     db
       .select({ id: projects.id, name: projects.name })
       .from(permissionsGrantsProjects)
-      .innerJoin(projects, eq(projects.id, permissionsGrantsProjects.projectId))
+      .innerJoin(projects, and(eq(projects.id, permissionsGrantsProjects.projectId), eq(projects.active, true)))
       .where(
         and(
           eq(permissionsGrantsProjects.permissionGrantId, id),

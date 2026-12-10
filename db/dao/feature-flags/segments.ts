@@ -17,6 +17,7 @@ import {
   sql,
   type SQL,
 } from "drizzle-orm";
+import { projects } from "db/schema/project";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { requiredRow, whereNotNull } from "db/utils";
 
@@ -87,18 +88,35 @@ async function touchFlagsForSegment(segmentId: string, conn: DbConn) {
 }
 
 export const segmentDAO = {
-  create: (
+  // One statement: the active project under a share lock (a project delete
+  // waits for it), then the segment and its rules. Undefined when the
+  // project is gone or inactive (the route's 404).
+  create: async (
     data: Omit<SegmentInsert, "id"> & {
       id?: string;
       rules?: TargetingRule[];
     },
-  ) =>
-    db.transaction(async (tx) => {
-      const { rules = [], ...values } = data;
-      const created = requiredRow((await tx.insert(segments).values(values).returning({ id: segments.id }))[0]);
-      await setSegmentRules(created.id, rules, tx);
-      return requiredRow((await selectSegments(eq(segments.id, created.id), tx))[0]);
-    }),
+  ) => {
+    const [row] = await db.execute<SegmentRow>(sql`
+      with project as (
+        select id from projects where id = ${data.projectId}::uuid and active for share
+      ), saved as (
+        insert into segments (id, project_id, name, description, match)
+        select coalesce(${data.id ?? null}::uuid, uuidv7()), id, ${data.name},
+          ${data.description === undefined ? "" : data.description}, ${data.match ?? "all"}
+        from project returning *
+      ), inserted_rules as (
+        insert into segment_rules (segment_id, position, attribute, operator, value)
+        select saved.id, (r.ordinality - 1)::int, r.item->>'attribute', r.item->>'operator', r.item->'value'
+        from saved cross join jsonb_array_elements(${JSON.stringify(data.rules ?? [])}::text::jsonb) with ordinality as r(item, ordinality)
+        returning position, attribute, operator, value
+      )
+      select saved.id, saved.project_id as "projectId", saved.name, saved.description, saved.match,
+        coalesce((select jsonb_agg(jsonb_build_object('attribute', attribute, 'operator', operator, 'value', value) order by position) from inserted_rules), '[]'::jsonb) as rules
+      from saved
+    `);
+    return row;
+  },
 
   findById: (id: string) =>
     selectSegments(eq(segments.id, id))
@@ -122,6 +140,8 @@ export const segmentDAO = {
       and(
         eq(segments.projectId, projectId),
         whereNotNull(gt, segments.id, after),
+        // A deleted project's segments no longer serve (flag evaluation).
+        sql`exists (select 1 from ${projects} where ${projects.id} = ${projectId} and ${projects.active})`,
       ),
     )
       .orderBy(segments.id)
@@ -157,6 +177,29 @@ export const segmentDAO = {
       await touchFlagsForSegment(id, tx);
       await tx.delete(segments).where(eq(segments.id, id));
     }),
+
+  // The project delete job's step: up to 200 of a deleted project's
+  // segments, with their rules and flag links (cascade). Returns their ids,
+  // none once all are gone; a live project's segments are never taken.
+  deleteByProject: (projectId: string) =>
+    db
+      .delete(segments)
+      .where(
+        inArray(
+          segments.id,
+          db
+            .select({ id: segments.id })
+            .from(segments)
+            .where(
+              and(
+                eq(segments.projectId, projectId),
+                sql`exists (select 1 from ${projects} where ${projects.id} = ${projectId} and not ${projects.active})`,
+              ),
+            )
+            .limit(MAX_LIMIT),
+        ),
+      )
+      .returning({ id: segments.id }),
 
   list: (options: { projectId: string; cursor?: string; limit?: number }) =>
     selectSegments(

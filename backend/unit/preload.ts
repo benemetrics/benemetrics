@@ -42,7 +42,7 @@ const { STREAM_CONSUMERS } = await import("../stream-consumers");
 mock.module("../nats", () => ({
   ...topics,
   CONSUMERS: STREAM_CONSUMERS,
-  nats: { publish: unreachable("NATS") },
+  nats: { publish: unreachable("NATS"), isClosed: () => true },
   manager: {
     streams: { get: unreachable("NATS") },
     direct: { getBatch: unreachable("NATS") },

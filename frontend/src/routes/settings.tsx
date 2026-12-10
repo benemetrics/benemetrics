@@ -22,6 +22,13 @@ export default function SettingsLayout() {
         >
           Events retention
         </Link>
+        <Link
+          to="/settings/jobs"
+          className="-mb-px border-b-2 border-transparent px-3 py-2 text-muted-foreground hover:text-foreground"
+          activeProps={{ className: "!border-primary !text-foreground" }}
+        >
+          Jobs
+        </Link>
       </nav>
       <Outlet />
     </div>

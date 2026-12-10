@@ -65,12 +65,13 @@ export const permissionRuleDAO = {
       .select({
         ...permissionRulePublicFields,
         projectCount: sql<number>`(select count(*)::int from permission_rules_projects l
-          where l.permission_rule_id = permission_rules.id)`,
+          where l.permission_rule_id = permission_rules.id and exists (select 1 from projects p where p.id = l.project_id and p.active))`,
         projects: sql<{ id: string; name: string }[]>`coalesce((
           select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
           from (
             select l.project_id from permission_rules_projects l
             where l.permission_rule_id = permission_rules.id
+              and exists (select 1 from projects p where p.id = l.project_id and p.active)
             order by l.project_id limit 8
           ) l
           join projects p on p.id = l.project_id
@@ -92,12 +93,13 @@ export const permissionRuleDAO = {
       .select({
         ...permissionRulePublicFields,
         projectCount: sql<number>`(select count(*)::int from permission_rules_projects l
-          where l.permission_rule_id = permission_rules.id)`,
+          where l.permission_rule_id = permission_rules.id and exists (select 1 from projects p where p.id = l.project_id and p.active))`,
         projects: sql<{ id: string; name: string }[]>`coalesce((
           select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
           from (
             select l.project_id from permission_rules_projects l
             where l.permission_rule_id = permission_rules.id
+              and exists (select 1 from projects p where p.id = l.project_id and p.active)
             order by l.project_id limit 8
           ) l
           join projects p on p.id = l.project_id
@@ -115,7 +117,7 @@ export const permissionRuleDAO = {
     db
       .select({ id: projects.id, name: projects.name })
       .from(permissionsRulesProjects)
-      .innerJoin(projects, eq(projects.id, permissionsRulesProjects.projectId))
+      .innerJoin(projects, and(eq(projects.id, permissionsRulesProjects.projectId), eq(projects.active, true)))
       .where(
         and(
           eq(permissionsRulesProjects.permissionRuleId, id),

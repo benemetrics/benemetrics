@@ -7,6 +7,7 @@ import RedirectingPage from "./routes/redirecting";
 import SettingsLayout from "./routes/settings";
 import SettingsPermissionsPage from "./routes/settings.permissions";
 import SettingsRetentionPage from "./routes/settings.retention";
+import SettingsJobsPage from "./routes/settings.jobs";
 import NotificationsPage from "./routes/notifications";
 import ProjectPage from "./routes/projects.$projectId.index";
 import ProjectFlagsPage from "./routes/projects.$projectId.flags";
@@ -49,6 +50,7 @@ const router = createBrowserRouter([
           },
           { path: "permissions", element: <SettingsPermissionsPage /> },
           { path: "retention", element: <SettingsRetentionPage /> },
+          { path: "jobs", element: <SettingsJobsPage /> },
         ],
       },
       {

@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { api } from "@/lib/api";
 import type { AppRecord } from "./use-apps";
 import { useResource } from "./use-resource";
@@ -27,6 +27,35 @@ export function useProjectDetail(projectId: string | undefined) {
     [projectId],
     { enabled: !!projectId, fallbackError: "Failed to load project." },
   );
+}
+
+/**
+ * A copy's duplication progress, read again every 2 s while its job runs.
+ * `progress` while copying; `done` once a copy seen in progress finished
+ * (its route answers 404, and the last progress is kept). A project not
+ * being copied is neither. The data carries its project id: it outlives a
+ * change of project until the new one answers.
+ */
+export function useDuplication(projectId: string | undefined) {
+  const { data, loading, notFound, error, reload } = useResource(
+    async (signal) => ({
+      projectId,
+      ...(await api.get<{ copied: number; remaining: number }>(
+        `/api/projects/${projectId}/duplication`,
+        signal,
+      )),
+    }),
+    [projectId],
+    { enabled: !!projectId, fallbackError: "Failed to load the copy's progress." },
+  );
+  const seen = data?.projectId === projectId ? data : null;
+  const copying = !!seen && !notFound;
+  useEffect(() => {
+    if ((!copying && !error) || loading) return;
+    const timer = setTimeout(reload, 2_000);
+    return () => clearTimeout(timer);
+  }, [copying, error, loading, reload]);
+  return { progress: copying ? seen : null, done: !!seen && notFound };
 }
 
 /** The project's events of the last 24 hours. */

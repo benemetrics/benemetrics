@@ -28,11 +28,7 @@ export const alertChannels = pgTable(
       .primaryKey(),
     name: text("name").notNull(),
     type: text("type").notNull(),
-    projectId: uuid("project_id")
-      .notNull()
-      .references(() => projects.id, {
-        onDelete: "cascade",
-      }),
+    projectId: uuid("project_id").notNull().references(() => projects.id),
     updatedAt: isoTimestamp("updated_at")
       .notNull()
       .default(sql`now()`)

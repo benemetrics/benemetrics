@@ -1,6 +1,9 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { appDAO } from "db/dao/apps";
 import { projectDAO } from "db/dao/projects";
+import { featureFlagDAO } from "db/dao/feature-flags";
+import { segmentDAO } from "db/dao/feature-flags/segments";
+import { alertChannelDAO } from "db/dao/alerts/channels";
 import { sourceMapDAO } from "db/dao/source-maps";
 import { retentionDAO } from "clickhouse";
 import * as cache from "../cache";
@@ -18,8 +21,51 @@ const pages = <T>(...values: T[]) => {
   return () => Promise.resolve(values[Math.min(call++, values.length - 1)]!);
 };
 
+// The project's flags, segments and channels, each table emptied by then.
+const noChildren = () =>
+  [featureFlagDAO, segmentDAO, alertChannelDAO].map((dao) =>
+    spyOn(dao, "deleteByProject").mockResolvedValue([]),
+  );
+
 describe("project delete job", () => {
+  it("deletes the flags, segments and channels a page at a time, then the apps", async () => {
+    const order: string[] = [];
+    spyOn(projectDAO, "deleteInactive").mockImplementation((async () => { order.push("project"); }) as never);
+    for (const [name, dao] of [
+      ["flags", featureFlagDAO],
+      ["segments", segmentDAO],
+      ["channels", alertChannelDAO],
+    ] as const) {
+      const page = pages([{ id: "1" }], []);
+      spyOn(dao, "deleteByProject").mockImplementation((id) => {
+        expect(id).toBe(projectId);
+        order.push(name);
+        return page() as never;
+      });
+    }
+    spyOn(appDAO, "deleteNext").mockImplementation(async () => {
+      order.push("apps");
+      return { cursor: null, publicKey: null, tokenHash: null };
+    });
+
+    await jobHandlers["project.delete"]({ projectId }, claim());
+
+    // Each table until a page comes back empty, the apps last.
+    expect(order).toEqual([
+      "flags",
+      "flags",
+      "segments",
+      "segments",
+      "channels",
+      "channels",
+      "apps",
+      "project",
+    ]);
+  });
+
   it("deletes the apps one at a time, forgetting each one's keys", async () => {
+    noChildren();
+    spyOn(projectDAO, "deleteInactive").mockResolvedValue(undefined as never);
     const next = spyOn(appDAO, "deleteNext").mockImplementation(
       pages(
         { cursor: appId, publicKey: "key", tokenHash: "hash" },
@@ -42,6 +88,8 @@ describe("project delete job", () => {
   });
 
   it("stops once another worker holds the job", async () => {
+    noChildren();
+    spyOn(projectDAO, "deleteInactive").mockResolvedValue(undefined as never);
     const next = spyOn(appDAO, "deleteNext").mockResolvedValue(undefined);
 
     await jobHandlers["project.delete"]({ projectId }, claim());

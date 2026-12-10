@@ -148,6 +148,11 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
     ...(await assertFound(projectDAO.findById(id))),
     canWrite: project.writable,
   }))
+  // A copy's duplication progress while its job runs (`{ copied,
+  // remaining }`); 404 once it is done, or for a project not being copied.
+  .get("/duplication", ({ params: { projectId: id } }) =>
+    assertFound(projectDAO.duplication(id)),
+  )
   // The project's events since `since` (the browser picks it: the last day
   // on the projects pages), counted over the last 24 hours at most.
   .get(

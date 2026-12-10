@@ -31,6 +31,16 @@ export const jobs = pgTable(
     // How far the job got: the last row a step handled, moved by the step's
     // own statement, so a rerun goes on from the last committed step.
     cursor: text("cursor"),
+    // The last failure's message, for the admin list of failing jobs.
+    lastError: text("last_error"),
   },
-  (t) => [index().on(t.runAfter)],
+  (t) => [
+    index().on(t.runAfter),
+    // A project's jobs: a copy's duplicate job, for its progress.
+    index("jobs_project_id_index").on(sql`(${t.payload}->>'projectId')`),
+    // The failing jobs, newest first, for the admin list.
+    index("jobs_failing_index")
+      .on(t.id.desc())
+      .where(sql`${t.attempts} >= 3`),
+  ],
 );

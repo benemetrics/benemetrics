@@ -21,7 +21,7 @@ import { jobs } from "db/schema/jobs";
 
 export const appDAO = {
   // A project holds any number of apps. The insert reads the project row
-  // under a key-share lock, so a project delete waits for it to commit (and
+  // under a share lock, so a project delete waits for it to commit (and
   // its job then deletes the app too), and a project already deleted adds
   // nothing (undefined).
   create: (data: Pick<AppInsert, "projectId" | "name" | "platform">) =>
@@ -35,8 +35,8 @@ export const appDAO = {
             platform: sql<string>`${data.platform}`.as("platform"),
           })
           .from(projects)
-          .where(eq(projects.id, data.projectId))
-          .for("key share"),
+          .where(and(eq(projects.id, data.projectId), eq(projects.active, true)))
+          .for("share"),
       )
       .returning(appPublicFields)
       .then(([row]) => row),
@@ -62,7 +62,7 @@ export const appDAO = {
       })
       .from(apps)
       // A deleted project's apps take no more events.
-      .innerJoin(projects, eq(projects.id, apps.projectId))
+      .innerJoin(projects, and(eq(projects.id, apps.projectId), eq(projects.active, true)))
       .leftJoin(appServices, eq(appServices.appId, apps.id))
       .where(eq(apps.publicKey, publicKey))
       .then(([row]) => row),
@@ -298,7 +298,7 @@ export const appServiceDAO = {
               .select({ appId: appServices.appId })
               .from(appServices)
               .innerJoin(apps, eq(apps.id, appServices.appId))
-              .innerJoin(projects, eq(projects.id, apps.projectId))
+              .innerJoin(projects, and(eq(projects.id, apps.projectId), eq(projects.active, true)))
               .where(
                 and(
                   isNotNull(appServices.scrapeConfig),
@@ -336,7 +336,7 @@ export const appSdkDAO = {
       .from(appSdks)
       // A deleted project's apps take no more uploads.
       .innerJoin(apps, eq(apps.id, appSdks.appId))
-      .innerJoin(projects, eq(projects.id, apps.projectId))
+      .innerJoin(projects, and(eq(projects.id, apps.projectId), eq(projects.active, true)))
       .where(eq(appSdks.tokenHash, tokenHash))
       .then(([row]) => row),
 

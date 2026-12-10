@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { featureFlagDAO, type FeatureFlagRow } from "db/dao/feature-flags";
+import { featureFlagDAO, InvalidSegmentError, type FeatureFlagRow } from "db/dao/feature-flags";
 import { segmentDAO } from "db/dao/feature-flags/segments";
 import { scopeDAO } from "db/dao/permissions/scope";
 import { FLAG_CHANGE_SUBJECT, nats } from "../nats";
@@ -60,9 +60,16 @@ function stored(current: Partial<FeatureFlagRow> = {}) {
 }
 
 describe("flag create", () => {
+  it("answers 400 without publishing when a segment is outside the project", async () => {
+    const publish = writer();
+    spyOn(featureFlagDAO, "create").mockRejectedValue(new InvalidSegmentError(segmentId));
+    const response = await call("POST", flagsPath, { key: "x", type: "boolean", value: false, segments: [segmentId] });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: `Segment ${segmentId} does not belong to this project` });
+    expect(publish).not.toHaveBeenCalled();
+  });
   it("stores a flag with its value as text, no arms when omitted, and tells the evaluators", async () => {
     const publish = writer();
-    spyOn(segmentDAO, "idsInProject").mockResolvedValue([segmentId]);
     const create = spyOn(featureFlagDAO, "create").mockResolvedValue(flag);
 
     const response = await call("POST", flagsPath, {
@@ -83,6 +90,17 @@ describe("flag create", () => {
       projectId,
     });
     expect(publish).toHaveBeenCalledWith(FLAG_CHANGE_SUBJECT);
+  });
+
+  it("answers 404, telling no one, once the project is gone", async () => {
+    const publish = writer();
+    spyOn(featureFlagDAO, "create").mockResolvedValue(undefined);
+
+    expect(
+      (await call("POST", flagsPath, { key: "late", type: "boolean", value: false }))
+        .status,
+    ).toBe(404);
+    expect(publish).not.toHaveBeenCalled();
   });
 
   it("keeps 1-decimal weights", async () => {
@@ -347,6 +365,15 @@ describe("segment routes", () => {
     const body = { name: "pro", match: "any", rules: [rule] };
     expect((await call("POST", segmentsPath, body)).status).toBe(200);
     expect(create).toHaveBeenCalledWith({ ...body, projectId });
+  });
+
+  it("answers 404 for a segment once the project is gone", async () => {
+    writer();
+    spyOn(segmentDAO, "create").mockResolvedValue(undefined);
+
+    expect(
+      (await call("POST", segmentsPath, { name: "late", rules: [] })).status,
+    ).toBe(404);
   });
 
   it("refuses invalid rules and match modes on create and patch (400)", async () => {

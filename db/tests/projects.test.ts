@@ -9,7 +9,12 @@ import { apps } from "db/schema/apps";
 import { issues } from "db/schema/issues";
 import { featureFlags } from "db/schema/feature-flags";
 import { jobs as jobRows } from "db/schema/jobs";
+import { projects } from "db/schema/project";
 import { eq, sql } from "drizzle-orm";
+import { featureFlagDAO } from "db/dao/feature-flags";
+import { segmentDAO } from "db/dao/feature-flags/segments";
+import { alertChannelDAO } from "db/dao/alerts/channels";
+import { requiredRow } from "db/utils";
 
 // The admin rule's group, as the migration seeds it.
 const admin = scopeDAO.page.bind(null, "nobody", ["admin"]);
@@ -146,11 +151,23 @@ describe("projectDAO", () => {
         .where(eq(apps.projectId, copy.id))
         .orderBy(apps.name);
 
+    // The progress, counted when read: none copied yet.
+    expect(await projectDAO.duplication(copy.id)).toEqual({
+      copied: 0,
+      remaining: 450,
+    });
+    // Not a copy being copied: no progress.
+    expect(await projectDAO.duplication(source.id)).toBeUndefined();
+
     // One page, then the job fails: its cursor committed with the page.
     const job = await claim();
     job.cursor = (await projectDAO.copyApps(source.id, copy.id, job))!;
     expect(await claim()).toEqual(job);
     expect(await copied()).toHaveLength(200);
+    expect(await projectDAO.duplication(copy.id)).toEqual({
+      copied: 200,
+      remaining: 250,
+    });
 
     // A worker whose claim lapsed copies nothing and moves nothing.
     expect(
@@ -179,6 +196,10 @@ describe("projectDAO", () => {
     );
     // Each copy has an id of its own.
     expect(new Set(copies.map(({ id }) => id)).size).toBe(450);
+    expect(await projectDAO.duplication(copy.id)).toEqual({
+      copied: 450,
+      remaining: 0,
+    });
 
     // A deleted copy stops the job.
     await projectDAO.delete(copy.id);
@@ -213,6 +234,14 @@ describe("projectDAO", () => {
   it("deletes a project with its jobs in one statement", async () => {
     const { id } = await project();
     const app = await appOf(id);
+    await db.insert(featureFlags).values({ projectId: id, key: "a", type: "boolean" });
+    await segmentDAO.create({ projectId: id, name: "s", rules: [] });
+    const channel = requiredRow(
+      await alertChannelDAO.create({ name: "c", type: "webhook", projectId: id }),
+    );
+    expect(await featureFlagDAO.listForScope(id)).toHaveLength(1);
+    expect(await segmentDAO.listForScope(id)).toHaveLength(1);
+    expect(await alertChannelDAO.findById(channel.id)).toBeDefined();
 
     expect(await projectDAO.delete(id, 3_600_000)).toEqual({ id });
     expect(await projectDAO.findById(id)).toBeUndefined();
@@ -221,12 +250,20 @@ describe("projectDAO", () => {
       { name: "app.purge", payload: { projectId: id }, delayed: true },
       { name: "project.delete", payload: { projectId: id }, delayed: false },
     ]);
-    // The apps are left for the job.
+    // The apps, flags, segments and channels are left for the job; the
+    // flags and segments no longer serve, and the channels deliver nothing.
     expect(await appDAO.findById(app.id)).toBeDefined();
-    // Nothing links or copies it any more.
-    await expect(
-      permissionRuleDAO.create({ name: "r", group: "g", projectIds: [id] }),
-    ).rejects.toThrow();
+    expect(await db.$count(featureFlags, eq(featureFlags.projectId, id))).toBe(1);
+    expect(await featureFlagDAO.listForScope(id)).toEqual([]);
+    expect(await segmentDAO.listForScope(id)).toEqual([]);
+    expect(await alertChannelDAO.findById(channel.id)).toBeUndefined();
+    // An inactive project cannot be copied or reached through a new link.
+    const rule = await permissionRuleDAO.create({ name: "r", group: "g", isEnabled: true, projectIds: [id] });
+    expect(await scopeDAO.check("nobody", ["g"], id)).toBeUndefined();
+    expect(await permissionRuleDAO.projects(rule.id)).toEqual([]);
+    expect(await permissionRuleDAO.findById(rule.id)).toMatchObject({ projectCount: 0, projects: [] });
+    expect(await projectDAO.list(scopeDAO.page("nobody", ["g"], {}))).toEqual([]);
+    expect(await projectDAO.search("", { limit: 200 })).not.toContainEqual(expect.objectContaining({ id }));
     expect(await duplicate(id)).toBeUndefined();
     // A repeat, purge asked or not, deletes and queues nothing.
     expect(await projectDAO.delete(id, 0)).toBeUndefined();
@@ -239,6 +276,42 @@ describe("projectDAO", () => {
     expect(await queuedFor(id)).toEqual([
       { name: "project.delete", payload: { projectId: id }, delayed: false },
     ]);
+  });
+
+  it("keeps the inactive project until its children are removed and the current job finishes", async () => {
+    const { id } = await project("pending removal");
+    await db.insert(featureFlags).values({ projectId: id, key: "flag", type: "boolean" });
+    await projectDAO.delete(id);
+    const [job] = await db.select({ id: jobRows.id, attempts: jobRows.attempts, cursor: jobRows.cursor })
+      .from(jobRows).where(sql`${jobRows.payload}->>'projectId' = ${id} and ${jobRows.name} = 'project.delete'`);
+    expect(await db.select({ active: projects.active }).from(projects).where(eq(projects.id, id))).toEqual([{ active: false }]);
+    expect(await projectDAO.search("pending removal", {})).toEqual([]);
+    await expect(Promise.resolve(projectDAO.deleteInactive(id, requiredRow(job)))).rejects.toThrow();
+    await featureFlagDAO.deleteByProject(id);
+    await projectDAO.deleteInactive(id, { ...requiredRow(job), attempts: requiredRow(job).attempts + 1 });
+    expect(await db.$count(projects, eq(projects.id, id))).toBe(1);
+    await projectDAO.deleteInactive(id, requiredRow(job));
+    expect(await db.$count(projects, eq(projects.id, id))).toBe(0);
+  });
+
+  it("does not create an app while the project is becoming inactive", async () => {
+    const { id } = await project();
+    let release = () => {};
+    let locked = () => {};
+    const ready = new Promise<void>((resolve) => { locked = resolve; });
+    const proceed = new Promise<void>((resolve) => { release = resolve; });
+    const changing = db.transaction(async (tx) => {
+      await tx.update(projects).set({ active: false }).where(eq(projects.id, id));
+      locked();
+      await proceed;
+    });
+    await ready;
+    const creation = Promise.resolve(appDAO.create({ projectId: id, name: "late", platform: "service" }));
+    const result = await Promise.race([creation.then(() => "finished"), Bun.sleep(30).then(() => "waiting")]);
+    release();
+    await changing;
+    expect(result).toBe("waiting");
+    expect(await creation).toBeUndefined();
   });
 
   it("counts a project's apps, flags and open issues", async () => {

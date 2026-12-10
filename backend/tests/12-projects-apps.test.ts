@@ -11,6 +11,8 @@ import { storeSourceMaps } from "../source-maps";
 import { objectStore } from "../object-store";
 import { db } from "db";
 import { issues } from "db/schema/issues";
+import { featureFlags, segments } from "db/schema/feature-flags";
+import { alertChannels } from "db/schema/alerts";
 import { eq } from "drizzle-orm";
 import { eventsDAO } from "clickhouse/dao/events";
 import { cached, keys, version } from "../cache";
@@ -102,13 +104,35 @@ describe("Projects & Apps across services", () => {
       ).json(),
     ).toEqual([{ appId: app.id, release: "1.2.0" }]);
 
+    // A flag, a segment and a channel, which the delete job removes too.
+    for (const [path, body] of [
+      ["feature-flags", { key: "f", type: "boolean", value: false }],
+      ["feature-flags/segments", { name: "s", rules: [] }],
+      ["channels", { name: "c", type: "webhook" }],
+    ] as const)
+      expect(
+        (await apiRequest("POST", `/api/projects/${project.id}/${path}`, body))
+          .ok,
+      ).toBe(true);
+    const children = () =>
+      Promise.all(
+        [featureFlags, segments, alertChannels].map((table) =>
+          db.$count(table, eq(table.projectId, project.id)),
+        ),
+      );
+    expect(await children()).toEqual([1, 1, 1]);
+
     expect(
       (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
     ).toBe(200);
     expect(
       (await apiRequest("GET", `/api/projects/${project.id}`)).status,
     ).toBe(404);
-    // Its job deletes the app and forgets its cached key.
+    // Its job deletes the flags, segments and channels, then the app, and
+    // forgets the app's cached key.
+    expect(
+      await waitFor(children, (counts) => counts.every((n) => n === 0)),
+    ).toEqual([0, 0, 0]);
     expect(
       await waitFor(
         async () => (await store(app.publicKey, "after delete")).status,

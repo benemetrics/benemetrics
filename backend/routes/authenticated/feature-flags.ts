@@ -7,7 +7,7 @@ import {
   flagVariantSchema,
   targetingRuleSchema,
 } from "shared/feature-flags";
-import { featureFlagDAO } from "db/dao/feature-flags";
+import { featureFlagDAO, InvalidSegmentError } from "db/dao/feature-flags";
 import { pages } from "db/dao/cursor";
 import type { ProjectScoped } from "./projects";
 import {
@@ -33,7 +33,10 @@ export const segmentRoutes = new Elysia<
     "/",
     async ({ body, project }) => {
       assertTargetingRules(body.rules);
-      return await segmentDAO.create({ ...body, projectId: project.id });
+      // A project deleted after the access check: 404.
+      return await assertFound(
+        segmentDAO.create({ ...body, projectId: project.id }),
+      );
     },
     {
       body: arktype({
@@ -112,13 +115,21 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
       const variants = body.variants ?? [];
       assertVariants(variants, body.type);
       assertValue(body.type, body.value);
-      const created = await featureFlagDAO.create({
-        ...body,
-        projectId: project.id,
-        value: String(body.value),
-        variants,
-        segments: await resolveSegments(project.id, body.segments),
-      });
+      // A project deleted after the access check: 404.
+      const created = await assertFound(
+        featureFlagDAO
+          .create({
+            ...body,
+            projectId: project.id,
+            value: String(body.value),
+            variants,
+          })
+          .catch((error: unknown) => {
+            if (error instanceof InvalidSegmentError)
+              throw status(400, { error: error.message });
+            throw error;
+          }),
+      );
       await nats.publish(FLAG_CHANGE_SUBJECT);
       return created;
     },

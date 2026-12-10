@@ -5,8 +5,9 @@ import { alertRuleDAO } from "db/dao/alerts/rules";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import { appDAO } from "db/dao/apps";
 import { apps } from "db/schema/apps";
-import { alertRules } from "db/schema/alerts";
-import { sql } from "drizzle-orm";
+import { alertChannels, alertRules } from "db/schema/alerts";
+import { eq, sql } from "drizzle-orm";
+import { requiredRow } from "db/utils";
 
 describe("alertRuleDAO.listThresholdApps", () => {
   it("lists each app with an enabled threshold rule once, 200 at a time", async () => {
@@ -405,5 +406,26 @@ describe("alertRuleDAO", () => {
     expect(
       (await alertRuleDAO.listEnabled(appId, "threshold")).map(({ id }) => id),
     ).toEqual([enabled.id]);
+  });
+});
+
+describe("a deleted project's channels", () => {
+  it("adds none, delivers none, and deletes them 200 at a time", async () => {
+    const { id: projectId } = await projectDAO.create({ name: "p" });
+    const create = () =>
+      alertChannelDAO.create({ name: "c", type: "webhook", projectId });
+    const channel = requiredRow(await create());
+    // A live project's are never taken.
+    expect(await alertChannelDAO.deleteByProject(projectId)).toEqual([]);
+
+    await projectDAO.delete(projectId);
+    expect(await create()).toBeUndefined();
+    expect(await alertChannelDAO.findById(channel.id)).toBeUndefined();
+    expect(await alertChannelDAO.findForDelivery(projectId, channel.id)).toBeUndefined();
+    expect(await alertChannelDAO.deleteByProject(projectId)).toHaveLength(1);
+    expect(await alertChannelDAO.deleteByProject(projectId)).toEqual([]);
+    expect(
+      await db.$count(alertChannels, eq(alertChannels.projectId, projectId)),
+    ).toBe(0);
   });
 });

@@ -12,6 +12,7 @@ import { api } from "@/lib/api";
 import { currentUser } from "@/lib/oidc";
 import {
   useAppReleases,
+  useDuplication,
   useProjectApps,
   useProjectDetail,
   useProjectEvents,
@@ -23,6 +24,14 @@ export default function ProjectPage() {
   const { projectId } = useParams();
   const navigate = useNavigate();
   const { data: p, notFound, error, reload } = useProjectDetail(projectId);
+  const { progress, done } = useDuplication(projectId);
+  // Bumped once a copy finishes, so its apps list loads again from the top.
+  const [appsKey, setAppsKey] = useState(0);
+  useEffect(() => {
+    if (!done) return;
+    reload();
+    setAppsKey((key) => key + 1);
+  }, [done, reload]);
   const [form, setForm] = useState<"app" | "project" | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [purge, setPurge] = useState(false);
@@ -154,12 +163,15 @@ export default function ProjectPage() {
             />
           </div>
         )}
-        {p.appCount === 0 && form !== "app" && (
+        {progress && (
+          <DuplicationProgress copied={progress.copied} total={progress.copied + progress.remaining} />
+        )}
+        {p.appCount === 0 && !progress && form !== "app" && (
           <div className="panel p-6 text-center text-sm text-muted-foreground">
             No apps yet{p.canWrite && " — create one to get a DSN"}.
           </div>
         )}
-        <ProjectApps projectId={p.id} />
+        <ProjectApps key={appsKey} projectId={p.id} />
       </section>
 
       <ProjectChannels projectId={p.id} canWrite={!!p.canWrite} />
@@ -285,4 +297,31 @@ function AppsPage({ projectId, apps }: { projectId: string; apps: ProjectApp[] }
       </div>
     </Link>
   ));
+}
+
+/** A copy's apps being copied: how many so far, of how many in all. */
+function DuplicationProgress({ copied, total }: { copied: number; total: number }) {
+  return (
+    <div className="panel mb-3 space-y-2 p-4">
+      <div className="flex items-center justify-between gap-3 text-sm">
+        <span>Copying apps…</span>
+        <span className="font-mono text-xs text-muted-foreground">
+          {copied} of {total}
+        </span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label="Copying apps"
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={copied}
+        className="h-1.5 overflow-hidden rounded-full bg-muted"
+      >
+        <div
+          className="h-full bg-primary transition-[width]"
+          style={{ width: `${total ? (copied / total) * 100 : 0}%` }}
+        />
+      </div>
+    </div>
+  );
 }

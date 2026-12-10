@@ -25,6 +25,7 @@ routes neither list nor change.
 | --------------------------------------- | --------------------- |
 | `GET /api/projects`                     | Any user: their scope |
 | `GET /api/projects/:id`                 | Readers               |
+| `GET /api/projects/:id/duplication`     | Readers               |
 | `GET /api/projects/:id/apps`            | Readers               |
 | `GET /api/projects/:id/events/count`    | Readers               |
 | `GET /api/projects/:id/releases`        | Readers               |
@@ -50,7 +51,9 @@ An id outside the caller's scope is a 404, a write without write access a
   it. The copy is created at once; a queued job then copies every app, a
   page at a time, so its apps appear as the job runs. Keys, setups, flags,
   channels and data are not copied (see [apps.md](apps.md#lifecycle)). A
-  missing source is a 404.
+  missing source is a 404. While copying, the project page polls the
+  duplication route and displays the copied and remaining app counts. The
+  route returns 404 when no copy job is running; the page then reloads.
 - **A copy is not a snapshot:** it takes the source's apps as the job
   reaches them, so it reflects the source while it is being copied. An app
   added to the source during the copy is copied too (its id comes after
@@ -58,13 +61,15 @@ An id outside the caller's scope is a 404, a write without write access a
   renamed before the job reaches it is copied with its new name. A
   snapshot would read every app in one transaction, which no page bound
   allows for a project of any size.
-- **Delete:** deletes the project at once, with its flags, segments,
-  channels and every grant and rule link, the admin rule's included, so no
-  one reaches it from the 200 on. Its apps are dead from then on: they take
+- **Delete:** marks the project inactive and removes its grant and rule links
+  at once, so it no longer appears in project reads or access checks. Its
+  apps are dead from then on: they take
   no events or source map uploads (once each app's cached key expires,
   within 300 s) and send no alerts, and no app can be added to it. A queued
-  job then deletes the apps one at a time, each with its own app delete job
-  for its issues.
+  job then deletes the flags, segments and channels in batches, followed by
+  the apps one at a time, each with its own app delete job for its issues.
+  The worker deletes the inactive project row after its children are gone;
+  foreign keys keep flags, segments and channels tied to it until then.
   `purge=true` also queues the purge of the project's stored data, keyed on
   the project. The purge is asked with the delete: a repeat finds no
   project, so it queues nothing, and a project deleted without a purge
@@ -222,9 +227,9 @@ writable)` as a CTE that `projectDAO.list` joins. A grant walks only the grant l
   goes on after the last page copied and never copies an app twice (nor
   one deleted since), and a worker whose claim lapsed copies nothing. Any
   number of copies of one source, at once or not, each get their own apps.
-  The copy's row is read under a key-share lock, as `appDAO.create` does,
-  so a delete of the copy waits for the page, and its delete job then
-  takes the page's apps too.
+  The copy's row is read only while active, under a share lock, as
+  `appDAO.create` does, so a delete of the copy (an update to inactive)
+  waits for the page, and its delete job then takes the page's apps too.
 - The counts are scalar subqueries in the one Postgres query of each route
   (`projectDAO.list` for a page of projects, `projectDAO.findById` for
   one, `appDAO.listByProject` for a page of apps). The subqueries name
@@ -250,17 +255,17 @@ writable)` as a CTE that `projectDAO.list` joins. A grant walks only the grant l
   `deduplicate_merge_projection_mode` set to `rebuild` (the tables are
   ReplacingMergeTree), and `purgeApp` must use `ALTER TABLE … DELETE`, not
   a lightweight `DELETE` (see apps.md).
-- The route deletes the project row and, from the deleted row, queues
+- The route marks the project inactive and, from the updated row, queues
   the `project.delete` job `{ projectId }`, and with `purge` the
   `app.purge` job `{ projectId }` due an hour later, in one statement
   (`projectDAO.delete`); then, if a row went, it forgets the scopes.
-  Flags, segments, channels and links cascade, and their cascade is
-  bounded (links: one per source). The jobs commit with the delete or not
-  at all, and a job is only claimed once committed, so it never runs
+  Permission links are removed in the same statement. Flags, segments and
+  channels retain their project foreign keys and are removed by the job.
+  Project lookups and permission scopes filter for active projects. The
+  jobs commit with the delete or not at all, and a job is only claimed once committed, so it never runs
   before its delete. A repeat deletes no row, so it queues no job and
   forgets nothing.
-- Apps hold no foreign key to their project, so the row goes at once,
-  whatever the number of apps. An app whose project is gone is dead because
+- Apps hold no foreign key to their project. An app whose project is inactive is dead because
   every read of an app goes through its project: the DSN lookup
   (`appDAO.findByPublicKey`) and the upload token lookup
   (`appSdkDAO.findByTokenHash`) join `projects`, the alert rules
@@ -269,11 +274,22 @@ writable)` as a CTE that `projectDAO.list` joins. A grant walks only the grant l
   the project's links, which cascaded. The cached DSN and upload lookups
   keep answering for up to 300 s: the job forgets each app's keys only as
   it deletes it. `appDAO.create` inserts from the project row under a
-  key-share lock: a project delete waits for the insert to commit (and the
+  share lock: marking a project inactive waits for the insert to commit (and the
   job, which waits for the delete, then takes the app), and an insert after
   the delete finds no project and adds nothing (the route's 404).
-- The delete job (`project.delete`, `backend/jobs/handlers.ts`) handles
-  what the route cannot bound: the apps, each app's cached keys, and their
+- Flags, segments and alert channels are created the same way, each in one
+  statement that inserts from the active project row under a share lock.
+  A flag's create also checks its segments against the project in that
+  statement (a key-share lock on each, so a segment delete waits) and
+  inserts its segment links and variants from the new row; a segment's
+  inserts its rules. A segment outside the project stores nothing and is
+  a 400. The flag and segment reads that serve evaluation
+  (`findByKeyForScope`, `listForScope`, `configVersion`) and the channel
+  lookups require the project to be active, so a deleted project's flags
+  stop serving at once, before the job reaches them.
+- The delete job (`project.delete`, `backend/jobs/handlers.ts`) deletes up
+  to 200 flags, segments or channels per statement, then handles the apps,
+  each app's cached keys, and their
   issues. The project's purge, if asked, was queued with the delete, keyed on
   the project, not its apps: it deletes the project's rows and replays by
   project. The job takes the apps one at a time, since much cascades from
@@ -284,7 +300,8 @@ writable)` as a CTE that `projectDAO.list` joins. A grant walks only the grant l
   the job forgets the app's own keys (`appRoots`: the route already
   retired the scopes, and the project's apps are out of everyone's reach,
   so retiring them again per app would empty every user's access cache
-  once per app), until none is left. A failure is retried
+  once per app), until none is left. It then removes the inactive project
+  row, provided its claim still belongs to the worker. A failure is retried
   ([jobs.md](jobs.md)), and the rerun goes on after the last app deleted;
   a crash between a delete and its `forget` leaves that app's cached keys
   to their 300 s TTL. No lock is needed: deletes racing on one app (the

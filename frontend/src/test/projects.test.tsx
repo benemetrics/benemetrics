@@ -10,6 +10,7 @@ const { readIdTokenClaims, setSessionTokens } = await import("../lib/api");
 const { default: IndexPage } = await import("../routes/index");
 const { default: ProjectPage } = await import("../routes/projects.$projectId.index");
 const { default: SettingsPermissionsPage } = await import("../routes/settings.permissions");
+const { default: SettingsJobsPage } = await import("../routes/settings.jobs");
 const { AlertRules } = await import("../components/alert-rules");
 
 // Every request goes through `routes`: a body, a Response, a promise of
@@ -20,6 +21,8 @@ const calls: string[] = [];
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
   const key = `${init?.method ?? "GET"} ${path}`.replace(/since=[^&]+/, "since=SINCE");
   calls.push(key);
+  if (key.endsWith("/duplication") && !(key in routes))
+    return Response.json({}, { status: 404 });
   const out = await routes[key];
   return out instanceof Response ? out : Response.json(out ?? []);
 }) as typeof fetch;
@@ -207,6 +210,37 @@ it("duplicates once on a double click", async () => {
   fireEvent.click(button);
   await waitFor(() => expect(calls).toContain("POST /api/projects/p/duplicate"));
   expect(calls.filter((call) => call === "POST /api/projects/p/duplicate")).toHaveLength(1);
+});
+
+it("shows copy progress and reloads the project and apps after it finishes", async () => {
+  signIn(["admin"]);
+  routes = {
+    ...projectRoutes(true),
+    "GET /api/projects/p/duplication": { copied: 2, remaining: 3 },
+    "GET /api/projects/p/apps?limit=48": [],
+  };
+  show("/projects/p", "/projects/:projectId", <ProjectPage />);
+  expect(await screen.findByText("2 of 5")).toBeTruthy();
+  expect(screen.queryByText(/No apps yet/)).toBeNull();
+  routes["GET /api/projects/p/duplication"] = Response.json({}, { status: 404 });
+  await waitFor(() => expect(calls.filter((call) => call === "GET /api/projects/p/duplication").length).toBeGreaterThan(1), { timeout: 5000 });
+  await waitFor(() => expect(!!screen.queryByText("2 of 5")).toBe(false));
+  await waitFor(() => expect(calls.filter((call) => call === "GET /api/projects/p").length).toBeGreaterThan(1));
+  expect(calls.filter((call) => call === "GET /api/projects/p/apps?limit=48").length).toBeGreaterThan(1);
+});
+
+it("shows a failing job and its last error", async () => {
+  signIn(["admin"]);
+  routes = {
+    "GET /api/jobs?limit=50": [{
+      id: "j", name: "project.delete", payload: { projectId: "p" },
+      attempts: 3, runAfter: "2026-01-01T00:00:00.000Z", lastError: "database unavailable",
+    }],
+  };
+  show("/settings/jobs", "/settings/jobs", <SettingsJobsPage />);
+  expect(await screen.findByText("database unavailable")).toBeTruthy();
+  expect(screen.getByText("project.delete")).toBeTruthy();
+  expect(screen.getByText("attempts: 3")).toBeTruthy();
 });
 
 it("opens no form of the source project on its copy", async () => {

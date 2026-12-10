@@ -114,7 +114,7 @@ export const alertRuleDAO = {
         eq(alertRules.isEnabled, true),
         whereNotNull(gt, alertRules.id, after),
         sql`exists (select 1 from apps a join projects p on p.id = a.project_id
-          where a.id = ${appId})`,
+          where a.id = ${appId} and p.active)`,
       ),
       conn,
     )
@@ -129,7 +129,7 @@ export const alertRuleDAO = {
       .selectDistinct({ appId: alertRules.appId, projectId: apps.projectId })
       .from(alertRules)
       .innerJoin(apps, eq(alertRules.appId, apps.id))
-      .innerJoin(projects, eq(projects.id, apps.projectId))
+      .innerJoin(projects, and(eq(projects.id, apps.projectId), eq(projects.active, true)))
       .where(
         and(
           eq(alertRules.trigger, "threshold"),

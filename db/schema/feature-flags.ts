@@ -24,9 +24,7 @@ export const featureFlags = pgTable(
     type: text("type").notNull(),
     value: text("value").notNull().default(""),
     status: text("status").notNull().default("draft"),
-    projectId: uuid("project_id")
-      .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").notNull().references(() => projects.id),
     primaryMetric: text("primary_metric").notNull().default("conversion"),
     // Every write sets it explicitly: it versions the OFREP ETag.
     updatedAt: isoTimestamp("updated_at")
@@ -61,9 +59,7 @@ export const segments = pgTable(
     id: uuid("id")
       .default(sql`uuidv7()`)
       .primaryKey(),
-    projectId: uuid("project_id")
-      .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").notNull().references(() => projects.id),
     name: text("name").notNull(),
     description: text("description").default(""),
     match: text("match").notNull().default("all"),

@@ -8,7 +8,17 @@ import {
   flagSegments,
   flagVariants,
 } from "db/schema/feature-flags";
-import { and, desc, eq, getColumns, gt, sql, type SQL } from "drizzle-orm";
+import { projects } from "db/schema/project";
+import {
+  and,
+  desc,
+  eq,
+  getColumns,
+  gt,
+  inArray,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import type { PgInsertValue } from "drizzle-orm/pg-core";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { requiredRow, whereNotNull } from "db/utils";
@@ -24,6 +34,12 @@ export type FeatureFlagPatch = Partial<
   segments?: string[];
   variants?: FeatureFlagVariant[];
 };
+
+export class InvalidSegmentError extends Error {
+  constructor(readonly segmentId: string) {
+    super(`Segment ${segmentId} does not belong to this project`);
+  }
+}
 
 const featureFlagWithSegments = {
   ...getColumns(featureFlags),
@@ -91,6 +107,12 @@ async function setVariants(
 }
 
 export const featureFlagDAO = {
+  // One statement: the active project under a share lock (a project delete
+  // waits for it), the requested segments checked against the project, then
+  // the flag, its segment links and variants. Undefined when the project is
+  // gone or inactive (the route's 404); InvalidSegmentError (400) names the
+  // first segment outside the project, and nothing is stored. The column
+  // defaults are restated because `insert … select` cannot use DEFAULT.
   create: async (
     data: Omit<PgInsertValue<typeof featureFlags>, "id"> & {
       id?: string;
@@ -98,16 +120,48 @@ export const featureFlagDAO = {
       variants?: FeatureFlagVariant[];
     },
   ) => {
-    const { segments = [], variants = [], ...values } = data;
-    return db.transaction(async (tx) => {
-      const created = requiredRow((await tx
-          .insert(featureFlags)
-          .values(values)
-          .returning({ id: featureFlags.id }))[0]);
-      await setSegments(created.id, segments, tx);
-      await setVariants(created.id, variants, tx);
-      return requiredRow((await selectFlags(eq(featureFlags.id, created.id), tx))[0]);
-    });
+    const segments = [...new Set(data.segments ?? [])];
+    const [row] = await db.execute<{ invalid: string | null; flag: FeatureFlagRow | null }>(sql`
+      with project as (
+        select id from projects where id = ${data.projectId}::uuid and active for share
+      ), requested as (
+        select id, ordinality from unnest(${sql.param(segments)}::uuid[]) with ordinality as r(id, ordinality)
+      ), valid as (
+        select s.id from segments s join requested r on r.id = s.id
+        where s.project_id = ${data.projectId}::uuid for key share of s
+      ), invalid as (
+        select r.id from requested r where not exists (select 1 from valid v where v.id = r.id)
+        order by r.ordinality limit 1
+      ), saved as (
+        insert into feature_flags (id, project_id, key, description, type, value, status, primary_metric, updated_at)
+        select coalesce(${data.id ?? null}::uuid, uuidv7()), project.id, ${data.key},
+          ${data.description === undefined ? "" : data.description}, ${data.type}, ${data.value ?? ""},
+          ${data.status ?? "draft"}, ${data.primaryMetric ?? "conversion"}, coalesce(${data.updatedAt ?? null}::timestamptz, now())
+        from project where not exists (select 1 from invalid) returning *
+      ), inserted_segments as (
+        insert into flag_segments (flag_id, segment_id, position)
+        select saved.id, requested.id, (requested.ordinality - 1)::int from saved cross join requested
+        returning segment_id, position
+      ), inserted_variants as (
+        insert into flag_variants (flag_id, key, name, value, weight, position)
+        select saved.id, v.item->>'key', v.item->>'name', v.item->'value',
+          (v.item->>'weight')::real, (v.ordinality - 1)::int
+        from saved cross join jsonb_array_elements(${JSON.stringify(data.variants ?? [])}::text::jsonb) with ordinality as v(item, ordinality)
+        returning key, name, value, weight, position
+      )
+      select (select id::text from invalid) as invalid,
+        (select jsonb_build_object(
+          'id', saved.id, 'key', saved.key, 'description', saved.description,
+          'type', saved.type, 'value', saved.value, 'status', saved.status,
+          'projectId', saved.project_id, 'primaryMetric', saved.primary_metric,
+          'updatedAt', to_char(saved.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+          'segments', coalesce((select jsonb_agg(segment_id order by position) from inserted_segments), '[]'::jsonb),
+          'variants', coalesce((select jsonb_agg(jsonb_build_object('key', key, 'name', name, 'value', value, 'weight', weight) order by position) from inserted_variants), '[]'::jsonb)
+        ) from saved) as flag
+      from project
+    `);
+    if (row?.invalid) throw new InvalidSegmentError(row.invalid);
+    return row?.flag ?? undefined;
   },
 
   findById: (id: string) =>
@@ -115,35 +169,50 @@ export const featureFlagDAO = {
       .limit(1)
       .then(([row]) => row),
 
+  // The OFREP reads (by an app's key, which a cache may keep for up to 300 s)
+  // require the project: a deleted project's flags stop serving at once,
+  // before its delete job reaches them.
   findByKeyForScope: async (key: string, projectId: string) => {
     const [row] = await selectFlags(
-      and(eq(featureFlags.key, key), eq(featureFlags.projectId, projectId)),
+      and(
+        eq(featureFlags.key, key),
+        eq(featureFlags.projectId, projectId),
+        sql`exists (select 1 from ${projects} where ${projects.id} = ${projectId} and ${projects.active})`,
+      ),
     ).limit(1);
     return row;
   },
 
   // A page of the project's flags (up to 200, in id order, after `after`);
-  // a caller that needs them all walks the pages.
+  // a caller that needs them all walks the pages. None once the project is
+  // deleted, as for findByKeyForScope.
   listForScope: (projectId: string, after?: string) =>
     selectFlags(
       and(
         eq(featureFlags.projectId, projectId),
         whereNotNull(gt, featureFlags.id, after),
+        sql`exists (select 1 from ${projects} where ${projects.id} = ${projectId} and ${projects.active})`,
       ),
     )
       .orderBy(featureFlags.id)
       .limit(MAX_LIMIT),
 
   // The configuration version (the OFREP ETag): a digest of every flag's
-  // id, status and updatedAt. Segment and variant edits bump updatedAt.
+  // id, status and updatedAt. Segment and variant edits bump updatedAt. A
+  // deleted project's is the empty digest, as its flags no longer serve.
   configVersion: async (projectId: string) => {
     const [row] = await db
       .select({
         version: sql<string>`md5(coalesce(string_agg(${featureFlags.id}::text || ':' || ${featureFlags.status} || ':' || ${featureFlags.updatedAt}::text, '|' order by ${featureFlags.id}), ''))`,
       })
       .from(featureFlags)
-      .where(eq(featureFlags.projectId, projectId));
-    return `"${row!.version}"`;
+      .where(
+        and(
+          eq(featureFlags.projectId, projectId),
+          sql`exists (select 1 from ${projects} where ${projects.id} = ${projectId} and ${projects.active})`,
+        ),
+      );
+    return `"${requiredRow(row).version}"`;
   },
 
   // Serialises a read-merge-write under a row lock. Two concurrent PATCHes
@@ -227,4 +296,27 @@ export const featureFlagDAO = {
           eq(featureFlags.projectId, projectId),
         ),
       ),
+
+  // The project delete job's step: up to 200 of a deleted project's flags,
+  // with their variants and segment links (cascade). Returns their ids,
+  // none once all are gone; a live project's flags are never taken.
+  deleteByProject: (projectId: string) =>
+    db
+      .delete(featureFlags)
+      .where(
+        inArray(
+          featureFlags.id,
+          db
+            .select({ id: featureFlags.id })
+            .from(featureFlags)
+            .where(
+              and(
+                eq(featureFlags.projectId, projectId),
+                sql`exists (select 1 from ${projects} where ${projects.id} = ${projectId} and not ${projects.active})`,
+              ),
+            )
+            .limit(MAX_LIMIT),
+        ),
+      )
+      .returning({ id: featureFlags.id }),
 };

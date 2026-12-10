@@ -18,11 +18,7 @@ export const apps = pgTable(
     id: uuid("id")
       .default(sql`uuidv7()`)
       .primaryKey(),
-    // No foreign key: the project delete route deletes the project at once,
-    // and its job deletes the apps left behind a page at a time, returning
-    // their keys. Every read of an app joins its project (or its links), so
-    // an app whose project is gone is dead from the delete on. `create`
-    // locks the project row, so no app is added to a project being deleted.
+    // The project delete job removes apps before deleting the inactive project.
     projectId: uuid("project_id").notNull(),
     name: text("name").notNull(),
     platform: text("platform").notNull(),

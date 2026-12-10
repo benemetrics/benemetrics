@@ -47,6 +47,9 @@ write, and have their own retry schedule and dead letter queue.
   Renewing, deleting and rescheduling match the claim's `attempts`, so a
   worker whose lease lapsed and was claimed again no longer touches the
   row.
+- Failures save their last error on the job. Admins can inspect jobs on
+  their third claim or later at `GET /api/jobs` and in Settings → Jobs;
+  these jobs continue retrying until they succeed.
 - A job may so run more than once, or run again after a partial run: every
   job is written to be safe to repeat.
 - A job that walks rows keeps its progress in its row's `cursor`, and each

@@ -2,6 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { db } from "db";
 import { jobs as jobRows } from "db/schema/jobs";
 import { JobQueue, type JobHandlers } from "backend/jobs";
+import { jobDAO } from "db/dao/jobs";
+import { requiredRow } from "db/utils";
 import { eq, sql } from "drizzle-orm";
 
 // Workers whose `app.delete` runs `run`; the other jobs are not queued here.
@@ -34,6 +36,7 @@ const rowOf = (appId: string) =>
   db
     .select({
       attempts: jobRows.attempts,
+      lastError: jobRows.lastError,
       dueIn: sql<number>`extract(epoch from ${jobRows.runAfter} - now())::float8`,
     })
     .from(jobRows)
@@ -69,13 +72,14 @@ describe("JobQueue", () => {
     }
   });
 
-  it("puts a failed job back 5 s later, counting its attempts", async () => {
+  it("puts a failed job back 5 s later, counting its attempts and keeping its error", async () => {
     const queue = await workers(() => Promise.reject(new Error("down")));
     try {
       const appId = crypto.randomUUID();
       await enqueue(appId);
       await until(async () => (await rowOf(appId))?.attempts === 1);
       await until(async () => (await rowOf(appId))!.dueIn > 4);
+      expect((await rowOf(appId))?.lastError).toBe("down");
     } finally {
       await queue.stop();
       await db.delete(jobRows);
@@ -113,5 +117,37 @@ describe("JobQueue", () => {
     } finally {
       await queue.stop();
     }
+  });
+});
+
+describe("jobDAO.listFailing", () => {
+  it("lists the jobs on their third claim or later, newest first, a page at a time", async () => {
+    // Inserted oldest first, none due: no worker runs here.
+    const ids: string[] = [];
+    for (const attempts of [1, 3, 5]) {
+      const [row] = await db
+        .insert(jobRows)
+        .values({
+          name: "app.delete",
+          payload: { appId: crypto.randomUUID() },
+          attempts,
+          lastError: attempts > 1 ? "down" : null,
+          runAfter: sql`now() + interval '1 hour'`,
+        })
+        .returning({ id: jobRows.id });
+      ids.push(requiredRow(row).id);
+    }
+    // Each listed job as [its insert order, attempts, last error].
+    const ours = async (page: { cursor?: string }) =>
+      (await jobDAO.listFailing({ limit: 200, ...page }))
+        .filter(({ id }) => ids.includes(id))
+        .map(({ id, attempts, lastError }) => [ids.indexOf(id), attempts, lastError]);
+
+    expect(await ours({})).toEqual([
+      [2, 5, "down"],
+      [1, 3, "down"],
+    ]);
+    // After a cursor: the older ones only. The first claim never lists.
+    expect(await ours({ cursor: ids[2] })).toEqual([[1, 3, "down"]]);
   });
 });

@@ -165,6 +165,7 @@ export class JobQueue {
         .update(jobRows)
         .set({
           runAfter: sql`now() + ${Math.min(5_000 * 2 ** (job.attempts - 1), 300_000)} * interval '1 millisecond'`,
+          lastError: err instanceof Error ? err.message : String(err),
         })
         .where(claimed);
     } finally {

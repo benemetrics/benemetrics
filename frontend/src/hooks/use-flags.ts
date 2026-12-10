@@ -40,8 +40,9 @@ export function useFlagWinners(projectId: string, flags: Array<{ id: string; upd
   const [winners, setWinners] = useState<Record<string, string>>({});
   const flagIds = flags.map((flag) => flag.id).join(",");
   const versions = flags.map((flag) => flag.updatedAt).join(",");
+  // The previous winners stay on screen until the refetch replaces them, so
+  // an edit or a filter change does not blank every trophy.
   useEffect(() => {
-    setWinners({});
     if (!flagIds) return;
     const controller = new AbortController();
     const ids = flagIds.split(",");

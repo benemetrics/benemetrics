@@ -12,7 +12,7 @@ import {
 } from "db/schema/feature-flags";
 import { projects } from "db/schema/project";
 import { and, desc, eq, getColumns, inArray, sql, type SQL } from "drizzle-orm";
-import { alias, type PgInsertValue } from "drizzle-orm/pg-core";
+import type { PgInsertValue } from "drizzle-orm/pg-core";
 import { cursorLimit } from "../cursor";
 import { one } from "db/utils";
 import type { SegmentRow } from "./segments";
@@ -62,20 +62,9 @@ const featureFlagWithSegments = {
   ), '[]'::jsonb)`,
 };
 
-function selectFlags(
-  where: SQL | undefined,
-  conn: DbConn = db,
-  includeCursor = false,
-) {
+function selectFlags(where: SQL | undefined, conn: DbConn = db) {
   return conn
-    .select({
-      ...featureFlagWithSegments,
-      ...(includeCursor
-        ? {
-            cursor: sql<string>`to_char(${featureFlags.updatedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '|' || ${featureFlags.id}::text`,
-          }
-        : {}),
-    })
+    .select(featureFlagWithSegments)
     .from(featureFlags)
     .leftJoin(flagSegments, eq(flagSegments.flagId, featureFlags.id))
     .where(where)
@@ -268,7 +257,7 @@ export const featureFlagDAO = {
     }),
 
   list: async (options: {
-    cursor?: string;
+    cursor?: [updatedAt: string, id: string];
     limit?: number;
     status?: FeatureFlagStatus;
     type?: string;
@@ -289,26 +278,27 @@ export const featureFlagDAO = {
       );
     }
 
-    // The cursor row is read in the same statement; a cursor outside the
-    // project matches no row, so the comparison is NULL and the page empty.
-    const cursorRow = alias(featureFlags, "cursor_row");
-    const [cursorTime, cursorId] = options.cursor?.split("|") ?? [];
-    const after =
-      cursorId && cursorTime && !Number.isNaN(Date.parse(cursorTime))
-        ? sql`(${featureFlags.updatedAt}, ${featureFlags.id}) < (${cursorTime}::timestamptz, ${cursorId}::uuid)`
-        : options.cursor
-          ? sql`(${featureFlags.updatedAt}, ${featureFlags.id}) < (${db
-              .select({ updatedAt: cursorRow.updatedAt, id: cursorRow.id })
-              .from(cursorRow)
-              .where(
-                and(
-                  eq(cursorRow.id, options.cursor),
-                  eq(cursorRow.projectId, options.projectId),
-                ),
-              )})`
-          : undefined;
-
-    return await selectFlags(and(scope, ...filters, after), db, true)
+    // The cursor is the last row's (updatedAt, id), with updatedAt at the
+    // database's microsecond precision: flags changed in the same
+    // millisecond are never skipped, and the position holds even when that
+    // row is edited afterwards.
+    return await db
+      .select({
+        ...featureFlagWithSegments,
+        cursor: sql<string>`to_char(${featureFlags.updatedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '|' || ${featureFlags.id}`,
+      })
+      .from(featureFlags)
+      .leftJoin(flagSegments, eq(flagSegments.flagId, featureFlags.id))
+      .where(
+        and(
+          scope,
+          ...filters,
+          options.cursor
+            ? sql`(${featureFlags.updatedAt}, ${featureFlags.id}) < (${options.cursor[0]}::timestamptz, ${options.cursor[1]}::uuid)`
+            : undefined,
+        ),
+      )
+      .groupBy(featureFlags.id)
       .orderBy(desc(featureFlags.updatedAt), desc(featureFlags.id))
       .limit(limit);
   },

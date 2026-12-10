@@ -104,7 +104,7 @@ describe("featureFlagDAO branches", () => {
     expect(
       await featureFlagDAO.list({
         projectId: project.id,
-        cursor: crypto.randomUUID(),
+        cursor: ["1970-01-01T00:00:00Z", crypto.randomUUID()],
       }),
     ).toEqual([]);
   });

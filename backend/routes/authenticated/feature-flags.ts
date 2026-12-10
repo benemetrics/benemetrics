@@ -155,7 +155,10 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
       }),
     {
       query: arktype({
-        cursor: "string?",
+        // The last row's `cursor`: its updatedAt and id.
+        "cursor?": arktype("string")
+          .pipe((cursor) => cursor.split("|"))
+          .to(["string.date.iso", "string.uuid"]),
         limit: "string.integer.parse?",
         "status?": flagStatusSchema,
         "type?": flagTypeSchema,
@@ -166,21 +169,16 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
   .get("/counts", ({ project }) => featureFlagDAO.countByStatus(project.id))
   .get(
     "/winners",
-    async ({ query, project }) => {
-      const ids = query.ids.split("|");
-      if (
-        ids.length > 50 ||
-        ids.some(
-          (id) =>
-            !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-              id,
-            ),
-        )
-      )
-        throw status(400, { error: "Provide up to 50 flag IDs" });
-      return computeWinners(await featureFlagDAO.findByIds(ids, project.id));
+    async ({ query, project }) =>
+      computeWinners(await featureFlagDAO.findByIds(query.ids, project.id)),
+    {
+      // "|"-separated: the framework splits commas into arrays first.
+      query: arktype({
+        ids: arktype("string")
+          .pipe((ids) => ids.split("|"))
+          .to("string.uuid[] <= 50"),
+      }),
     },
-    { query: arktype({ ids: "string" }) },
   )
   .group("/:id", { params: idParams }, (group) =>
     group

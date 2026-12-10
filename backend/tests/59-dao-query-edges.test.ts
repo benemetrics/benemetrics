@@ -124,6 +124,27 @@ describe("feature-flag list filters", () => {
     expect(strings.map((flag) => flag.id)).toEqual([ids.string!]);
   });
 
+  it("rejects a malformed cursor or winner id list with 400", async () => {
+    const base = `/api/projects/${app.projectId}/feature-flags`;
+    const uuid = crypto.randomUUID();
+    for (const path of [
+      `${base}?cursor=${uuid}`,
+      `${base}?cursor=2025-13-01T00:00:00Z%7C${uuid}`,
+      `${base}?cursor=2025-01-01T00:00:00Z%7Cnope`,
+      `${base}/winners?ids=nope`,
+      `${base}/winners?ids=${Array.from({ length: 51 }, () => uuid).join("%7C")}`,
+    ])
+      expect((await admin("GET", path)).status).toBe(400);
+    expect(
+      (
+        await admin(
+          "GET",
+          `${base}?cursor=1970-01-01T00:00:00.000000Z%7C${uuid}`,
+        )
+      ).status,
+    ).toBe(200);
+  });
+
   it("searches the key and the description", async () => {
     const project = await projectDAO.create({ name: `Search-${uniq()}` });
     const byKey = await featureFlagDAO.create({
@@ -234,17 +255,18 @@ describe("scoped flag lookup", () => {
     const second = await featureFlagDAO.list({
       projectId: project.id,
       limit: 1,
-      cursor: first[0]!.id,
+      cursor: first[0]!.cursor.split("|") as [string, string],
     });
     expect(second.map((row) => row.id)).toEqual([middle!.id]);
 
     const third = await featureFlagDAO.list({
       projectId: project.id,
       limit: 1,
-      cursor: second[0]!.id,
+      cursor: second[0]!.cursor.split("|") as [string, string],
     });
     expect(third.map((row) => row.id)).toEqual([older!.id]);
-    const savedCursor = `${second[0]!.updatedAt}|${second[0]!.id}`;
+    // The cursor holds its position after its row is edited.
+    const savedCursor = second[0]!.cursor.split("|") as [string, string];
     await featureFlagDAO.updateMerged(middle.id, project.id, () => ({
       description: "edited",
     }));
@@ -278,7 +300,7 @@ describe("scoped flag lookup", () => {
     const next = await featureFlagDAO.list({
       projectId: project.id,
       limit: 1,
-      cursor: first[0]!.cursor,
+      cursor: first[0]!.cursor.split("|") as [string, string],
     });
     expect(next.map((row) => row.id)).toEqual([older.id]);
   });

@@ -1,11 +1,8 @@
 import type { FlagResults } from "shared/feature-flags";
 import { flagExposureDAO } from "clickhouse/dao/flag-exposures";
 import { flagMetricDAO } from "clickhouse/dao/flag-metrics";
+import { flagResultDAO } from "clickhouse/dao/flag-results";
 import type { FeatureFlagRow } from "db/dao/feature-flags";
-import { chQuery } from "clickhouse/client";
-import { raw } from "clickhouse/params";
-import { flagExposures } from "clickhouse/schema/flag-exposures";
-import { flagMetrics } from "clickhouse/schema/flag-metrics";
 
 type VariantStats = FlagResults["variants"][number];
 
@@ -55,42 +52,17 @@ export async function computeResults(
   return buildResults(flag, participants, conversions);
 }
 
+// The sidebar's trophies: the recommended winner of each flag that has one.
+// The flags all belong to one project (the route loads them scoped to it).
 export async function computeWinners(
   flags: FeatureFlagRow[],
 ): Promise<Record<string, string>> {
   if (!flags.length) return {};
-  const rows = await chQuery<{
-    flagId: string;
-    variantKey: string;
-    kind: string;
-    count: string | number;
-  }>(
-    raw(
-      `SELECT flagId, variantKey, 'participants' AS kind, countDistinct(userId) AS count
-      FROM ${flagExposures.qualifiedName}
-      WHERE projectId = {projectId:String} AND flagId IN {ids:Array(String)}
-      GROUP BY flagId, variantKey
-      UNION ALL
-      SELECT flagId, variantKey, 'conversions' AS kind, countDistinct(userId) AS count
-      FROM ${flagMetrics.qualifiedName}
-      WHERE projectId = {projectId:String} AND (flagId, metricName) IN arrayZip({ids:Array(String)}, {metrics:Array(String)})
-      GROUP BY flagId, variantKey`,
-      {
-        projectId: flags[0]!.projectId,
-        ids: flags.map((flag) => flag.id),
-        metrics: flags.map((flag) => flag.primaryMetric),
-      },
-    ),
-  );
+  const rows = await flagResultDAO.countByFlags(flags[0]!.projectId, flags);
   return Object.fromEntries(
     flags.flatMap((flag) => {
       const counts = (kind: string) =>
-        rows
-          .filter((row) => row.flagId === flag.id && row.kind === kind)
-          .map((row) => ({
-            variantKey: row.variantKey,
-            count: Number(row.count),
-          }));
+        rows.filter((row) => row.flagId === flag.id && row.kind === kind);
       const winner = buildResults(
         flag,
         counts("participants"),

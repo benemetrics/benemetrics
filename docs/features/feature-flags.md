@@ -54,10 +54,9 @@ authorized by the app's DSN key.
 
 The flags page never loads a whole project.
 
-- **Flags** come 50 at a time, newest change first, with search (key and
-  description) and the status filter applied in SQL. The cursor is the last
-  row's `updatedAt` (microsecond precision) and id, so flags changed in the
-  same millisecond are never skipped.
+- **Flags** come 50 at a time, newest first by id (creation order, so an
+  edit never moves a flag), with search (key and description) and the
+  status filter applied in SQL. The cursor is the last row's id.
 - **Segments** come 100 at a time, each with its `flagCount`, so the "N
   flags" labels need no flag list. The group editor pages the keys of the
   flags using the selected group 20 at a time
@@ -65,9 +64,10 @@ The flags page never loads a whole project.
 - **The selected flag** loads its attached groups with their rules
   (`GET /feature-flags/:id/segments`), so its audience and preview stay
   complete when those groups are outside the loaded group page. Its results
-  (`GET /feature-flags/:id/results`) refetch when it changes and every 30s.
+  (`GET /feature-flags/:id/results`) refetch when it changes and every 30s
+  while the tab is visible.
 - **Sidebar trophies** come from `GET /feature-flags/winners?ids=a|b`, at most
-  50 loaded flags per request, refreshed every 30s.
+  50 loaded flags per request, refreshed every 30s while the tab is visible.
 - **Header counts** come from `GET /feature-flags/counts`.
 - **Edits** apply the saved entity in place after the 200, without reloading
   the lists. The page does not subscribe to the SDK's SSE stream; changes

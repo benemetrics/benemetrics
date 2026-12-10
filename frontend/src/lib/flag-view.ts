@@ -20,8 +20,6 @@ export interface BackendFlag {
   primaryMetric: string;
   projectId: string;
   updatedAt: string;
-  // Set on list rows only: the (updatedAt, id) position to page after.
-  cursor?: string;
 }
 
 export interface BackendSegment {

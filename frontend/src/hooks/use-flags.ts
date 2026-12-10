@@ -29,8 +29,11 @@ export function useFlagResults(projectId: string, flagId: string, updatedAt: str
       api.get<FlagResults>(`/api/projects/${projectId}/feature-flags/${flagId}/results`, signal),
     [projectId, flagId, updatedAt],
   );
+  // A background tab does not poll ClickHouse.
   useEffect(() => {
-    const timer = setInterval(reload, 30_000);
+    const timer = setInterval(() => {
+      if (!document.hidden) reload();
+    }, 30_000);
     return () => clearInterval(timer);
   }, [projectId, flagId, reload]);
   return data ?? undefined;
@@ -65,7 +68,9 @@ export function useFlagWinners(projectId: string, flags: Array<{ id: string; upd
       }
     };
     void load();
-    const timer = setInterval(() => void load(), 30_000);
+    const timer = setInterval(() => {
+      if (!document.hidden) void load();
+    }, 30_000);
     return () => {
       controller.abort();
       clearInterval(timer);

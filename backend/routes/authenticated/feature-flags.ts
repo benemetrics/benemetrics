@@ -16,7 +16,7 @@ import {
   resolveSegments,
 } from "../../domain/flag-validation";
 import { computeResults, computeWinners } from "../../domain/flag-stats";
-import { assertFound, cursorQuery } from "../../domain/route-schemas";
+import { assertFound, idCursorQuery } from "../../domain/route-schemas";
 import {
   evaluateFlag,
   flagConfig,
@@ -55,7 +55,7 @@ export const segmentRoutes = new Elysia<
         cursor: query.cursor,
         limit: query.limit,
       }),
-    { query: cursorQuery },
+    { query: idCursorQuery },
   )
   .get(
     "/:id/flags",
@@ -66,7 +66,7 @@ export const segmentRoutes = new Elysia<
         cursor: query.cursor,
         limit: query.limit,
       }),
-    { params: idParams, query: cursorQuery },
+    { params: idParams, query: idCursorQuery },
   )
   .patch(
     "/:id",
@@ -155,10 +155,7 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
       }),
     {
       query: arktype({
-        // The last row's `cursor`: its updatedAt and id.
-        "cursor?": arktype("string")
-          .pipe((cursor) => cursor.split("|"))
-          .to(["string.date.iso", "string.uuid"]),
+        cursor: "string.uuid?",
         limit: "string.integer.parse?",
         "status?": flagStatusSchema,
         "type?": flagTypeSchema,

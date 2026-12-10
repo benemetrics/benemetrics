@@ -23,7 +23,6 @@ it("keeps loaded flags and waits for the server before applying an edit", async 
     primaryMetric: "conversion",
     projectId: "p",
     updatedAt: "2025-01-01T00:00:00.000Z",
-    cursor: `2025-01-01T00:00:00.000000Z|flag-${index}`,
   }));
   let resolveSave!: (response: Response) => void;
   let listRequests = 0;
@@ -151,7 +150,13 @@ it("removes a paused flag from the active filter after the save succeeds", async
     if (url.pathname.endsWith("/results"))
       return Response.json({ variants: [], recommendation: {} });
     if (url.pathname.endsWith("/segments")) return Response.json([]);
-    if (url.pathname.endsWith("/feature-flags")) return Response.json([flag]);
+    // The filtered page is told apart so the test can wait for it.
+    if (url.pathname.endsWith("/feature-flags"))
+      return Response.json([
+        url.searchParams.get("status") === "active"
+          ? { ...flag, description: "filtered page" }
+          : flag,
+      ]);
     return Response.json([]);
   }) as typeof fetch;
   render(
@@ -162,6 +167,7 @@ it("removes a paused flag from the active filter after the save succeeds", async
     />,
   );
   fireEvent.click(await screen.findByRole("button", { name: "active" }));
+  await screen.findByText("filtered page");
   fireEvent.click(await screen.findByRole("button", { name: "Pause active-flag" }));
   await waitFor(() =>
     expect(within(screen.getByLabelText("Flag list")).queryByText("active-flag")).toBeNull(),

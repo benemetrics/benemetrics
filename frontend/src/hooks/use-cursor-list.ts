@@ -12,6 +12,8 @@ export function useCursorList<T>(path: string, cursorOf: (row: T) => string, pag
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const signal = useRef(new AbortController().signal);
+  // The last fetched row's cursor, not the last row on screen: a row dropped
+  // locally (an edit that leaves the filter) must not move the position.
   const cursor = useRef<string | undefined>(undefined);
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
 

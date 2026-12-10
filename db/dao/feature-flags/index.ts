@@ -11,10 +11,19 @@ import {
   segments,
 } from "db/schema/feature-flags";
 import { projects } from "db/schema/project";
-import { and, desc, eq, getColumns, inArray, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  getColumns,
+  inArray,
+  lt,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import type { PgInsertValue } from "drizzle-orm/pg-core";
 import { cursorLimit } from "../cursor";
-import { one } from "db/utils";
+import { one, whereNotNull } from "db/utils";
 import type { SegmentRow } from "./segments";
 
 export type FeatureFlagRow = typeof featureFlags.$inferSelect & {
@@ -257,7 +266,7 @@ export const featureFlagDAO = {
     }),
 
   list: async (options: {
-    cursor?: [updatedAt: string, id: string];
+    cursor?: string;
     limit?: number;
     status?: FeatureFlagStatus;
     type?: string;
@@ -278,28 +287,12 @@ export const featureFlagDAO = {
       );
     }
 
-    // The cursor is the last row's (updatedAt, id), with updatedAt at the
-    // database's microsecond precision: flags changed in the same
-    // millisecond are never skipped, and the position holds even when that
-    // row is edited afterwards.
-    return await db
-      .select({
-        ...featureFlagWithSegments,
-        cursor: sql<string>`to_char(${featureFlags.updatedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') || '|' || ${featureFlags.id}`,
-      })
-      .from(featureFlags)
-      .leftJoin(flagSegments, eq(flagSegments.flagId, featureFlags.id))
-      .where(
-        and(
-          scope,
-          ...filters,
-          options.cursor
-            ? sql`(${featureFlags.updatedAt}, ${featureFlags.id}) < (${options.cursor[0]}::timestamptz, ${options.cursor[1]}::uuid)`
-            : undefined,
-        ),
-      )
-      .groupBy(featureFlags.id)
-      .orderBy(desc(featureFlags.updatedAt), desc(featureFlags.id))
+    // Newest first by id (a uuidv7, so creation order): edits never move a
+    // flag, and the cursor is the last row's id.
+    return await selectFlags(
+      and(scope, ...filters, whereNotNull(lt, featureFlags.id, options.cursor)),
+    )
+      .orderBy(desc(featureFlags.id))
       .limit(limit);
   },
 

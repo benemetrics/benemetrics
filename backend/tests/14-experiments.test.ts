@@ -178,7 +178,7 @@ describe("flag event stream", () => {
       admin(
         "PATCH",
         `/api/projects/${app.projectId}/feature-flags/${flag.id}`,
-        { description: uniq() },
+        { type: "string", description: uniq() },
       ),
     );
     // The event carries the ETag the writer filled the cache under, so it

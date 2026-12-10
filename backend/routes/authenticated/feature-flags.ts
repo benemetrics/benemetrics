@@ -7,7 +7,7 @@ import {
   flagVariantSchema,
   targetingRuleSchema,
 } from "shared/feature-flags";
-import { featureFlagDAO, InvalidSegmentError } from "db/dao/feature-flags";
+import { featureFlagDAO, FlagInputError } from "db/dao/feature-flags";
 import type { ProjectScoped } from "./projects";
 import {
   assertTargetingRules,
@@ -113,6 +113,13 @@ const removedFields = {
   "rolloutPercentage?": "never",
 } as const;
 
+// The DAO's refusals of a flag's own data are the client's error (400).
+function badInput(error: unknown): never {
+  if (error instanceof FlagInputError)
+    throw status(400, { error: error.message });
+  throw error;
+}
+
 export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
   prefix: "/feature-flags",
 })
@@ -131,11 +138,7 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
             value: String(body.value),
             variants,
           })
-          .catch((error: unknown) => {
-            if (error instanceof InvalidSegmentError)
-              throw status(400, { error: error.message });
-            throw error;
-          }),
+          .catch(badInput),
       );
       await publishFlagChange(project.id);
       return created;
@@ -193,38 +196,31 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
       .get("/segments", ({ params: { id }, project }) =>
         segmentDAO.listForFlag(id, project.id),
       )
-      // The writes read the flag under their own row lock, scoped to the
-      // project, so they need no lookup first.
+      // One statement each, scoped to the project, so they need no lookup
+      // first. The client sends the flag's type (fixed at creation), so the
+      // value and variants are checked here; the statement applies the patch
+      // only if the stored type matches (400 otherwise).
       .patch(
         "/",
         async ({ params: { id }, project, body }) => {
+          if (body.variants !== undefined)
+            assertVariants(body.variants, body.type);
+          if (body.value !== undefined) assertValue(body.type, body.value);
+          const { value, ...rest } = body;
           const updated = await assertFound(
-            featureFlagDAO.updateMerged(id, project.id, async (current, tx) => {
-              if (body.variants !== undefined)
-                assertVariants(body.variants, current.type);
-              if (body.value !== undefined)
-                assertValue(current.type, body.value);
-              const { value, segments, ...rest } = body;
-              return {
+            featureFlagDAO
+              .update(id, project.id, {
                 ...rest,
                 ...(value !== undefined ? { value: String(value) } : {}),
-                ...(segments !== undefined
-                  ? {
-                      segments: await resolveSegments(
-                        current.projectId,
-                        segments,
-                        tx,
-                      ),
-                    }
-                  : {}),
-              };
-            }),
+              })
+              .catch(badInput),
           );
           await publishFlagChange(project.id);
           return updated;
         },
         {
           body: arktype({
+            type: flagTypeSchema,
             description: "string?",
             value: "(string | number | boolean)?",
             variants: variantsSchema,
@@ -237,18 +233,13 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
       .post(
         "/status",
         async ({ params: { id }, project, body }) => {
-          const updated = await assertFound(
-            featureFlagDAO.updateMerged(id, project.id, (current) => {
-              if (current.status === "archived" && body.status !== "archived") {
-                throw status(400, {
-                  error: "Archived flags cannot change status",
-                });
-              }
-              return { status: body.status };
-            }),
+          const { flag } = await assertFound(
+            featureFlagDAO.setStatus(id, project.id, body.status),
           );
+          if (!flag)
+            throw status(400, { error: "Archived flags cannot change status" });
           await publishFlagChange(project.id);
-          return updated;
+          return flag;
         },
         {
           body: arktype({ status: flagStatusSchema }),

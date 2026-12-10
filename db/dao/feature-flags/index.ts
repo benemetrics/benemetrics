@@ -24,6 +24,7 @@ import {
 import type { PgInsertValue } from "drizzle-orm/pg-core";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { requiredRow, whereNotNull } from "db/utils";
+import { violatedConstraint } from "db/pg-errors";
 import type { SegmentRow } from "./segments";
 
 export type FeatureFlagRow = typeof featureFlags.$inferSelect & {
@@ -48,15 +49,12 @@ export type ServingSegment = Pick<SegmentRow, "id" | "match" | "rules">;
 export type FeatureFlagPatch = Partial<
   Omit<PgInsertValue<typeof featureFlags>, "id">
 > & {
-  segments?: string[];
   variants?: FeatureFlagVariant[];
 };
 
-export class InvalidSegmentError extends Error {
-  constructor(readonly segmentId: string) {
-    super(`Segment ${segmentId} does not belong to this project`);
-  }
-}
+// A write the flag's own data refuses (the route's 400): a segment outside
+// the project, or a patch checked against another type than the flag's.
+export class FlagInputError extends Error {}
 
 const featureFlagWithSegments = {
   ...getColumns(featureFlags),
@@ -86,22 +84,6 @@ function selectFlags(where: SQL | undefined, conn: DbConn = db) {
     .groupBy(featureFlags.id);
 }
 
-async function setSegments(
-  flagId: string,
-  segmentIds: string[],
-  conn: DbConn,
-): Promise<void> {
-  await conn.delete(flagSegments).where(eq(flagSegments.flagId, flagId));
-  const unique = [...new Set(segmentIds)];
-  if (unique.length === 0) return;
-  await conn
-    .insert(flagSegments)
-    .values(
-      unique.map((segmentId, position) => ({ flagId, segmentId, position })),
-    )
-    .onConflictDoNothing();
-}
-
 async function setVariants(
   flagId: string,
   variants: FeatureFlagVariant[],
@@ -127,7 +109,7 @@ export const featureFlagDAO = {
   // One statement: the active project under a share lock (a project delete
   // waits for it), the requested segments checked against the project, then
   // the flag, its segment links and variants. Undefined when the project is
-  // gone or inactive (the route's 404); InvalidSegmentError (400) names the
+  // gone or inactive (the route's 404); FlagInputError (400) names the
   // first segment outside the project, and nothing is stored. The column
   // defaults are restated because `insert … select` cannot use DEFAULT.
   create: async (
@@ -177,7 +159,10 @@ export const featureFlagDAO = {
         ) from saved) as flag
       from project
     `);
-    if (row?.invalid) throw new InvalidSegmentError(row.invalid);
+    if (row?.invalid)
+      throw new FlagInputError(
+        `Segment ${row.invalid} does not belong to this project`,
+      );
     return row?.flag ?? undefined;
   },
 
@@ -269,17 +254,175 @@ export const featureFlagDAO = {
     return row;
   },
 
-  // Serialises a read-merge-write under a row lock. Two concurrent PATCHes
-  // queue on `FOR UPDATE`, so the second merges onto the first's result
-  // instead of overwriting it. The lock is scoped to the project: a flag of
-  // another project is not found (undefined), the same as a missing one.
+  // The PATCH, in one statement: the flag in the project, only if it has
+  // the `type` the patch was checked against (the route validates the value
+  // and variants for it), and the segments checked against the project, as
+  // in create. A given list of segments or variants replaces the flag's:
+  // rows left out are deleted, the others upserted (disjoint rows, so the
+  // sub-statements never touch one row twice). Undefined when the flag is
+  // not in the project (404); FlagInputError (400) when its type differs or
+  // a segment is outside the project, and nothing is stored.
+  //
+  // Repeatable read: a statement reads one snapshot, so under read committed
+  // two PATCHes at once could each miss the links the other inserted and
+  // leave the union. Here the second fails on the flag row the first changed
+  // (40001), and runs again on the new snapshot.
+  update: async (
+    id: string,
+    projectId: string,
+    patch: {
+      type: string;
+      description?: string;
+      value?: string;
+      primaryMetric?: string;
+      segments?: string[];
+      variants?: FeatureFlagVariant[];
+    },
+  ) => {
+    const segments = [...new Set(patch.segments ?? [])];
+    const hasSegments = patch.segments !== undefined;
+    const hasVariants = patch.variants !== undefined;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const [row] = await db.transaction(
+          (tx) =>
+            tx.execute<{
+              storedType: string | null;
+              invalid: string | null;
+              flag: FeatureFlagRow | null;
+            }>(sql`
+          with target as (
+            select id, type from feature_flags
+            where id = ${id}::uuid and project_id = ${projectId}::uuid
+          ), requested as (
+            select id, ordinality from unnest(${sql.param(segments)}::uuid[]) with ordinality as r(id, ordinality)
+          ), valid as (
+            select s.id from segments s join requested r on r.id = s.id
+            where s.project_id = ${projectId}::uuid for key share of s
+          ), invalid as (
+            select r.id from requested r where not exists (select 1 from valid v where v.id = r.id)
+            order by r.ordinality limit 1
+          ), saved as (
+            update feature_flags f set
+              description = coalesce(${patch.description ?? null}::text, f.description),
+              value = coalesce(${patch.value ?? null}::text, f.value),
+              primary_metric = coalesce(${patch.primaryMetric ?? null}::text, f.primary_metric),
+              updated_at = now()
+            from target
+            where f.id = target.id and target.type = ${patch.type}
+              and not exists (select 1 from invalid)
+            returning f.*
+          ), dropped_segments as (
+            delete from flag_segments fs using saved
+            where ${hasSegments} and fs.flag_id = saved.id
+              and fs.segment_id <> all(${sql.param(segments)}::uuid[])
+          ), linked as (
+            insert into flag_segments (flag_id, segment_id, position)
+            select saved.id, r.id, (r.ordinality - 1)::int from saved cross join requested r
+            on conflict (flag_id, segment_id) do update set position = excluded.position
+            returning segment_id, position
+          ), variant_input as (
+            select v.item, v.ordinality
+            from jsonb_array_elements(${JSON.stringify(patch.variants ?? [])}::text::jsonb) with ordinality as v(item, ordinality)
+          ), dropped_variants as (
+            delete from flag_variants fv using saved
+            where ${hasVariants} and fv.flag_id = saved.id
+              and fv.key <> all(select item->>'key' from variant_input)
+          ), upserted_variants as (
+            insert into flag_variants (flag_id, key, name, value, weight, position)
+            select saved.id, v.item->>'key', v.item->>'name', v.item->'value',
+              (v.item->>'weight')::real, (v.ordinality - 1)::int
+            from saved cross join variant_input v
+            on conflict (flag_id, key) do update set name = excluded.name,
+              value = excluded.value, weight = excluded.weight, position = excluded.position
+            returning key, name, value, weight, position
+          )
+          select (select type from target) as "storedType",
+            (select id::text from invalid) as invalid,
+            (select jsonb_build_object(
+              'id', saved.id, 'key', saved.key, 'description', saved.description,
+              'type', saved.type, 'value', saved.value, 'status', saved.status,
+              'projectId', saved.project_id, 'primaryMetric', saved.primary_metric,
+              'updatedAt', to_char(saved.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+              'segments', case when ${hasSegments}
+                then coalesce((select jsonb_agg(segment_id order by position) from linked), '[]'::jsonb)
+                else coalesce((select jsonb_agg(fs.segment_id order by fs.position, fs.segment_id) from flag_segments fs where fs.flag_id = saved.id), '[]'::jsonb)
+              end,
+              'variants', case when ${hasVariants}
+                then coalesce((select jsonb_agg(jsonb_build_object('key', key, 'name', name, 'value', value, 'weight', weight) order by position) from upserted_variants), '[]'::jsonb)
+                else coalesce((select jsonb_agg(jsonb_build_object('key', fv.key, 'name', fv.name, 'value', fv.value, 'weight', fv.weight) order by fv.position) from flag_variants fv where fv.flag_id = saved.id), '[]'::jsonb)
+              end
+            ) from saved) as flag
+        `),
+          { isolationLevel: "repeatable read" },
+        );
+        if (!row?.storedType) return undefined;
+        if (row.storedType !== patch.type)
+          throw new FlagInputError(`This flag's type is ${row.storedType}`);
+        if (row.invalid)
+          throw new FlagInputError(
+            `Segment ${row.invalid} does not belong to this project`,
+          );
+        return row.flag ?? undefined;
+      } catch (error) {
+        if (attempt < 3 && violatedConstraint(error, "40001")) continue;
+        throw error;
+      }
+    }
+  },
+
+  // A status change, in one statement. Archived is final: the condition sits
+  // in the UPDATE's WHERE, so a flag archived concurrently is never revived.
+  // Undefined when the flag is not in the project (404); `flag` is null when
+  // it is archived (400). Repeatable read, as for update, so the returned
+  // segments and variants are those of the row it changed.
+  setStatus: async (
+    id: string,
+    projectId: string,
+    status: FeatureFlagStatus,
+  ) => {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const [row] = await db.transaction(
+          (tx) =>
+            tx.execute<{ found: boolean; flag: FeatureFlagRow | null }>(sql`
+          with saved as (
+            update feature_flags f set status = ${status}, updated_at = now()
+            where f.id = ${id}::uuid and f.project_id = ${projectId}::uuid
+              and (f.status <> 'archived' or ${status} = 'archived')
+            returning f.*
+          )
+          select exists (
+              select 1 from feature_flags
+              where id = ${id}::uuid and project_id = ${projectId}::uuid
+            ) as found,
+            (select jsonb_build_object(
+              'id', saved.id, 'key', saved.key, 'description', saved.description,
+              'type', saved.type, 'value', saved.value, 'status', saved.status,
+              'projectId', saved.project_id, 'primaryMetric', saved.primary_metric,
+              'updatedAt', to_char(saved.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+              'segments', coalesce((select jsonb_agg(fs.segment_id order by fs.position, fs.segment_id) from flag_segments fs where fs.flag_id = saved.id), '[]'::jsonb),
+              'variants', coalesce((select jsonb_agg(jsonb_build_object('key', fv.key, 'name', fv.name, 'value', fv.value, 'weight', fv.weight) order by fv.position) from flag_variants fv where fv.flag_id = saved.id), '[]'::jsonb)
+            ) from saved) as flag
+        `),
+          { isolationLevel: "repeatable read" },
+        );
+        return row?.found ? { flag: row.flag } : undefined;
+      } catch (error) {
+        if (attempt < 3 && violatedConstraint(error, "40001")) continue;
+        throw error;
+      }
+    }
+  },
+
+  // Promote's read-merge-write under a row lock: the winner's value comes
+  // from the stored variants. Two concurrent writes queue on `FOR UPDATE`,
+  // so the second merges onto the first's result. The lock is scoped to the
+  // project: a flag of another project is not found (undefined).
   updateMerged: async (
     id: string,
     projectId: string,
-    build: (
-      current: FeatureFlagRow,
-      tx: DbConn,
-    ) => FeatureFlagPatch | Promise<FeatureFlagPatch>,
+    build: (current: FeatureFlagRow) => FeatureFlagPatch,
   ) =>
     db.transaction(async (tx) => {
       // Lock the base row first; the aggregate select cannot use FOR UPDATE.
@@ -291,17 +434,15 @@ export const featureFlagDAO = {
         )
         .for("update");
       if (!locked) return;
-      const { segments, variants, ...values } = await build(
+      const { variants, ...values } = build(
         requiredRow((await selectFlags(eq(featureFlags.id, id), tx))[0]),
-        tx,
       );
       // updatedAt is always set (it versions the ETag), so the SET is never
-      // empty even when only segments or variants change.
+      // empty even when only the variants change.
       await tx
         .update(featureFlags)
         .set({ ...values, updatedAt: sql`now()` })
         .where(eq(featureFlags.id, id));
-      if (segments !== undefined) await setSegments(id, segments, tx);
       if (variants !== undefined) await setVariants(id, variants, tx);
       const [updated] = await selectFlags(eq(featureFlags.id, id), tx);
       return updated;

@@ -179,9 +179,7 @@ export default function FlagsPage() {
     try {
       const updated = await api.patch<BackendFlag>(
         `/api/projects/${project.id}/feature-flags/${flag.flagId}`,
-        {
-          segments: ids,
-        },
+        { type: flag.type, segments: ids },
       );
       updateFlag(updated);
     } catch (cause) {
@@ -195,6 +193,7 @@ export default function FlagsPage() {
     run(
       api
         .patch<BackendFlag>(`/api/projects/${project.id}/feature-flags/${flag.flagId}`, {
+          type: flag.type,
           variants: toBackendVariants(
             flag.variants.map((v, j) => ({ ...v, weight: j === index ? 100 : 0 })),
           ),
@@ -211,6 +210,7 @@ export default function FlagsPage() {
       const updated = await api.patch<BackendFlag>(
         `/api/projects/${project.id}/feature-flags/${existing.flagId}`,
         {
+          type: existing.type,
           description: input.description,
           value,
           variants,

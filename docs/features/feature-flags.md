@@ -24,7 +24,17 @@ never get `FLAG_NOT_FOUND` for a flag that was live.
 A flag or segment is created in one statement, from the project row under a
 share lock: a project being deleted (inactive) gets none (404). A flag's
 segments are checked against the project in that statement, and one outside
-it stores nothing (400). Deleting the project stops its flags serving at once
+it stores nothing (400). A PATCH is one statement too. The client sends the flag's `type` (fixed at
+creation, so the page has it): the route checks the value and variants
+against it, and the statement applies the patch only if the stored type
+matches (400 otherwise). A list of segments or variants replaces the flag's.
+It runs at repeatable read: under read committed, two PATCHes at once could
+each miss the links the other inserted and leave the union of both lists;
+here the second fails on the changed row and is retried on a fresh snapshot.
+A status change is one statement, with "archived is final" in its `WHERE`.
+Promote still reads the flag first, since its results come from ClickHouse.
+
+Deleting the project stops its flags serving at once
 (the config requires an active project, and the route forgets its cache); its
 job then deletes the flags and segments 200 at a time (see
 [projects.md](projects.md)).

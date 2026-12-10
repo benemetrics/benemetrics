@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { projectDAO } from "db/dao/projects";
-import { featureFlagDAO, InvalidSegmentError } from "db/dao/feature-flags";
+import { featureFlagDAO, FlagInputError } from "db/dao/feature-flags";
 import { segmentDAO } from "db/dao/feature-flags/segments";
 import { requiredRow } from "db/utils";
 import { db } from "db";
@@ -30,7 +30,7 @@ describe("flag create", () => {
         segments: [foreign.id],
         variants: [{ key: "a", name: "A", value: true, weight: 100 }],
       }),
-    ).rejects.toBeInstanceOf(InvalidSegmentError);
+    ).rejects.toBeInstanceOf(FlagInputError);
     expect(
       await db.$count(featureFlags, eq(featureFlags.projectId, project)),
     ).toBe(0);
@@ -294,9 +294,10 @@ describe("featureFlagDAO", () => {
         (await createFlag({ projectId: project, key, type: "boolean" })).id,
       );
     // Editing the oldest flag does not bring it to the top.
-    await featureFlagDAO.updateMerged(requiredRow(ids[2]), project, () => ({
+    await featureFlagDAO.update(requiredRow(ids[2]), project, {
+      type: "boolean",
       description: "edited",
-    }));
+    });
 
     const seen = [];
     let cursor: string | undefined;
@@ -339,12 +340,11 @@ describe("featureFlagDAO", () => {
     ).toBeUndefined();
   });
 
-  it("merges variants and segments within the project, and deletes only drafts within it", async () => {
+  it("merges a promote under the row lock, within the project", async () => {
     const [project, other] = [await projectId(), await projectId()];
-    const segment = await createSegment({ projectId: project, name: "cov" });
     const flag = await createFlag({
       projectId: project,
-      key: "update",
+      key: "promote",
       type: "boolean",
     });
 
@@ -354,36 +354,212 @@ describe("featureFlagDAO", () => {
         description: "Nope",
       })),
     ).toBeUndefined();
-    const updated = await featureFlagDAO.updateMerged(flag.id, project, () => ({
-      description: "Updated",
+    expect(
+      await featureFlagDAO.updateMerged(flag.id, project, (current) => ({
+        description: `${current.key} promoted`,
+      })),
+    ).toMatchObject({ description: "promote promoted" });
+  });
+
+  it("changes the status within the project, never out of archived, and deletes only drafts", async () => {
+    const [project, other] = [await projectId(), await projectId()];
+    const segment = await createSegment({ projectId: project, name: "s" });
+    const flag = await createFlag({
+      projectId: project,
+      key: "status",
+      type: "boolean",
       segments: [segment.id],
-      variants: [
-        { key: "control", name: "Control", value: false, weight: 100 },
-      ],
-    }));
-    expect(updated).toMatchObject({
-      description: "Updated",
-      segments: [segment.id],
-      variants: [{ key: "control" }],
+      variants: [{ key: "on", name: "On", value: true, weight: 50 }],
     });
 
-    expect(await featureFlagDAO.delete(flag.id, other)).toBeUndefined();
-    expect(await featureFlagDAO.findById(flag.id, project)).toBeDefined();
-    await featureFlagDAO.updateMerged(flag.id, project, () => ({
+    expect(
+      await featureFlagDAO.setStatus(flag.id, other, "active"),
+    ).toBeUndefined();
+    const active = requiredRow(
+      (await featureFlagDAO.setStatus(flag.id, project, "active"))?.flag ??
+        undefined,
+    );
+    expect(active).toEqual({
+      ...flag,
       status: "active",
-    }));
+      updatedAt: active.updatedAt,
+    });
+    expect(active.updatedAt > flag.updatedAt).toBe(true);
+
+    expect(await featureFlagDAO.delete(flag.id, other)).toBeUndefined();
     expect(await featureFlagDAO.delete(flag.id, project)).toEqual({
       status: "active",
       deleted: false,
     });
-    await featureFlagDAO.updateMerged(flag.id, project, () => ({
-      status: "draft",
-    }));
-    expect(await featureFlagDAO.delete(flag.id, project)).toEqual({
+
+    await featureFlagDAO.setStatus(flag.id, project, "archived");
+    // Archived is final: nothing changes, and archiving again is allowed.
+    expect(await featureFlagDAO.setStatus(flag.id, project, "draft")).toEqual({
+      flag: null,
+    });
+    expect(
+      (await featureFlagDAO.setStatus(flag.id, project, "archived"))?.flag
+        ?.status,
+    ).toBe("archived");
+
+    const draft = await createFlag({
+      projectId: project,
+      key: "draft",
+      type: "boolean",
+    });
+    expect(await featureFlagDAO.delete(draft.id, project)).toEqual({
       status: "draft",
       deleted: true,
     });
-    expect(await featureFlagDAO.findById(flag.id, project)).toBeUndefined();
+    expect(await featureFlagDAO.findById(draft.id, project)).toBeUndefined();
+  });
+});
+
+describe("featureFlagDAO.update", () => {
+  it("replaces the given fields, segments and variants, and keeps the rest", async () => {
+    const project = await projectId();
+    const [a, b, c] = [
+      await createSegment({ projectId: project, name: "a" }),
+      await createSegment({ projectId: project, name: "b" }),
+      await createSegment({ projectId: project, name: "c" }),
+    ];
+    const x = { key: "x", name: "X", value: true, weight: 50 };
+    const y = { key: "y", name: "Y", value: false, weight: 50 };
+    const flag = await createFlag({
+      projectId: project,
+      key: "patched",
+      type: "boolean",
+      description: "kept",
+      segments: [a.id, b.id],
+      variants: [x, y],
+    });
+    const patch = async (
+      fields: Omit<Parameters<typeof featureFlagDAO.update>[2], "type">,
+    ) => {
+      const updated = requiredRow(
+        await featureFlagDAO.update(flag.id, project, {
+          type: "boolean",
+          ...fields,
+        }),
+      );
+      // What it returns is what is stored.
+      expect(updated).toEqual(
+        requiredRow(await featureFlagDAO.findById(flag.id, project)),
+      );
+      return updated;
+    };
+
+    const relinked = await patch({ segments: [c.id, b.id, c.id] });
+    expect(relinked).toMatchObject({
+      description: "kept",
+      segments: [c.id, b.id],
+      variants: [x, y],
+    });
+    expect(relinked.updatedAt > flag.updatedAt).toBe(true);
+
+    expect(
+      await patch({
+        variants: [{ ...y, weight: 12.5 }, { key: "z", name: "Z", value: true, weight: 0 }],
+      }),
+    ).toMatchObject({
+      segments: [c.id, b.id],
+      variants: [
+        { ...y, weight: 12.5 },
+        { key: "z", name: "Z", value: true, weight: 0 },
+      ],
+    });
+
+    expect(
+      await patch({ description: "new", value: "true", primaryMetric: "signup" }),
+    ).toMatchObject({
+      description: "new",
+      value: "true",
+      primaryMetric: "signup",
+      segments: [c.id, b.id],
+    });
+
+    expect(await patch({ segments: [], variants: [] })).toMatchObject({
+      segments: [],
+      variants: [],
+    });
+  });
+
+  it("refuses another type or a foreign segment, storing nothing, and finds no flag of another project", async () => {
+    const [project, other] = [await projectId(), await projectId()];
+    const foreign = await createSegment({ projectId: other, name: "foreign" });
+    const flag = await createFlag({
+      projectId: project,
+      key: "guarded",
+      type: "boolean",
+    });
+
+    await expect(
+      featureFlagDAO.update(flag.id, project, {
+        type: "string",
+        description: "x",
+      }),
+    ).rejects.toThrow("This flag's type is boolean");
+    await expect(
+      featureFlagDAO.update(flag.id, project, {
+        type: "boolean",
+        description: "x",
+        segments: [foreign.id],
+      }),
+    ).rejects.toThrow(`Segment ${foreign.id} does not belong to this project`);
+    expect(await featureFlagDAO.findById(flag.id, project)).toEqual(flag);
+    expect(
+      await featureFlagDAO.update(flag.id, other, {
+        type: "boolean",
+        description: "x",
+      }),
+    ).toBeUndefined();
+  });
+
+  it("never merges two segment lists written at once", async () => {
+    const project = await projectId();
+    const [a, b, c] = [
+      await createSegment({ projectId: project, name: "a" }),
+      await createSegment({ projectId: project, name: "b" }),
+      await createSegment({ projectId: project, name: "c" }),
+    ];
+    const flag = await createFlag({
+      projectId: project,
+      key: "raced",
+      type: "boolean",
+      segments: [a.id],
+    });
+
+    // Hold the flag row, so both writes start from the same snapshot and
+    // wait on it. Under read committed the second would miss the first's
+    // links and leave both b and c.
+    let release = () => {};
+    let held = () => {};
+    const holding = new Promise<void>((resolve) => (held = resolve));
+    const proceed = new Promise<void>((resolve) => (release = resolve));
+    const hold = db.transaction(async (tx) => {
+      await tx
+        .update(featureFlags)
+        .set({ description: "held" })
+        .where(eq(featureFlags.id, flag.id));
+      held();
+      await proceed;
+    });
+    await holding;
+    const writes = [b, c].map((segment) =>
+      featureFlagDAO.update(flag.id, project, {
+        type: "boolean",
+        segments: [segment.id],
+      }),
+    );
+    await Bun.sleep(50);
+    release();
+    await hold;
+    await Promise.all(writes);
+
+    const { segments: linked } = requiredRow(
+      await featureFlagDAO.findById(flag.id, project),
+    );
+    expect([[b.id], [c.id]]).toContainEqual(linked);
   });
 });
 

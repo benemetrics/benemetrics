@@ -14,11 +14,11 @@ import {
   inArray,
   lt,
   sql,
-  type SQL,
 } from "drizzle-orm";
 import { projects } from "db/schema/project";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
-import { requiredRow, whereNotNull } from "db/utils";
+import { whereNotNull } from "db/utils";
+import { violatedConstraint } from "db/pg-errors";
 
 type SegmentInsert = typeof segments.$inferInsert;
 type SegmentPatch = Partial<
@@ -44,47 +44,6 @@ const segmentWithRules = {
     where ${segmentRules.segmentId} = ${segments.id}
   ), '[]'::jsonb)`,
 };
-
-function selectSegments(where: SQL | undefined, conn: DbConn = db) {
-  return conn.select(segmentWithRules).from(segments).where(where);
-}
-
-async function setSegmentRules(
-  segmentId: string,
-  rules: TargetingRule[],
-  conn: DbConn,
-): Promise<void> {
-  await conn.delete(segmentRules).where(eq(segmentRules.segmentId, segmentId));
-  if (rules.length === 0) return;
-  await conn.insert(segmentRules).values(
-    rules.map((rule, position) => ({
-      segmentId,
-      position,
-      attribute: rule.attribute,
-      operator: rule.operator,
-      // `::text` first: Bun SQL binds a boolean or number as that type,
-      // which Postgres refuses for jsonb.
-      value: sql`${JSON.stringify(rule.value ?? null)}::text::jsonb`,
-    })),
-  );
-}
-
-// A segment's audience changes every flag that targets it: bump updatedAt
-// so ETags move and SSE clients refetch.
-async function touchFlagsForSegment(segmentId: string, conn: DbConn) {
-  await conn
-    .update(featureFlags)
-    .set({ updatedAt: sql`now()` })
-    .where(
-      inArray(
-        featureFlags.id,
-        conn
-          .select({ id: flagSegments.flagId })
-          .from(flagSegments)
-          .where(eq(flagSegments.segmentId, segmentId)),
-      ),
-    );
-}
 
 export const segmentDAO = {
   listFlags: (options: {
@@ -164,24 +123,67 @@ export const segmentDAO = {
         )
     ).map((row) => row.id),
 
-  // The lock is scoped to the project: a segment of another project is not
-  // found (undefined), the same as a missing one.
-  update: (id: string, projectId: string, patch: SegmentPatch) =>
-    db.transaction(async (tx) => {
-      const [locked] = await tx
-        .select({ id: segments.id })
-        .from(segments)
-        .where(and(eq(segments.id, id), eq(segments.projectId, projectId)))
-        .for("update");
-      if (!locked) return;
-      const { rules, ...values } = patch;
-      if (Object.keys(values).length > 0)
-        await tx.update(segments).set(values).where(eq(segments.id, id));
-      if (rules !== undefined) await setSegmentRules(id, rules, tx);
-      if (rules !== undefined || values.match !== undefined)
-        await touchFlagsForSegment(id, tx);
-      return requiredRow((await selectSegments(eq(segments.id, id), tx))[0]);
-    }),
+  // The PATCH, in one statement, scoped to the project: a segment of
+  // another project is not found (undefined), the same as a missing one.
+  // Given rules replace the segment's by position: positions past the new
+  // count are deleted, the others upserted (disjoint rows). A new audience
+  // (rules or match) bumps every linked flag's updatedAt, so ETags move and
+  // SSE clients refetch.
+  //
+  // Repeatable read, as for featureFlagDAO.update: under read committed two
+  // PATCHes at once could each miss the rules the other wrote. Here the
+  // second fails on the segment row the first changed (40001) and runs
+  // again on the new snapshot.
+  update: async (id: string, projectId: string, patch: SegmentPatch) => {
+    const hasRules = patch.rules !== undefined;
+    const audienceChanged = hasRules || patch.match !== undefined;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const [row] = await db.transaction(
+          (tx) =>
+            tx.execute<SegmentRow>(sql`
+          with saved as (
+            update segments s set
+              name = coalesce(${patch.name ?? null}::text, s.name),
+              description = coalesce(${patch.description ?? null}::text, s.description),
+              match = coalesce(${patch.match ?? null}::text, s.match)
+            where s.id = ${id}::uuid and s.project_id = ${projectId}::uuid
+            returning s.*
+          ), rule_input as (
+            select r.item, (r.ordinality - 1)::int as position
+            from jsonb_array_elements(${JSON.stringify(patch.rules ?? [])}::text::jsonb) with ordinality as r(item, ordinality)
+          ), dropped_rules as (
+            delete from segment_rules sr using saved
+            where ${hasRules} and sr.segment_id = saved.id
+              and sr.position >= (select count(*) from rule_input)
+          ), upserted_rules as (
+            insert into segment_rules (segment_id, position, attribute, operator, value)
+            select saved.id, ri.position, ri.item->>'attribute', ri.item->>'operator', ri.item->'value'
+            from saved cross join rule_input ri
+            on conflict (segment_id, position) do update set attribute = excluded.attribute,
+              operator = excluded.operator, value = excluded.value
+            returning position, attribute, operator, value
+          ), touched as (
+            update feature_flags f set updated_at = now()
+            from flag_segments fs, saved
+            where ${audienceChanged} and fs.segment_id = saved.id and f.id = fs.flag_id
+          )
+          select saved.id, saved.project_id as "projectId", saved.name, saved.description, saved.match,
+            case when ${hasRules}
+              then coalesce((select jsonb_agg(jsonb_build_object('attribute', attribute, 'operator', operator, 'value', value) order by position) from upserted_rules), '[]'::jsonb)
+              else coalesce((select jsonb_agg(jsonb_build_object('attribute', sr.attribute, 'operator', sr.operator, 'value', sr.value) order by sr.position) from segment_rules sr where sr.segment_id = saved.id), '[]'::jsonb)
+            end as rules
+          from saved
+        `),
+          { isolationLevel: "repeatable read" },
+        );
+        return row;
+      } catch (error) {
+        if (attempt < 3 && violatedConstraint(error, "40001")) continue;
+        throw error;
+      }
+    }
+  },
 
   // One statement deletes the segment and touches every linked flag: its
   // audience changes, so its version must move even when another segment

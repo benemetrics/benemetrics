@@ -31,6 +31,10 @@ matches (400 otherwise). A list of segments or variants replaces the flag's.
 It runs at repeatable read: under read committed, two PATCHes at once could
 each miss the links the other inserted and leave the union of both lists;
 here the second fails on the changed row and is retried on a fresh snapshot.
+A segment PATCH is one statement as well: a rule list replaces the
+segment's by position, and a change to the rules or match bumps every linked
+flag's `updatedAt` in the same statement. It runs at repeatable read with the
+same retry, for the same reason.
 A status change is one statement, with "archived is final" in its `WHERE`.
 Promote still reads the flag first, since its results come from ClickHouse.
 

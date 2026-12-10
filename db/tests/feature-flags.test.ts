@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import type { TargetingRule } from "shared/feature-flags";
 import { projectDAO } from "db/dao/projects";
 import { featureFlagDAO, FlagInputError } from "db/dao/feature-flags";
 import { segmentDAO } from "db/dao/feature-flags/segments";
@@ -135,6 +136,94 @@ describe("flag segments join table", () => {
 });
 
 describe("segmentDAO", () => {
+  it("replaces the rules by position, keeping the rest of the segment", async () => {
+    const project = await projectId();
+    const rule = (value: unknown) => ({
+      attribute: "user.plan",
+      operator: "equals" as const,
+      value,
+    });
+    const segment = await createSegment({
+      projectId: project,
+      name: "rules",
+      match: "any",
+      rules: [rule("a"), rule("b"), rule("c")],
+    });
+    const patch = async (fields: Parameters<typeof segmentDAO.update>[2]) => {
+      const updated = requiredRow(
+        await segmentDAO.update(segment.id, project, fields),
+      );
+      // What it returns is what is stored (the project's only segment).
+      const [stored] = await segmentDAO.list({ projectId: project });
+      expect(stored).toMatchObject(updated);
+      return updated;
+    };
+
+    expect(await patch({ rules: [rule(1), rule(true)] })).toMatchObject({
+      name: "rules",
+      match: "any",
+      rules: [rule(1), rule(true)],
+    });
+    expect(
+      await patch({ rules: [rule(null), rule("y"), rule(["z"]), rule("w")] }),
+    ).toMatchObject({
+      rules: [rule(null), rule("y"), rule(["z"]), rule("w")],
+    });
+    expect(await patch({ name: "renamed" })).toMatchObject({
+      name: "renamed",
+      rules: [rule(null), rule("y"), rule(["z"]), rule("w")],
+    });
+    expect(await patch({ rules: [] })).toMatchObject({ rules: [] });
+  });
+
+  it("never merges two rule lists written at once", async () => {
+    const project = await projectId();
+    const rule = (value: string) => ({
+      attribute: "user.plan",
+      operator: "equals" as const,
+      value,
+    });
+    const segment = await createSegment({
+      projectId: project,
+      name: "raced",
+      rules: [rule("a"), rule("b"), rule("c")],
+    });
+
+    // Hold the segment row, so both writes start from the same snapshot
+    // and wait on it. Under read committed the shorter list would keep the
+    // longer one's tail.
+    let release = () => {};
+    let held = () => {};
+    const holding = new Promise<void>((resolve) => (held = resolve));
+    const proceed = new Promise<void>((resolve) => (release = resolve));
+    const hold = db.transaction(async (tx) => {
+      await tx
+        .update(segments)
+        .set({ description: "held" })
+        .where(eq(segments.id, segment.id));
+      held();
+      await proceed;
+    });
+    await holding;
+    // The longer list queues on the row lock first, so it commits first, and
+    // the shorter write's delete cannot see the tail the longer one inserted.
+    const lists: TargetingRule[][] = [
+      [rule("p"), rule("q"), rule("r"), rule("s")],
+      [rule("x")],
+    ];
+    const writes = [];
+    for (const rules of lists) {
+      writes.push(segmentDAO.update(segment.id, project, { rules }));
+      await Bun.sleep(30);
+    }
+    release();
+    await hold;
+    await Promise.all(writes);
+
+    const [stored] = await segmentDAO.list({ projectId: project });
+    expect(lists).toContainEqual(requiredRow(stored).rules);
+  });
+
   it("updates a segment, keeps it on an empty patch, and finds no missing or foreign one", async () => {
     const [project, other] = [await projectId(), await projectId()];
     const segment = await createSegment({ projectId: project, name: "before" });

@@ -11,7 +11,7 @@ import type { ClickHouseMigration } from "./types";
 // default): one that empties a part drops its projection, and ClickHouse
 // never merges parts whose projections differ. purgeApp uses ALTER DELETE.
 export const migration: ClickHouseMigration = {
-  name: "0014_release_projections",
+  name: "0015_release_projections",
   statements: () =>
     (
       [

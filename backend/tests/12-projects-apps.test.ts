@@ -16,7 +16,6 @@ import { alertChannels } from "db/schema/alerts";
 import { eq } from "drizzle-orm";
 import { eventsDAO } from "clickhouse/dao/events";
 import { cached, keys, version } from "../cache";
-import { FLAG_PING, nats } from "../nats";
 import {
   handleFetch as fetch,
   TEST_ORIGIN,
@@ -279,17 +278,13 @@ describe("Projects & Apps across services", () => {
   it("ends a deleted project's open flag stream", async () => {
     const project = await createProject("Streamed");
     const app = await createApp(project.id, "frontend");
-    const timer = setInterval(() => nats.publish(FLAG_PING), 100);
     const stream = await fetch(
       `${TEST_ORIGIN}/ofrep/v1/events?sentry_key=${app.publicKey}`,
     );
     await apiRequest("DELETE", `/api/projects/${project.id}`);
+    // The stream's keepalive re-checks the key and ends the stream.
     const reader = stream.body!.getReader();
-    try {
-      while (!(await reader.read()).done);
-    } finally {
-      clearInterval(timer);
-    }
+    while (!(await reader.read()).done);
   }, 10000);
 
   it("counts a project's events of the last 24 hours at most", async () => {

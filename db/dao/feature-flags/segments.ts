@@ -11,7 +11,6 @@ import {
   desc,
   eq,
   getColumns,
-  gt,
   inArray,
   lt,
   sql,
@@ -88,6 +87,43 @@ async function touchFlagsForSegment(segmentId: string, conn: DbConn) {
 }
 
 export const segmentDAO = {
+  listFlags: (options: {
+    projectId: string;
+    segmentId: string;
+    cursor?: string;
+    limit?: number;
+  }) =>
+    db
+      .select({ id: featureFlags.id, key: featureFlags.key })
+      .from(flagSegments)
+      .innerJoin(featureFlags, eq(featureFlags.id, flagSegments.flagId))
+      .innerJoin(segments, eq(segments.id, flagSegments.segmentId))
+      .where(
+        and(
+          eq(segments.id, options.segmentId),
+          eq(segments.projectId, options.projectId),
+          eq(featureFlags.projectId, options.projectId),
+          whereNotNull(lt, featureFlags.id, options.cursor),
+        ),
+      )
+      .orderBy(desc(featureFlags.id))
+      .limit(cursorLimit(options.limit)),
+
+  listForFlag: (flagId: string, projectId: string) =>
+    db
+      .select(segmentWithRules)
+      .from(segments)
+      .innerJoin(flagSegments, eq(flagSegments.segmentId, segments.id))
+      .innerJoin(featureFlags, eq(featureFlags.id, flagSegments.flagId))
+      .where(
+        and(
+          eq(featureFlags.id, flagId),
+          eq(featureFlags.projectId, projectId),
+          eq(segments.projectId, projectId),
+        ),
+      )
+      .orderBy(flagSegments.position),
+
   // One statement: the active project under a share lock (a project delete
   // waits for it), then the segment and its rules. Undefined when the
   // project is gone or inactive (the route's 404).
@@ -118,11 +154,6 @@ export const segmentDAO = {
     return row;
   },
 
-  findById: (id: string) =>
-    selectSegments(eq(segments.id, id))
-      .limit(1)
-      .then(([row]) => row),
-
   idsInProject: async (ids: string[], projectId: string, conn: DbConn = db) =>
     (
       await conn
@@ -133,26 +164,14 @@ export const segmentDAO = {
         )
     ).map((row) => row.id),
 
-  // A page of the project's segments (up to 200, in id order, after
-  // `after`); a caller that needs them all walks the pages.
-  listForScope: (projectId: string, after?: string) =>
-    selectSegments(
-      and(
-        eq(segments.projectId, projectId),
-        whereNotNull(gt, segments.id, after),
-        // A deleted project's segments no longer serve (flag evaluation).
-        sql`exists (select 1 from ${projects} where ${projects.id} = ${projectId} and ${projects.active})`,
-      ),
-    )
-      .orderBy(segments.id)
-      .limit(MAX_LIMIT),
-
-  update: (id: string, patch: SegmentPatch) =>
+  // The lock is scoped to the project: a segment of another project is not
+  // found (undefined), the same as a missing one.
+  update: (id: string, projectId: string, patch: SegmentPatch) =>
     db.transaction(async (tx) => {
       const [locked] = await tx
         .select({ id: segments.id })
         .from(segments)
-        .where(eq(segments.id, id))
+        .where(and(eq(segments.id, id), eq(segments.projectId, projectId)))
         .for("update");
       if (!locked) return;
       const { rules, ...values } = patch;
@@ -164,19 +183,64 @@ export const segmentDAO = {
       return requiredRow((await selectSegments(eq(segments.id, id), tx))[0]);
     }),
 
-  delete: (id: string, projectId: string) =>
-    db.transaction(async (tx) => {
-      const [target] = await tx
-        .select({ id: segments.id })
-        .from(segments)
+  // One statement deletes the segment and touches every linked flag: its
+  // audience changes, so its version must move even when another segment
+  // remains. The touch reads flag_segments as it stood before the delete
+  // cascades. Returns whether the segment was in the project and went.
+  delete: async (id: string, projectId: string) => {
+    const deleted = db.$with("deleted").as(
+      db
+        .delete(segments)
         .where(and(eq(segments.id, id), eq(segments.projectId, projectId)))
-        .limit(1);
-      if (!target) return;
-      // Every linked flag changes audience, so its version must move even
-      // when another segment remains.
-      await touchFlagsForSegment(id, tx);
-      await tx.delete(segments).where(eq(segments.id, id));
-    }),
+        .returning({ id: segments.id }),
+    );
+    const touched = db.$with("touched").as(
+      db
+        .update(featureFlags)
+        .set({ updatedAt: sql`now()` })
+        .where(
+          inArray(
+            featureFlags.id,
+            db
+              .select({ id: flagSegments.flagId })
+              .from(flagSegments)
+              .where(
+                inArray(
+                  flagSegments.segmentId,
+                  db.select({ id: deleted.id }).from(deleted),
+                ),
+              ),
+          ),
+        )
+        .returning({ id: featureFlags.id }),
+    );
+    const rows = await db
+      .with(deleted, touched)
+      .select({ id: deleted.id })
+      .from(deleted);
+    return rows.length > 0;
+  },
+
+  // Each segment carries how many flags target it, so the UI never needs
+  // every flag to show it.
+  list: (options: { projectId: string; cursor?: string; limit?: number }) =>
+    db
+      .select({
+        ...segmentWithRules,
+        flagCount: sql<number>`(
+          select count(*)::int from ${flagSegments}
+          where ${flagSegments.segmentId} = ${segments.id}
+        )`,
+      })
+      .from(segments)
+      .where(
+        and(
+          eq(segments.projectId, options.projectId),
+          whereNotNull(lt, segments.id, options.cursor),
+        ),
+      )
+      .orderBy(desc(segments.id))
+      .limit(cursorLimit(options.limit)),
 
   // The project delete job's step: up to 200 of a deleted project's
   // segments, with their rules and flag links (cascade). Returns their ids,
@@ -200,14 +264,4 @@ export const segmentDAO = {
         ),
       )
       .returning({ id: segments.id }),
-
-  list: (options: { projectId: string; cursor?: string; limit?: number }) =>
-    selectSegments(
-      and(
-        eq(segments.projectId, options.projectId),
-        whereNotNull(lt, segments.id, options.cursor),
-      ),
-    )
-      .orderBy(desc(segments.id))
-      .limit(cursorLimit(options.limit)),
 };

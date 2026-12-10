@@ -11,7 +11,8 @@ import { migration as flagMetrics } from "./0010_flag_metrics";
 import { migration as flagExposures } from "./0011_flag_exposures";
 import { migration as metricsAppKey } from "./0012_metrics_app_key";
 import { migration as eventsLevel } from "./0013_events_level";
-import { migration as releaseProjections } from "./0014_release_projections";
+import { migration as flagTablesNats } from "./0014_flag_tables_nats";
+import { migration as releaseProjections } from "./0015_release_projections";
 
 // The ClickHouse schema, in the order the migrations apply.
 export const CLICKHOUSE_MIGRATIONS = [
@@ -28,6 +29,7 @@ export const CLICKHOUSE_MIGRATIONS = [
   flagExposures,
   metricsAppKey,
   eventsLevel,
+  flagTablesNats,
   releaseProjections,
 ];
 

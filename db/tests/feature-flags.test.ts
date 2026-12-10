@@ -15,26 +15,65 @@ const createSegment = (...args: Parameters<typeof segmentDAO.create>) =>
 
 const uniq = () => crypto.randomUUID().slice(0, 8);
 const projectId = async () => (await projectDAO.create({ name: "p" })).id;
+const etagOf = async (project: string) =>
+  requiredRow(await featureFlagDAO.servingConfig(project)).etag;
 
-describe("flag keys", () => {
+describe("flag create", () => {
   it("rejects a foreign segment without creating a flag or variants", async () => {
-    const project = await projectId();
-    const other = await projectId();
-    const foreign = await createSegment({ projectId: other, name: "foreign", rules: [] });
-    const key = `invalid-${uniq()}`;
-    await expect(featureFlagDAO.create({
-      projectId: project, key, type: "boolean", segments: [foreign.id],
-      variants: [{ key: "a", name: "A", value: true, weight: 100 }],
-    })).rejects.toBeInstanceOf(InvalidSegmentError);
-    expect(await featureFlagDAO.findByKeyForScope(key, project)).toBeUndefined();
+    const [project, other] = [await projectId(), await projectId()];
+    const foreign = await createSegment({ projectId: other, name: "foreign" });
+    await expect(
+      featureFlagDAO.create({
+        projectId: project,
+        key: `invalid-${uniq()}`,
+        type: "boolean",
+        segments: [foreign.id],
+        variants: [{ key: "a", name: "A", value: true, weight: 100 }],
+      }),
+    ).rejects.toBeInstanceOf(InvalidSegmentError);
+    expect(
+      await db.$count(featureFlags, eq(featureFlags.projectId, project)),
+    ).toBe(0);
   });
 
-  it("returns each requested segment once in its original order", async () => {
+  it("links each requested segment once, in the order supplied", async () => {
     const project = await projectId();
-    const a = await createSegment({ projectId: project, name: "a", rules: [] });
-    const b = await createSegment({ projectId: project, name: "b", rules: [] });
-    const flag = await createFlag({ projectId: project, key: `ordered-${uniq()}`, type: "boolean", segments: [b.id, a.id, b.id] });
+    const a = await createSegment({ projectId: project, name: "a" });
+    const b = await createSegment({ projectId: project, name: "b" });
+    const flag = await createFlag({
+      projectId: project,
+      key: `ordered-${uniq()}`,
+      type: "boolean",
+      segments: [b.id, a.id, b.id],
+    });
     expect(flag.segments).toEqual([b.id, a.id]);
+    expect(
+      (await featureFlagDAO.findById(flag.id, project))?.segments,
+    ).toEqual([b.id, a.id]);
+  });
+
+  it("returns the flag as stored, variants and rules included", async () => {
+    const project = await projectId();
+    const rule = { attribute: "user.plan", operator: "equals" as const, value: 1 };
+    const segment = await createSegment({
+      projectId: project,
+      name: "rules",
+      rules: [rule],
+    });
+    expect(segment.rules).toEqual([rule]);
+    const flag = await createFlag({
+      projectId: project,
+      key: `stored-${uniq()}`,
+      type: "json",
+      value: "{}",
+      variants: [
+        { key: "on", name: "On", value: { a: true }, weight: 12.5 },
+        { key: "off", name: "Off", value: false, weight: 0 },
+      ],
+    });
+    expect(flag).toEqual(
+      requiredRow(await featureFlagDAO.findById(flag.id, project)),
+    );
   });
 
   it("keeps a key unique within a project, and free across projects", async () => {
@@ -48,109 +87,83 @@ describe("flag keys", () => {
 });
 
 describe("flag segments join table", () => {
-  it("preserves the order the caller supplied", async () => {
+  it("detaches a deleted segment, moving the flag's version, once", async () => {
     const project = await projectId();
-    const first = await createSegment({
-      projectId: project,
-      name: `seg-a-${uniq()}`,
-      description: "",
-      rules: [],
-    });
-    const second = await createSegment({
-      projectId: project,
-      name: `seg-b-${uniq()}`,
-      description: "",
-      rules: [],
-    });
-
-    const flag = await createFlag({
-      projectId: project,
-      key: `ordered-${uniq()}`,
-      type: "boolean",
-      segments: [second.id, first.id],
-    });
-
-    expect(flag.segments).toEqual([second.id, first.id]);
-  });
-
-  it("detaches a deleted segment and leaves no audience", async () => {
-    const project = await projectId();
-    const only = await createSegment({
-      projectId: project,
-      name: `only-${uniq()}`,
-      description: "",
-      rules: [],
-    });
+    const only = await createSegment({ projectId: project, name: "only" });
     const flag = await createFlag({
       projectId: project,
       key: `detach-${uniq()}`,
       type: "boolean",
       segments: [only.id],
     });
-    expect(flag.segments).toEqual([only.id]);
 
-    const version = await featureFlagDAO.configVersion(project);
-    await segmentDAO.delete(only.id, crypto.randomUUID());
-    expect(await featureFlagDAO.configVersion(project)).toBe(version);
-    await segmentDAO.delete(only.id, project);
-    expect((await featureFlagDAO.findById(flag.id))!.segments).toEqual([]);
-    // The OFREP ETag moves, so SDKs refetch the narrowed audience.
-    expect(await featureFlagDAO.configVersion(project)).not.toBe(version);
+    const version = await etagOf(project);
+    // Another project's id deletes nothing.
+    expect(await segmentDAO.delete(only.id, crypto.randomUUID())).toBe(false);
+    expect(await etagOf(project)).toBe(version);
+    expect(await segmentDAO.delete(only.id, project)).toBe(true);
+    const after = requiredRow(await featureFlagDAO.findById(flag.id, project));
+    expect(after.segments).toEqual([]);
+    // Its audience changed, so its version moved and SDKs refetch.
+    expect(after.updatedAt > flag.updatedAt).toBe(true);
+    expect(await etagOf(project)).not.toBe(version);
+    // Already gone: nothing deleted, so the route publishes no change.
+    expect(await segmentDAO.delete(only.id, project)).toBe(false);
   });
 
   it("bumps linked flags only when the audience changes", async () => {
     const project = await projectId();
-    const segment = await createSegment({
-      projectId: project,
-      name: `touch-${uniq()}`,
-      rules: [],
-    });
+    const segment = await createSegment({ projectId: project, name: "touch" });
     const flag = await createFlag({
       projectId: project,
       key: `touch-${uniq()}`,
       type: "boolean",
       segments: [segment.id],
     });
+    const updatedAt = async () =>
+      requiredRow(await featureFlagDAO.findById(flag.id, project)).updatedAt;
 
-    await segmentDAO.update(segment.id, { name: "renamed", description: "d" });
-    expect((await featureFlagDAO.findById(flag.id))!.updatedAt).toBe(
-      flag.updatedAt,
-    );
+    await segmentDAO.update(segment.id, project, {
+      name: "renamed",
+      description: "d",
+    });
+    expect(await updatedAt()).toBe(flag.updatedAt);
 
-    await segmentDAO.update(segment.id, { match: "any" });
-    expect((await featureFlagDAO.findById(flag.id))!.updatedAt).not.toBe(
-      flag.updatedAt,
-    );
+    await segmentDAO.update(segment.id, project, { match: "any" });
+    expect(await updatedAt()).not.toBe(flag.updatedAt);
   });
 });
 
 describe("segmentDAO", () => {
-  it("updates a segment, keeps it on an empty patch, and ignores a missing one", async () => {
-    const segment = await createSegment({
-      projectId: await projectId(),
-      name: `before-${uniq()}`,
-      description: "",
-      rules: [],
-    });
+  it("updates a segment, keeps it on an empty patch, and finds no missing or foreign one", async () => {
+    const [project, other] = [await projectId(), await projectId()];
+    const segment = await createSegment({ projectId: project, name: "before" });
 
     expect(
-      (await segmentDAO.update(segment.id, { name: "merged" }))?.name,
+      (await segmentDAO.update(segment.id, project, { name: "merged" }))?.name,
     ).toBe("merged");
-    expect((await segmentDAO.update(segment.id, {}))?.name).toBe("merged");
+    expect((await segmentDAO.update(segment.id, project, {}))?.name).toBe(
+      "merged",
+    );
     expect(
-      await segmentDAO.update(crypto.randomUUID(), { name: "nope" }),
+      await segmentDAO.update(crypto.randomUUID(), project, { name: "nope" }),
     ).toBeUndefined();
-    expect(await segmentDAO.findById(crypto.randomUUID())).toBeUndefined();
+    expect(
+      await segmentDAO.update(segment.id, other, { name: "nope" }),
+    ).toBeUndefined();
   });
 
-  it("lists a project's segments a page at a time", async () => {
+  it("lists a project's segments a page at a time, with how many flags target each", async () => {
     const project = await projectId();
-    for (let index = 0; index < 3; index += 1)
-      await createSegment({
+    const used = await createSegment({ projectId: project, name: "used" });
+    const unused = await createSegment({ projectId: project, name: "unused" });
+    await createSegment({ projectId: project, name: "third" });
+    for (const key of ["a", "b"])
+      await createFlag({
         projectId: project,
-        name: `list-${index}-${uniq()}`,
-        description: "",
-        rules: [],
+        key: `${key}-${uniq()}`,
+        type: "boolean",
+        segments: [used.id],
       });
 
     const first = await segmentDAO.list({ projectId: project, limit: 1 });
@@ -161,20 +174,93 @@ describe("segmentDAO", () => {
       cursor: first[0]!.id,
     });
     expect(next[0]?.id).not.toBe(first[0]!.id);
-    expect(await segmentDAO.list({ projectId: project })).toHaveLength(3);
+    const listed = await segmentDAO.list({ projectId: project });
+    expect(listed).toHaveLength(3);
+    expect(
+      Object.fromEntries(listed.map((row) => [row.id, row.flagCount])),
+    ).toMatchObject({ [used.id]: 2, [unused.id]: 0 });
+  });
+
+  it("pages the flags using a segment, within the project", async () => {
+    const [project, other] = [await projectId(), await projectId()];
+    const group = await createSegment({ projectId: project, name: "audience" });
+    const using = [];
+    for (const key of ["first", "second"])
+      using.push(
+        await createFlag({
+          projectId: project,
+          key: `${key}-${uniq()}`,
+          type: "boolean",
+          segments: [group.id],
+        }),
+      );
+    await createFlag({
+      projectId: project,
+      key: `unrelated-${uniq()}`,
+      type: "boolean",
+    });
+
+    const page = await segmentDAO.listFlags({
+      projectId: project,
+      segmentId: group.id,
+      limit: 1,
+    });
+    const next = await segmentDAO.listFlags({
+      projectId: project,
+      segmentId: group.id,
+      limit: 1,
+      cursor: page[0]!.id,
+    });
+    expect([...page, ...next].map(({ id }) => id).sort()).toEqual(
+      using.map(({ id }) => id).sort(),
+    );
+    expect(
+      await segmentDAO.listFlags({ projectId: other, segmentId: group.id }),
+    ).toEqual([]);
+  });
+
+  it("loads a flag's segments with their rules, within the project", async () => {
+    const [project, other] = [await projectId(), await projectId()];
+    const rule = {
+      attribute: "user.country",
+      operator: "equals" as const,
+      value: "PT",
+    };
+    await createSegment({ projectId: project, name: "first", rules: [rule] });
+    const attached = await createSegment({
+      projectId: project,
+      name: "second",
+      rules: [rule],
+    });
+    const flag = await createFlag({
+      projectId: project,
+      key: `audience-${uniq()}`,
+      type: "boolean",
+      segments: [attached.id],
+    });
+
+    expect(await segmentDAO.listForFlag(flag.id, project)).toMatchObject([
+      { id: attached.id, name: "second", rules: [rule] },
+    ]);
+    expect(await segmentDAO.listForFlag(flag.id, other)).toEqual([]);
   });
 });
 
 describe("featureFlagDAO", () => {
-  it("filters a project's flags by status, type and key", async () => {
-    const project = await projectId();
-    const other = await projectId();
+  it("filters a project's flags by status, type, and key or description", async () => {
+    const [project, other] = [await projectId(), await projectId()];
     const flag = (projectId: string, key: string, type = "boolean") =>
       createFlag({ projectId, key, type });
     const match = await flag(project, "cov-a");
     await flag(project, "cov-b", "string");
     await flag(project, "other");
     await flag(other, "cov-a");
+    const described = await createFlag({
+      projectId: project,
+      key: "unnamed",
+      description: "New COV- page",
+      type: "boolean",
+    });
 
     expect(
       (
@@ -184,48 +270,49 @@ describe("featureFlagDAO", () => {
           type: "boolean",
           search: "COV-",
         })
-      ).map(({ id }) => id),
-    ).toEqual([match.id]);
-    expect(await featureFlagDAO.list({ projectId: project })).toHaveLength(3);
+      )
+        .map(({ id }) => id)
+        .sort(),
+    ).toEqual([match.id, described.id].sort());
+    expect(await featureFlagDAO.list({ projectId: project })).toHaveLength(4);
     expect(
       await featureFlagDAO.list({
         projectId: project,
-        cursor: crypto.randomUUID(),
+        cursor: "00000000-0000-0000-0000-000000000000",
       }),
     ).toEqual([]);
+    expect(await featureFlagDAO.countByStatus(project)).toEqual([
+      { status: "draft", count: 4 },
+    ]);
   });
 
-  it("pages flags newest-updated first", async () => {
+  it("pages flags newest first by id, unmoved by edits", async () => {
     const project = await projectId();
     const ids = [];
-    for (const day of ["01", "02", "03"])
+    for (const key of ["old", "mid", "new"])
       ids.unshift(
-        (
-          await createFlag({
-            projectId: project,
-            key: `page-${day}`,
-            type: "boolean",
-            updatedAt: `2025-01-${day}T00:00:00.000Z`,
-          })
-        ).id,
+        (await createFlag({ projectId: project, key, type: "boolean" })).id,
       );
+    // Editing the oldest flag does not bring it to the top.
+    await featureFlagDAO.updateMerged(requiredRow(ids[2]), project, () => ({
+      description: "edited",
+    }));
 
     const seen = [];
     let cursor: string | undefined;
-    for (let page = 0; page < 4; page += 1) {
+    for (let page = 0; page < 3; page += 1) {
       const rows = await featureFlagDAO.list({
         projectId: project,
         limit: 1,
         cursor,
       });
       seen.push(...rows.map(({ id }) => id));
-      cursor = rows[0]?.id;
-      if (!cursor) break;
+      cursor = rows.at(-1)?.id;
     }
     expect(seen).toEqual(ids);
   });
 
-  it("finds and lists flags only within their project", async () => {
+  it("finds flags and serves the config only within their project", async () => {
     const [first, second] = [await projectId(), await projectId()];
     const flag = await createFlag({
       projectId: first,
@@ -238,33 +325,36 @@ describe("featureFlagDAO", () => {
       type: "boolean",
     });
 
-    expect((await featureFlagDAO.findByKeyForScope("scoped", first))?.id).toBe(
-      flag.id,
-    );
+    expect((await featureFlagDAO.findById(flag.id, second))).toBeUndefined();
     expect(
-      await featureFlagDAO.findByKeyForScope("scoped", crypto.randomUUID()),
-    ).toBeUndefined();
-    expect(
-      (await featureFlagDAO.listForScope(first)).map(({ id }) => id),
+      (await featureFlagDAO.findByIds([flag.id, other.id], first)).map(
+        ({ id }) => id,
+      ),
     ).toEqual([flag.id]);
-    expect(other.id).not.toBe(flag.id);
+    const config = requiredRow(await featureFlagDAO.servingConfig(first));
+    expect(config.flags.map(({ id }) => id)).toEqual([flag.id]);
+    expect(config.etag).toMatch(/^"[0-9a-f]{32}"$/);
+    expect(
+      await featureFlagDAO.servingConfig(crypto.randomUUID()),
+    ).toBeUndefined();
   });
 
-  it("merges variants and segments, and deletes only within the project", async () => {
+  it("merges variants and segments within the project, and deletes only drafts within it", async () => {
     const [project, other] = [await projectId(), await projectId()];
-    const segment = await createSegment({
-      projectId: project,
-      name: `cov-seg-${uniq()}`,
-      description: "",
-      rules: [],
-    });
+    const segment = await createSegment({ projectId: project, name: "cov" });
     const flag = await createFlag({
       projectId: project,
       key: "update",
       type: "boolean",
     });
 
-    const updated = await featureFlagDAO.updateMerged(flag.id, () => ({
+    // Another project's id finds nothing to update.
+    expect(
+      await featureFlagDAO.updateMerged(flag.id, other, () => ({
+        description: "Nope",
+      })),
+    ).toBeUndefined();
+    const updated = await featureFlagDAO.updateMerged(flag.id, project, () => ({
       description: "Updated",
       segments: [segment.id],
       variants: [
@@ -276,14 +366,24 @@ describe("featureFlagDAO", () => {
       segments: [segment.id],
       variants: [{ key: "control" }],
     });
-    expect(
-      await featureFlagDAO.updateMerged(crypto.randomUUID(), () => ({})),
-    ).toBeUndefined();
 
-    await featureFlagDAO.delete(flag.id, other);
-    expect(await featureFlagDAO.findById(flag.id)).toBeDefined();
-    await featureFlagDAO.delete(flag.id, project);
-    expect(await featureFlagDAO.findById(flag.id)).toBeUndefined();
+    expect(await featureFlagDAO.delete(flag.id, other)).toBeUndefined();
+    expect(await featureFlagDAO.findById(flag.id, project)).toBeDefined();
+    await featureFlagDAO.updateMerged(flag.id, project, () => ({
+      status: "active",
+    }));
+    expect(await featureFlagDAO.delete(flag.id, project)).toEqual({
+      status: "active",
+      deleted: false,
+    });
+    await featureFlagDAO.updateMerged(flag.id, project, () => ({
+      status: "draft",
+    }));
+    expect(await featureFlagDAO.delete(flag.id, project)).toEqual({
+      status: "draft",
+      deleted: true,
+    });
+    expect(await featureFlagDAO.findById(flag.id, project)).toBeUndefined();
   });
 });
 
@@ -292,12 +392,18 @@ describe("a deleted project's flags and segments", () => {
     const project = await projectId();
     await projectDAO.delete(project);
     expect(
-      await featureFlagDAO.create({ projectId: project, key: "late", type: "boolean" }),
+      await featureFlagDAO.create({
+        projectId: project,
+        key: "late",
+        type: "boolean",
+      }),
     ).toBeUndefined();
     expect(
-      await segmentDAO.create({ projectId: project, name: "late", rules: [] }),
+      await segmentDAO.create({ projectId: project, name: "late" }),
     ).toBeUndefined();
-    expect(await db.$count(featureFlags, eq(featureFlags.projectId, project))).toBe(0);
+    expect(
+      await db.$count(featureFlags, eq(featureFlags.projectId, project)),
+    ).toBe(0);
     expect(await db.$count(segments, eq(segments.projectId, project))).toBe(0);
   });
 
@@ -310,28 +416,22 @@ describe("a deleted project's flags and segments", () => {
         type: "boolean",
       })),
     );
-    await createSegment({ projectId: project, name: "s", rules: [] });
-    const live = await featureFlagDAO.configVersion(project);
+    await createSegment({ projectId: project, name: "s" });
 
     // A live project's are never taken.
     expect(await featureFlagDAO.deleteByProject(project)).toEqual([]);
     expect(await segmentDAO.deleteByProject(project)).toEqual([]);
 
     await projectDAO.delete(project);
-    expect(await featureFlagDAO.listForScope(project)).toEqual([]);
-    expect(await featureFlagDAO.findByKeyForScope("f0", project)).toBeUndefined();
-    expect(await segmentDAO.listForScope(project)).toEqual([]);
-    // The ETag moves to the empty digest, as no flag serves.
-    expect(await featureFlagDAO.configVersion(project)).not.toBe(live);
-    expect(await featureFlagDAO.configVersion(project)).toBe(
-      `"${new Bun.CryptoHasher("md5").update("").digest("hex")}"`,
-    );
+    expect(await featureFlagDAO.servingConfig(project)).toBeUndefined();
 
     expect(await featureFlagDAO.deleteByProject(project)).toHaveLength(200);
     expect(await featureFlagDAO.deleteByProject(project)).toHaveLength(1);
     expect(await featureFlagDAO.deleteByProject(project)).toEqual([]);
     expect(await segmentDAO.deleteByProject(project)).toHaveLength(1);
     expect(await segmentDAO.deleteByProject(project)).toEqual([]);
-    expect(await db.$count(featureFlags, eq(featureFlags.projectId, project))).toBe(0);
+    expect(
+      await db.$count(featureFlags, eq(featureFlags.projectId, project)),
+    ).toBe(0);
   });
 });

@@ -122,19 +122,16 @@ describe("Flag promote and users", () => {
       async () => {
         const response = await api(
           "GET",
-          `/api/projects/${testServer.projectId}/feature-flags/results`,
+          `/api/projects/${testServer.projectId}/feature-flags/${flag.id}/results`,
         );
-        const body = (await response.json()) as Record<
-          string,
-          {
-            variants: Array<{
-              key: string;
-              participants: number;
-              conversions: number;
-            }>;
-          }
-        >;
-        return body[flag.id]?.variants ?? [];
+        const body = (await response.json()) as {
+          variants: Array<{
+            key: string;
+            participants: number;
+            conversions: number;
+          }>;
+        };
+        return body.variants;
       },
       (variants) =>
         variants.reduce((sum, variant) => sum + variant.participants, 0) ===

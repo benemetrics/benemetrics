@@ -1,12 +1,12 @@
 /**
  * Integration: flag measurement across services. OFREP evaluations and
- * tracked conversions land in ClickHouse and come back as results; flag
- * changes and the heartbeat reach SDKs over NATS-backed SSE. Evaluation,
+ * tracked conversions reach ClickHouse through NATS and come back as
+ * results; flag changes reach SDKs over NATS-backed SSE, with the ETag the
+ * cache now serves, and each stream pings on its own timer. Evaluation,
  * the statistics and the route checks are unit tests.
  */
 
 import { describe, it, expect, beforeAll } from "bun:test";
-import { FLAG_PING, nats } from "../nats";
 import {
   handleFetch as fetch,
   startTestApp,
@@ -14,6 +14,7 @@ import {
   type TestApp,
   makeApiRequest,
   uniq,
+  waitFor,
 } from "./test-helpers";
 
 const admin = makeApiRequest(() => TEST_ORIGIN);
@@ -72,25 +73,37 @@ async function activeFlag(): Promise<{ id: string; key: string }> {
   return flag;
 }
 
-async function results(flagId: string): Promise<VariantResult[]> {
-  const response = await admin(
-    "GET",
-    `/api/projects/${app.projectId}/feature-flags/results`,
-  );
-  expect(response.status).toBe(200);
-  return (
-    (await response.json()) as Record<string, { variants: VariantResult[] }>
-  )[flagId]!.variants;
-}
-
 const total = (variants: VariantResult[], field: keyof VariantResult) =>
   variants.reduce((sum, variant) => sum + (variant[field] as number), 0);
 
-/** Reads the event stream until it carries `marker`. */
+// Exposures and conversions reach ClickHouse through NATS, so the stats
+// catch up a moment after the requests: wait until the totals settle.
+async function settledResults(
+  flagId: string,
+  participants: number,
+  conversions: number,
+): Promise<VariantResult[]> {
+  return await waitFor(
+    async () => {
+      const response = await admin(
+        "GET",
+        `/api/projects/${app.projectId}/feature-flags/${flagId}/results`,
+      );
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { variants: VariantResult[] })
+        .variants;
+    },
+    (variants) =>
+      total(variants, "participants") === participants &&
+      total(variants, "conversions") === conversions,
+  );
+}
+
+/** Reads the event stream until it carries `marker`, poking every 100ms. */
 async function readUntil(
   response: Response,
   marker: string,
-  poke: () => unknown,
+  poke: () => unknown = () => {},
 ): Promise<string> {
   const reader = response.body!.getReader();
   const decoder = new TextDecoder();
@@ -132,7 +145,7 @@ describe("flag measurement", () => {
         ).status,
       ).toBe(200);
 
-    const variants = await results(flag.id);
+    const variants = await settledResults(flag.id, 20, 1);
     expect(total(variants, "participants")).toBe(20);
     expect(total(variants, "conversions")).toBe(1);
   });
@@ -147,7 +160,7 @@ describe("flag measurement", () => {
     expect(tracked.status).toBe(200);
     const { variantKey } = (await tracked.json()) as { variantKey: string };
 
-    const variants = await results(flag.id);
+    const variants = await settledResults(flag.id, 1, 1);
     expect(
       variants.find((variant) => variant.key === variantKey),
     ).toMatchObject({ participants: 1, conversions: 1 });
@@ -168,14 +181,22 @@ describe("flag event stream", () => {
         { description: uniq() },
       ),
     );
-    expect(buffer).toContain('"type":"refetchEvaluation"');
-    expect(buffer).toContain('"etag"');
+    // The event carries the ETag the writer filled the cache under, so it
+    // is the one evaluation now serves.
+    const event = JSON.parse(
+      buffer
+        .split("\n")
+        .find((line) => line.includes('"type":"refetchEvaluation"'))!
+        .replace(/^data:\s*/, ""),
+    ) as { etag: string };
+    const evaluated = await sdk("/ofrep/v1/evaluate/flags", {
+      context: { targetingKey: "sse-user" },
+    });
+    expect(evaluated.headers.get("etag")).toBe(event.etag);
   }, 30000);
 
-  it("sends a PING on each heartbeat", async () => {
+  it("pings on the stream's own keepalive", async () => {
     const stream = await sdk("/ofrep/v1/events");
-    expect(
-      await readUntil(stream, '"type":"ping"', () => nats.publish(FLAG_PING)),
-    ).toContain('"type":"ping"');
+    expect(await readUntil(stream, '"type":"ping"')).toContain('"type":"ping"');
   }, 30000);
 });

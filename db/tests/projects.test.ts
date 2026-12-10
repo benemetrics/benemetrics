@@ -239,8 +239,9 @@ describe("projectDAO", () => {
     const channel = requiredRow(
       await alertChannelDAO.create({ name: "c", type: "webhook", projectId: id }),
     );
-    expect(await featureFlagDAO.listForScope(id)).toHaveLength(1);
-    expect(await segmentDAO.listForScope(id)).toHaveLength(1);
+    expect(
+      (await featureFlagDAO.servingConfig(id))?.segments,
+    ).toHaveLength(1);
     expect(await alertChannelDAO.findById(channel.id)).toBeDefined();
 
     expect(await projectDAO.delete(id, 3_600_000)).toEqual({ id });
@@ -254,8 +255,7 @@ describe("projectDAO", () => {
     // flags and segments no longer serve, and the channels deliver nothing.
     expect(await appDAO.findById(app.id)).toBeDefined();
     expect(await db.$count(featureFlags, eq(featureFlags.projectId, id))).toBe(1);
-    expect(await featureFlagDAO.listForScope(id)).toEqual([]);
-    expect(await segmentDAO.listForScope(id)).toEqual([]);
+    expect(await featureFlagDAO.servingConfig(id)).toBeUndefined();
     expect(await alertChannelDAO.findById(channel.id)).toBeUndefined();
     // An inactive project cannot be copied or reached through a new link.
     const rule = await permissionRuleDAO.create({ name: "r", group: "g", isEnabled: true, projectIds: [id] });

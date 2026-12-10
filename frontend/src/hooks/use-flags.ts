@@ -2,71 +2,79 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import type { ProjectRecord } from "@/hooks/use-projects";
 import { useResource } from "@/hooks/use-resource";
-import { fetchAllPages } from "@/lib/pagination";
-import type { BackendFlag, BackendSegment } from "@/lib/flag-view";
-import type { FlagResults } from "shared/feature-flags";
+import type { FeatureFlagStatus, FlagResults } from "shared/feature-flags";
 
+// Flags and segments load page by page separately from the header.
 export function useProjectFlags(projectId: string | undefined) {
   return useResource(
     async (signal) => {
-      const [project, flags, segments, apps, results] = await Promise.all([
+      const [project, counts] = await Promise.all([
         api.get<ProjectRecord>(`/api/projects/${projectId}`, signal),
-        fetchAllPages<BackendFlag>(
-          `/api/projects/${projectId}/feature-flags`,
+        api.get<Array<{ status: FeatureFlagStatus; count: number }>>(
+          `/api/projects/${projectId}/feature-flags/counts`,
           signal,
-          (flag) => flag.id,
         ),
-        fetchAllPages<BackendSegment>(
-          `/api/projects/${projectId}/feature-flags/segments`,
-          signal,
-          (segment) => segment.id,
-        ),
-        // Any app in the project can authorize the project's flag SSE
-        // stream; the public key is the DSN key, not a secret.
-        api.get<Array<{ publicKey: string }>>(`/api/projects/${projectId}/apps?limit=1`, signal),
-        api
-          .get<Record<string, FlagResults>>(
-            `/api/projects/${projectId}/feature-flags/results`,
-            signal,
-          )
-          .catch(() => ({}) as Record<string, FlagResults>),
       ]);
-      return { project, flags, segments, results, livePublicKey: apps[0]?.publicKey ?? null };
+      return { project, counts };
     },
     [projectId],
     { enabled: !!projectId, fallbackError: "Failed to load feature flags." },
   );
 }
 
-export function useFlagLiveUpdates(publicKey: string | null, onRefetch: () => void): boolean {
-  const [connected, setConnected] = useState(false);
+// Refresh the selected flag as measurements arrive in ClickHouse.
+export function useFlagResults(projectId: string, flagId: string, updatedAt: string) {
+  const { data, reload } = useResource(
+    (signal) =>
+      api.get<FlagResults>(`/api/projects/${projectId}/feature-flags/${flagId}/results`, signal),
+    [projectId, flagId, updatedAt],
+  );
+  // A background tab does not poll ClickHouse.
   useEffect(() => {
-    if (!publicKey || typeof EventSource === "undefined") {
-      setConnected(false);
-      return;
-    }
-    const source = new EventSource(`/ofrep/v1/events?sentry_key=${encodeURIComponent(publicKey)}`);
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const schedule = () => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = null;
-        onRefetch();
-      }, 300);
-    };
-    const onMessage = (event: MessageEvent<string>) => {
+    const timer = setInterval(() => {
+      if (!document.hidden) reload();
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [projectId, flagId, reload]);
+  return data ?? undefined;
+}
+
+export function useFlagWinners(projectId: string, flags: Array<{ id: string; updatedAt: string }>) {
+  const [winners, setWinners] = useState<Record<string, string>>({});
+  const flagIds = flags.map((flag) => flag.id).join(",");
+  const versions = flags.map((flag) => flag.updatedAt).join(",");
+  // The previous winners stay on screen until the refetch replaces them, so
+  // an edit or a filter change does not blank every trophy.
+  useEffect(() => {
+    if (!flagIds) return;
+    const controller = new AbortController();
+    const ids = flagIds.split(",");
+    const load = async () => {
       try {
-        const data = JSON.parse(event.data) as { type?: unknown };
-        if (data.type === "refetchEvaluation") schedule();
-      } catch {}
+        const pages = await Promise.all(
+          Array.from({ length: Math.ceil(ids.length / 50) }, (_, index) => {
+            const query = new URLSearchParams({
+              ids: ids.slice(index * 50, (index + 1) * 50).join("|"),
+            });
+            return api.get<Record<string, string>>(
+              `/api/projects/${projectId}/feature-flags/winners?${query}`,
+              controller.signal,
+            );
+          }),
+        );
+        if (!controller.signal.aborted) setWinners(Object.assign({}, ...pages));
+      } catch {
+        // Keep the flag list usable when results are unavailable.
+      }
     };
-    source.onopen = () => setConnected(true);
-    source.onerror = () => setConnected(false);
-    source.onmessage = onMessage;
+    void load();
+    const timer = setInterval(() => {
+      if (!document.hidden) void load();
+    }, 30_000);
     return () => {
-      if (timer) clearTimeout(timer);
-      source.close();
+      controller.abort();
+      clearInterval(timer);
     };
-  }, [publicKey, onRefetch]);
-  return connected;
+  }, [projectId, flagIds, versions]);
+  return winners;
 }

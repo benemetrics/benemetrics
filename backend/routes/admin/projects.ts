@@ -39,11 +39,12 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
     { params: arktype({ projectId: "string.uuid" }) },
     (project) =>
       project
-        // Deleted at once, with its flags, segments, channels and links, in
-        // the statement that queues its job (backend/jobs), which deletes
-        // the apps left behind, whatever their number, and with `purge` its
-        // purge, an hour later. The purge is asked with the delete: a
-        // repeat deletes nothing, so it queues nothing and forgets nothing.
+        // Marked inactive, with its links removed, in the statement that
+        // queues its job (backend/jobs), which deletes its flags, segments,
+        // channels and apps, whatever their number, then the project, and
+        // with `purge` its purge, an hour later. The purge is asked with the
+        // delete: a repeat changes nothing, so it queues nothing and forgets
+        // nothing. Forgetting its flag config stops OFREP serving it at once.
         .delete(
           "/",
           async ({ params: { projectId }, query }) => {
@@ -53,7 +54,10 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
                 query.purge === "true" ? purgeDelayMs() : undefined,
               )
             )
-              await forget(keys.scopes);
+              await Promise.all([
+                forget(keys.scopes),
+                forget(keys.flags(projectId)),
+              ]);
           },
           { query: arktype({ purge: "'true' | 'false'?" }) },
         )

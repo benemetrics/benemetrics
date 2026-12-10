@@ -1,18 +1,22 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { appDAO } from "db/dao/apps";
-import { featureFlagDAO, type FeatureFlagRow } from "db/dao/feature-flags";
-import { segmentDAO } from "db/dao/feature-flags/segments";
+import {
+  featureFlagDAO,
+  type FeatureFlagRow,
+  type ServingSegment,
+} from "db/dao/feature-flags";
 import { scopeDAO } from "db/dao/permissions/scope";
 import { flagExposureDAO } from "clickhouse/dao/flag-exposures";
 import { flagMetricDAO } from "clickhouse/dao/flag-metrics";
+import { flagResultDAO } from "clickhouse/dao/flag-results";
 import {
   evaluateFlag,
   isSegmentMatch,
   matchedSegmentIds,
 } from "../domain/flag-evaluation";
-import { computeResults } from "../domain/flag-stats";
+import { computeResults, computeWinners } from "../domain/flag-stats";
 import * as flagStats from "../domain/flag-stats";
-import { nats } from "../nats";
+import { metrics, nats, TOPICS } from "../nats";
 import { api } from "../api";
 import { call, signIn } from "./helpers";
 
@@ -132,17 +136,13 @@ describe("targeting operators", () => {
 });
 
 describe("matchedSegmentIds", () => {
-  it("keeps the project's segments whose rules the user matches", async () => {
-    const segment = (id: string, rules: unknown[], match = "all") => ({
-      id,
-      projectId,
-      name: id,
-      description: "",
-      match,
-      rules,
-      updatedAt: "2026-12-09T00:00:00.000Z",
-    });
-    const listForScope = spyOn(segmentDAO, "listForScope").mockResolvedValue([
+  it("keeps the segments whose rules the user matches", () => {
+    const segment = (
+      id: string,
+      rules: ServingSegment["rules"],
+      match = "all",
+    ): ServingSegment => ({ id, match, rules });
+    const segments = [
       segment("pro", [
         { attribute: "user.plan", operator: "equals", value: "pro" },
       ]),
@@ -155,32 +155,14 @@ describe("matchedSegmentIds", () => {
         ],
         "any",
       ),
-    ] as never);
+    ];
 
-    expect(await matchedSegmentIds(projectId, "u", { plan: "pro" })).toEqual(
+    expect(matchedSegmentIds(segments, "u", { plan: "pro" })).toEqual(
       new Set(["pro", "everyone", "any"]),
     );
-    expect(await matchedSegmentIds(projectId, "u", { plan: "free" })).toEqual(
+    expect(matchedSegmentIds(segments, "u", { plan: "free" })).toEqual(
       new Set(["everyone"]),
     );
-    expect(listForScope).toHaveBeenCalledWith(projectId, undefined);
-  });
-
-  it("walks the project's segments a page at a time", async () => {
-    const segments = Array.from({ length: 201 }, (_, i) => ({
-      id: `s-${String(i).padStart(3, "0")}`,
-      match: "all",
-      rules: [],
-    }));
-    const listForScope = spyOn(segmentDAO, "listForScope")
-      .mockResolvedValueOnce(segments.slice(0, 200) as never)
-      .mockResolvedValueOnce(segments.slice(200) as never);
-
-    expect((await matchedSegmentIds(projectId, "u")).size).toBe(201);
-    expect(listForScope.mock.calls).toEqual([
-      [projectId, undefined],
-      [projectId, "s-199"],
-    ]);
   });
 });
 
@@ -251,26 +233,24 @@ describe("evaluateFlag", () => {
 });
 
 describe("computeResults", () => {
-  const counts = (flagId: string, control: number, treatment: number) => [
-    { flagId, variantKey: "control", count: control },
-    { flagId, variantKey: "treatment", count: treatment },
+  const counts = (control: number, treatment: number) => [
+    { variantKey: "control", count: control },
+    { variantKey: "treatment", count: treatment },
   ];
 
   it("finds a significant winner against the arm serving the default", async () => {
     const flag = makeFlag();
-    spyOn(flagExposureDAO, "countByFlags").mockResolvedValue(
-      counts(flag.id, 100, 100),
+    const exposures = spyOn(flagExposureDAO, "countByFlag").mockResolvedValue(
+      counts(100, 100),
     );
-    spyOn(flagMetricDAO, "countByFlags").mockResolvedValue([
-      ...counts(flag.id, 20, 100).map((row) => ({
-        ...row,
-        metricName: "conversion",
-      })),
-      // Another metric never counts toward the primary one.
-      { flagId: flag.id, variantKey: "control", count: 100, metricName: "x" },
-    ]);
+    const conversions = spyOn(flagMetricDAO, "countByFlag").mockResolvedValue(
+      counts(20, 100),
+    );
 
-    const results = (await computeResults([flag]))[flag.id]!;
+    const results = await computeResults(flag);
+    expect(exposures).toHaveBeenCalledWith(projectId, flag.id);
+    // Conversions count on the flag's primary metric only.
+    expect(conversions).toHaveBeenCalledWith(projectId, flag.id, "conversion");
     const [control, treatment] = results.variants;
     expect(control).toMatchObject({ participants: 100, conversionRate: 0.2 });
     expect(control!.pValue).toBeUndefined();
@@ -291,18 +271,13 @@ describe("computeResults", () => {
 
   it("recommends continuing at equal rates, and shows the default arm's servings", async () => {
     const flag = makeFlag();
-    spyOn(flagExposureDAO, "countByFlags").mockResolvedValue([
-      ...counts(flag.id, 50, 50),
-      { flagId: flag.id, variantKey: "default", count: 3 },
+    spyOn(flagExposureDAO, "countByFlag").mockResolvedValue([
+      ...counts(50, 50),
+      { variantKey: "default", count: 3 },
     ]);
-    spyOn(flagMetricDAO, "countByFlags").mockResolvedValue(
-      counts(flag.id, 25, 25).map((row) => ({
-        ...row,
-        metricName: "conversion",
-      })),
-    );
+    spyOn(flagMetricDAO, "countByFlag").mockResolvedValue(counts(25, 25));
 
-    const results = (await computeResults([flag]))[flag.id]!;
+    const results = await computeResults(flag);
     expect(results.variants.map(({ key }) => key)).toEqual([
       "control",
       "treatment",
@@ -313,6 +288,38 @@ describe("computeResults", () => {
       confidence: "low",
       action: "continue",
     });
+  });
+});
+
+describe("computeWinners", () => {
+  it("names each flag's winner from one query, leaving out flags with none", async () => {
+    const [winning, even] = [makeFlag(), makeFlag({ key: "even" })];
+    const rows = (
+      flagId: string,
+      kind: "participants" | "conversions",
+      control: number,
+      treatment: number,
+    ) => [
+      { flagId, kind, variantKey: "control", count: control },
+      { flagId, kind, variantKey: "treatment", count: treatment },
+    ];
+    const countByFlags = spyOn(flagResultDAO, "countByFlags").mockResolvedValue(
+      [
+        ...rows(winning.id, "participants", 100, 100),
+        ...rows(winning.id, "conversions", 20, 100),
+        ...rows(even.id, "participants", 50, 50),
+        ...rows(even.id, "conversions", 25, 25),
+      ],
+    );
+
+    expect(await computeWinners([winning, even])).toEqual({
+      [winning.id]: "treatment",
+    });
+    expect(countByFlags).toHaveBeenCalledWith(projectId, [winning, even]);
+    // No flags, no query.
+    countByFlags.mockClear();
+    expect(await computeWinners([])).toEqual({});
+    expect(countByFlags).not.toHaveBeenCalled();
   });
 });
 
@@ -333,23 +340,24 @@ function sdk(
 const withKey = (path: string) =>
   `${path}${path.includes("?") ? "&" : "?"}sentry_key=${publicKey}`;
 
-function sdkApp() {
+/** The app's project serving `flags`, from the cache (a miss loads it). */
+function sdkApp(flags: FeatureFlagRow[] = [], etag = '"v1"') {
   spyOn(appDAO, "findByPublicKey").mockResolvedValue({
     id: crypto.randomUUID(),
     projectId,
     publicKey,
   } as never);
-  spyOn(segmentDAO, "listForScope").mockResolvedValue([
-    { id: audience, projectId, match: "all", rules: [] },
-  ] as never);
-  return spyOn(flagExposureDAO, "record").mockResolvedValue();
+  const config = spyOn(featureFlagDAO, "servingConfig").mockResolvedValue({
+    flags,
+    segments: [{ id: audience, match: "all", rules: [] }],
+    etag,
+  });
+  return { config, push: spyOn(metrics, "push").mockReturnValue() };
 }
 
 describe("OFREP evaluation", () => {
   it("takes the key in the query or X-Sentry-Auth, never X-API-Key or Bearer (401)", async () => {
     sdkApp();
-    spyOn(featureFlagDAO, "configVersion").mockResolvedValue('"v1"');
-    spyOn(featureFlagDAO, "listForScope").mockResolvedValue([]);
     const body = { context: { targetingKey: "u" } };
 
     expect((await sdk(withKey("/ofrep/v1/evaluate/flags"), body)).status).toBe(
@@ -372,14 +380,9 @@ describe("OFREP evaluation", () => {
   });
 
   it("evaluates the project's flags, logging exposures for active ones only", async () => {
-    const record = sdkApp();
-    spyOn(featureFlagDAO, "configVersion").mockResolvedValue('"v1"');
     const active = makeFlag();
     const draft = makeFlag({ key: "draft", status: "draft" });
-    const listForScope = spyOn(
-      featureFlagDAO,
-      "listForScope",
-    ).mockResolvedValue([active, draft]);
+    const { config, push } = sdkApp([active, draft]);
 
     const response = await sdk(withKey("/ofrep/v1/evaluate/flags"), {
       context: { targetingKey: "u" },
@@ -392,7 +395,7 @@ describe("OFREP evaluation", () => {
       metadata: unknown;
       eventStreams: Array<{ url: string }>;
     };
-    expect(listForScope).toHaveBeenCalledWith(projectId, undefined);
+    expect(config).toHaveBeenCalledWith(projectId);
     const served = evaluateFlag(active, "u", new Set([audience]));
     expect(flags).toEqual([
       {
@@ -412,19 +415,19 @@ describe("OFREP evaluation", () => {
     ] as never);
     expect(metadata).toEqual({ version: '"v1"' });
     expect(eventStreams[0]!.url).toContain(`sentry_key=${publicKey}`);
-    expect(record).toHaveBeenCalledWith([
-      expect.objectContaining({
+    // One batch onto NATS, never awaited on ClickHouse.
+    expect(push).toHaveBeenCalledWith(TOPICS.FLAG_EXPOSURES, [
+      {
+        projectId,
         flagId: active.id,
         userId: "u",
         variantKey: served.variantKey,
-      }),
+      },
     ]);
   });
 
-  it("answers a matching ETag with an empty 304", async () => {
-    sdkApp();
-    spyOn(featureFlagDAO, "configVersion").mockResolvedValue('"v1"');
-    const listForScope = spyOn(featureFlagDAO, "listForScope");
+  it("answers a matching ETag with an empty 304, logging nothing", async () => {
+    const { push } = sdkApp([makeFlag()]);
     const body = { context: { targetingKey: "u" } };
 
     for (const [path, headers] of [
@@ -436,15 +439,23 @@ describe("OFREP evaluation", () => {
       expect(response.status).toBe(304);
       expect(await response.text()).toBe("");
     }
-    expect(listForScope).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("answers 404 once the project is gone or being deleted", async () => {
+    sdkApp().config.mockResolvedValue(undefined);
+    expect(
+      (
+        await sdk(withKey("/ofrep/v1/evaluate/flags"), {
+          context: { targetingKey: "u" },
+        })
+      ).status,
+    ).toBe(404);
   });
 
   it("evaluates one flag like the bulk route, and answers an unknown key with FLAG_NOT_FOUND (404)", async () => {
-    sdkApp();
     const flag = makeFlag();
-    const find = spyOn(featureFlagDAO, "findByKeyForScope").mockResolvedValue(
-      flag,
-    );
+    sdkApp([flag]);
 
     const response = await sdk(withKey("/ofrep/v1/evaluate/flags/checkout"), {
       context: { targetingKey: "user-1" },
@@ -456,7 +467,6 @@ describe("OFREP evaluation", () => {
       variant: served.variantKey,
       reason: "SPLIT",
     });
-    expect(find).toHaveBeenCalledWith("checkout", projectId);
 
     // No targeting key buckets the empty key.
     const anonymous = await sdk(withKey("/ofrep/v1/evaluate/flags/checkout"), {
@@ -466,7 +476,6 @@ describe("OFREP evaluation", () => {
       variant: evaluateFlag(flag, "", new Set([audience])).variantKey,
     });
 
-    find.mockResolvedValue(undefined);
     const missing = await sdk(withKey("/ofrep/v1/evaluate/flags/missing"), {});
     expect(missing.status).toBe(404);
     expect(await missing.json()).toMatchObject({
@@ -478,10 +487,8 @@ describe("OFREP evaluation", () => {
 
 describe("flag tracking", () => {
   it("records the conversion under the user's current bucket, with its exposure", async () => {
-    const recordExposure = sdkApp();
     const flag = makeFlag();
-    spyOn(featureFlagDAO, "findByKeyForScope").mockResolvedValue(flag);
-    const recordMetric = spyOn(flagMetricDAO, "record").mockResolvedValue();
+    const { push } = sdkApp([flag]);
 
     const response = await sdk(withKey("/api/benemetrics/flags/track"), {
       flagKey: "checkout",
@@ -491,36 +498,37 @@ describe("flag tracking", () => {
     expect(response.status).toBe(200);
     const { variantKey } = evaluateFlag(flag, "ghost", new Set([audience]));
     expect(await response.json()).toEqual({ flagKey: "checkout", variantKey });
-    expect(recordExposure).toHaveBeenCalledWith([
-      expect.objectContaining({ flagId: flag.id, userId: "ghost", variantKey }),
-    ]);
-    expect(recordMetric).toHaveBeenCalledWith(
-      expect.objectContaining({
-        flagId: flag.id,
-        userId: "ghost",
-        variantKey,
-        metricName: "conversion",
-        value: 1,
-      }),
-    );
+    const exposure = { projectId, flagId: flag.id, userId: "ghost", variantKey };
+    expect(push.mock.calls).toEqual([
+      [TOPICS.FLAG_EXPOSURES, exposure],
+      [
+        TOPICS.FLAG_METRICS,
+        { ...exposure, metricName: "conversion", value: 1 },
+      ],
+    ] as never);
   });
 
   it("answers an unknown flag with 404 and an inactive one with 400", async () => {
-    sdkApp();
-    const find = spyOn(featureFlagDAO, "findByKeyForScope").mockResolvedValue(
-      undefined,
-    );
-    const recordMetric = spyOn(flagMetricDAO, "record");
-    const body = { flagKey: "checkout", userId: "u", metric: "conversion" };
+    const { push } = sdkApp([makeFlag({ key: "paused", status: "paused" })]);
+    const body = { userId: "u", metric: "conversion" };
 
     expect(
-      (await sdk(withKey("/api/benemetrics/flags/track"), body)).status,
+      (
+        await sdk(withKey("/api/benemetrics/flags/track"), {
+          ...body,
+          flagKey: "checkout",
+        })
+      ).status,
     ).toBe(404);
-    find.mockResolvedValue(makeFlag({ status: "paused" }));
     expect(
-      (await sdk(withKey("/api/benemetrics/flags/track"), body)).status,
+      (
+        await sdk(withKey("/api/benemetrics/flags/track"), {
+          ...body,
+          flagKey: "paused",
+        })
+      ).status,
     ).toBe(400);
-    expect(recordMetric).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
   });
 
   it("keeps results off the SDK surface", async () => {
@@ -542,43 +550,81 @@ describe("flag results and promote", () => {
     signIn();
     spyOn(scopeDAO, "check").mockResolvedValue({ writable: true });
     spyOn(featureFlagDAO, "findById").mockResolvedValue(flag);
-    spyOn(nats, "publish").mockReturnValue(undefined as never);
+    spyOn(featureFlagDAO, "servingConfig").mockResolvedValue({
+      flags: [flag],
+      segments: [],
+      etag: '"v2"',
+    });
+    return spyOn(nats, "publish").mockReturnValue(undefined as never);
   }
   const significant = (flag: FeatureFlagRow) =>
     spyOn(flagStats, "computeResults").mockResolvedValue({
-      [flag.id]: {
-        featureFlagId: flag.id,
-        primaryMetric: "conversion",
-        variants: [
-          { key: "control", isSignificant: false },
-          { key: "treatment", isSignificant: true },
-        ],
-        recommendation: { winner: "treatment" },
-      },
+      featureFlagId: flag.id,
+      primaryMetric: "conversion",
+      variants: [
+        { key: "control", isSignificant: false },
+        { key: "treatment", isSignificant: true },
+      ],
+      recommendation: { winner: "treatment" },
     } as never);
 
-  it("serves every flag's results on the admin surface", async () => {
+  it("serves a flag's results, and the winners of the flags asked, on the admin surface", async () => {
     signIn();
     spyOn(scopeDAO, "check").mockResolvedValue({ writable: false });
     const flag = makeFlag();
-    spyOn(featureFlagDAO, "listForScope").mockResolvedValue([flag]);
+    const find = spyOn(featureFlagDAO, "findById").mockResolvedValue(flag);
     const results = significant(flag);
 
-    const response = await call(
-      "GET",
-      `/api/projects/${projectId}/feature-flags/results`,
-    );
+    const response = await call("GET", `${flagPath(flag)}/results`);
     expect(response.status).toBe(200);
-    expect(Object.keys(await response.json())).toEqual([flag.id]);
-    expect(results).toHaveBeenCalledWith([flag]);
+    expect(await response.json()).toMatchObject({ featureFlagId: flag.id });
+    expect(find).toHaveBeenCalledWith(flag.id, projectId);
+    expect(results).toHaveBeenCalledWith(flag);
+
+    // The winners read only the project's flags among those asked.
+    const other = crypto.randomUUID();
+    const findByIds = spyOn(featureFlagDAO, "findByIds").mockResolvedValue([
+      flag,
+    ]);
+    const winners = spyOn(flagStats, "computeWinners").mockResolvedValue({
+      [flag.id]: "treatment",
+    });
+    const answered = await call(
+      "GET",
+      `/api/projects/${projectId}/feature-flags/winners?ids=${flag.id}%7C${other}`,
+    );
+    expect(await answered.json()).toEqual({ [flag.id]: "treatment" });
+    expect(findByIds).toHaveBeenCalledWith([flag.id, other], projectId);
+    expect(winners).toHaveBeenCalledWith([flag]);
+  });
+
+  it("refuses a malformed winner id list, or more than 50 ids (400)", async () => {
+    signIn();
+    spyOn(scopeDAO, "check").mockResolvedValue({ writable: false });
+    const findByIds = spyOn(featureFlagDAO, "findByIds");
+    const uuid = crypto.randomUUID();
+    for (const ids of [
+      "nope",
+      Array.from({ length: 51 }, () => uuid).join("%7C"),
+    ])
+      expect(
+        (
+          await call(
+            "GET",
+            `/api/projects/${projectId}/feature-flags/winners?ids=${ids}`,
+          )
+        ).status,
+      ).toBe(400);
+    expect(findByIds).not.toHaveBeenCalled();
   });
 
   it("retires every arm and serves the winner's value", async () => {
     const flag = makeFlag();
-    admin(flag);
+    const publish = admin(flag);
     significant(flag);
     spyOn(featureFlagDAO, "updateMerged").mockImplementation((async (
       _id: string,
+      _projectId: string,
       build: (row: FeatureFlagRow) => object,
     ) => ({ ...flag, ...build(flag) })) as never);
 
@@ -589,6 +635,11 @@ describe("flag results and promote", () => {
       expect(promoted.variants.map(({ weight }) => weight)).toEqual([0, 0]);
       expect(promoted.value).toBe("treatment");
     }
+    // The project's SDKs refetch, told the ETag the cache now serves.
+    expect(publish).toHaveBeenCalledWith(
+      `${TOPICS.FLAGS_CHANGED}.${projectId}`,
+      '"v2"',
+    );
   });
 
   it("refuses an unknown, insignificant or non-string winner (400)", async () => {

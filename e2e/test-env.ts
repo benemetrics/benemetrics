@@ -29,6 +29,9 @@ process.env.NATS_SERVERS ??= "nats://localhost:4222";
 process.env.NATS_AUTH_USER ??= "sentries-auth";
 process.env.NATS_AUTH_PASSWORD ??= "sentries-dev-auth-pass";
 process.env.REDIS_URL ??= "redis://localhost:6379/15";
+// The OFREP stream's keepalive (and its key re-check) every 200ms instead
+// of every 20s, so stream tests see a ping without waiting.
+process.env.OFREP_PING_INTERVAL_MS ??= "200";
 
 // Serialize concurrent test processes before touching the shared Redis +
 // NATS streams/consumers. This must run before the flush/purge below and
@@ -79,6 +82,8 @@ await redis.flushdb();
   for (const [stream, name, subject] of [
     ["CONSUMERS", "clickhouse-events", "benemetrics.events.*.*"],
     ["CONSUMERS", "clickhouse-metrics", "benemetrics.metrics"],
+    ["CONSUMERS", "clickhouse-flag-exposures", "benemetrics.flags.exposures"],
+    ["CONSUMERS", "clickhouse-flag-metrics", "benemetrics.flags.metrics"],
     ["CONSUMERS", STREAM_CONSUMERS.events, "benemetrics.events.*.*"],
     ["QUEUE", STREAM_CONSUMERS.notifications, "snotify.deliver"],
   ] as const) {

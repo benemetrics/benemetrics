@@ -1,36 +1,25 @@
 import { Elysia, sse, status } from "elysia";
 import { type as arktype } from "arktype";
-import { cron } from "@elysia/cron";
-import { FLAG_CHANGE_SUBJECT, FLAG_PING, nats } from "../../nats";
-import { assertFound } from "../../domain/route-schemas";
-import { featureFlagDAO } from "db/dao/feature-flags";
-import { pages } from "db/dao/cursor";
-import { flagExposureDAO } from "clickhouse/dao/flag-exposures";
-import { flagMetricDAO } from "clickhouse/dao/flag-metrics";
+import { env } from "bun";
+import { metrics, nats, TOPICS } from "../../nats";
+import type { FlagExposureEvent } from "clickhouse/schema/flag-exposures";
+import type { FlagMetricEvent } from "clickhouse/schema/flag-metrics";
 import { authorizedApp } from "../../auth";
+import { assertFound } from "../../domain/route-schemas";
 import {
   evaluateFlag,
   evaluateMany,
+  flagConfig,
   matchedSegmentIds,
 } from "../../domain/flag-evaluation";
 
 export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
-  .use(
-    cron({
-      name: "heartbeat",
-      pattern: "*/20 * * * * *",
-      run() {
-        // A cron outlives a closed connection (shutdown, or a test file's
-        // teardown); publishing on it throws.
-        if (!nats.isClosed()) nats.publish(FLAG_PING);
-      },
-    }),
-  )
   .resolve(authorizedApp)
   .post(
     "/evaluate/flags/:key",
     async ({ params: { key }, body, app: { projectId } }) => {
-      const row = await featureFlagDAO.findByKeyForScope(key, projectId);
+      const { flags, segments } = await flagConfig(projectId);
+      const row = flags.find((flag) => flag.key === key);
       if (!row) {
         return Response.json(
           {
@@ -44,10 +33,15 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
       const context = body.context ?? {};
       const targetingKey =
         typeof context.targetingKey === "string" ? context.targetingKey : "";
-      const [entry] = await evaluateMany(
+      // Only the flag's own segments can change its result.
+      const [entry] = evaluateMany(
         [row],
         targetingKey,
-        await matchedSegmentIds(projectId, targetingKey, context),
+        matchedSegmentIds(
+          segments.filter((segment) => row.segments.includes(segment.id)),
+          targetingKey,
+          context,
+        ),
       );
       return entry;
     },
@@ -62,7 +56,7 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
       const context = body.context;
       const targetingKey =
         typeof context?.targetingKey === "string" ? context.targetingKey : "";
-      const etag = await featureFlagDAO.configVersion(projectId);
+      const { flags: rows, segments, etag } = await flagConfig(projectId);
       set.headers["ETag"] = etag;
       if (
         (query.flagConfigEtag ?? request.headers.get("If-None-Match"))
@@ -72,13 +66,11 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
         set.status = 304;
         return;
       }
-      const matched = await matchedSegmentIds(projectId, targetingKey, context);
-      // Every flag, evaluated a page at a time.
-      const flags = [];
-      for await (const rows of pages((after) =>
-        featureFlagDAO.listForScope(projectId, after),
-      ))
-        flags.push(...(await evaluateMany(rows, targetingKey, matched)));
+      const flags = evaluateMany(
+        rows,
+        targetingKey,
+        matchedSegmentIds(segments, targetingKey, context),
+      );
       set.headers["Cache-Control"] = "no-cache";
       const events = new URL("/ofrep/v1/events", request.url);
       events.searchParams.set("sentry_key", publicKey);
@@ -104,43 +96,49 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
   .get(
     "/events",
     async function* ({ request, app: { projectId } }) {
-      const pingSub = nats.subscribe(FLAG_PING);
-      const changeSub = nats.subscribe(FLAG_CHANGE_SUBJECT);
-      // Both subscriptions run concurrently: PING is the keepalive (every
-      // 20s), FLAG_CHANGE_SUBJECT fires on every flag mutation. Whichever
-      // message arrives first is yielded; the loop never exits.
+      // Two sources feed one queue that the loop drains in order: this
+      // stream's own keepalive timer, and the project's change messages,
+      // which carry the new ETag. The keepalive is local: it keeps this
+      // connection alive and re-checks the key, so it needs no broker and
+      // ticks once per stream whatever the replica count. A null ends the
+      // stream: the change subscription closed (NATS shutdown), so the
+      // client reconnects instead of waiting for changes that never come.
+      type Event =
+        { type: "ping" } | { type: "refetchEvaluation"; etag: string };
+      const queue: (Event | null)[] = [];
+      let wake = () => {};
+      const push = (event: Event | null) => {
+        queue.push(event);
+        wake();
+      };
+      const timer = setInterval(
+        () => push({ type: "ping" }),
+        Number(env.OFREP_PING_INTERVAL_MS ?? 20_000),
+      );
+      const changes = nats.subscribe(`${TOPICS.FLAGS_CHANGED}.${projectId}`);
+      void (async () => {
+        for await (const message of changes)
+          push({ type: "refetchEvaluation", etag: message.string() });
+        push(null);
+      })();
       // Unsubscribe on the way out so a disconnected client leaves no
       // server-side subscription behind.
       try {
-        const pings = pingSub[Symbol.asyncIterator]();
-        const changes = changeSub[Symbol.asyncIterator]();
-        let pingNext = pings.next();
-        let changeNext = changes.next();
         for (;;) {
-          const winner = await Promise.race([
-            pingNext.then((result) => ({ kind: "ping" as const, result })),
-            changeNext.then((result) => ({ kind: "change" as const, result })),
-          ]);
-          if (winner.kind === "ping") {
-            if (winner.result.done) break;
-            if (!(await authorizedApp({ request }).catch(() => null))) break;
-            pingNext = pings.next();
-            yield sse({ event: "message", data: { type: "ping" } });
-          } else {
-            if (winner.result.done) break;
-            changeNext = changes.next();
-            yield sse({
-              event: "message",
-              data: {
-                type: "refetchEvaluation",
-                etag: await featureFlagDAO.configVersion(projectId),
-              },
-            });
-          }
+          if (queue.length === 0)
+            await new Promise<void>((resolve) => (wake = resolve));
+          const event = queue.shift();
+          if (!event) break;
+          if (
+            event.type === "ping" &&
+            !(await authorizedApp({ request }).catch(() => null))
+          )
+            break;
+          yield sse({ event: "message", data: event });
         }
       } finally {
-        pingSub.unsubscribe();
-        changeSub.unsubscribe();
+        clearInterval(timer);
+        changes.unsubscribe();
       }
     },
     {},
@@ -151,8 +149,9 @@ export const trackRoutes = new Elysia({ prefix: "/benemetrics/flags" })
   .post(
     "/track",
     async ({ body, app: { projectId } }) => {
+      const { flags, segments } = await flagConfig(projectId);
       const flag = await assertFound(
-        featureFlagDAO.findByKeyForScope(body.flagKey, projectId),
+        flags.find((row) => row.key === body.flagKey),
       );
       if (flag.status !== "active") {
         return status(400, {
@@ -167,29 +166,24 @@ export const trackRoutes = new Elysia({ prefix: "/benemetrics/flags" })
       const result = evaluateFlag(
         flag,
         body.userId,
-        await matchedSegmentIds(projectId, body.userId, body.context),
+        matchedSegmentIds(
+          segments.filter((segment) => flag.segments.includes(segment.id)),
+          body.userId,
+          body.context,
+        ),
       );
-      const recordedAt = new Date().toISOString();
-      await Promise.all([
-        flagExposureDAO.record([
-          {
-            projectId,
-            flagId: flag.id,
-            variantKey: result.variantKey,
-            userId: body.userId,
-            recordedAt,
-          },
-        ]),
-        flagMetricDAO.record({
-          projectId,
-          flagId: flag.id,
-          variantKey: result.variantKey,
-          userId: body.userId,
-          metricName: body.metric,
-          value: body.value ?? 1,
-          recordedAt,
-        }),
-      ]);
+      const exposure = {
+        projectId,
+        flagId: flag.id,
+        variantKey: result.variantKey,
+        userId: body.userId,
+      } satisfies FlagExposureEvent;
+      metrics.push(TOPICS.FLAG_EXPOSURES, exposure);
+      metrics.push(TOPICS.FLAG_METRICS, {
+        ...exposure,
+        metricName: body.metric,
+        value: body.value ?? 1,
+      } satisfies FlagMetricEvent);
       return {
         flagKey: body.flagKey,
         variantKey: result.variantKey,

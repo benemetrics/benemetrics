@@ -79,6 +79,7 @@ export interface Segment {
   description: string;
   rules: TargetingRule[];
   match?: "all" | "any";
+  flagCount: number;
 }
 
 export interface Flag {

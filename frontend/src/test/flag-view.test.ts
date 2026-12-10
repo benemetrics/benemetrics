@@ -183,12 +183,14 @@ describe("feature flag mapping", () => {
         { attribute: "user.email", operator: "ends_with", value: "@x.com" },
         { attribute: "user.age", operator: "greater_than", value: null },
       ],
+      flagCount: 2,
     } as never);
     expect(segment).toEqual({
       id: "segment-1",
       name: "Beta",
       description: "",
       match: "any",
+      flagCount: 2,
       rules: [
         { id: "segment-1:0", attribute: "user.plan", operator: "is one of", values: ["pro", "2"] },
         { id: "segment-1:1", attribute: "user.email", operator: "ends with", values: ["@x.com"] },

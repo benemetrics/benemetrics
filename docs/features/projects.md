@@ -250,7 +250,7 @@ writable)` as a CTE that `projectDAO.list` joins. A grant walks only the grant l
 - The releases (`eventsDAO.appReleases`) read only the listed apps, and not
   every stored event or session: each release's first event and first
   session come from the `releases` projections on `benemetrics_events` and
-  `benemetrics_metrics` (ClickHouse migration 0014, one row per project,
+  `benemetrics_metrics` (ClickHouse migration 0015, one row per project,
   app and release or metric dimension). The projections need
   `deduplicate_merge_projection_mode` set to `rebuild` (the tables are
   ReplacingMergeTree), and `purgeApp` must use `ALTER TABLE … DELETE`, not
@@ -283,10 +283,10 @@ writable)` as a CTE that `projectDAO.list` joins. A grant walks only the grant l
   statement (a key-share lock on each, so a segment delete waits) and
   inserts its segment links and variants from the new row; a segment's
   inserts its rules. A segment outside the project stores nothing and is
-  a 400. The flag and segment reads that serve evaluation
-  (`findByKeyForScope`, `listForScope`, `configVersion`) and the channel
-  lookups require the project to be active, so a deleted project's flags
-  stop serving at once, before the job reaches them.
+  a 400. OFREP's config (`featureFlagDAO.servingConfig`) and the channel
+  lookups require the project to be active, and the delete route forgets
+  the project's cached config (`flags:<projectId>`), so a deleted project's
+  flags stop serving at once, before the job reaches them.
 - The delete job (`project.delete`, `backend/jobs/handlers.ts`) deletes up
   to 200 flags, segments or channels per statement, then handles the apps,
   each app's cached keys, and their

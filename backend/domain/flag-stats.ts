@@ -1,6 +1,7 @@
 import type { FlagResults } from "shared/feature-flags";
 import { flagExposureDAO } from "clickhouse/dao/flag-exposures";
-import { flagMetricDAO, type VariantCount } from "clickhouse/dao/flag-metrics";
+import { flagMetricDAO } from "clickhouse/dao/flag-metrics";
+import { flagResultDAO } from "clickhouse/dao/flag-results";
 import type { FeatureFlagRow } from "db/dao/feature-flags";
 
 type VariantStats = FlagResults["variants"][number];
@@ -41,33 +42,41 @@ function canonicalJson(value: unknown): string {
 // comparison always uses the flag's primary metric and a fixed 95% confidence
 // level; there is no separate experiment lifecycle. Both sides live in
 // ClickHouse: exposures are the denominator, conversions the numerator.
-// One grouped fetch covers every flag.
 export async function computeResults(
-  flags: FeatureFlagRow[],
-): Promise<Record<string, FlagResults>> {
-  const ids = flags.map((flag) => flag.id);
+  flag: FeatureFlagRow,
+): Promise<FlagResults> {
   const [participants, conversions] = await Promise.all([
-    flagExposureDAO.countByFlags(ids),
-    flagMetricDAO.countByFlags(ids),
+    flagExposureDAO.countByFlag(flag.projectId, flag.id),
+    flagMetricDAO.countByFlag(flag.projectId, flag.id, flag.primaryMetric),
   ]);
-  const byFlag: Record<string, FlagResults> = {};
-  for (const flag of flags) {
-    byFlag[flag.id] = buildFlagResults(
-      flag,
-      participants.filter((row) => row.flagId === flag.id),
-      conversions.filter(
-        (row) =>
-          row.flagId === flag.id && row.metricName === flag.primaryMetric,
-      ),
-    );
-  }
-  return byFlag;
+  return buildResults(flag, participants, conversions);
 }
 
-function buildFlagResults(
+// The sidebar's trophies: the recommended winner of each flag that has one.
+// The flags all belong to one project (the route loads them scoped to it).
+export async function computeWinners(
+  flags: FeatureFlagRow[],
+): Promise<Record<string, string>> {
+  if (!flags.length) return {};
+  const rows = await flagResultDAO.countByFlags(flags[0]!.projectId, flags);
+  return Object.fromEntries(
+    flags.flatMap((flag) => {
+      const counts = (kind: string) =>
+        rows.filter((row) => row.flagId === flag.id && row.kind === kind);
+      const winner = buildResults(
+        flag,
+        counts("participants"),
+        counts("conversions"),
+      ).recommendation.winner;
+      return winner ? [[flag.id, winner]] : [];
+    }),
+  );
+}
+
+function buildResults(
   flag: FeatureFlagRow,
-  participants: VariantCount[],
-  conversions: VariantCount[],
+  participants: { variantKey: string; count: number }[],
+  conversions: { variantKey: string; count: number }[],
 ): FlagResults {
   const participantMap = new Map(
     participants.map((row) => [row.variantKey, row.count]),

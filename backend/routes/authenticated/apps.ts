@@ -151,7 +151,7 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
     const releases = await releaseEventsDAO.list(app.projectId, app.id);
     return summarizeReleases(
       releases,
-      await issueDAO.findByIdentity(app.id, [
+      await issueDAO.findReleaseStates(app.id, [
         ...new Set(
           releases.flatMap((release) =>
             release.issues.map((issue) => issue.fingerprint),

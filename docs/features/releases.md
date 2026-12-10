@@ -1,0 +1,74 @@
+# Releases
+
+A release is a version string an SDK attaches to what it sends (`release` on
+an event or transaction, `attrs.release` on a session). There is no release
+table and nothing to create: a version appears on the **Releases** tab once
+the app has sent an event or a session carrying it, and leaves it when
+retention has expired all of them. Service apps have no Releases tab.
+
+A version is kept only when it is a string of 1–200 characters with no `"`
+and no control characters (`validRelease`); anything else counts as no
+release. The `"` rule is what lets the page link to the issues list with the
+query `release:"<version>"`.
+
+## What the page shows
+
+`GET /api/apps/:id/releases` returns the 100 releases first seen most recently,
+newest first (ties broken by version, descending). Per release:
+
+| Field                  | Where it comes from                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------------------- |
+| `firstSeen`/`lastSeen` | Earliest and latest event or `session_total` sample with that version.                      |
+| `eventCount`           | Distinct events with that version (any type: errors, transactions…).                        |
+| `trend`                | Events per hour over the last 24 hours; the frontend fills empty hours with 0.              |
+| `issueCount`           | Issues with an event in that release that still exist in Postgres.                          |
+| `newIssueCount`        | Of those, issues whose first release is this one, unless they also regressed in it.         |
+| `regressedIssueCount`  | Of those, issues that regressed in this release (below).                                    |
+| `unresolvedIssueCount` | Of those, issues whose status is `unresolved` now.                                          |
+| `fatalCount`           | Of those, issues with a `fatal` event in this release.                                      |
+| `userCount`            | Distinct users on the release's issue events: users who hit an error, not all users.        |
+| `replayCount`          | Distinct replays linked from the release's issue events.                                    |
+| `sessionCount`         | Sessions started (`init`) with that version.                                                |
+| `crashedSessionCount`  | Session updates with status `crashed`. `abnormal` is not a crash.                           |
+
+The page splits releases into **active** (last seen within 3 days) and
+**dead**, and shows crash-free sessions per release and over the listed
+releases.
+
+The route runs one ClickHouse statement (the list, joined to the issue,
+session and trend aggregates) and one Postgres query for the state of the
+issues it found.
+
+## New and regressed issues
+
+An issue's **first release** is the release of its earliest retained event in
+ClickHouse (`argMin` over `receivedAt`), for both the releases page and the
+issues API. Postgres keeps no first release, so events processed out of order
+cannot get it wrong. It follows retention: once the earliest events expire,
+the first release becomes that of the earliest event left.
+
+An issue **regresses** when an event received after the issue was resolved
+reaches it while it is still resolved. The same statement that reopens it
+(clearing `resolvedAt`, as a manual unresolve does) records the event's
+release in `issue_regressions`, once per issue and release. Rules:
+
+- The event's `receivedAt` is compared with `resolvedAt`: an event received
+  before the resolve but processed after it (consumer backlog, retries) leaves
+  the issue resolved. Both times come from app hosts, so a large clock skew
+  between them can still misorder the two.
+- An ignored issue never regresses.
+- An event without a release still reopens the issue and fires the regression
+  alert, but records no regression row: there is no release to count it in.
+- A regression counts in the release that reopened the issue, not in every
+  later release the issue shows up in.
+- An issue that is new in a release and regressed in that same release counts
+  only as regressed.
+
+Regressions are history: resolving the issue again, ignoring it or marking it
+unresolved by hand does not change which releases it regressed in. The rows
+go when the issue is deleted (stale issues after retention, or the app).
+Regression history starts when `issue_regressions` was added; earlier
+regressions are not backfilled.
+
+An issue's `createdAt` is the receive time of the first occurrence Postgres
+recorded and never changes, so new-issue alert windows stay stable.

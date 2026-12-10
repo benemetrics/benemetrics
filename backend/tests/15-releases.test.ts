@@ -330,6 +330,36 @@ describe("Releases (auto-created from ingestion)", () => {
     expect(summary60.issueCount).toBe(2);
     expect(summary60.newIssueCount).toBe(2);
     expect(summary60.regressedIssueCount).toBe(0);
+
+    // The regression is history: ignoring the issue does not erase it from
+    // 6.1.0, and the issue showing up again in 6.2.0 is no new regression.
+    const ignored = await apiRequest(
+      "PATCH",
+      `/api/apps/${appId}/issues/${paymentIssue.id}`,
+      { status: "ignored" },
+    );
+    expect(ignored.status).toBe(200);
+    const thirdPayment = crypto.randomUUID();
+    await ingestStore(projectId, publicKey, {
+      event_id: thirdPayment,
+      release: "6.2.0",
+      message: `Payment failed ${tag}`,
+    });
+    await waitForStoredEvent(thirdPayment);
+    const after = await waitFor(
+      () => listReleases(appId),
+      (releases) =>
+        releases.some(
+          (entry) => entry.version === "6.2.0" && entry.issueCount === 1,
+        ),
+    );
+    expect(after.find((entry) => entry.version === "6.1.0")).toMatchObject({
+      regressedIssueCount: 1,
+    });
+    expect(after.find((entry) => entry.version === "6.2.0")).toMatchObject({
+      newIssueCount: 0,
+      regressedIssueCount: 0,
+    });
   });
 
   it("lists a sessions-only release with its crash-free counts", async () => {
@@ -404,17 +434,16 @@ describe("summarizeReleases", () => {
         {
           ...release,
           issues: [
-            { fingerprint: "kept", firstSeen: release.firstSeen, fatal: true },
-            { fingerprint: "gone", firstSeen: release.firstSeen, fatal: true },
+            { fingerprint: "kept", fatal: true, isNew: true },
+            { fingerprint: "gone", fatal: true, isNew: true },
           ],
         },
       ],
       [
         {
           fingerprint: "kept",
-          firstRelease: "1.0.0",
           status: "unresolved",
-          resolvedAt: null,
+          regressedReleases: [],
         },
       ],
     );
@@ -425,5 +454,24 @@ describe("summarizeReleases", () => {
       fatalCount: 1,
     });
     expect(summary).not.toHaveProperty("issues");
+  });
+
+  it("counts an issue that is both new and regressed only as regressed", () => {
+    const [summary] = summarizeReleases(
+      [
+        {
+          ...release,
+          issues: [{ fingerprint: "issue", fatal: false, isNew: true }],
+        },
+      ],
+      [
+        {
+          fingerprint: "issue",
+          status: "unresolved",
+          regressedReleases: ["1.0.0"],
+        },
+      ],
+    );
+    expect(summary).toMatchObject({ newIssueCount: 0, regressedIssueCount: 1 });
   });
 });

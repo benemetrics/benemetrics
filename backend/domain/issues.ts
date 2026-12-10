@@ -81,7 +81,6 @@ function mergeIssue(
     fingerprint: string;
     status: string;
     resolvedAt: string | null;
-    firstRelease: string | null;
   },
 ) {
   return {
@@ -92,7 +91,7 @@ function mergeIssue(
     culprit: row.latest_culprit,
     level: row.latest_level,
     type: row.latest_type,
-    firstRelease: issue.firstRelease,
+    firstRelease: row.first_release || null,
     lastRelease: row.last_release,
     tags: JSON.stringify(
       Array.isArray(row.latest_tags)
@@ -208,6 +207,7 @@ export async function findIssue(appId: string, id: string) {
       culprit: "",
       level: "error",
       type: "message",
+      firstRelease: null,
       lastRelease: null,
       tags: "{}",
       eventCount: 0,

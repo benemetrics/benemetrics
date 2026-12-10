@@ -159,14 +159,14 @@ describe("DAO scoping and bookkeeping", () => {
     const created = await issueDAO.insert({
       appId: app.id,
       fingerprint,
-      firstRelease: "1.0.0",
+      release: "1.0.0",
       receivedAt: now,
     });
 
     await issueDAO.insert({
       appId: app.id,
       fingerprint,
-      firstRelease: "1.0.0",
+      release: "1.0.0",
       receivedAt: later,
     });
 
@@ -174,17 +174,19 @@ describe("DAO scoping and bookkeeping", () => {
     expect(stored!.lastSeen).toBe(later);
   });
 
-  it("keeps the first release of the issue's first event", async () => {
+  it("keeps the issue creation time when older events arrive", async () => {
     const project = await makeProject();
     const app = await makeApp(project.id);
     const fingerprint = `fp-${uniq()}`;
-    for (const firstRelease of [null, "2.0.0"]) {
-      await issueDAO.insert({
-        appId: app.id,
-        fingerprint,
-        firstRelease,
-        receivedAt: new Date().toISOString(),
-      });
+    let createdAt = "";
+    for (const [release, receivedAt] of [
+      ["2.0.0", "2026-01-02T00:00:00.000Z"],
+      [null, "2026-01-01T00:00:00.000Z"],
+    ] as const) {
+      await issueDAO.insert({ appId: app.id, fingerprint, release, receivedAt });
+      const [issue] = await issueDAO.findByIdentity(app.id, [fingerprint]);
+      if (!createdAt) createdAt = issue!.createdAt;
+      else expect(issue!.createdAt).toBe(createdAt);
     }
 
     // Past Postgres's 65,535 bind parameters: the lookup still answers.
@@ -192,7 +194,101 @@ describe("DAO scoping and bookkeeping", () => {
     fingerprints.push(fingerprint);
     const [found] = await issueDAO.findByIdentity(app.id, fingerprints);
     expect(found?.fingerprint).toBe(fingerprint);
-    expect(found?.firstRelease).toBeNull();
+    expect(found?.createdAt).toBe(createdAt);
+  });
+
+  it("ignores events received before resolution and reopens for later events", async () => {
+    const project = await makeProject();
+    const app = await makeApp(project.id);
+    const fingerprint = `fp-${uniq()}`;
+
+    const { id } = await issueDAO.insert({
+      appId: app.id,
+      fingerprint,
+      release: "1.0.0",
+      receivedAt: "2026-01-01T00:00:00.000Z",
+    });
+    await issueDAO.update(id, app.id, {
+      status: "resolved",
+      resolvedAt: "2026-01-03T00:00:00.000Z",
+    });
+    const before = await issueDAO.insert({
+      appId: app.id,
+      fingerprint,
+      release: "1.1.0",
+      receivedAt: "2026-01-02T00:00:00.000Z",
+    });
+    expect(before.regressed).toBe(false);
+    const after = await issueDAO.insert({
+      appId: app.id,
+      fingerprint,
+      release: "1.2.0",
+      receivedAt: "2026-01-04T00:00:00.000Z",
+    });
+    expect(after.regressed).toBe(true);
+
+    const [state] = await issueDAO.findReleaseStates(app.id, [fingerprint]);
+    expect(state).toMatchObject({
+      status: "unresolved",
+      regressedReleases: ["1.2.0"],
+    });
+  });
+
+  it("clears resolvedAt when an event reopens the issue", async () => {
+    const project = await makeProject();
+    const app = await makeApp(project.id);
+    const fingerprint = `fp-${uniq()}`;
+    const { id } = await issueDAO.insert({
+      appId: app.id,
+      fingerprint,
+      release: "1.0.0",
+      receivedAt: "2026-01-01T00:00:00.000Z",
+    });
+    await issueDAO.update(id, app.id, {
+      status: "resolved",
+      resolvedAt: "2026-01-02T00:00:00.000Z",
+    });
+    await issueDAO.insert({
+      appId: app.id,
+      fingerprint,
+      release: "1.1.0",
+      receivedAt: "2026-01-03T00:00:00.000Z",
+    });
+
+    expect(await issueDAO.findById(id, app.id)).toMatchObject({
+      status: "unresolved",
+      resolvedAt: null,
+    });
+  });
+
+  it("records each release an issue regressed in once", async () => {
+    const project = await makeProject();
+    const app = await makeApp(project.id);
+    const fingerprint = `fp-${uniq()}`;
+    const { id } = await issueDAO.insert({
+      appId: app.id,
+      fingerprint,
+      release: "1.0.0",
+      receivedAt: "2026-01-01T00:00:00.000Z",
+    });
+    // Regressions in two releases stamped the same millisecond, then the
+    // first release regressing again.
+    for (const release of ["1.1.0", "1.2.0", "1.1.0"]) {
+      await issueDAO.update(id, app.id, {
+        status: "resolved",
+        resolvedAt: "2026-01-02T00:00:00.000Z",
+      });
+      const row = await issueDAO.insert({
+        appId: app.id,
+        fingerprint,
+        release,
+        receivedAt: "2026-01-03T00:00:00.000Z",
+      });
+      expect(row.regressed).toBe(true);
+    }
+
+    const [state] = await issueDAO.findReleaseStates(app.id, [fingerprint]);
+    expect(state?.regressedReleases.toSorted()).toEqual(["1.1.0", "1.2.0"]);
   });
 
   it("records the last trigger time for the UI", async () => {

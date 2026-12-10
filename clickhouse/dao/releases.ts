@@ -9,7 +9,7 @@ export interface ReleaseData {
   eventCount: number;
   firstSeen: string;
   lastSeen: string;
-  issues: Array<{ fingerprint: string; firstSeen: string; fatal: boolean }>;
+  issues: Array<{ fingerprint: string; fatal: boolean; isNew: boolean }>;
   userCount: number;
   replayCount: number;
   sessionCount: number;
@@ -32,7 +32,7 @@ export const releaseEventsDAO = {
       event_count: Count;
       first_seen: string;
       last_seen: string;
-      issues: Array<[string, string, Count]>;
+      issues: Array<[string, Count, Count]>;
       user_count: Count;
       replay_count: Count;
       session_count: Count;
@@ -78,19 +78,25 @@ export const releaseEventsDAO = {
                   ORDER BY first_seen DESC, release DESC
                   LIMIT 100) AS listed
            LEFT JOIN (SELECT release,
-                             groupArray((fingerprint, toString(first_seen), fatal)) AS issues,
+                             groupArray((fingerprint, fatal, release = first_release)) AS issues,
                              uniqExactMerge(users) AS user_count,
                              uniqExactMerge(replays) AS replay_count
                         FROM (SELECT release,
                                      fingerprint,
-                                     min(receivedAt) AS first_seen,
                                      max(level = 'fatal') AS fatal,
                                      uniqExactState(nullIf(user, '')) AS users,
                                      uniqExactState(nullIf(replayId, '')) AS replays
                                 FROM ${issueEvents.qualifiedName}
                                WHERE appId = {appId:String}
                                  AND release != ''
-                               GROUP BY release, fingerprint)
+                               GROUP BY release, fingerprint) AS per_release
+                        -- The release of the issue's earliest retained event,
+                        -- as the issues list reports it.
+                        LEFT JOIN (SELECT fingerprint,
+                                          argMin(release, tuple(receivedAt, eventId)) AS first_release
+                                     FROM ${issueEvents.qualifiedName}
+                                    WHERE appId = {appId:String}
+                                    GROUP BY fingerprint) AS firsts USING fingerprint
                        GROUP BY release) AS issues USING release
            LEFT JOIN (SELECT dimension AS release,
                              sumIf(value, metric = 'session_total') AS session_count,
@@ -121,10 +127,10 @@ export const releaseEventsDAO = {
       eventCount: Number(row.event_count),
       firstSeen: toIsoTimestamp(row.first_seen),
       lastSeen: toIsoTimestamp(row.last_seen),
-      issues: row.issues.map(([fingerprint, firstSeen, fatal]) => ({
+      issues: row.issues.map(([fingerprint, fatal, isNew]) => ({
         fingerprint,
-        firstSeen: toIsoTimestamp(firstSeen),
         fatal: Number(fatal) === 1,
+        isNew: Number(isNew) === 1,
       })),
       userCount: Number(row.user_count),
       replayCount: Number(row.replay_count),

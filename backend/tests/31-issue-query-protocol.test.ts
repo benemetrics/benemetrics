@@ -90,7 +90,7 @@ async function seedIssue(
   const row = await issueDAO.insert({
     appId: targetAppId,
     fingerprint,
-    firstRelease: release,
+    release,
     receivedAt: at,
   });
   await issueEventsDAO.insert(
@@ -128,6 +128,29 @@ const atSecond = (seconds: number) =>
 function fingerprints(result: ListResponse): string[] {
   return result.data.map((row) => row.fingerprint);
 }
+
+// First release comes from ClickHouse: the release of the issue's earliest
+// retained event, even when that event is stored after a later one.
+it("uses the earliest retained ClickHouse event for first release", async () => {
+  const project = await projectDAO.create({
+    name: `FirstRelease-${uniq()}`,
+    description: "",
+  });
+  const app = await createApp(project.id, "First release");
+  const fingerprint = `first-${uniq()}`;
+  const hoursAgo = (hours: number) =>
+    new Date(Date.now() - hours * 3_600_000).toISOString();
+  await seedIssue(app.id, project.id, fingerprint, "Failure", {
+    at: hoursAgo(1),
+    release: "2.0.0",
+  });
+  await seedIssue(app.id, project.id, fingerprint, "Failure", {
+    at: hoursAgo(2),
+    release: "1.0.0",
+  });
+  const list = await listRaw(app.id, {});
+  expect(list.data[0]?.firstRelease).toBe("1.0.0");
+});
 
 beforeAll(async () => {
   const project = await projectDAO.create({
@@ -459,7 +482,7 @@ describe("Issue query protocol", () => {
       const row = await issueDAO.insert({
         appId: fresh.id,
         fingerprint,
-        firstRelease: "1.0.0",
+        release: "1.0.0",
         receivedAt: at,
       });
       noise.push({ id: row!.id, fingerprint });
@@ -522,7 +545,7 @@ describe("Issue query protocol", () => {
       await issueDAO.insert({
         appId: fresh.id,
         fingerprint,
-        firstRelease: "1.0.0",
+        release: "1.0.0",
         receivedAt: at,
       });
     }

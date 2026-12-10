@@ -1,4 +1,11 @@
-import { index, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import {
+  index,
+  pgTable,
+  primaryKey,
+  text,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
 import { apps } from "./apps";
@@ -15,7 +22,6 @@ export const issues = pgTable(
     fingerprint: text("fingerprint").notNull(),
     status: text("status").notNull().default("unresolved"),
     resolvedAt: isoTimestamp("resolved_at"),
-    firstRelease: text("first_release"),
     lastSeen: isoTimestamp("last_seen").notNull(),
     createdAt: isoTimestamp("created_at")
       .notNull()
@@ -29,13 +35,26 @@ export const issues = pgTable(
   ],
 );
 
+// Each release in which an event reopened the resolved issue. Kept apart from
+// the issue's status: resolving or ignoring the issue later does not rewrite
+// which releases it regressed in.
+export const issueRegressions = pgTable(
+  "issue_regressions",
+  {
+    issueId: uuid("issue_id")
+      .notNull()
+      .references(() => issues.id, { onDelete: "cascade" }),
+    release: text("release").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.issueId, table.release] })],
+);
+
 export const issuePublicFields = {
   id: issues.id,
   appId: issues.appId,
   fingerprint: issues.fingerprint,
   status: issues.status,
   resolvedAt: issues.resolvedAt,
-  firstRelease: issues.firstRelease,
   lastSeen: issues.lastSeen,
   createdAt: issues.createdAt,
 };

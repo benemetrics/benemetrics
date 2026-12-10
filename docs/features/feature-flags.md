@@ -52,19 +52,26 @@ authorized by the app's DSN key.
 
 ## Admin page
 
-The flags page never loads a whole project. Flags come 50 at a time (newest
-change first) with search (key and description) and the status filter
-applied in SQL; segments come 100 at a time and each carries its
-`flagCount`, so the "N flags" labels need no flag list. The header counts
-come from `GET /feature-flags/counts`. Results load only for the selected
-flag (`GET /feature-flags/:id/results`), refetch when it changes, and refresh
-every 30 seconds while its detail panel is open. The
-settings page updates an edited entity after the save succeeds; changes made elsewhere appear
-when the page is reloaded. The selected flag's attached groups and
-their rules load separately, so its audience and preview remain complete even
-when those groups are outside the current group page. Sidebar winners are
-requested in batches of at most 50 loaded flags and refreshed every 30 seconds.
-The group editor loads the selected group's flag keys in pages of 20.
+The flags page never loads a whole project.
+
+- **Flags** come 50 at a time, newest change first, with search (key and
+  description) and the status filter applied in SQL. The cursor is the last
+  row's `updatedAt` (microsecond precision) and id, so flags changed in the
+  same millisecond are never skipped.
+- **Segments** come 100 at a time, each with its `flagCount`, so the "N
+  flags" labels need no flag list. The group editor pages the keys of the
+  flags using the selected group 20 at a time
+  (`GET /feature-flags/segments/:id/flags`).
+- **The selected flag** loads its attached groups with their rules
+  (`GET /feature-flags/:id/segments`), so its audience and preview stay
+  complete when those groups are outside the loaded group page. Its results
+  (`GET /feature-flags/:id/results`) refetch when it changes and every 30s.
+- **Sidebar trophies** come from `GET /feature-flags/winners?ids=a|b`, at most
+  50 loaded flags per request, refreshed every 30s.
+- **Header counts** come from `GET /feature-flags/counts`.
+- **Edits** apply the saved entity in place after the 200, without reloading
+  the lists. The page does not subscribe to the SDK's SSE stream; changes
+  made elsewhere appear on reload.
 
 ## Measurement
 

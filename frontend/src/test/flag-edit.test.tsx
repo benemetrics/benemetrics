@@ -23,6 +23,7 @@ it("keeps loaded flags and waits for the server before applying an edit", async 
     primaryMetric: "conversion",
     projectId: "p",
     updatedAt: "2025-01-01T00:00:00.000Z",
+    cursor: `2025-01-01T00:00:00.000000Z|flag-${index}`,
   }));
   let resolveSave!: (response: Response) => void;
   let listRequests = 0;

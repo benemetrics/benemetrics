@@ -61,7 +61,8 @@ export default function FlagsPage() {
   });
   const flags = useCursorList<BackendFlag>(
     `/api/projects/${projectId}/feature-flags?${flagQuery}`,
-    (flag) => flag.cursor ?? `${flag.updatedAt}|${flag.id}`,
+    // Only list pages reach cursorOf, and every list row carries its cursor.
+    (flag) => flag.cursor!,
     50,
   );
   const segments = useCursorList<BackendSegment>(

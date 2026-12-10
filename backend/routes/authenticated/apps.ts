@@ -27,6 +27,7 @@ import { queueAppPurge } from "../../domain/app-purge";
 import type { Authenticated } from ".";
 import { issueRoutes } from "./issues";
 import { metricsRoutes } from "./metrics";
+import { metricCardRoutes } from "./metric-cards";
 
 const URL_TTL_SECONDS = 900;
 
@@ -72,6 +73,7 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
   })
   .use(issueRoutes)
   .use(metricsRoutes)
+  .use(metricCardRoutes)
   .get(
     "/",
     async ({ app }) => (await appDAO.findById(app.id)) ?? status(404, ""),

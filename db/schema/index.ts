@@ -25,3 +25,4 @@ export {
   permissionGrantPublicFields,
 } from "./permissions";
 export { sourceMapChunks, sourceMaps } from "./source-maps";
+export { metricCards } from "./metric-cards";

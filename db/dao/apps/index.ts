@@ -10,14 +10,52 @@ import {
   type AppInsert,
   type AppKeys,
 } from "db/schema/apps";
-import type { ScrapeConfig } from "shared/apps";
+import type { Platform, ScrapeConfig } from "shared/apps";
+import { metricCards } from "db/schema/metric-cards";
+import {
+  defaultMetricCards,
+  type CardFormat,
+  type CardSummary,
+} from "shared/metric-cards";
 import { eq, and, asc, gt, isNotNull, ne, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { one, whereNotNull } from "db/utils";
 
 export const appDAO = {
-  create: (data: AppInsert) =>
-    db.insert(apps).values(data).returning(appPublicFields).then(one),
+  // One statement: the app and its platform's default metric cards.
+  create: (data: AppInsert) => {
+    const app = db.$with("app").as(
+      db
+        .insert(apps)
+        .values(data)
+        .returning({
+          ...appPublicFields,
+          publicKey: hexKey(apps.publicKey).as("publicKey"),
+        }),
+    );
+    const cards = db.$with("cards").as(
+      db.insert(metricCards).select(
+        db
+          .select({
+            appId: app.id,
+            position: sql<number>`defaults.ordinality`.as("position"),
+            label: sql<string>`defaults.card->>'label'`.as("label"),
+            metric: sql<string>`defaults.card->>'metric'`.as("metric"),
+            dimension: sql<string | null>`defaults.card->>'dimension'`.as(
+              "dimension",
+            ),
+            summary: sql<CardSummary>`defaults.card->>'summary'`.as("summary"),
+            format: sql<CardFormat>`defaults.card->>'format'`.as("format"),
+            suffix: sql<string>`defaults.card->>'suffix'`.as("suffix"),
+          })
+          .from(app)
+          .crossJoin(
+            sql`jsonb_array_elements(${JSON.stringify(defaultMetricCards[data.platform as Platform])}::jsonb) with ordinality as defaults(card, ordinality)`,
+          ),
+      ),
+    );
+    return db.with(app, cards).select().from(app).then(one);
+  },
 
   findProjectId: (id: string) =>
     db

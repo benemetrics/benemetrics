@@ -20,6 +20,10 @@ The platform decides what the UI shows: `service` apps get **Log setup** and
 A tab the platform lacks, opened by URL (say
 `/log-setup` on a frontend app), redirects to the app's issues.
 
+Creating an app also creates its platform's default metric cards for the
+Performance tab, in the same statement (a service app gets none). See
+[Performance metrics](performance-metrics.md).
+
 ### Platform state
 
 `apps` holds only what every platform shares. Each platform's own state lives

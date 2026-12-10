@@ -103,15 +103,15 @@ export const eventsDAO = {
   },
 
   // Per-app 24h event count and its latest release: the newest by first event
-  // or session, as on the releases page. No FINAL: redelivered rows share an
-  // id, so uniqExact dedups the count, and duplicates never change a
-  // release's first appearance.
+  // or session, ties to the higher version, as on the releases page. No
+  // FINAL: redelivered rows share an id, so uniqExact dedups the count, and
+  // duplicates never change a release's first appearance.
   projectStats: (projectId: string) =>
     chQuery<{ appId: string; events24h: number; release: string }>(
       raw(
         `SELECT appId,
                 toUInt32(sum(recent)) AS events24h,
-                argMaxIf(release, first_seen, release != '') AS release
+                argMaxIf(release, (first_seen, release), release != '') AS release
            FROM (SELECT appId, release,
                         sum(recent) AS recent,
                         min(first_seen) AS first_seen

@@ -16,6 +16,8 @@
 - Always check for dead code, and for code that does not belong in that file or feature.
 - Never prompt for approval to remove dead code. Remove it and always state exactly what was removed.
 - Always reason about every piece of code and justify to yourself why it exists and where it belongs.
+- Always use TDD: start every feature, bug fix or behavior change with a failing test, watch it fail for the expected reason, then write the minimal code that makes it pass.
+- Always run a code review on finished work. Fix every finding that does not need my input; bring me only the ones that need a decision.
 - Do not run the e2e suite on every change. Run the backend unit/integration tests for fast feedback; reserve e2e for large refactors.
 - Create database migrations with `bunx drizzle-kit generate`; do not hand-write migration files.
 - Do CPU work on the frontend whenever possible: parsing, formatting, validation, query construction and other client-side concerns. The backend should own data access, authorization, business invariants and SQL. Do not spend server CPU on work the client can do.

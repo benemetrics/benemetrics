@@ -427,6 +427,70 @@ describe("Releases (auto-created from ingestion)", () => {
     );
   });
 
+  it("reports crash-free sessions over active releases only", async () => {
+    const { projectId, appId } = await startTestApp();
+    const sample = (
+      release: string,
+      metric: string,
+      value: number,
+      daysAgo: number,
+    ) => ({
+      projectId,
+      appId,
+      eventId: crypto.randomUUID(),
+      metric,
+      value,
+      dimension: release,
+      tags: {},
+      receivedAt: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
+    });
+    // 12.0.0 is active; 11.0.0 has been quiet for 4 days, so it is dead.
+    await metricsDAO.insert([
+      sample("12.0.0", "session_total", 4, 0),
+      sample("12.0.0", "session_crashed", 1, 0),
+      sample("11.0.0", "session_total", 10, 4),
+      sample("11.0.0", "session_crashed", 5, 4),
+    ]);
+
+    expect(
+      await json(await apiRequest("GET", `/api/apps/${appId}/crash-free`)),
+    ).toEqual({ sessionCount: 4, crashedSessionCount: 1 });
+    const stats = await json<{
+      events: Array<{ appId: string }>;
+    }>(await apiRequest("GET", `/api/projects/${projectId}/stats`));
+    expect(stats.events.find((row) => row.appId === appId)).toMatchObject({
+      sessionCount: 4,
+      crashedSessionCount: 1,
+    });
+  });
+
+  it("reports each app's hourly event trend on the project overview", async () => {
+    const { projectId, appId, publicKey } = await startTestApp();
+    const eventId = crypto.randomUUID();
+    await ingestStore(projectId, publicKey, {
+      event_id: eventId,
+      release: "13.0.0",
+      message: "trend",
+    });
+    await waitForStoredEvent(eventId);
+
+    const stats = await json<{
+      events: Array<{
+        appId: string;
+        trend: Array<{ bucketStart: string; count: number }>;
+      }>;
+    }>(await apiRequest("GET", `/api/projects/${projectId}/stats`));
+    const [bucket, ...rest] =
+      stats.events.find((entry) => entry.appId === appId)?.trend ?? [];
+    expect(rest).toEqual([]);
+    expect(bucket?.count).toBe(1);
+    // A whole hour within the last day.
+    expect(Date.parse(bucket!.bucketStart) % 3_600_000).toBe(0);
+    expect(Date.now() - Date.parse(bucket!.bucketStart)).toBeLessThan(
+      86_400_000,
+    );
+  });
+
   it("stops listing releases once the owning app is deleted", async () => {
     const { projectId, appId, publicKey } = await startTestApp();
 

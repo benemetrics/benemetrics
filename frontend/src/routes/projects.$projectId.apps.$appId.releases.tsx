@@ -1,15 +1,18 @@
 import { Archive, Radio } from "lucide-react";
+import { useOutletContext } from "react-router-dom";
 import type { ReactNode } from "react";
-import { compact } from "@/lib/data";
+import { compact, crashFree } from "@/lib/data";
 import { hoursSinceReal, timeAgoReal } from "@/lib/time";
 import { Pill, Stat } from "@/components/ui-kit";
 import { Link, useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
 import { useReleases, type ReleaseSummary } from "@/hooks/use-releases";
+import type { AppOutlet } from "@/hooks/use-apps";
 
 export default function ReleasesPage() {
   const params = useParams();
   const { data: releases, notFound, error, loading } = useReleases(params.appId);
+  const { crashFree: sessions } = useOutletContext<AppOutlet>();
   if (notFound) return <NotFoundPage />;
   if (error) {
     return (
@@ -23,10 +26,6 @@ export default function ReleasesPage() {
   }
 
   const totalEvents = releases.reduce((sum, release) => sum + release.eventCount, 0) || 1;
-  const appCrashFree = crashFree(
-    releases.reduce((sum, release) => sum + release.sessionCount, 0),
-    releases.reduce((sum, release) => sum + release.crashedSessionCount, 0),
-  );
   const active = releases.filter((release) => hoursSinceReal(release.lastSeen) <= 72);
   const dead = releases.filter((release) => hoursSinceReal(release.lastSeen) > 72);
 
@@ -48,7 +47,11 @@ export default function ReleasesPage() {
           value={<span className="font-mono text-lg">{releases[0]?.version ?? "—"}</span>}
           hint="newest release"
         />
-        <Stat label="Crash-free" value={appCrashFree} hint="sessions without a crash" />
+        <Stat
+          label="Crash-free"
+          value={sessions ? crashFree(sessions.sessionCount, sessions.crashedSessionCount) : "—"}
+          hint="sessions without a crash, active releases"
+        />
       </div>
 
       <section className="min-w-0 space-y-3">
@@ -97,11 +100,6 @@ export default function ReleasesPage() {
       </section>
     </div>
   );
-}
-
-function crashFree(sessions: number, crashed: number): string {
-  if (sessions === 0) return "—";
-  return `${Math.max(0, Math.floor((1 - crashed / sessions) * 10000) / 100)}%`;
 }
 
 function SectionHead({

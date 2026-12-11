@@ -32,12 +32,35 @@ newest first (ties broken by version, descending). Per release:
 | `crashedSessionCount`  | Session updates with status `crashed`. `abnormal` is not a crash.                           |
 
 The page splits releases into **active** (last seen within 3 days) and
-**dead**, and shows crash-free sessions per release and over the listed
-releases.
+**dead**, and shows crash-free sessions per release.
 
-The route runs one ClickHouse statement (the list, joined to the issue,
-session and trend aggregates) and one Postgres query for the state of the
-issues it found.
+`GET /api/apps/:id/releases` runs one ClickHouse statement (the list, joined
+to the issue, session and trend aggregates) and one Postgres query for the
+state of the issues it found.
+
+## App crash-free sessions
+
+An app's crash-free figure is the share of sessions without a crash over its
+**active** releases: those with an event or a session start in the last 3
+days, the same rule the page uses. A dead release's sessions no longer count,
+so an old, quiet release cannot hide a new one that crashes; an active
+release counts all its retained sessions. Sessions sent without a release
+never count.
+
+It shows in three places, all from the same definition:
+
+- Beneath the app's name, on every tab, as a `crash-free` pill. The app
+  layout reads it from `GET /api/apps/:id/crash-free`
+  (`{ sessionCount, crashedSessionCount }`), only for SDK apps: service apps
+  send no sessions. The pill is hidden while the app has no sessions.
+- The **Crash-free** card on this page, from the same layout request (no
+  request of its own).
+- Each app's card on the project overview, from `GET /api/projects/:id/stats`,
+  which also returns the app's events per hour over the last 24 hours for the
+  card's sparkline.
+
+The browser turns the counts into a percentage and fills the hours without
+events with 0.
 
 ## New and regressed issues
 

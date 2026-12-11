@@ -1,4 +1,5 @@
 import { api } from "@/lib/api";
+import { lastDayByHour } from "@/lib/time";
 import { useResource } from "./use-resource";
 
 export interface ReleaseSummary {
@@ -24,24 +25,29 @@ type ReleaseResponse = Omit<ReleaseSummary, "trend"> & {
 
 export function useReleases(appId: string | undefined) {
   return useResource<ReleaseSummary[]>(
-    async (signal) => {
-      const releases = await api.get<ReleaseResponse[]>(`/api/apps/${appId!}/releases`, signal);
-      const hour = 3_600_000;
-      const currentHour = Math.floor(Date.now() / hour) * hour;
-      return releases.map((release) => {
-        const counts = new Map(
-          release.trend.map((bucket) => [Date.parse(bucket.bucketStart), bucket.count]),
-        );
-        return {
-          ...release,
-          trend: Array.from(
-            { length: 24 },
-            (_, i) => counts.get(currentHour - (23 - i) * hour) ?? 0,
-          ),
-        };
-      });
-    },
+    async (signal) =>
+      (await api.get<ReleaseResponse[]>(`/api/apps/${appId!}/releases`, signal)).map(
+        (release) => ({ ...release, trend: lastDayByHour(release.trend) }),
+      ),
     [appId],
     { enabled: !!appId, fallbackError: "Failed to load releases." },
+  );
+}
+
+// Sessions and crashed sessions over the app's active releases. Tagged with
+// the app, so a page switching apps never shows the previous app's figure.
+export interface CrashFree {
+  sessionCount: number;
+  crashedSessionCount: number;
+}
+
+export function useCrashFree(appId: string | undefined, enabled: boolean) {
+  return useResource<CrashFree & { appId: string }>(
+    async (signal) => ({
+      appId: appId!,
+      ...(await api.get<CrashFree>(`/api/apps/${appId!}/crash-free`, signal)),
+    }),
+    [appId],
+    { enabled: enabled && !!appId, fallbackError: "Failed to load crash-free sessions." },
   );
 }

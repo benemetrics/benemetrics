@@ -142,4 +142,42 @@ export const releaseEventsDAO = {
       })),
     }));
   },
+
+  // The app's sessions and crashed sessions over its active releases: those
+  // with an event or a session start in the last 3 days, as the releases page
+  // marks them active. FINAL: session counts are summed.
+  async crashFree(
+    projectId: string,
+    appId: string,
+  ): Promise<{ sessionCount: number; crashedSessionCount: number }> {
+    const [row] = await chQuery<{ session_count: Count; crashed_count: Count }>(
+      raw(
+        `SELECT sumIf(value, metric = 'session_total') AS session_count,
+                sumIf(value, metric = 'session_crashed') AS crashed_count
+           FROM ${metrics.qualifiedName} FINAL
+          WHERE projectId = {projectId:String}
+            AND appId = {appId:String}
+            AND metric IN ('session_total', 'session_crashed')
+            AND dimension IN (SELECT release
+                                FROM ${events.qualifiedName}
+                               WHERE projectId = {projectId:String}
+                                 AND appId = {appId:String}
+                                 AND release != ''
+                                 AND receivedAt >= now64(3) - INTERVAL 3 DAY
+                              UNION ALL
+                              SELECT dimension
+                                FROM ${metrics.qualifiedName}
+                               WHERE projectId = {projectId:String}
+                                 AND appId = {appId:String}
+                                 AND metric = 'session_total'
+                                 AND dimension != ''
+                                 AND receivedAt >= now64(3) - INTERVAL 3 DAY)`,
+        { projectId, appId },
+      ),
+    );
+    return {
+      sessionCount: Number(row?.session_count ?? 0),
+      crashedSessionCount: Number(row?.crashed_count ?? 0),
+    };
+  },
 };

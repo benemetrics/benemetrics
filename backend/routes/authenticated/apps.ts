@@ -160,6 +160,9 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
       ]),
     );
   })
+  .get("/crash-free", ({ app }) =>
+    releaseEventsDAO.crashFree(app.projectId, app.id),
+  )
   .post("/rotate-key", async ({ app }) => {
     const rotated = await appDAO.rotatePublicKey(app.id);
     if (!rotated) return status(404, "");

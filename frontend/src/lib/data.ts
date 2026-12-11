@@ -185,3 +185,11 @@ export function validateFlagVariants(type: FlagType, variants: FlagVariantInput[
     errors.push(`Every variant value must be valid ${type}.`);
   return errors;
 }
+
+// The share of sessions without a crash, floored to two decimals; "—" with no
+// sessions.
+export function crashFree(sessions: number, crashed: number): string {
+  if (sessions === 0) return "—";
+  // Integers first: 1 - 4/5 lands just under 0.2 in floating point.
+  return `${Math.max(0, Math.floor(((sessions - crashed) * 10000) / sessions) / 100)}%`;
+}

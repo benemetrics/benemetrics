@@ -7,7 +7,8 @@
  * Runs in-process through app.handle (no listener, no port).
  */
 
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect, spyOn } from "bun:test";
+import { nats } from "../nats";
 import { projectDAO } from "db/dao/projects";
 import { featureFlagDAO } from "db/dao/feature-flags";
 import {
@@ -576,6 +577,45 @@ describe("Flag measurement / A/B testing", () => {
     );
     expect(evaluated.headers.get("etag")).toBe(event.etag);
   }, 30000);
+
+  it("closes the OFREP stream when its change subscription fails", async () => {
+    const app = await benemetricsApp();
+    let rejectSubscription!: (error: Error) => void;
+    let unsubscribed = false;
+    const next = new Promise<IteratorResult<never>>((_, reject) => {
+      rejectSubscription = reject;
+    });
+    const subscription = {
+      [Symbol.asyncIterator]: () => ({ next: () => next }),
+      unsubscribe: () => {
+        unsubscribed = true;
+      },
+    } as unknown as ReturnType<typeof nats.subscribe>;
+    const spy = spyOn(nats, "subscribe").mockReturnValue(subscription);
+    const previousInterval = process.env.OFREP_PING_INTERVAL_MS;
+    process.env.OFREP_PING_INTERVAL_MS = "100";
+    try {
+      const response = await fetch(
+        `${baseUrl}/ofrep/v1/events?sentry_key=${encodeURIComponent(app.publicKey)}`,
+      );
+      const reader = response.body!.getReader();
+      await reader.read();
+      rejectSubscription(new Error("subscription failed"));
+      const result = await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("stream did not close")), 500),
+        ),
+      ]);
+      expect(result.done).toBe(true);
+      expect(unsubscribed).toBe(true);
+    } finally {
+      spy.mockRestore();
+      if (previousInterval === undefined)
+        delete process.env.OFREP_PING_INTERVAL_MS;
+      else process.env.OFREP_PING_INTERVAL_MS = previousInterval;
+    }
+  });
 
   describe("OFREP single-flag evaluation", () => {
     async function evaluateSingle(

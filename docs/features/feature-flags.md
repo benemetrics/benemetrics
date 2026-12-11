@@ -49,7 +49,8 @@ authorized by the app's DSN key.
   that project wake up. Refetching clients hit the warm cache. Each stream
   also pings itself every 20s (`OFREP_PING_INTERVAL_MS`), which keeps
   proxies from closing it and re-checks the DSN key: a deleted app or
-  project ends the stream.
+  project ends the stream. If its NATS subscription closes or fails, the
+  stream closes so the client can reconnect.
 
 ## Admin page
 

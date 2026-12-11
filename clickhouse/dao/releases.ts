@@ -10,6 +10,7 @@ export interface ReleaseData {
   firstSeen: string;
   lastSeen: string;
   issues: Array<{ fingerprint: string; fatal: boolean; isNew: boolean }>;
+  environments: string[];
   userCount: number;
   replayCount: number;
   sessionCount: number;
@@ -20,12 +21,13 @@ export interface ReleaseData {
 type Count = string | number;
 
 export const releaseEventsDAO = {
-  // The 100 newest releases, each joined to its issues, users, replays,
-  // sessions and 24h trend. The joined aggregates cover every release of the
-  // app: `release` is not in any sort key, so filtering them to the listed
-  // releases would not read less. No FINAL except on sessions: uniqExact and
-  // min/max are not changed by redelivered rows, but session counts are
-  // summed, so redelivered samples must collapse.
+  // The 100 newest releases, each joined to its issues, environments, users,
+  // replays, sessions and 24h trend. The joined aggregates cover every
+  // release of the app: `release` is not in any sort key, so filtering them
+  // to the listed releases would not read less. No FINAL except on sessions:
+  // uniqExact, groupUniqArray and min/max are not changed by redelivered
+  // rows, but session counts are summed, so redelivered samples must
+  // collapse.
   async list(projectId: string, appId: string): Promise<ReleaseData[]> {
     const rows = await chQuery<{
       release: string;
@@ -33,6 +35,7 @@ export const releaseEventsDAO = {
       first_seen: string;
       last_seen: string;
       issues: Array<[string, Count, Count]>;
+      environments: string[];
       user_count: Count;
       replay_count: Count;
       session_count: Count;
@@ -45,6 +48,7 @@ export const releaseEventsDAO = {
                 listed.first_seen AS first_seen,
                 listed.last_seen AS last_seen,
                 issues.issues AS issues,
+                issues.environments AS environments,
                 issues.user_count AS user_count,
                 issues.replay_count AS replay_count,
                 sessions.session_count AS session_count,
@@ -79,11 +83,13 @@ export const releaseEventsDAO = {
                   LIMIT 100) AS listed
            LEFT JOIN (SELECT release,
                              groupArray((fingerprint, fatal, release = first_release)) AS issues,
+                             arraySort(groupUniqArrayArray(environments)) AS environments,
                              uniqExactMerge(users) AS user_count,
                              uniqExactMerge(replays) AS replay_count
                         FROM (SELECT release,
                                      fingerprint,
                                      max(level = 'fatal') AS fatal,
+                                     groupUniqArrayIf(environment, environment != '') AS environments,
                                      uniqExactState(nullIf(user, '')) AS users,
                                      uniqExactState(nullIf(replayId, '')) AS replays
                                 FROM ${issueEvents.qualifiedName}
@@ -132,6 +138,7 @@ export const releaseEventsDAO = {
         fatal: Number(fatal) === 1,
         isNew: Number(isNew) === 1,
       })),
+      environments: row.environments,
       userCount: Number(row.user_count),
       replayCount: Number(row.replay_count),
       sessionCount: Number(row.session_count),

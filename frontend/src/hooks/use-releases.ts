@@ -13,6 +13,7 @@ export interface ReleaseSummary {
   unresolvedIssueCount: number;
   userCount: number;
   fatalCount: number;
+  environments: string[];
   replayCount: number;
   sessionCount: number;
   crashedSessionCount: number;

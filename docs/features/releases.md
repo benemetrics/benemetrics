@@ -26,13 +26,16 @@ newest first. Per release:
 | `regressedIssueCount`  | Of those, issues that regressed in this release (below).                                    |
 | `unresolvedIssueCount` | Of those, issues whose status is `unresolved` now.                                          |
 | `fatalCount`           | Of those, issues with a `fatal` event in this release.                                      |
+| `environments`         | Distinct non-empty `environment` values the SDK sent on the release's issue events, sorted. |
 | `userCount`            | Distinct users on the release's issue events, shown as "affected users": not all users.      |
 | `replayCount`          | Distinct replays linked from the release's issue events.                                    |
 | `sessionCount`         | Sessions started (`init`) with that version.                                                |
 | `crashedSessionCount`  | Session updates with status `crashed`. `abnormal` is not a crash.                           |
 
 The page splits releases into **active** (last seen within 3 days) and
-**dead**, and shows crash-free sessions per release.
+**dead**, and shows crash-free sessions per release. Active releases carry a
+pill per environment; a release with only sessions has none, since sessions
+record no environment.
 
 `GET /api/apps/:id/releases` runs one ClickHouse statement (the list, joined
 to the issue, session and trend aggregates) and one Postgres query for the

@@ -23,6 +23,7 @@ globalThis.fetch = (async () =>
       unresolvedIssueCount: 1,
       userCount: 3,
       fatalCount: 0,
+      environments: ["production", "staging"],
       replayCount: 0,
       sessionCount: 0,
       crashedSessionCount: 0,
@@ -61,4 +62,10 @@ it("labels a release's user count as the users who hit an error", async () => {
 it("shows the app's crash-free sessions from the layout", async () => {
   show();
   expect(await screen.findByText("75%")).toBeTruthy();
+});
+
+it("tags an active release with its environments", async () => {
+  show();
+  expect(await screen.findByText("production")).toBeTruthy();
+  expect(screen.getByText("staging")).toBeTruthy();
 });

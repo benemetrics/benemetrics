@@ -215,6 +215,23 @@ describe("Releases (auto-created from ingestion)", () => {
     expect(release.eventCount).toBe(1);
   });
 
+  it("lists the environments a release's events were sent from", async () => {
+    const { projectId, appId, publicKey } = await startTestApp();
+    for (const environment of ["staging", "production", "staging", undefined])
+      await ingestStore(projectId, publicKey, {
+        event_id: crypto.randomUUID(),
+        release: "12.0.0",
+        environment,
+        message: "boom",
+      });
+
+    const [release] = await waitFor(
+      () => listReleases(appId),
+      ([listed]) => listed?.eventCount === 4,
+    );
+    expect(release?.environments).toEqual(["production", "staging"]);
+  });
+
   it("ignores events without a release field", async () => {
     const { projectId, appId, publicKey } = await startTestApp();
     const eventId = crypto.randomUUID();
@@ -486,6 +503,7 @@ describe("summarizeReleases", () => {
     eventCount: 3,
     firstSeen: "2026-01-01T00:00:00.000Z",
     lastSeen: "2026-01-02T00:00:00.000Z",
+    environments: [],
     userCount: 0,
     replayCount: 0,
     sessionCount: 0,

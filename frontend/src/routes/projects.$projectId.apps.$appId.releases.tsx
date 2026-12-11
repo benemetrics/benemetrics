@@ -149,6 +149,9 @@ function ActiveRow({
           last seen {timeAgoReal(release.lastSeen)}
         </div>
         <div className="mt-2 flex min-w-0 flex-wrap gap-1">
+          {release.environments.map((environment) => (
+            <Pill key={environment}>{environment}</Pill>
+          ))}
           {release.fatalCount > 0 && <Pill tone="destructive">{release.fatalCount} fatal</Pill>}
           {release.unresolvedIssueCount > 0 && (
             <Pill tone="warning">{release.unresolvedIssueCount} unresolved</Pill>

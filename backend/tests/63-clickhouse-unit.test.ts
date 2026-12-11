@@ -30,6 +30,9 @@ import { migration as eventsTtlMigration } from "clickhouse/migrations/0006_even
 import { migration as dropIssueEventsMigration } from "clickhouse/migrations/0007_drop_issue_events";
 import { migration as issueEventsMigration } from "clickhouse/migrations/0008_issue_events";
 import { migration as eventsReleaseMigration } from "clickhouse/migrations/0009_events_release";
+import { migration as flagTablesMigration } from "clickhouse/migrations/0014_flag_tables_nats";
+import { flagExposures } from "clickhouse/schema/flag-exposures";
+import { flagMetrics } from "clickhouse/schema/flag-metrics";
 import type { MigrationDb } from "clickhouse/migrations/db";
 
 function fakeDb(...responses: unknown[][]): MigrationDb {
@@ -261,5 +264,51 @@ describe("ClickHouse migrations", () => {
     expect(old.some((sql) => sql.includes("ADD COLUMN release String"))).toBe(
       true,
     );
+  });
+
+  it("finishes a flag store copy that an earlier attempt left half done", async () => {
+    // The first attempt renamed both stores and created the new ones, then
+    // failed before copying: each old store is left as `<store>_v1`.
+    const statements = await flagTablesMigration.statements(
+      fakeDb(
+        ...[flagExposures, flagMetrics].map((store) => [
+          { name: store.name, sorting_key: "projectId, flagId, userId" },
+          { name: `${store.name}_v1`, sorting_key: "recordedAt" },
+        ]),
+      ),
+    );
+    for (const store of [flagExposures, flagMetrics]) {
+      const old = `${store.name}_v1`;
+      expect(statements.some((sql) => sql.startsWith("RENAME"))).toBe(false);
+      expect(
+        statements.some(
+          (sql) => sql.startsWith("INSERT INTO") && sql.includes(`\`${old}\``),
+        ),
+      ).toBe(true);
+      expect(
+        statements.some(
+          (sql) =>
+            sql ===
+            `DROP TABLE ${store.qualifiedName.replace(store.name, old)}`,
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it("renames and copies an old flag store, and only creates a missing one", async () => {
+    const statements = await flagTablesMigration.statements(
+      fakeDb(
+        [{ name: flagExposures.name, sorting_key: "recordedAt, userId" }],
+        [],
+      ),
+    );
+    const about = (store: { name: string }) =>
+      statements.filter((sql) => sql.includes(`${store.name}_v1`));
+    expect(about(flagExposures).map((sql) => sql.split(" ")[0])).toEqual([
+      "RENAME",
+      "INSERT",
+      "DROP",
+    ]);
+    expect(about(flagMetrics)).toEqual([]);
   });
 });

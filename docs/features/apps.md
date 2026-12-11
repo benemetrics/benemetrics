@@ -334,9 +334,9 @@ live here.
 
 ### Releases
 
-A release's issues are the ones it touched; it introduced those first seen
-in it, and regressed those whose first occurrence in it came after they were
-resolved.
+A release's issues are the ones it touched; it introduced those whose
+earliest retained event is in it, and regressed those an event of it reopened
+after they were resolved. See [releases](releases.md).
 
 ### Scraping
 

@@ -38,8 +38,8 @@ releases carry a pill per environment; a release with only sessions has none,
 since sessions record no environment.
 
 `GET /api/apps/:id/releases` runs one ClickHouse statement (the list, joined
-to the issue, session and trend aggregates) and one Postgres query for the
-state of the issues it found.
+to the issue, session and trend aggregates of the listed releases only) and
+one Postgres query for the state of the issues it found.
 
 ## App crash-free sessions
 

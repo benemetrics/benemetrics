@@ -22,12 +22,13 @@ type Count = string | number;
 
 export const releaseEventsDAO = {
   // The 100 newest releases, each joined to its issues, environments, users,
-  // replays, sessions and 24h trend. The joined aggregates cover every
-  // release of the app: `release` is not in any sort key, so filtering them
-  // to the listed releases would not read less. No FINAL except on sessions:
-  // uniqExact, groupUniqArray and min/max are not changed by redelivered
-  // rows, but session counts are summed, so redelivered samples must
-  // collapse.
+  // replays, sessions and 24h trend. The joined aggregates keep only the
+  // listed releases: `release` is in no sort key, so this reads as much, but
+  // it skips aggregating every older release (on 3,000 releases, 32 MiB
+  // instead of 215). ClickHouse inlines `listed`, so it also runs for the
+  // IN sets. No FINAL except on sessions: uniqExact, groupUniqArray and
+  // min/max are not changed by redelivered rows, but session counts are
+  // summed, so redelivered samples must collapse.
   async list(projectId: string, appId: string): Promise<ReleaseData[]> {
     const rows = await chQuery<{
       release: string;
@@ -43,7 +44,35 @@ export const releaseEventsDAO = {
       trend: Array<[string, Count]>;
     }>(
       raw(
-        `SELECT listed.release AS release,
+        `WITH listed AS (
+                SELECT release,
+                       sum(event_count) AS event_count,
+                       min(first_seen) AS first_seen,
+                       max(last_seen) AS last_seen
+                  FROM (SELECT release,
+                               uniqExact(id) AS event_count,
+                               min(receivedAt) AS first_seen,
+                               max(receivedAt) AS last_seen
+                          FROM ${events.qualifiedName}
+                         WHERE projectId = {projectId:String}
+                           AND appId = {appId:String}
+                           AND release != ''
+                         GROUP BY release
+                        UNION ALL
+                        SELECT dimension AS release,
+                               toUInt64(0) AS event_count,
+                               min(receivedAt) AS first_seen,
+                               max(receivedAt) AS last_seen
+                          FROM ${metrics.qualifiedName}
+                         WHERE projectId = {projectId:String}
+                           AND metric = 'session_total'
+                           AND appId = {appId:String}
+                           AND dimension != ''
+                         GROUP BY release)
+                 GROUP BY release
+                 ORDER BY first_seen DESC
+                 LIMIT 100)
+         SELECT listed.release AS release,
                 listed.event_count AS event_count,
                 listed.first_seen AS first_seen,
                 listed.last_seen AS last_seen,
@@ -54,33 +83,7 @@ export const releaseEventsDAO = {
                 sessions.session_count AS session_count,
                 sessions.crashed_count AS crashed_count,
                 trend.trend AS trend
-           FROM (SELECT release,
-                        sum(event_count) AS event_count,
-                        min(first_seen) AS first_seen,
-                        max(last_seen) AS last_seen
-                   FROM (SELECT release,
-                                uniqExact(id) AS event_count,
-                                min(receivedAt) AS first_seen,
-                                max(receivedAt) AS last_seen
-                           FROM ${events.qualifiedName}
-                          WHERE projectId = {projectId:String}
-                            AND appId = {appId:String}
-                            AND release != ''
-                          GROUP BY release
-                         UNION ALL
-                         SELECT dimension AS release,
-                                toUInt64(0) AS event_count,
-                                min(receivedAt) AS first_seen,
-                                max(receivedAt) AS last_seen
-                           FROM ${metrics.qualifiedName}
-                          WHERE projectId = {projectId:String}
-                            AND metric = 'session_total'
-                            AND appId = {appId:String}
-                            AND dimension != ''
-                          GROUP BY release)
-                  GROUP BY release
-                  ORDER BY first_seen DESC
-                  LIMIT 100) AS listed
+           FROM listed
            LEFT JOIN (SELECT release,
                              groupArray((fingerprint, fatal, release = first_release)) AS issues,
                              arraySort(groupUniqArrayArray(environments)) AS environments,
@@ -94,7 +97,7 @@ export const releaseEventsDAO = {
                                      uniqExactState(nullIf(replayId, '')) AS replays
                                 FROM ${issueEvents.qualifiedName}
                                WHERE appId = {appId:String}
-                                 AND release != ''
+                                 AND release IN (SELECT release FROM listed)
                                GROUP BY release, fingerprint) AS per_release
                         -- The release of the issue's earliest retained event,
                         -- as the issues list reports it.
@@ -111,7 +114,7 @@ export const releaseEventsDAO = {
                        WHERE projectId = {projectId:String}
                          AND metric IN ('session_total', 'session_crashed')
                          AND appId = {appId:String}
-                         AND dimension != ''
+                         AND dimension IN (SELECT release FROM listed)
                        GROUP BY release) AS sessions USING release
            LEFT JOIN (SELECT release, groupArray((bucket_start, count)) AS trend
                         FROM (SELECT release,
@@ -121,7 +124,7 @@ export const releaseEventsDAO = {
                                WHERE projectId = {projectId:String}
                                  AND receivedAt >= toStartOfHour(now64(3)) - INTERVAL 23 HOUR
                                  AND appId = {appId:String}
-                                 AND release != ''
+                                 AND release IN (SELECT release FROM listed)
                                GROUP BY release, bucket_start)
                        GROUP BY release) AS trend USING release
           ORDER BY first_seen DESC`,

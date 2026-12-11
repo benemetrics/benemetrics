@@ -117,9 +117,14 @@ export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
       );
       const changes = nats.subscribe(`${TOPICS.FLAGS_CHANGED}.${projectId}`);
       void (async () => {
-        for await (const message of changes)
-          push({ type: "refetchEvaluation", etag: message.string() });
-        push(null);
+        try {
+          for await (const message of changes)
+            push({ type: "refetchEvaluation", etag: message.string() });
+        } catch (error) {
+          console.error("[ofrep] Flag change subscription failed:", error);
+        } finally {
+          push(null);
+        }
       })();
       // Unsubscribe on the way out so a disconnected client leaves no
       // server-side subscription behind.

@@ -8,6 +8,7 @@ import {
   targetingRuleSchema,
 } from "shared/feature-flags";
 import { featureFlagDAO } from "db/dao/feature-flags";
+import { forget, keys } from "../../cache";
 import type { ProjectScoped } from "./projects";
 import {
   assertTargetingRules,
@@ -36,7 +37,11 @@ export const segmentRoutes = new Elysia<
     "/",
     async ({ body, project }) => {
       assertTargetingRules(body.rules);
-      return await segmentDAO.create({ ...body, projectId: project.id });
+      const segment = await segmentDAO.create({ ...body, projectId: project.id });
+      // The cached config holds every segment, which dry-run matches against.
+      // No flag uses a new segment yet, so nothing served changes: no publish.
+      await forget(keys.flags(project.id));
+      return segment;
     },
     {
       body: arktype({

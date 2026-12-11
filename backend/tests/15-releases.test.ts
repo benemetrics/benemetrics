@@ -397,36 +397,6 @@ describe("Releases (auto-created from ingestion)", () => {
     );
   });
 
-  it("breaks a first-seen tie the same way on the project overview", async () => {
-    const { projectId, appId } = await startTestApp();
-    const receivedAt = new Date().toISOString();
-    // Two releases first seen in the same millisecond, the lower one first.
-    await metricsDAO.insert(
-      ["11.0.0", "11.0.1"].map((release) => ({
-        projectId,
-        appId,
-        eventId: crypto.randomUUID(),
-        metric: "session_total",
-        value: 1,
-        dimension: release,
-        tags: {},
-        receivedAt,
-      })),
-    );
-
-    const [latest] = await waitFor(
-      () => listReleases(appId),
-      (releases) => releases.length === 2,
-    );
-    expect(latest?.version).toBe("11.0.1");
-    const stats = await json<{
-      events: Array<{ appId: string; release: string }>;
-    }>(await apiRequest("GET", `/api/projects/${projectId}/stats`));
-    expect(stats.events.find((row) => row.appId === appId)?.release).toBe(
-      "11.0.1",
-    );
-  });
-
   it("reports crash-free sessions over active releases only", async () => {
     const { projectId, appId } = await startTestApp();
     const sample = (

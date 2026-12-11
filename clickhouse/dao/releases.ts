@@ -75,7 +75,7 @@ export const releaseEventsDAO = {
                             AND dimension != ''
                           GROUP BY release)
                   GROUP BY release
-                  ORDER BY first_seen DESC, release DESC
+                  ORDER BY first_seen DESC
                   LIMIT 100) AS listed
            LEFT JOIN (SELECT release,
                              groupArray((fingerprint, fatal, release = first_release)) AS issues,
@@ -118,7 +118,7 @@ export const releaseEventsDAO = {
                                  AND release != ''
                                GROUP BY release, bucket_start)
                        GROUP BY release) AS trend USING release
-          ORDER BY first_seen DESC, release DESC`,
+          ORDER BY first_seen DESC`,
         { projectId, appId },
       ),
     );

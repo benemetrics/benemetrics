@@ -14,7 +14,7 @@ query `release:"<version>"`.
 ## What the page shows
 
 `GET /api/apps/:id/releases` returns the 100 releases first seen most recently,
-newest first (ties broken by version, descending). Per release:
+newest first. Per release:
 
 | Field                  | Where it comes from                                                                         |
 | ---------------------- | ------------------------------------------------------------------------------------------- |

@@ -104,7 +104,7 @@ export const eventsDAO = {
   },
 
   // Per app: the 24h event count; its latest release, the newest by first
-  // event or session, ties to the higher version, as on the releases page;
+  // event or session, as on the releases page;
   // its sessions and crashed sessions over its active releases (an event or
   // a session start in the last 3 days), as releaseEventsDAO.crashFree; and
   // its events per hour over the last 24 hours. No FINAL but on sessions:
@@ -130,7 +130,7 @@ export const eventsDAO = {
                   trend.trend AS trend
              FROM (SELECT appId,
                           toUInt32(sum(recent)) AS events24h,
-                          argMaxIf(release, (first_seen, release), release != '') AS release
+                          argMaxIf(release, first_seen, release != '') AS release
                      FROM (SELECT appId, release,
                                   sum(recent) AS recent,
                                   min(first_seen) AS first_seen

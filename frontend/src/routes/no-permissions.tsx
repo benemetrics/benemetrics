@@ -4,6 +4,7 @@ import { ArrowLeft, ShieldX } from "lucide-react";
 export default function NoPermissionsPage() {
   return (
     <section className="mx-auto flex min-h-[65vh] max-w-lg flex-col items-center justify-center gap-4 text-center">
+      <title>No permissions — benemetrics</title>
       <ShieldX className="h-12 w-12 text-destructive" />
       <span className="font-mono text-xs uppercase text-muted-foreground">403 · benemetrics</span>
       <h1 className="text-3xl font-bold">No permissions</h1>

@@ -10,6 +10,7 @@ export default function RedirectingPage() {
   }, [navigate]);
   return (
     <section className="mx-auto flex min-h-[65vh] max-w-lg flex-col items-center justify-center gap-4 text-center">
+      <title>Redirecting — benemetrics</title>
       <LoaderCircle className="h-10 w-10 animate-spin text-primary motion-reduce:animate-none" />
       <span className="font-mono text-xs uppercase text-muted-foreground">benemetrics</span>
       <h1 className="text-3xl font-bold">We’re redirecting you</h1>

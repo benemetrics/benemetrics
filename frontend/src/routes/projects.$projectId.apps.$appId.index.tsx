@@ -32,7 +32,7 @@ const STATUSES: IssueStatus[] = ["unresolved", "resolved", "ignored"];
 
 export default function IssuesPage() {
   const params = useParams();
-  const { canWrite } = useOutletContext<AppOutlet>();
+  const { app, canWrite } = useOutletContext<AppOutlet>();
   const [searchParams] = useSearchParams();
   const initialQ = searchParams.get("q") ?? "";
   const rawStatus = searchParams.get("status");
@@ -127,6 +127,7 @@ export default function IssuesPage() {
 
   return (
     <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+      <title>{`${app.name} · Issues — benemetrics`}</title>
       <div className="min-w-0 space-y-3">
         <div className="flex min-w-0 flex-col gap-2 xl:flex-row xl:items-center xl:justify-between">
           {filter === "all" ? (

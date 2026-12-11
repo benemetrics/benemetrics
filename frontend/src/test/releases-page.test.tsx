@@ -52,7 +52,10 @@ function show() {
         path: "/projects/:projectId/apps/:appId",
         element: (
           <Outlet
-            context={{ crashFree: { sessionCount: 8, crashedSessionCount: 2 } }}
+            context={{
+              app: { name: "Checkout" },
+              crashFree: { sessionCount: 8, crashedSessionCount: 2 },
+            }}
           />
         ),
         children: [{ path: "releases", element: <ReleasesPage /> }],
@@ -92,4 +95,10 @@ it("hides a release's crash-free rate when it has no sessions", async () => {
   show();
   await screen.findByText("0.9.0");
   expect(screen.queryByText(/crash-free/)).toBeNull();
+});
+
+it("names the browser tab after the app and page", async () => {
+  show();
+  await screen.findByText("0.9.0");
+  expect(document.title).toBe("Checkout · Releases — benemetrics");
 });

@@ -225,6 +225,7 @@ export default function PermissionsPage() {
 
   return (
     <div className="space-y-6">
+      <title>Permissions — benemetrics</title>
       <section className="space-y-3">
         <div>
           <h2 className="font-semibold">Groups</h2>

@@ -12,7 +12,7 @@ import type { AppOutlet } from "@/hooks/use-apps";
 export default function ReleasesPage() {
   const params = useParams();
   const { data: releases, notFound, error, loading } = useReleases(params.appId);
-  const { crashFree: sessions } = useOutletContext<AppOutlet>();
+  const { app, crashFree: sessions } = useOutletContext<AppOutlet>();
   if (notFound) return <NotFoundPage />;
   if (error) {
     return (
@@ -31,6 +31,7 @@ export default function ReleasesPage() {
 
   return (
     <div className="min-w-0 space-y-6">
+      <title>{`${app.name} · Releases — benemetrics`}</title>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat
           label="Active"

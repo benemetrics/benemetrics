@@ -63,6 +63,7 @@ export default function RetentionPage() {
 
   return (
     <section className="space-y-6">
+      <title>Events retention — benemetrics</title>
       <div className="flex items-center gap-3">
         <Clock className="h-5 w-5 text-muted-foreground" />
         <h2 className="font-semibold">Events retention</h2>

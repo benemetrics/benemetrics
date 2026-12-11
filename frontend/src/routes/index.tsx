@@ -15,6 +15,7 @@ export default function Index() {
 
   return (
     <div className="space-y-6">
+      <title>Projects — benemetrics</title>
       <div className="relative overflow-hidden rounded-xl border p-6">
         <div className="grid-bg pointer-events-none absolute inset-0 opacity-40" />
         <div className="relative flex flex-wrap items-end justify-between gap-3">

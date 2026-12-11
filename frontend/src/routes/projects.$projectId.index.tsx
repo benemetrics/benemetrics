@@ -36,6 +36,7 @@ export default function ProjectPage() {
 
   return (
     <div key={p.id} className="space-y-6">
+      <title>{`${p.name} — benemetrics`}</title>
       <div>
         <Crumbs items={[{ label: "projects", to: "/" }, { label: p.name }]} />
         <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">

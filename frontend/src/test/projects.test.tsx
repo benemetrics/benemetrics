@@ -232,3 +232,18 @@ it("shows each app's crash-free sessions and 24h trend on its card", async () =>
   const trend = screen.getByLabelText("web: events in the last 24 hours");
   expect(trend.querySelectorAll("rect")).toHaveLength(24);
 });
+
+it("names the browser tab after the page", async () => {
+  signIn(["admin"]);
+  routes = { "GET /api/projects?limit=100": [], ...projectRoutes(true) };
+  show("/", "/", <IndexPage />);
+  await waitFor(() => expect(document.title).toBe("Projects — benemetrics"));
+  cleanup();
+
+  show("/projects/p", "/projects/:projectId", <ProjectPage />);
+  await waitFor(() => expect(document.title).toBe("Proj — benemetrics"));
+  cleanup();
+
+  show("/", "/", <SettingsPermissionsPage />);
+  await waitFor(() => expect(document.title).toBe("Permissions — benemetrics"));
+});

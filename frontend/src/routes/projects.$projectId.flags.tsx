@@ -238,6 +238,7 @@ export default function FlagsPage() {
 
   return (
     <div className="min-w-0 space-y-4">
+      <title>{`${project.name} · Flags — benemetrics`}</title>
       <Crumbs
         items={[
           { label: "projects", to: "/" },

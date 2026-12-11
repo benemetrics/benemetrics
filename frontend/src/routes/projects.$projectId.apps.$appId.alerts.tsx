@@ -6,10 +6,11 @@ import { useProjectChannels } from "@/hooks/use-channels";
 
 export default function AlertsPage() {
   const params = useParams();
-  const { canWrite } = useOutletContext<AppOutlet>();
+  const { app, canWrite } = useOutletContext<AppOutlet>();
   const { channels, error: channelsError } = useProjectChannels(params.projectId);
   return (
     <div className="space-y-4">
+      <title>{`${app.name} · Alerts — benemetrics`}</title>
       {channelsError && (
         <p role="alert" className="text-xs text-destructive">
           {channelsError}

@@ -37,7 +37,8 @@ authorized by the app's DSN key.
 - **Config cache**: a project's flags, segments and ETag load in one query
   into Redis (`flags:<projectId>`). Every OFREP route serves from it, so an
   SDK request costs two Redis round trips and no Postgres query. Each write
-  `forget()`s the tree after its commit.
+  `forget()`s the tree after its commit, segment creation included: no flag
+  serves a new segment yet, but dry-run reads its rules from the tree.
 - **ETag**: a digest of every flag's id, status and `updatedAt`. Segment
   edits bump the `updatedAt` of the flags that use them. A bulk evaluate with
   a matching `If-None-Match` (or `flagConfigEtag`) gets a 304.

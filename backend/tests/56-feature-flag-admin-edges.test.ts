@@ -308,6 +308,33 @@ describe("Dry-run preview", () => {
     });
   });
 
+  it("matches a segment created after the project's config was cached", async () => {
+    const flag = await createFlag("boolean", {
+      variants: [{ key: "on", name: "On", value: true, weight: 100 }],
+    });
+    const dryRun = (body: Record<string, unknown>) =>
+      admin(
+        "POST",
+        `/api/projects/${app.projectId}/feature-flags/${flag.id}/dry-run`,
+        { targetingKey: "preview-user", ...body },
+      );
+    // Fills the project's config cache.
+    expect((await dryRun({})).status).toBe(200);
+    const segment = await json<{ id: string }>(
+      await admin(
+        "POST",
+        `/api/projects/${app.projectId}/feature-flags/segments`,
+        { name: `late-everyone-${uniq()}`, rules: [] },
+      ),
+    );
+
+    const response = await dryRun({ segments: [segment.id] });
+    expect(await response.json()).toMatchObject({
+      variant: "on",
+      reason: "SPLIT",
+    });
+  });
+
   it("reports an audience miss as DEFAULT", async () => {
     const flag = await createFlag("boolean");
     const response = await admin(

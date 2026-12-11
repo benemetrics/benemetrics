@@ -52,6 +52,7 @@ export default function IssuePage() {
 
   return (
     <div className="space-y-3">
+      <title>{`${issue.title} — benemetrics`}</title>
       <Link
         to="/projects/$projectId/apps/$appId"
         params={{ projectId: params.projectId, appId: params.appId }}

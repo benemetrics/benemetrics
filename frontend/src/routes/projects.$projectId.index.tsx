@@ -6,8 +6,8 @@ import { AppForm, ProjectForm, type AppFormResult } from "@/components/create-fo
 import { ConfirmAction } from "@/components/confirm-action";
 import { ProjectChannels } from "@/components/project-channels";
 import { NotFoundPage } from "@/components/not-found";
-import { Btn, Crumbs, Pill, Stat } from "@/components/ui-kit";
-import { compact } from "@/lib/data";
+import { Btn, Crumbs, Pill, Sparkline, Stat } from "@/components/ui-kit";
+import { compact, crashFree } from "@/lib/data";
 import { api } from "@/lib/api";
 import { currentUser } from "@/lib/oidc";
 import { useProjectDetail, type ProjectRecord } from "@/hooks/use-projects";
@@ -36,6 +36,7 @@ export default function ProjectPage() {
 
   return (
     <div key={p.id} className="space-y-6">
+      <title>{`${p.name} — benemetrics`}</title>
       <div>
         <Crumbs items={[{ label: "projects", to: "/" }, { label: p.name }]} />
         <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
@@ -172,8 +173,17 @@ export default function ProjectPage() {
                   <div>
                     <span className="text-destructive">{a.openIssues}</span> unresolved
                   </div>
+                  {a.sessionCount > 0 && (
+                    <div>
+                      crash-free{" "}
+                      <span className="text-primary">
+                        {crashFree(a.sessionCount, a.crashedSessionCount)}
+                      </span>
+                    </div>
+                  )}
                   <div className="font-mono">{a.release || "no releases"}</div>
                 </div>
+                <Sparkline data={a.trend} label={`${a.name}: events in the last 24 hours`} />
               </div>
             </Link>
           ))}

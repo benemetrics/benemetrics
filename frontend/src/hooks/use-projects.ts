@@ -1,5 +1,6 @@
 import { api, ApiError } from "@/lib/api";
 import { fetchAllPages } from "@/lib/pagination";
+import { lastDayByHour } from "@/lib/time";
 import type { AppRecord } from "./use-apps";
 import { useResource } from "./use-resource";
 
@@ -15,6 +16,9 @@ export interface AppOverview extends AppRecord {
   openIssues: number;
   events24h: number;
   release: string;
+  sessionCount: number;
+  crashedSessionCount: number;
+  trend: number[];
 }
 
 export interface ProjectDetail extends ProjectRecord {
@@ -27,7 +31,14 @@ export interface ProjectDetail extends ProjectRecord {
 interface ProjectStats {
   flags: number;
   openIssues: { appId: string; count: number }[];
-  events: { appId: string; events24h: number; release: string }[];
+  events: {
+    appId: string;
+    events24h: number;
+    release: string;
+    sessionCount: number;
+    crashedSessionCount: number;
+    trend: Array<{ bucketStart: string; count: number }>;
+  }[];
 }
 
 async function withStats(
@@ -47,6 +58,9 @@ async function withStats(
       openIssues: stats.openIssues.find((row) => row.appId === app.id)?.count ?? 0,
       events24h: events?.events24h ?? 0,
       release: events?.release ?? "",
+      sessionCount: events?.sessionCount ?? 0,
+      crashedSessionCount: events?.crashedSessionCount ?? 0,
+      trend: lastDayByHour(events?.trend ?? []),
     };
   });
   return {

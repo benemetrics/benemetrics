@@ -3,6 +3,7 @@ import { Link } from "@/components/app-link";
 export function NotFoundPage() {
   return (
     <div className="flex min-h-[70vh] items-center justify-center px-4">
+      <title>Not found — benemetrics</title>
       <div className="max-w-md text-center font-mono">
         <h1 className="text-6xl font-bold text-primary">404</h1>
         <p className="mt-3 text-sm text-muted-foreground">

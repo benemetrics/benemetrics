@@ -956,7 +956,7 @@ describe("Alerting (channels, rules, threshold evaluation)", () => {
         await issueDAO.insert({
           appId: appRecord.id,
           fingerprint,
-          firstRelease: null,
+          release: null,
           receivedAt: now,
         });
       }

@@ -47,6 +47,7 @@ export default function EventDetailPage() {
 
   return (
     <div className="min-w-0 space-y-3">
+      <title>{`${titleOf(data)} — benemetrics`}</title>
       <Link
         to="/projects/$projectId/apps/$appId/events"
         params={{ projectId: params.projectId, appId: params.appId }}

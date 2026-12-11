@@ -2,6 +2,7 @@ import { api, ApiError } from "@/lib/api";
 import { currentUser } from "@/lib/oidc";
 import type { LogConfig, Platform, ScrapeConfig } from "shared/apps";
 import type { ProjectRecord } from "./use-projects";
+import type { CrashFree } from "./use-releases";
 import { NotFoundError, useResource } from "./use-resource";
 
 export interface AppRecord {
@@ -24,6 +25,7 @@ export interface AppOutlet {
   app: AppDetail;
   updateApp: (patch: Partial<AppDetail>) => void;
   canWrite: boolean;
+  crashFree: CrashFree | null;
 }
 
 export interface SourceMapTokenRecord {

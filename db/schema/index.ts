@@ -1,6 +1,6 @@
 export { projects } from "./project";
 export { apps, appSdks, appServices } from "./apps";
-export { issues, issuePublicFields } from "./issues";
+export { issues, issueRegressions, issuePublicFields } from "./issues";
 export {
   featureFlags,
   flagSegments,

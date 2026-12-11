@@ -67,6 +67,7 @@ export default function LogSetupPage() {
   const yaml = kubernetesYaml(appDsn(app));
   return (
     <div className="min-w-0">
+      <title>{`${app.name} · Log setup — benemetrics`}</title>
       {!app.logConfig && (
         <p className="mb-4 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
           No log mapping saved yet — logs need a mapping. Metrics need a target:{" "}

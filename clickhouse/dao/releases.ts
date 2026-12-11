@@ -1,4 +1,5 @@
 import { chQuery } from "../client";
+import { chLimit } from "../cursor";
 import { raw } from "../params";
 import { events, issueEvents } from "../schema/events";
 import { metrics } from "../schema/metrics";
@@ -21,15 +22,18 @@ export interface ReleaseData {
 type Count = string | number;
 
 export const releaseEventsDAO = {
-  // The 100 newest releases, each joined to its issues, environments, users,
+  // A page of releases, each joined to its issues, environments, users,
   // replays, sessions and 24h trend. The joined aggregates keep only the
-  // listed releases: `release` is in no sort key, so this reads as much, but
-  // it skips aggregating every older release (on 3,000 releases, 32 MiB
-  // instead of 215). ClickHouse inlines `listed`, so it also runs for the
-  // IN sets. No FINAL except on sessions: uniqExact, groupUniqArray and
+  // listed releases. Materializing `listed` computes the page only once for
+  // the joins and IN sets; the projections also pre-aggregate release and
+  // hourly event data. No FINAL except on sessions: uniqExact, groupUniqArray and
   // min/max are not changed by redelivered rows, but session counts are
   // summed, so redelivered samples must collapse.
-  async list(projectId: string, appId: string): Promise<ReleaseData[]> {
+  async list(
+    projectId: string,
+    appId: string,
+    page: { limit?: number; after?: { firstSeen: string; version: string } } = {},
+  ): Promise<ReleaseData[]> {
     const rows = await chQuery<{
       release: string;
       event_count: Count;
@@ -44,7 +48,7 @@ export const releaseEventsDAO = {
       trend: Array<[string, Count]>;
     }>(
       raw(
-        `WITH listed AS (
+        `WITH listed AS MATERIALIZED (
                 SELECT release,
                        sum(event_count) AS event_count,
                        min(first_seen) AS first_seen,
@@ -70,8 +74,9 @@ export const releaseEventsDAO = {
                            AND dimension != ''
                          GROUP BY release)
                  GROUP BY release
-                 ORDER BY first_seen DESC
-                 LIMIT 100)
+                ${page.after ? "HAVING (first_seen, release) < (parseDateTime64BestEffort({afterSeen:String}, 3), {afterVersion:String})" : ""}
+                 ORDER BY first_seen DESC, release DESC
+                 LIMIT {limit:UInt32})
          SELECT listed.release AS release,
                 listed.event_count AS event_count,
                 listed.first_seen AS first_seen,
@@ -122,13 +127,17 @@ export const releaseEventsDAO = {
                                      uniqExact(id) AS count
                                 FROM ${events.qualifiedName}
                                WHERE projectId = {projectId:String}
-                                 AND receivedAt >= toStartOfHour(now64(3)) - INTERVAL 23 HOUR
+                                 AND toStartOfHour(receivedAt) >= toStartOfHour(now64(3)) - INTERVAL 23 HOUR
                                  AND appId = {appId:String}
                                  AND release IN (SELECT release FROM listed)
                                GROUP BY release, bucket_start)
                        GROUP BY release) AS trend USING release
-          ORDER BY first_seen DESC`,
-        { projectId, appId },
+          ORDER BY first_seen DESC, listed.release DESC
+          SETTINGS enable_materialized_cte=1`,
+        {
+          projectId, appId, limit: chLimit(page.limit) + 1,
+          ...(page.after && { afterSeen: page.after.firstSeen, afterVersion: page.after.version }),
+        },
       ),
     );
     return rows.map((row) => ({
@@ -151,6 +160,29 @@ export const releaseEventsDAO = {
         count: Number(count),
       })),
     }));
+  },
+
+  // Overall counts stay accurate while the browser loads releases one page at a time.
+  async totals(projectId: string, appId: string) {
+    const [row] = await chQuery<{ active: Count; dead: Count; event_count: Count }>(raw(
+      `SELECT countIf(last_seen >= now64(3) - INTERVAL 3 DAY) AS active,
+              countIf(last_seen < now64(3) - INTERVAL 3 DAY) AS dead,
+              sum(event_count) AS event_count
+         FROM (SELECT release, sum(event_count) AS event_count, max(last_seen) AS last_seen
+                 FROM (SELECT release, uniqExact(id) AS event_count, max(receivedAt) AS last_seen
+                         FROM ${events.qualifiedName}
+                        WHERE projectId = {projectId:String} AND appId = {appId:String} AND release != ''
+                        GROUP BY release
+                       UNION ALL
+                       SELECT dimension AS release, toUInt64(0) AS event_count, max(receivedAt) AS last_seen
+                         FROM ${metrics.qualifiedName}
+                        WHERE projectId = {projectId:String} AND appId = {appId:String}
+                          AND metric = 'session_total' AND dimension != ''
+                        GROUP BY dimension)
+                GROUP BY release)`,
+      { projectId, appId },
+    ));
+    return { active: Number(row?.active ?? 0), dead: Number(row?.dead ?? 0), eventCount: Number(row?.event_count ?? 0) };
   },
 
   // The app's sessions and crashed sessions over its active releases: those

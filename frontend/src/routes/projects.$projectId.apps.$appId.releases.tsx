@@ -6,12 +6,13 @@ import { hoursSinceReal, timeAgoReal } from "@/lib/time";
 import { Pill, Stat } from "@/components/ui-kit";
 import { Link, useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
-import { useReleases, type ReleaseSummary } from "@/hooks/use-releases";
+import { useReleases, useReleaseTotals, type ReleaseSummary } from "@/hooks/use-releases";
 import type { AppOutlet } from "@/hooks/use-apps";
 
 export default function ReleasesPage() {
   const params = useParams();
-  const { data: releases, notFound, error, loading } = useReleases(params.appId);
+  const { data: releases, notFound, error, loading, nextCursor, loadMore, loadingMore, moreError } = useReleases(params.appId);
+  const totals = useReleaseTotals(params.appId);
   const { app, crashFree: sessions } = useOutletContext<AppOutlet>();
   if (notFound) return <NotFoundPage />;
   if (error) {
@@ -25,7 +26,7 @@ export default function ReleasesPage() {
     return <div className="panel p-6 text-sm text-muted-foreground">Loading releases…</div>;
   }
 
-  const totalEvents = releases.reduce((sum, release) => sum + release.eventCount, 0) || 1;
+  const totalEvents = totals.data?.eventCount;
   const active = releases.filter((release) => hoursSinceReal(release.lastSeen) <= 72);
   const dead = releases.filter((release) => hoursSinceReal(release.lastSeen) > 72);
 
@@ -35,12 +36,12 @@ export default function ReleasesPage() {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat
           label="Active"
-          value={<span className="text-success">{active.length}</span>}
+          value={<span className="text-success">{totals.data?.active ?? "—"}</span>}
           hint="seen in the last 3 days"
         />
         <Stat
           label="Dead"
-          value={<span className="text-muted-foreground">{dead.length}</span>}
+          value={<span className="text-muted-foreground">{totals.data?.dead ?? "—"}</span>}
           hint="quiet for 3+ days"
         />
         <Stat
@@ -55,16 +56,17 @@ export default function ReleasesPage() {
         />
       </div>
 
+      {totals.error && <p role="alert" className="text-sm text-destructive">Could not load release totals. <button type="button" className="underline" onClick={totals.reload}>Retry</button></p>}
       <section className="min-w-0 space-y-3">
         <SectionHead
           tone="active"
           title="Active releases"
-          note="still reporting events or sessions"
+          note="loaded releases still reporting events or sessions"
           count={active.length}
         />
         {active.length === 0 ? (
           <p className="panel p-6 text-center font-mono text-sm text-muted-foreground">
-            No release has reported in the last 3 days.
+            {nextCursor ? "No active releases loaded yet." : "No release has reported in the last 3 days."}
           </p>
         ) : (
           <div className="min-w-0 space-y-3">
@@ -72,7 +74,7 @@ export default function ReleasesPage() {
               <ActiveRow
                 key={release.version}
                 release={release}
-                share={release.eventCount / totalEvents}
+                share={totalEvents === undefined ? undefined : release.eventCount / (totalEvents || 1)}
                 params={params}
               />
             ))}
@@ -84,12 +86,12 @@ export default function ReleasesPage() {
         <SectionHead
           tone="dead"
           title="Dead releases"
-          note="quiet for 3+ days — safe to retire"
+          note="loaded releases quiet for 3+ days"
           count={dead.length}
         />
         {dead.length === 0 ? (
           <p className="panel p-6 text-center font-mono text-sm text-muted-foreground">
-            Every release is still reporting.
+            {nextCursor ? "No dead releases loaded yet." : "Every release is still reporting."}
           </p>
         ) : (
           <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -99,6 +101,8 @@ export default function ReleasesPage() {
           </div>
         )}
       </section>
+      {moreError && <p role="alert" className="text-sm text-destructive">{moreError}</p>}
+      {nextCursor && <button type="button" className="btn" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more releases"}</button>}
     </div>
   );
 }
@@ -136,7 +140,7 @@ function ActiveRow({
   params,
 }: {
   release: ReleaseSummary;
-  share: number;
+  share: number | undefined;
   params: { projectId: string; appId: string };
 }) {
   return (
@@ -166,11 +170,11 @@ function ActiveRow({
           <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
             <div
               className="h-full rounded-full bg-primary/70"
-              style={{ width: `${Math.max(2, share * 100)}%` }}
+              style={{ width: `${Math.max(2, (share ?? 0) * 100)}%` }}
             />
           </div>
           <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-            {Math.round(share * 100)}% of events
+            {share === undefined ? "—" : `${Math.round(share * 100)}%`} of events
           </span>
         </div>
       </div>

@@ -10,6 +10,7 @@ import {
 } from "../../domain/alerting/rules";
 import { issueDAO } from "db/dao/issues";
 import { eventsDAO, metricsDAO, releaseEventsDAO } from "clickhouse";
+import { chLimit } from "clickhouse/cursor";
 import { summarizeReleases } from "../../domain/releases";
 import { replayObjectPrefix } from "../../domain/ingest";
 import { objectStore } from "../../object-store";
@@ -156,12 +157,38 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
       }),
     },
   )
-  .get("/releases", async ({ app }) => {
-    const releases = await releaseEventsDAO.list(app.projectId, app.id);
-    return summarizeReleases(releases, await issueDAO.findReleaseStates(app.id, [
+  .get("/releases", async ({ app, query }) => {
+    let after: { firstSeen: string; version: string } | undefined;
+    if (query.cursor) {
+      try {
+        const value = JSON.parse(Buffer.from(query.cursor, "base64url").toString("utf8"));
+        if (
+          typeof value.firstSeen !== "string" ||
+          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value.firstSeen) ||
+          !Number.isFinite(Date.parse(value.firstSeen)) ||
+          typeof value.version !== "string" ||
+          value.version.length < 1 || value.version.length > 200
+        ) throw new Error("invalid cursor");
+        after = value;
+      } catch {
+        return status(400, { error: "Invalid release cursor" });
+      }
+    }
+    const limit = chLimit(query.limit);
+    const rows = await releaseEventsDAO.list(app.projectId, app.id, { limit, after });
+    const releases = rows.slice(0, limit);
+    const data = summarizeReleases(releases, await issueDAO.findReleaseStates(app.id, [
       ...new Set(releases.flatMap((release) => release.issues.map((issue) => issue.fingerprint))),
     ]));
-  })
+    const last = data.at(-1);
+    return {
+      data,
+      nextCursor: rows.length > limit && last
+        ? Buffer.from(JSON.stringify({ firstSeen: last.firstSeen, version: last.version })).toString("base64url")
+        : null,
+    };
+  }, { query: cursorQuery })
+  .get("/releases/totals", ({ app }) => releaseEventsDAO.totals(app.projectId, app.id))
   .get("/crash-free", ({ app }) =>
     releaseEventsDAO.crashFree(app.projectId, app.id),
   )

@@ -13,8 +13,12 @@ query `release:"<version>"`.
 
 ## What the page shows
 
-`GET /api/apps/:id/releases` returns the 100 releases first seen most recently,
-newest first. Per release:
+`GET /api/apps/:id/releases` returns `{ data, nextCursor }`: releases first
+seen most recently, ordered by first-seen time and then version, newest first.
+`limit` defaults to 20 and is at most 100; pass `nextCursor` as `cursor` to
+read the next page. There is no limit on how many releases an app can have.
+The page loads more on demand. A late event or retention can change a release's
+first-seen time between requests, so pagination is not a snapshot. Per release:
 
 | Field                  | Where it comes from                                                                         |
 | ---------------------- | ------------------------------------------------------------------------------------------- |
@@ -32,14 +36,22 @@ newest first. Per release:
 | `sessionCount`         | Sessions started (`init`) with that version.                                                |
 | `crashedSessionCount`  | Session updates with status `crashed`. `abnormal` is not a crash.                           |
 
-The page splits releases into **active** (last seen within 3 days) and
-**dead**, and shows crash-free sessions per release that has sessions. Active
+The page splits loaded releases into **active** (last seen within 3 days) and
+**dead**, and shows crash-free sessions per release that has sessions.
+`GET /api/apps/:id/releases/totals` independently returns the active and dead
+counts and total events across all releases, used for the cards and event
+shares even before all pages are loaded. Active
 releases carry a pill per environment; a release with only sessions has none,
 since sessions record no environment.
 
 `GET /api/apps/:id/releases` runs one ClickHouse statement (the list, joined
 to the issue, session and trend aggregates of the listed releases only) and
-one Postgres query for the state of the issues it found.
+one Postgres query for the state of the issues it found. The release page CTE
+is materialized once per request. ClickHouse aggregate projections hold exact
+distinct event states and first/last timestamps per release, plus hourly event
+states for the trend; they add storage and ingest work. The results still need
+aggregation and sorting before pagination. Materialized CTEs require ClickHouse
+26.11.12.3, the version pinned in the bundled deployment configurations.
 
 ## App crash-free sessions
 

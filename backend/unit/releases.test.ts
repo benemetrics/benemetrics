@@ -62,10 +62,10 @@ describe("release route", () => {
 
     const response = await call("GET", `/api/apps/${appId}/releases`);
 
-    expect(list).toHaveBeenCalledWith(projectId, appId);
+    expect(list).toHaveBeenCalledWith(projectId, appId, { limit: 20, after: undefined });
     expect(states).toHaveBeenCalledWith(appId, ["a"]);
     expect(
-      ((await response.json()) as { newIssueCount: number }[]).map(
+      ((await response.json()) as { data: { newIssueCount: number }[] }).data.map(
         ({ newIssueCount }) => newIssueCount,
       ),
     ).toEqual([1, 1]);

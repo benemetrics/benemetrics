@@ -220,7 +220,7 @@ dependencies:
     enabled: true
     image:
       repository: clickhouse/clickhouse-server
-      tag: "24.8"
+      tag: "26.11.12.3"
       pullPolicy: IfNotPresent
     persistence:
       enabled: true

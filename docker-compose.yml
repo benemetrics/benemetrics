@@ -81,7 +81,7 @@ services:
           memory: 64M
 
   clickhouse:
-    image: clickhouse/clickhouse-server:latest
+    image: clickhouse/clickhouse-server:26.11.12.3
     # The image restricts the passwordless `default` user to localhost when no
     # credentials are configured; skip that so the backend's defaults
     # (CLICKHOUSE_USER/PASSWORD unset) keep working in dev. Production

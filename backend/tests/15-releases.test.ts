@@ -19,6 +19,9 @@
 
 import { describe, it, expect } from "bun:test";
 import { metricsDAO } from "clickhouse";
+import { chQuery } from "clickhouse/client";
+import { raw } from "clickhouse/params";
+import { events } from "clickhouse/schema/events";
 import {
   handleFetch as fetch,
   TEST_ORIGIN,
@@ -97,9 +100,9 @@ async function ingestSession(
 }
 
 async function listReleases(appId: string): Promise<ReleaseResponse[]> {
-  return await json<ReleaseResponse[]>(
+  return (await json<{ data: ReleaseResponse[] }>(
     await apiRequest("GET", `/api/apps/${appId}/releases`),
-  );
+  )).data;
 }
 
 // Issue tracking runs after ingestion, so the test polls until the issue
@@ -180,6 +183,81 @@ describe("Releases (auto-created from ingestion)", () => {
     expect(stats[0]?.appId).toBe(appId);
     expect(stats[0]?.trend.reduce((sum, bucket) => sum + bucket.count, 0)).toBe(4);
     expect(Date.parse(stats[0]!.trend[0]!.bucketStart) % 3_600_000).toBe(0);
+  });
+
+  it("uses the hourly release projection without changing counts", async () => {
+    const { projectId, appId, publicKey } = await startTestApp();
+    const eventId = crypto.randomUUID();
+    for (let i = 0; i < 2; i++)
+      await ingestStore(projectId, publicKey, { event_id: eventId, release: "projection", message: "projection" });
+    await waitFor(async () => {
+      const [row] = await chQuery<{ count: number }>(raw(
+        `SELECT count() AS count FROM ${events.qualifiedName} WHERE projectId = {projectId:String} AND appId = {appId:String} AND release = 'projection'`,
+        { projectId, appId },
+      ));
+      return Number(row?.count ?? 0);
+    }, (count) => count >= 2);
+    const query = `SELECT release, toString(toStartOfHour(receivedAt)) AS bucket, uniqExact(id) AS count
+      FROM ${events.qualifiedName}
+      WHERE projectId = {projectId:String} AND appId = {appId:String}
+        AND toStartOfHour(receivedAt) >= toStartOfHour(now64(3)) - INTERVAL 23 HOUR
+      GROUP BY release, bucket`;
+    const params = { projectId, appId };
+    const projected = await chQuery(raw(`${query} SETTINGS force_optimize_projection_name='release_hour'`, params));
+    const original = await chQuery(raw(`${query} SETTINGS optimize_use_projections=0`, params));
+    expect(projected).toEqual(original);
+    expect(projected).toMatchObject([{ release: "projection", count: 1 }]);
+  });
+
+  it("pages every release without repeating versions", async () => {
+    const { projectId, appId, publicKey } = await startTestApp();
+    for (const version of ["page-1", "page-2", "page-3"]) {
+      await ingestStore(projectId, publicKey, { event_id: crypto.randomUUID(), release: version, message: version });
+      await Bun.sleep(20);
+    }
+    await waitFor(() => listReleases(appId), (releases) => releases.length === 3);
+    const first = await json<{ data: ReleaseResponse[]; nextCursor: string | null }>(await apiRequest("GET", `/api/apps/${appId}/releases?limit=2`));
+    expect(first.data.map((release) => release.version)).toEqual(["page-3", "page-2"]);
+    expect(first.nextCursor).toBeTruthy();
+    const second = await json<{ data: ReleaseResponse[]; nextCursor: string | null }>(await apiRequest("GET", `/api/apps/${appId}/releases?limit=2&cursor=${encodeURIComponent(first.nextCursor!)}`));
+    expect(second.data.map((release) => release.version)).toEqual(["page-1"]);
+    expect(second.nextCursor).toBeNull();
+  });
+
+  it("breaks timestamp ties by version and finishes on an exact page", async () => {
+    const { projectId, appId } = await startTestApp();
+    const receivedAt = new Date().toISOString();
+    await metricsDAO.insert(["a", "b", "c", "d"].map((dimension) => ({
+      projectId, appId, eventId: crypto.randomUUID(), metric: "session_total", value: 1, dimension, tags: {}, receivedAt,
+    })));
+    const first = await json<{ data: ReleaseResponse[]; nextCursor: string | null }>(await apiRequest("GET", `/api/apps/${appId}/releases?limit=2`));
+    expect(first.data.map((release) => release.version)).toEqual(["d", "c"]);
+    const second = await json<{ data: ReleaseResponse[]; nextCursor: string | null }>(await apiRequest("GET", `/api/apps/${appId}/releases?limit=2&cursor=${encodeURIComponent(first.nextCursor!)}`));
+    expect(second.data.map((release) => release.version)).toEqual(["b", "a"]);
+    expect(second.nextCursor).toBeNull();
+    expect((await apiRequest("GET", `/api/apps/${appId}/releases?cursor=invalid`)).status).toBe(400);
+  });
+
+  it("reaches releases beyond the old 100-version limit", async () => {
+    const { projectId, appId } = await startTestApp();
+    const receivedAt = new Date().toISOString();
+    await metricsDAO.insert(Array.from({ length: 105 }, (_, i) => ({
+      projectId, appId, eventId: crypto.randomUUID(), metric: "session_total", value: 1,
+      dimension: `v${String(i).padStart(3, "0")}`, tags: {}, receivedAt,
+    })));
+    const first = await json<{ data: ReleaseResponse[]; nextCursor: string | null }>(await apiRequest("GET", `/api/apps/${appId}/releases?limit=100`));
+    const second = await json<{ data: ReleaseResponse[]; nextCursor: string | null }>(await apiRequest("GET", `/api/apps/${appId}/releases?limit=100&cursor=${encodeURIComponent(first.nextCursor!)}`));
+    expect(new Set([...first.data, ...second.data].map((release) => release.version)).size).toBe(105);
+    expect(second.nextCursor).toBeNull();
+    expect(await json(await apiRequest("GET", `/api/apps/${appId}/releases/totals`))).toEqual({ active: 105, dead: 0, eventCount: 0 });
+  });
+
+  it("counts all releases for the page totals", async () => {
+    const { projectId, appId, publicKey } = await startTestApp();
+    const eventId = crypto.randomUUID();
+    await ingestStore(projectId, publicKey, { event_id: eventId, release: "totals", message: "totals" });
+    await waitForRelease(appId, "totals");
+    expect(await json(await apiRequest("GET", `/api/apps/${appId}/releases/totals`))).toEqual({ active: 1, dead: 0, eventCount: 1 });
   });
 
   it("orders the list by first event, newest first", async () => {

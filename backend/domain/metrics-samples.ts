@@ -13,6 +13,8 @@ export const derivedCounters = [
   "fatal_count",
   "session_total",
   "session_crashed",
+  "session_started_unique",
+  "session_crashed_unique",
 ];
 
 function toRecord(payload: unknown): Record<string, unknown> {
@@ -44,12 +46,13 @@ export function extractMetricSamples(input: {
     value: number,
     dimension: string,
     tags: Record<string, string>,
+    sampleId = eventId,
   ) => {
     if (!Number.isFinite(value)) return;
     samples.push({
       projectId,
       appId,
-      eventId,
+      eventId: sampleId,
       metric,
       value,
       dimension,
@@ -74,11 +77,14 @@ export function extractMetricSamples(input: {
     // an update reports `crashed`. `abnormal` is not a crash.
     if (item.header.type === "session") {
       const record = toRecord(item.payload);
-      countSessions(
-        record.attrs,
-        record.init === true ? 1 : 0,
-        record.status === "crashed" ? 1 : 0,
-      );
+      const sid = typeof record.sid === "string" && record.sid.length > 0 ? record.sid : undefined;
+      if (sid) {
+        const release = validRelease(toRecord(record.attrs).release) ?? "";
+        if (record.init === true) add("session_started_unique", 1, release, {}, sid);
+        if (record.status === "crashed") add("session_crashed_unique", 1, release, {}, sid);
+      } else {
+        countSessions(record.attrs, record.init === true ? 1 : 0, record.status === "crashed" ? 1 : 0);
+      }
       continue;
     }
     // Server-mode SDKs pre-aggregate finished sessions.

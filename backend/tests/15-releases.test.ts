@@ -190,23 +190,31 @@ describe("Releases (auto-created from ingestion)", () => {
     const eventId = crypto.randomUUID();
     for (let i = 0; i < 2; i++)
       await ingestStore(projectId, publicKey, { event_id: eventId, release: "projection", message: "projection" });
-    await waitFor(async () => {
-      const [row] = await chQuery<{ count: number }>(raw(
-        `SELECT count() AS count FROM ${events.qualifiedName} WHERE projectId = {projectId:String} AND appId = {appId:String} AND release = 'projection'`,
-        { projectId, appId },
-      ));
-      return Number(row?.count ?? 0);
-    }, (count) => count >= 2);
+    const marker = crypto.randomUUID();
+    await ingestStore(projectId, publicKey, { event_id: marker, release: "projection", message: "marker" });
+    await waitForStoredEvent(marker);
     const query = `SELECT release, toString(toStartOfHour(receivedAt)) AS bucket, uniqExact(id) AS count
       FROM ${events.qualifiedName}
       WHERE projectId = {projectId:String} AND appId = {appId:String}
         AND toStartOfHour(receivedAt) >= toStartOfHour(now64(3)) - INTERVAL 23 HOUR
-      GROUP BY release, bucket`;
+      GROUP BY release, bucket ORDER BY release, bucket`;
     const params = { projectId, appId };
     const projected = await chQuery(raw(`${query} SETTINGS force_optimize_projection_name='release_hour'`, params));
     const original = await chQuery(raw(`${query} SETTINGS optimize_use_projections=0`, params));
     expect(projected).toEqual(original);
-    expect(projected).toMatchObject([{ release: "projection", count: 1 }]);
+    expect(projected.reduce<number>((sum, row) => sum + Number((row as { count: number }).count), 0)).toBe(2);
+  });
+
+  it("lists each event release in a multi-event envelope", async () => {
+    const { projectId, appId, publicKey } = await startTestApp();
+    const first = crypto.randomUUID();
+    const second = crypto.randomUUID();
+    const body = [JSON.stringify({ event_id: first }), JSON.stringify({ type: "event", content_type: "application/json" }), JSON.stringify({ event_id: first, message: "first", release: "v1" }), JSON.stringify({ type: "event", content_type: "application/json" }), JSON.stringify({ event_id: second, message: "second", release: "v2" })].join("\n");
+    expect((await fetch(`${baseUrl}/api/${projectId}/envelope/?sentry_key=${publicKey}`, { method: "POST", body })).status).toBe(200);
+    await waitForStoredEvent(first);
+    await waitForStoredEvent(second);
+    const releases = await waitFor(() => listReleases(appId), (rows) => rows.some((row) => row.version === "v1") && rows.some((row) => row.version === "v2"));
+    expect(releases.map((row) => row.version).sort()).toEqual(["v1", "v2"]);
   });
 
   it("pages every release without repeating versions", async () => {
@@ -423,6 +431,31 @@ describe("Releases (auto-created from ingestion)", () => {
     ).toEqual({ sessionCount: 4, crashedSessionCount: 1 });
     expect(await json(await apiRequest("GET", `/api/projects/${projectId}/releases?appIds=${appId}`)))
       .toMatchObject([{ appId, sessionCount: 4, crashedSessionCount: 1 }]);
+  });
+
+  it("counts repeated updates for one session once", async () => {
+    const { projectId, appId, publicKey } = await startTestApp();
+    const sid = crypto.randomUUID();
+    for (const [init, status] of [[true, "ok"], [false, "crashed"], [false, "crashed"]] as const)
+      expect((await ingestSession(projectId, publicKey, { sid, init, status, attrs: { release: "repeat-crash" } })).status).toBe(200);
+    expect((await ingestSession(projectId, publicKey, { sid: crypto.randomUUID(), init: true, status: "ok", attrs: { release: "marker" } })).status).toBe(200);
+    await waitFor(() => listReleases(appId), (rows) => rows.some((row) => row.version === "marker"));
+    const release = await waitFor(() => listReleases(appId), (rows) => rows.some((row) => row.version === "repeat-crash" && row.crashedSessionCount > 0));
+    expect(release.find((row) => row.version === "repeat-crash")).toMatchObject({ sessionCount: 1, crashedSessionCount: 1 });
+    expect(await json(await apiRequest("GET", `/api/apps/${appId}/crash-free`))).toEqual({ sessionCount: 2, crashedSessionCount: 1 });
+    expect(await json(await apiRequest("GET", `/api/projects/${projectId}/releases?appIds=${appId}`))).toMatchObject([{ appId, sessionCount: 2, crashedSessionCount: 1 }]);
+  });
+
+  it("includes a release with a crash but no retained session start", async () => {
+    const { projectId, appId } = await startTestApp();
+    await metricsDAO.insert([{
+      projectId, appId, eventId: crypto.randomUUID(), metric: "session_crashed_unique",
+      value: 1, dimension: "crash-only", tags: {}, receivedAt: new Date().toISOString(),
+    }]);
+    expect(await listReleases(appId)).toMatchObject([{ version: "crash-only", sessionCount: 0, crashedSessionCount: 1 }]);
+    expect(await json(await apiRequest("GET", `/api/apps/${appId}/crash-free`))).toEqual({ sessionCount: 0, crashedSessionCount: 1 });
+    expect(await json(await apiRequest("GET", `/api/projects/${projectId}/releases?appIds=${appId}`))).toMatchObject([{ appId, release: "crash-only", sessionCount: 0, crashedSessionCount: 1 }]);
+    expect(await json(await apiRequest("GET", `/api/apps/${appId}/releases/totals`))).toMatchObject({ active: 1 });
   });
 
   it("lists a sessions-only release with its crash-free counts", async () => {

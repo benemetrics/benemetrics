@@ -221,7 +221,7 @@ export const metricsDAO = {
             AND appId = {appId:String}
             AND metric > {cursor:String}
             AND startsWith(metric, {prefix:String})
-            AND metric NOT IN ('event_count', 'error_count', 'fatal_count', 'failure_rate', 'session_total', 'session_crashed')
+            AND metric NOT IN ('event_count', 'error_count', 'fatal_count', 'failure_rate', 'session_total', 'session_crashed', 'session_started_unique', 'session_crashed_unique')
           GROUP BY metric
           ORDER BY metric ASC
           LIMIT {limit:UInt32}`,

@@ -8,6 +8,7 @@ import type { Params } from "../params";
 export interface MigrationDb {
   /** Executes a statement without a result set (DDL, INSERT, ALTER). */
   command(sql: string, params?: Params): Promise<void>;
+  commandOnce?(sql: string, params?: Params): Promise<void>;
   /** Executes a SELECT and returns its rows as objects. */
   rows<T>(sql: string, params?: Params): Promise<T[]>;
 }

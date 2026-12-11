@@ -26,6 +26,7 @@ export const featureFlags = pgTable(
     status: text("status").notNull().default("draft"),
     projectId: uuid("project_id").notNull().references(() => projects.id),
     primaryMetric: text("primary_metric").notNull().default("conversion"),
+    measurementVersion: text("measurement_version").notNull().default(""),
     // Every write sets it explicitly: it versions the OFREP ETag.
     updatedAt: isoTimestamp("updated_at")
       .notNull()

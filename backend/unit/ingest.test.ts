@@ -37,6 +37,23 @@ const stored = (pushed: ReturnType<typeof sdkApp>["pushed"]) =>
     .map(([, message]) => message as BenemetricsEventMessage);
 
 describe("ingest input", () => {
+  it("keeps generated IDs stable for later events on envelope retries", async () => {
+    const { pushed } = sdkApp();
+    const body = (id: string) => [
+      JSON.stringify({ event_id: id }),
+      '{"type":"event"}', '{"event_id":"first"}',
+      '{"type":"event"}', '{}',
+      '{"type":"transaction"}', '{}',
+      '{"type":"event"}', '{"event_id":"explicit"}',
+    ].join("\n");
+    for (const id of ["envelope-a", "envelope-a", "envelope-b"])
+      expect((await ingest("envelope/", body(id))).status).toBe(200);
+    const ids = stored(pushed).map((message) => message.id);
+    expect(ids.slice(0, 4)).toEqual(ids.slice(4, 8));
+    expect(new Set(ids.slice(0, 4)).size).toBe(4);
+    expect(ids[3]).toBe("explicit");
+    expect(ids[1]).not.toBe(ids[9]);
+  });
   it("refuses a store body that is not a JSON object, and an envelope that is empty or malformed (400)", async () => {
     const { pushed } = sdkApp();
     for (const body of ["null", "[1]", "5", '"x"', "not json"])

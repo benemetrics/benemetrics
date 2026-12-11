@@ -1,6 +1,4 @@
 import type { FlagResults } from "shared/feature-flags";
-import { flagExposureDAO } from "clickhouse/dao/flag-exposures";
-import { flagMetricDAO } from "clickhouse/dao/flag-metrics";
 import { flagResultDAO } from "clickhouse/dao/flag-results";
 import type { FeatureFlagRow } from "db/dao/feature-flags";
 
@@ -45,11 +43,12 @@ function canonicalJson(value: unknown): string {
 export async function computeResults(
   flag: FeatureFlagRow,
 ): Promise<FlagResults> {
-  const [participants, conversions] = await Promise.all([
-    flagExposureDAO.countByFlag(flag.projectId, flag.id),
-    flagMetricDAO.countByFlag(flag.projectId, flag.id, flag.primaryMetric),
-  ]);
-  return buildResults(flag, participants, conversions);
+  const rows = await flagResultDAO.countByFlags(flag.projectId, [flag]);
+  return buildResults(
+    flag,
+    rows.map((row) => ({ variantKey: row.variantKey, count: row.participants })),
+    rows.map((row) => ({ variantKey: row.variantKey, count: row.conversions })),
+  );
 }
 
 // The sidebar's trophies: the recommended winner of each flag that has one.
@@ -61,12 +60,11 @@ export async function computeWinners(
   const rows = await flagResultDAO.countByFlags(flags[0]!.projectId, flags);
   return Object.fromEntries(
     flags.flatMap((flag) => {
-      const counts = (kind: string) =>
-        rows.filter((row) => row.flagId === flag.id && row.kind === kind);
+      const counts = rows.filter((row) => row.flagId === flag.id);
       const winner = buildResults(
         flag,
-        counts("participants"),
-        counts("conversions"),
+        counts.map((row) => ({ variantKey: row.variantKey, count: row.participants })),
+        counts.map((row) => ({ variantKey: row.variantKey, count: row.conversions })),
       ).recommendation.winner;
       return winner ? [[flag.id, winner]] : [];
     }),

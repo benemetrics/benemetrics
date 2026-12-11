@@ -154,7 +154,7 @@ The scraper does **not**:
 - **Keep histogram `_bucket` series.**
 - **Keep series named like a derived metric:** `event_count`,
   `error_count`, `fatal_count`, `session_total`, `session_crashed`,
-  `duration` and `failure_rate`. SDK measurements named like the first five
+  `session_started_unique`, `session_crashed_unique`, `duration` and `failure_rate`. SDK measurements named like the first five
   are dropped too.
 - **Reach blocked addresses:** IP literals are rejected when saving, and
   every fetch and redirect is egress-checked. Loopback is allowed.

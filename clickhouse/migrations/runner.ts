@@ -4,13 +4,14 @@
 // a slow ClickHouse start retries instead of failing the process. A persistent
 // failure is fatal: the server never runs half-wired.
 
-import { chCommand, chQuery } from "../client";
+import { chCommand, chCommandOnce, chQuery } from "../client";
 import { clickhouseConfig } from "../config";
 import { raw, type Params } from "../params";
 import { clickhouseMigrations } from "../schema/migrations";
 import { quoteIdentifier } from "../schema/table";
 import { CLICKHOUSE_MIGRATIONS } from "./index";
 import type { MigrationDb } from "./db";
+import { SQL } from "bun";
 
 async function sleep(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
@@ -32,6 +33,9 @@ async function runMigrations(): Promise<void> {
   const db: MigrationDb = {
     command: async (sql, params) => {
       await chCommand(raw(sql, params));
+    },
+    commandOnce: async (sql, params) => {
+      await chCommandOnce(raw(sql, params));
     },
     rows: <T>(sql: string, params?: Params) =>
       chQuery<T>(raw(sql, params ?? {})),
@@ -81,15 +85,22 @@ async function retryInit(run: () => Promise<void>): Promise<void> {
 // Boot order: NATS (stream + durable pull consumers) first — the engine
 // tables attach to their consumers by name. Retries, then fails fast.
 export async function initClickHouse(): Promise<void> {
-  await retryInit(async () => {
-    await chCommand(
-      raw(
-        `CREATE DATABASE IF NOT EXISTS ${quoteIdentifier(clickhouseConfig.database)}`,
-      ),
-    );
-    await runMigrations();
-    console.log(
-      "[ClickHouse] Connected; events and metrics engine tables, views and stores ensured",
-    );
-  });
+  if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
+  const sql = new SQL(process.env.DATABASE_URL, { max: 1 });
+  const connection = await sql.reserve();
+  try {
+    await connection`SELECT pg_advisory_lock(hashtext('benemetrics-clickhouse-migrations'), hashtext(${clickhouseConfig.database}))`;
+    await retryInit(async () => {
+      await chCommand(raw(`CREATE DATABASE IF NOT EXISTS ${quoteIdentifier(clickhouseConfig.database)}`));
+      await runMigrations();
+      console.log("[ClickHouse] Connected; events and metrics engine tables, views and stores ensured");
+    });
+  } finally {
+    try {
+      await connection`SELECT pg_advisory_unlock(hashtext('benemetrics-clickhouse-migrations'), hashtext(${clickhouseConfig.database}))`;
+    } finally {
+      connection.release();
+      await sql.close();
+    }
+  }
 }

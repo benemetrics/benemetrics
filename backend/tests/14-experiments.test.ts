@@ -8,6 +8,9 @@
 
 import { describe, it, expect, beforeAll, spyOn } from "bun:test";
 import { nats } from "../nats";
+import { chInsert } from "clickhouse/client";
+import { flagMetrics } from "clickhouse/schema/flag-metrics";
+import { featureFlagDAO } from "db/dao/feature-flags";
 import {
   handleFetch as fetch,
   startTestApp,
@@ -149,6 +152,26 @@ describe("flag measurement", () => {
     const variants = await settledResults(flag.id, 20, 1);
     expect(total(variants, "participants")).toBe(20);
     expect(total(variants, "conversions")).toBe(1);
+  });
+
+  it("separates measurements after a variant changes and counts a conversion before its exposure", async () => {
+    const flag = await activeFlag();
+    const track = () => sdk("/api/benemetrics/flags/track", { flagKey: flag.key, userId: "revision-user", metric: "conversion" });
+    expect((await track()).status).toBe(200);
+    await settledResults(flag.id, 1, 1);
+    const updated = await admin("PATCH", `/api/projects/${app.projectId}/feature-flags/${flag.id}`, {
+      type: "string", variants: [
+        { key: "control", name: "Control", value: "control", weight: 50 },
+        { key: "treatment", name: "Treatment", value: "different", weight: 50 },
+      ],
+    });
+    expect(updated.status).toBe(200);
+    expect(total(await settledResults(flag.id, 0, 0), "participants")).toBe(0);
+    const current = await featureFlagDAO.findById(flag.id, app.projectId);
+    if (!current) throw new Error("Flag disappeared");
+    await chInsert(flagMetrics, [{ projectId: app.projectId, flagId: flag.id, measurementVersion: current.measurementVersion, variantKey: "treatment", userId: "late-exposure", metricName: "conversion", value: 1 }]);
+    const counts = await settledResults(flag.id, 1, 1);
+    expect(counts.find((variant) => variant.key === "treatment")).toMatchObject({ participants: 1, conversions: 1 });
   });
 
   it("counts a conversion from a user never evaluated, under their bucket", async () => {

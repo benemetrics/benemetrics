@@ -163,17 +163,17 @@ export const eventsDAO = {
                                      FROM ${metrics.qualifiedName}
                                     WHERE projectId = {projectId:String}
                            AND appId IN {appIds:Array(String)}
-                                      AND metric = 'session_total'
+                                      AND metric IN ('session_total', 'session_crashed', 'session_started_unique', 'session_crashed_unique')
                                     GROUP BY appId, release)
                             GROUP BY appId, release)
                     GROUP BY appId) AS stats
              LEFT JOIN (SELECT appId,
-                               sumIf(value, metric = 'session_total') AS session_count,
-                               sumIf(value, metric = 'session_crashed') AS crashed_count
+                               sumIf(value, metric = 'session_total') + uniqExactIf(eventId, metric = 'session_started_unique') AS session_count,
+                               sumIf(value, metric = 'session_crashed') + uniqExactIf(eventId, metric = 'session_crashed_unique') AS crashed_count
                           FROM ${metrics.qualifiedName} FINAL
                          WHERE projectId = {projectId:String}
                            AND appId IN {appIds:Array(String)}
-                           AND metric IN ('session_total', 'session_crashed')
+                           AND metric IN ('session_total', 'session_crashed', 'session_started_unique', 'session_crashed_unique')
                            AND (appId, dimension) IN (
                                  SELECT appId, release
                                    FROM ${events.qualifiedName}
@@ -186,7 +186,7 @@ export const eventsDAO = {
                                    FROM ${metrics.qualifiedName}
                                   WHERE projectId = {projectId:String}
                            AND appId IN {appIds:Array(String)}
-                                    AND metric = 'session_total'
+                                    AND metric IN ('session_total', 'session_crashed', 'session_started_unique', 'session_crashed_unique')
                                     AND dimension != ''
                                     AND receivedAt >= now64(3) - INTERVAL 3 DAY)
                          GROUP BY appId) AS sessions USING appId

@@ -41,6 +41,7 @@ export type ServingFlag = Pick<
   | "value"
   | "status"
   | "projectId"
+  | "measurementVersion"
   | "segments"
   | "variants"
 >;
@@ -152,7 +153,7 @@ export const featureFlagDAO = {
         (select jsonb_build_object(
           'id', saved.id, 'key', saved.key, 'description', saved.description,
           'type', saved.type, 'value', saved.value, 'status', saved.status,
-          'projectId', saved.project_id, 'primaryMetric', saved.primary_metric,
+          'projectId', saved.project_id, 'primaryMetric', saved.primary_metric, 'measurementVersion', saved.measurement_version,
           'updatedAt', to_char(saved.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
           'segments', coalesce((select jsonb_agg(segment_id order by position) from inserted_segments), '[]'::jsonb),
           'variants', coalesce((select jsonb_agg(jsonb_build_object('key', key, 'name', name, 'value', value, 'weight', weight) order by position) from inserted_variants), '[]'::jsonb)
@@ -207,6 +208,7 @@ export const featureFlagDAO = {
             'value', ${featureFlags.value},
             'status', ${featureFlags.status},
             'projectId', ${featureFlags.projectId},
+            'measurementVersion', ${featureFlags.measurementVersion},
             'segments', coalesce((
               select jsonb_agg(${flagSegments.segmentId} order by ${flagSegments.position}, ${flagSegments.segmentId})
               from ${flagSegments}
@@ -307,6 +309,12 @@ export const featureFlagDAO = {
               description = coalesce(${patch.description ?? null}::text, f.description),
               value = coalesce(${patch.value ?? null}::text, f.value),
               primary_metric = coalesce(${patch.primaryMetric ?? null}::text, f.primary_metric),
+              measurement_version = case when
+                (${patch.value !== undefined} and f.value is distinct from ${patch.value ?? null}::text)
+                or (${patch.primaryMetric !== undefined} and f.primary_metric is distinct from ${patch.primaryMetric ?? null}::text)
+                or (${hasSegments} and coalesce((select jsonb_agg(fs.segment_id::text order by fs.position, fs.segment_id) from flag_segments fs where fs.flag_id = f.id), '[]'::jsonb) is distinct from ${JSON.stringify(segments)}::text::jsonb)
+                or (${hasVariants} and coalesce((select jsonb_agg(jsonb_build_object('key', fv.key, 'value', fv.value, 'weight', fv.weight) order by fv.position) from flag_variants fv where fv.flag_id = f.id), '[]'::jsonb) is distinct from coalesce((select jsonb_agg(jsonb_build_object('key', v.item->>'key', 'value', v.item->'value', 'weight', (v.item->>'weight')::real) order by v.ordinality) from jsonb_array_elements(${JSON.stringify(patch.variants ?? [])}::text::jsonb) with ordinality as v(item, ordinality)), '[]'::jsonb))
+                then gen_random_uuid()::text else f.measurement_version end,
               updated_at = now()
             from target
             where f.id = target.id and target.type = ${patch.type}
@@ -342,7 +350,7 @@ export const featureFlagDAO = {
             (select jsonb_build_object(
               'id', saved.id, 'key', saved.key, 'description', saved.description,
               'type', saved.type, 'value', saved.value, 'status', saved.status,
-              'projectId', saved.project_id, 'primaryMetric', saved.primary_metric,
+              'projectId', saved.project_id, 'primaryMetric', saved.primary_metric, 'measurementVersion', saved.measurement_version,
               'updatedAt', to_char(saved.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
               'segments', case when ${hasSegments}
                 then coalesce((select jsonb_agg(segment_id order by position) from linked), '[]'::jsonb)
@@ -399,7 +407,7 @@ export const featureFlagDAO = {
             (select jsonb_build_object(
               'id', saved.id, 'key', saved.key, 'description', saved.description,
               'type', saved.type, 'value', saved.value, 'status', saved.status,
-              'projectId', saved.project_id, 'primaryMetric', saved.primary_metric,
+              'projectId', saved.project_id, 'primaryMetric', saved.primary_metric, 'measurementVersion', saved.measurement_version,
               'updatedAt', to_char(saved.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
               'segments', coalesce((select jsonb_agg(fs.segment_id order by fs.position, fs.segment_id) from flag_segments fs where fs.flag_id = saved.id), '[]'::jsonb),
               'variants', coalesce((select jsonb_agg(jsonb_build_object('key', fv.key, 'name', fv.name, 'value', fv.value, 'weight', fv.weight) order by fv.position) from flag_variants fv where fv.flag_id = saved.id), '[]'::jsonb)
@@ -441,7 +449,7 @@ export const featureFlagDAO = {
       // empty even when only the variants change.
       await tx
         .update(featureFlags)
-        .set({ ...values, updatedAt: sql`now()` })
+        .set({ ...values, measurementVersion: sql`gen_random_uuid()::text`, updatedAt: sql`now()` })
         .where(eq(featureFlags.id, id));
       if (variants !== undefined) await setVariants(id, variants, tx);
       const [updated] = await selectFlags(eq(featureFlags.id, id), tx);

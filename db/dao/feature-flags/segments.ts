@@ -164,7 +164,10 @@ export const segmentDAO = {
               operator = excluded.operator, value = excluded.value
             returning position, attribute, operator, value
           ), touched as (
-            update feature_flags f set updated_at = now()
+            update feature_flags f set updated_at = now(), measurement_version = case when
+              exists (select 1 from segments before where before.id = saved.id and before.match is distinct from saved.match)
+              or (${hasRules} and coalesce((select jsonb_agg(jsonb_build_object('attribute', sr.attribute, 'operator', sr.operator, 'value', sr.value) order by sr.position) from segment_rules sr where sr.segment_id = saved.id), '[]'::jsonb) is distinct from coalesce((select jsonb_agg(ri.item order by ri.position) from rule_input ri), '[]'::jsonb))
+              then gen_random_uuid()::text else f.measurement_version end
             from flag_segments fs, saved
             where ${audienceChanged} and fs.segment_id = saved.id and f.id = fs.flag_id
           )
@@ -199,7 +202,7 @@ export const segmentDAO = {
     const touched = db.$with("touched").as(
       db
         .update(featureFlags)
-        .set({ updatedAt: sql`now()` })
+        .set({ updatedAt: sql`now()`, measurementVersion: sql`gen_random_uuid()::text` })
         .where(
           inArray(
             featureFlags.id,

@@ -104,6 +104,23 @@ export async function chCommand(fragment: Fragment): Promise<void> {
   );
 }
 
+// For non-idempotent migration steps: the caller inspects persisted state
+// before retrying instead of repeating a command whose response was lost.
+export async function chCommandOnce(fragment: Fragment): Promise<void> {
+  const migrationClient = createClient({
+    url: `http://${clickhouseConfig.host}:${clickhouseConfig.port}`,
+    username: clickhouseConfig.user,
+    password: clickhouseConfig.password,
+    request_timeout: 0,
+    clickhouse_settings: { session_timezone: "UTC" },
+  });
+  try {
+    await migrationClient.command({ query: fragment.sql, query_params: fragment.params });
+  } finally {
+    await migrationClient.close();
+  }
+}
+
 interface InsertTarget {
   readonly qualifiedName: string;
 }

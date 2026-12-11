@@ -311,6 +311,16 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
           throw noWinner;
         const updated = await assertFound(
           featureFlagDAO.updateMerged(flag.id, flag.projectId, (current) => {
+            if (
+              current.measurementVersion !== flag.measurementVersion ||
+              current.updatedAt !== flag.updatedAt ||
+              current.status !== flag.status ||
+              current.value !== flag.value ||
+              current.primaryMetric !== flag.primaryMetric ||
+              JSON.stringify(current.variants) !== JSON.stringify(flag.variants) ||
+              JSON.stringify(current.segments) !== JSON.stringify(flag.segments)
+            )
+              throw status(409, { error: "Flag changed; reload results before promoting" });
             const winner = current.variants.find((v) => v.key === winnerKey);
             if (!winner) throw noWinner;
             return {

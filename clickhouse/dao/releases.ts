@@ -69,7 +69,7 @@ export const releaseEventsDAO = {
                                max(receivedAt) AS last_seen
                           FROM ${metrics.qualifiedName}
                          WHERE projectId = {projectId:String}
-                           AND metric = 'session_total'
+                           AND metric IN ('session_total', 'session_crashed', 'session_started_unique', 'session_crashed_unique')
                            AND appId = {appId:String}
                            AND dimension != ''
                          GROUP BY release)
@@ -113,11 +113,11 @@ export const releaseEventsDAO = {
                                     GROUP BY fingerprint) AS firsts USING fingerprint
                        GROUP BY release) AS issues USING release
            LEFT JOIN (SELECT dimension AS release,
-                             sumIf(value, metric = 'session_total') AS session_count,
-                             sumIf(value, metric = 'session_crashed') AS crashed_count
+                             sumIf(value, metric = 'session_total') + uniqExactIf(eventId, metric = 'session_started_unique') AS session_count,
+                             sumIf(value, metric = 'session_crashed') + uniqExactIf(eventId, metric = 'session_crashed_unique') AS crashed_count
                         FROM ${metrics.qualifiedName} FINAL
                        WHERE projectId = {projectId:String}
-                         AND metric IN ('session_total', 'session_crashed')
+                         AND metric IN ('session_total', 'session_crashed', 'session_started_unique', 'session_crashed_unique')
                          AND appId = {appId:String}
                          AND dimension IN (SELECT release FROM listed)
                        GROUP BY release) AS sessions USING release
@@ -177,7 +177,7 @@ export const releaseEventsDAO = {
                        SELECT dimension AS release, toUInt64(0) AS event_count, max(receivedAt) AS last_seen
                          FROM ${metrics.qualifiedName}
                         WHERE projectId = {projectId:String} AND appId = {appId:String}
-                          AND metric = 'session_total' AND dimension != ''
+                          AND metric IN ('session_total', 'session_crashed', 'session_started_unique', 'session_crashed_unique') AND dimension != ''
                         GROUP BY dimension)
                 GROUP BY release)`,
       { projectId, appId },
@@ -194,12 +194,12 @@ export const releaseEventsDAO = {
   ): Promise<{ sessionCount: number; crashedSessionCount: number }> {
     const [row] = await chQuery<{ session_count: Count; crashed_count: Count }>(
       raw(
-        `SELECT sumIf(value, metric = 'session_total') AS session_count,
-                sumIf(value, metric = 'session_crashed') AS crashed_count
+        `SELECT sumIf(value, metric = 'session_total') + uniqExactIf(eventId, metric = 'session_started_unique') AS session_count,
+                sumIf(value, metric = 'session_crashed') + uniqExactIf(eventId, metric = 'session_crashed_unique') AS crashed_count
            FROM ${metrics.qualifiedName} FINAL
           WHERE projectId = {projectId:String}
             AND appId = {appId:String}
-            AND metric IN ('session_total', 'session_crashed')
+            AND metric IN ('session_total', 'session_crashed', 'session_started_unique', 'session_crashed_unique')
             AND dimension IN (SELECT release
                                 FROM ${events.qualifiedName}
                                WHERE projectId = {projectId:String}
@@ -211,7 +211,7 @@ export const releaseEventsDAO = {
                                 FROM ${metrics.qualifiedName}
                                WHERE projectId = {projectId:String}
                                  AND appId = {appId:String}
-                                 AND metric = 'session_total'
+                                 AND metric IN ('session_total', 'session_crashed', 'session_started_unique', 'session_crashed_unique')
                                  AND dimension != ''
                                  AND receivedAt >= now64(3) - INTERVAL 3 DAY)`,
         { projectId, appId },

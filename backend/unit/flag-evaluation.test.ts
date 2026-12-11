@@ -6,8 +6,6 @@ import {
   type ServingSegment,
 } from "db/dao/feature-flags";
 import { scopeDAO } from "db/dao/permissions/scope";
-import { flagExposureDAO } from "clickhouse/dao/flag-exposures";
-import { flagMetricDAO } from "clickhouse/dao/flag-metrics";
 import { flagResultDAO } from "clickhouse/dao/flag-results";
 import {
   evaluateFlag,
@@ -40,6 +38,7 @@ function makeFlag(overrides: Partial<FeatureFlagRow> = {}): FeatureFlagRow {
     status: "active",
     projectId,
     primaryMetric: "conversion",
+    measurementVersion: "",
     updatedAt: "2026-12-09T00:00:00.000Z",
     ...overrides,
   };
@@ -233,24 +232,14 @@ describe("evaluateFlag", () => {
 });
 
 describe("computeResults", () => {
-  const counts = (control: number, treatment: number) => [
-    { variantKey: "control", count: control },
-    { variantKey: "treatment", count: treatment },
-  ];
-
   it("finds a significant winner against the arm serving the default", async () => {
     const flag = makeFlag();
-    const exposures = spyOn(flagExposureDAO, "countByFlag").mockResolvedValue(
-      counts(100, 100),
-    );
-    const conversions = spyOn(flagMetricDAO, "countByFlag").mockResolvedValue(
-      counts(20, 100),
-    );
-
+    const counts = spyOn(flagResultDAO, "countByFlags").mockResolvedValue([
+      { flagId: flag.id, variantKey: "control", participants: 100, conversions: 20 },
+      { flagId: flag.id, variantKey: "treatment", participants: 100, conversions: 100 },
+    ]);
     const results = await computeResults(flag);
-    expect(exposures).toHaveBeenCalledWith(projectId, flag.id);
-    // Conversions count on the flag's primary metric only.
-    expect(conversions).toHaveBeenCalledWith(projectId, flag.id, "conversion");
+    expect(counts).toHaveBeenCalledWith(projectId, [flag]);
     const [control, treatment] = results.variants;
     expect(control).toMatchObject({ participants: 100, conversionRate: 0.2 });
     expect(control!.pValue).toBeUndefined();
@@ -271,11 +260,11 @@ describe("computeResults", () => {
 
   it("recommends continuing at equal rates, and shows the default arm's servings", async () => {
     const flag = makeFlag();
-    spyOn(flagExposureDAO, "countByFlag").mockResolvedValue([
-      ...counts(50, 50),
-      { variantKey: "default", count: 3 },
+    spyOn(flagResultDAO, "countByFlags").mockResolvedValue([
+      { flagId: flag.id, variantKey: "control", participants: 50, conversions: 25 },
+      { flagId: flag.id, variantKey: "treatment", participants: 50, conversions: 25 },
+      { flagId: flag.id, variantKey: "default", participants: 3, conversions: 0 },
     ]);
-    spyOn(flagMetricDAO, "countByFlag").mockResolvedValue(counts(25, 25));
 
     const results = await computeResults(flag);
     expect(results.variants.map(({ key }) => key)).toEqual([
@@ -294,23 +283,12 @@ describe("computeResults", () => {
 describe("computeWinners", () => {
   it("names each flag's winner from one query, leaving out flags with none", async () => {
     const [winning, even] = [makeFlag(), makeFlag({ key: "even" })];
-    const rows = (
-      flagId: string,
-      kind: "participants" | "conversions",
-      control: number,
-      treatment: number,
-    ) => [
-      { flagId, kind, variantKey: "control", count: control },
-      { flagId, kind, variantKey: "treatment", count: treatment },
-    ];
-    const countByFlags = spyOn(flagResultDAO, "countByFlags").mockResolvedValue(
-      [
-        ...rows(winning.id, "participants", 100, 100),
-        ...rows(winning.id, "conversions", 20, 100),
-        ...rows(even.id, "participants", 50, 50),
-        ...rows(even.id, "conversions", 25, 25),
-      ],
-    );
+    const countByFlags = spyOn(flagResultDAO, "countByFlags").mockResolvedValue([
+      { flagId: winning.id, variantKey: "control", participants: 100, conversions: 20 },
+      { flagId: winning.id, variantKey: "treatment", participants: 100, conversions: 100 },
+      { flagId: even.id, variantKey: "control", participants: 50, conversions: 25 },
+      { flagId: even.id, variantKey: "treatment", participants: 50, conversions: 25 },
+    ]);
 
     expect(await computeWinners([winning, even])).toEqual({
       [winning.id]: "treatment",
@@ -420,6 +398,7 @@ describe("OFREP evaluation", () => {
       {
         projectId,
         flagId: active.id,
+        measurementVersion: active.measurementVersion,
         userId: "u",
         variantKey: served.variantKey,
       },
@@ -498,7 +477,7 @@ describe("flag tracking", () => {
     expect(response.status).toBe(200);
     const { variantKey } = evaluateFlag(flag, "ghost", new Set([audience]));
     expect(await response.json()).toEqual({ flagKey: "checkout", variantKey });
-    const exposure = { projectId, flagId: flag.id, userId: "ghost", variantKey };
+    const exposure = { projectId, flagId: flag.id, measurementVersion: flag.measurementVersion, userId: "ghost", variantKey };
     expect(push.mock.calls).toEqual([
       [TOPICS.FLAG_EXPOSURES, exposure],
       [
@@ -640,6 +619,16 @@ describe("flag results and promote", () => {
       `${TOPICS.FLAGS_CHANGED}.${projectId}`,
       '"v2"',
     );
+  });
+
+  it("refuses to promote when the flag changed after its results were read", async () => {
+    const flag = makeFlag();
+    admin(flag);
+    significant(flag);
+    spyOn(featureFlagDAO, "updateMerged").mockImplementation((async (
+      _id: string, _projectId: string, build: (row: FeatureFlagRow) => object,
+    ) => ({ ...flag, ...build({ ...flag, updatedAt: "2026-12-10T00:00:00.000Z", variants: flag.variants.map((v) => v.key === "treatment" ? { ...v, value: "different" } : v) }) })) as never);
+    expect((await call("POST", `${flagPath(flag)}/promote`, { key: "treatment" })).status).toBe(409);
   });
 
   it("refuses an unknown, insignificant or non-string winner (400)", async () => {

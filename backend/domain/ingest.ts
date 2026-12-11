@@ -1,4 +1,5 @@
 import { events, metrics, TOPICS } from "../nats";
+import { createHash } from "node:crypto";
 import { extractMetricSamples } from "./metrics-samples";
 import type { BenemetricsEventMessage } from "../protocol/events";
 import type { ItemHeader } from "../protocol/item-header";
@@ -6,6 +7,7 @@ import {
   extractEventId,
   extractRelease,
   parseStoredEnvelope,
+  usableEventId,
   type ParsedEnvelope,
   type ParsedItem,
 } from "./envelope";
@@ -281,22 +283,49 @@ export async function ingest(
       : item,
   );
   const eventId = extractEventId({ header: parsed.header, items });
-  await dispatchIngestedEvent(app, {
-    id: eventId,
-    projectId: app.projectId,
-    appId: app.id,
-    envelopeHeader: JSON.stringify(parsed.header),
-    envelopeItems: JSON.stringify(items),
-    issueEvents: JSON.stringify(
-      extractIssueDigests(items).filter(
-        (digest) =>
-          type !== "log" ||
-          ["warning", "error", "fatal"].includes(digest.level),
+  const eventsInEnvelope = items.filter(
+    (item) => item.header.type === "event" || item.header.type === "transaction",
+  );
+  const later = eventsInEnvelope.slice(1);
+  const groups = later.length
+    ? [
+        items.filter((item) => !later.includes(item)),
+        ...later.map((item) => [item]),
+      ]
+    : [items];
+  for (const [index, original] of groups.entries()) {
+    const itemId = (original[0]?.payload as Record<string, unknown> | null)?.event_id;
+    const id = index === 0
+      ? eventId
+      : usableEventId(itemId)
+        ? itemId
+        : createHash("sha256").update(JSON.stringify(["envelope-event", eventId, index])).digest("hex");
+    const group = original.map((item) => {
+      if (
+        (item.header.type !== "event" && item.header.type !== "transaction") ||
+        !item.payload || typeof item.payload !== "object" || Array.isArray(item.payload)
+      ) return item;
+      const payload = item.payload as Record<string, unknown>;
+      return usableEventId(payload.event_id)
+        ? item
+        : { ...item, payload: { ...payload, event_id: id } };
+    });
+    const header = index === 0 ? parsed.header : { ...parsed.header, event_id: id };
+    await dispatchIngestedEvent(app, {
+      id,
+      projectId: app.projectId,
+      appId: app.id,
+      envelopeHeader: JSON.stringify(header),
+      envelopeItems: JSON.stringify(group),
+      issueEvents: JSON.stringify(
+        extractIssueDigests(group).filter(
+          (digest) => type !== "log" || ["warning", "error", "fatal"].includes(digest.level),
+        ),
       ),
-    ),
-    release: extractRelease({ items }) ?? "",
-    receivedAt: new Date().toISOString(),
-    type,
-  });
+      release: extractRelease({ items: group }) ?? "",
+      receivedAt: new Date().toISOString(),
+      type,
+    });
+  }
   return { id: eventId };
 }

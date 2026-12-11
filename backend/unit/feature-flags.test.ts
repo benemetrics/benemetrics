@@ -36,6 +36,7 @@ const flag: FeatureFlagRow = {
   value: "false",
   status: "draft",
   primaryMetric: "conversion",
+  measurementVersion: "",
   updatedAt: "2026-12-09T00:00:00.000Z",
   segments: [],
   variants: [],

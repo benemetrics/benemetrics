@@ -205,6 +205,7 @@ export function evaluateMany(
       exposures.push({
         projectId: flag.projectId,
         flagId: flag.id,
+        measurementVersion: flag.measurementVersion,
         variantKey: result.variantKey,
         userId: targetingKey,
       });

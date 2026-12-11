@@ -700,3 +700,24 @@ describe("a deleted project's flags and segments", () => {
     ).toBe(0);
   });
 });
+
+describe("flag measurement versions", () => {
+  it("changes after variant or audience edits, but not a description edit", async () => {
+    const project = await projectId();
+    const segment = await createSegment({ projectId: project, name: "audience", rules: [] });
+    const flag = await createFlag({ projectId: project, key: `version-${uniq()}`, type: "string", value: "a", segments: [segment.id], variants: [{ key: "arm", name: "Arm", value: "a", weight: 100 }] });
+    const version = (row: unknown) => (row as { measurementVersion: string }).measurementVersion;
+    const original = version(flag);
+    expect(typeof original).toBe("string");
+    const metadata = await featureFlagDAO.update(flag.id, project, { type: "string", description: "changed" });
+    expect(version(metadata)).toBe(original);
+    const unchanged = await featureFlagDAO.update(flag.id, project, { type: "string", description: "changed again", value: "a", primaryMetric: "conversion", segments: [segment.id], variants: [{ key: "arm", name: "Renamed", value: "a", weight: 100 }] });
+    expect(version(unchanged)).toBe(original);
+    const edited = await featureFlagDAO.update(flag.id, project, { type: "string", variants: [{ key: "arm", name: "Arm", value: "b", weight: 100 }] });
+    expect(version(edited)).not.toBe(original);
+    await segmentDAO.update(segment.id, project, { name: "renamed", match: "all", rules: [] });
+    expect(version(await featureFlagDAO.findById(flag.id, project))).toBe(version(edited));
+    await segmentDAO.update(segment.id, project, { match: "any" });
+    expect(version(await featureFlagDAO.findById(flag.id, project))).not.toBe(version(edited));
+  });
+});

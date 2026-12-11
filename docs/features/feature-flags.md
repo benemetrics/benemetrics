@@ -36,7 +36,9 @@ segment's by position, and a change to the rules or match bumps every linked
 flag's `updatedAt` in the same statement. It runs at repeatable read with the
 same retry, for the same reason.
 A status change is one statement, with "archived is final" in its `WHERE`.
-Promote still reads the flag first, since its results come from ClickHouse.
+Promote reads the flag and its results first, since results come from
+ClickHouse, then rechecks the flag under a row lock. If the flag changed in
+between, it returns 409 and the user can reload the results.
 
 Deleting the project stops its flags serving at once
 (the config requires an active project, and the route forgets its cache); its
@@ -102,9 +104,10 @@ The flags page never loads a whole project.
 Results compare each arm's conversion rate against the baseline (the arm
 whose value equals the flag default) with a two-sided z-test at 95%.
 
-- **Participants** are distinct users with an exposure on the arm.
-- **Conversions** are distinct users tracked on the flag's primary metric,
-  so repeat `track` calls never push a rate above 100%.
+- **Participants** are distinct users with an exposure or conversion on the
+  arm. Including converters ensures a delayed exposure cannot make conversion
+  rates exceed 100%.
+- **Conversions** are distinct users tracked on the flag's primary metric.
 - **Attribution** is stateless: `track` recomputes the user's current arm
   and logs an exposure with the conversion, so a convert-without-evaluate
   still has a denominator.
@@ -115,8 +118,14 @@ Exposures and conversions never block a request: they are batched onto NATS
 (`benemetrics.flags.exposures`, `benemetrics.flags.metrics`) and ClickHouse
 loads them through NATS engine tables, like metrics. The results lag by a
 few seconds, and a ClickHouse outage does not affect serving. The stores
-keep one row per user per arm (no timestamp in the key), so repeat
-evaluations collapse on merge.
+keep one row per user per arm and measurement version, so repeat evaluations
+collapse on merge. A flag gets a new measurement version when its default,
+variant keys, values, weights or order, audience, or primary metric changes,
+or when an attached segment's rules change or it is deleted. Old measurements
+remain stored but are not mixed with the new configuration. A description or
+variant-name edit, a save with no measurement changes, and a pause or resume
+keep the version. Existing measurements stay under the empty version
+until the flag's next measurement-affecting edit.
 
 ## To think about
 

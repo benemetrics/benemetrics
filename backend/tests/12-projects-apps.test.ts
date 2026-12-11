@@ -101,7 +101,7 @@ describe("Projects & Apps across services", () => {
           `/api/projects/${project.id}/releases?appIds=${app.id}`,
         )
       ).json(),
-    ).toEqual([{ appId: app.id, release: "1.2.0" }]);
+    ).toMatchObject([{ appId: app.id, release: "1.2.0" }]);
 
     // A flag, a segment and a channel, which the delete job removes too.
     for (const [path, body] of [
@@ -255,7 +255,7 @@ describe("Projects & Apps across services", () => {
     await issueDAO.insert({
       appId: app.id,
       fingerprint: "f",
-      firstRelease: null,
+      release: null,
       receivedAt: new Date().toISOString(),
     });
 

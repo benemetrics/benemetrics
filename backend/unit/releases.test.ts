@@ -23,48 +23,26 @@ const release = (
   lastSeen: "2026-12-02T00:00:00.000Z",
   issues,
   userCount: 0,
-  fatalCount: 0,
+  environments: [],
   replayCount: 0,
   sessionCount: 0,
   crashedSessionCount: 0,
   trend: [],
 });
-const state = (
-  fingerprint: string,
-  firstRelease: string,
-  status = "unresolved",
-  resolvedAt: string | null = null,
-) => ({ fingerprint, firstRelease, status, resolvedAt });
+const state = (fingerprint: string, regressedReleases: string[] = [], status = "unresolved") => ({ fingerprint, status, regressedReleases });
 
 describe("summarizeReleases", () => {
-  it("counts a release's new, regressed and unresolved issues, skipping deleted ones", () => {
+  it("classifies existing issues and gives regression priority over new", () => {
     const [summary] = summarizeReleases(
-      [
-        release("2.0", [
-          { fingerprint: "new", firstSeen: "2026-12-05T00:00:00.000Z" },
-          // Seen in 2.0 after it was resolved: a regression.
-          { fingerprint: "regressed", firstSeen: "2026-12-05T00:00:00.000Z" },
-          // Resolved after its 2.0 occurrence: not a regression.
-          { fingerprint: "fixed", firstSeen: "2026-12-01T00:00:00.000Z" },
-          { fingerprint: "old", firstSeen: "2026-12-05T00:00:00.000Z" },
-          { fingerprint: "deleted", firstSeen: "2026-12-05T00:00:00.000Z" },
-        ]),
-      ],
-      [
-        state("new", "2.0"),
-        state("regressed", "1.0", "unresolved", "2026-12-03T00:00:00.000Z"),
-        state("fixed", "1.0", "resolved", "2026-12-03T00:00:00.000Z"),
-        state("old", "1.0", "ignored"),
-      ],
+      [release("2.0", [
+        { fingerprint: "new", isNew: true, fatal: true },
+        { fingerprint: "regressed", isNew: true, fatal: false },
+        { fingerprint: "fixed", isNew: false, fatal: false },
+        { fingerprint: "deleted", isNew: true, fatal: true },
+      ])],
+      [state("new"), state("regressed", ["2.0"]), state("fixed", [], "resolved")],
     );
-
-    expect(summary).toMatchObject({
-      version: "2.0",
-      issueCount: 4,
-      newIssueCount: 1,
-      regressedIssueCount: 1,
-      unresolvedIssueCount: 2,
-    });
+    expect(summary).toMatchObject({ issueCount: 3, newIssueCount: 1, regressedIssueCount: 1, unresolvedIssueCount: 2, fatalCount: 1 });
     expect(summary).not.toHaveProperty("issues");
   });
 });
@@ -73,13 +51,13 @@ describe("release route", () => {
   it("looks up each issue state once across the app's releases", async () => {
     signIn();
     spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable: false });
-    const issue = { fingerprint: "a", firstSeen: "2026-12-05T00:00:00.000Z" };
+    const issue = { fingerprint: "a", isNew: true, fatal: false };
     const list = spyOn(releaseEventsDAO, "list").mockResolvedValue([
       release("2.0", [issue]),
       release("1.0", [issue]),
     ]);
-    const states = spyOn(issueDAO, "findByIdentity").mockResolvedValue([
-      state("a", "1.0") as never,
+    const states = spyOn(issueDAO, "findReleaseStates").mockResolvedValue([
+      state("a"),
     ]);
 
     const response = await call("GET", `/api/apps/${appId}/releases`);
@@ -90,7 +68,7 @@ describe("release route", () => {
       ((await response.json()) as { newIssueCount: number }[]).map(
         ({ newIssueCount }) => newIssueCount,
       ),
-    ).toEqual([0, 1]);
+    ).toEqual([1, 1]);
   });
 
   it("404s an app out of scope, such as a deleted one", async () => {

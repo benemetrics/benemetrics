@@ -5,7 +5,9 @@ import { timeAgoReal } from "@/lib/time";
 import { Btn, LevelBadge, Pill, ReplayBadge } from "@/components/ui-kit";
 import { ReplaySheet } from "@/components/session-replay";
 import { cn } from "@/lib/utils";
+import { useOutletContext } from "react-router-dom";
 import { useParams } from "@/components/app-link";
+import type { AppOutlet } from "@/hooks/use-apps";
 import { NotFoundPage } from "@/components/not-found";
 import { useAppEvents } from "@/hooks/use-events";
 import { useLive } from "@/hooks/use-live";
@@ -19,6 +21,7 @@ interface OpenReplay {
 
 export default function EventsPage() {
   const params = useParams();
+  const { app } = useOutletContext<AppOutlet>();
   const [level, setLevel] = useState<Level | "all">("all");
   const [time, setTime] = useState("all");
   const [sinceInput, setSinceInput] = useState("");
@@ -77,6 +80,7 @@ export default function EventsPage() {
 
   return (
     <div className="space-y-3">
+      <title>{`${app.name} · Events — benemetrics`}</title>
       <div className="flex flex-wrap gap-1">
         {LEVELS.map((l) => (
           <Btn

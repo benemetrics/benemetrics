@@ -3,6 +3,7 @@ import { chLimit, descKeyset } from "../cursor";
 import { raw, where, type Fragment } from "../params";
 import { events, type EventRow } from "../schema/events";
 import { metrics } from "../schema/metrics";
+import { toIsoTimestamp } from "../time";
 
 interface ListEventsOptions {
   cursor?: string;
@@ -123,36 +124,95 @@ export const eventsDAO = {
       ),
     ).then(([row]) => ({ count: row?.count ?? 0 })),
 
-  // A page of a project's apps: each app's latest release, the newest by
-  // first event or session, as on the releases page. The first events come
-  // from the `releases` projections (0014). No FINAL: duplicates never change
-  // a release's first appearance. One row per app given, at most a page.
-  appReleases: (projectId: string, appIds: string[]) =>
-    chQuery<{ appId: string; release: string }>(
-      raw(
-        `SELECT appId, argMaxIf(release, first_seen, release != '') AS release
-           FROM (SELECT projectId, appId, release,
-                        min(first_seen) AS first_seen
-                   FROM (SELECT projectId, appId, release,
-                                min(receivedAt) AS first_seen
-                           FROM ${events.qualifiedName}
-                          WHERE projectId = {projectId:String}
-                            AND appId IN {appIds:Array(String)}
-                          GROUP BY projectId, appId, release
-                         UNION ALL
-                         SELECT projectId, appId, dimension AS release,
-                                min(receivedAt) AS first_seen
-                           FROM ${metrics.qualifiedName}
-                          WHERE projectId = {projectId:String}
-                            AND appId IN {appIds:Array(String)}
-                            AND metric = 'session_total'
-                          GROUP BY projectId, appId, release)
-                  GROUP BY projectId, appId, release)
-          GROUP BY projectId, appId
-          LIMIT 200`,
-        { projectId, appIds },
-      ),
-    ),
+  // Per app: its latest release, the newest by first
+  // event or session, as on the releases page;
+  // its sessions and crashed sessions over its active releases (an event or
+  // a session start in the last 3 days), as releaseEventsDAO.crashFree; and
+  // its events per hour over the last 24 hours. No FINAL but on sessions:
+  // redelivered rows share an id, so uniqExact dedups the trend, and
+  // duplicates never change a release's first appearance; session counts are
+  // summed, so redelivered samples must collapse.
+  appReleases: async (projectId: string, appIds: string[]) =>
+    (
+      await chQuery<{
+        appId: string;
+        release: string;
+        session_count: string | number;
+        crashed_count: string | number;
+        trend: Array<[string, string | number]>;
+      }>(
+        raw(
+          `SELECT stats.appId AS appId,
+                  stats.release AS release,
+                  sessions.session_count AS session_count,
+                  sessions.crashed_count AS crashed_count,
+                  trend.trend AS trend
+             FROM (SELECT appId,
+                          argMaxIf(release, first_seen, release != '') AS release
+                     FROM (SELECT appId, release,
+                                  min(first_seen) AS first_seen
+                             FROM (SELECT appId, release,
+                                          min(receivedAt) AS first_seen
+                                     FROM ${events.qualifiedName}
+                                    WHERE projectId = {projectId:String}
+                           AND appId IN {appIds:Array(String)}
+                                    GROUP BY appId, release
+                                   UNION ALL
+                                   SELECT appId, dimension AS release,
+                                          min(receivedAt) AS first_seen
+                                     FROM ${metrics.qualifiedName}
+                                    WHERE projectId = {projectId:String}
+                           AND appId IN {appIds:Array(String)}
+                                      AND metric = 'session_total'
+                                    GROUP BY appId, release)
+                            GROUP BY appId, release)
+                    GROUP BY appId) AS stats
+             LEFT JOIN (SELECT appId,
+                               sumIf(value, metric = 'session_total') AS session_count,
+                               sumIf(value, metric = 'session_crashed') AS crashed_count
+                          FROM ${metrics.qualifiedName} FINAL
+                         WHERE projectId = {projectId:String}
+                           AND appId IN {appIds:Array(String)}
+                           AND metric IN ('session_total', 'session_crashed')
+                           AND (appId, dimension) IN (
+                                 SELECT appId, release
+                                   FROM ${events.qualifiedName}
+                                  WHERE projectId = {projectId:String}
+                           AND appId IN {appIds:Array(String)}
+                                    AND release != ''
+                                    AND receivedAt >= now64(3) - INTERVAL 3 DAY
+                                 UNION ALL
+                                 SELECT appId, dimension
+                                   FROM ${metrics.qualifiedName}
+                                  WHERE projectId = {projectId:String}
+                           AND appId IN {appIds:Array(String)}
+                                    AND metric = 'session_total'
+                                    AND dimension != ''
+                                    AND receivedAt >= now64(3) - INTERVAL 3 DAY)
+                         GROUP BY appId) AS sessions USING appId
+             LEFT JOIN (SELECT appId, groupArray((bucket_start, count)) AS trend
+                          FROM (SELECT appId,
+                                       toString(toStartOfHour(receivedAt)) AS bucket_start,
+                                       uniqExact(id) AS count
+                                  FROM ${events.qualifiedName}
+                                 WHERE projectId = {projectId:String}
+                           AND appId IN {appIds:Array(String)}
+                                   AND receivedAt >= toStartOfHour(now64(3)) - INTERVAL 23 HOUR
+                                 GROUP BY appId, bucket_start)
+                         GROUP BY appId) AS trend USING appId`,
+          { projectId, appIds },
+        ),
+      )
+    ).map((row) => ({
+      appId: row.appId,
+      release: row.release,
+      sessionCount: Number(row.session_count),
+      crashedSessionCount: Number(row.crashed_count),
+      trend: row.trend.map(([bucketStart, count]) => ({
+        bucketStart: toIsoTimestamp(bucketStart),
+        count: Number(count),
+      })),
+    })),
 
   insert: (rows: readonly Omit<EventRow, "level">[]): Promise<void> =>
     chInsert(events, rows),

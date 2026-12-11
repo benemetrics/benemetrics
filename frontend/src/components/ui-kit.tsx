@@ -214,3 +214,33 @@ export function Btn({
     </button>
   );
 }
+
+export function Sparkline({ data, label }: { data: number[]; label: string }) {
+  const max = Math.max(...data, 1);
+  const width = 96;
+  const height = 24;
+  const barWidth = width / data.length;
+  return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      className="h-6 w-24 shrink-0"
+      preserveAspectRatio="none"
+      role="img"
+      aria-label={label}
+    >
+      {data.map((value, i) => {
+        const barHeight = Math.max(1, (value / max) * height);
+        return (
+          <rect
+            key={i}
+            x={i * barWidth + 0.5}
+            y={height - barHeight}
+            width={barWidth - 1}
+            height={barHeight}
+            className="fill-primary/70"
+          />
+        );
+      })}
+    </svg>
+  );
+}

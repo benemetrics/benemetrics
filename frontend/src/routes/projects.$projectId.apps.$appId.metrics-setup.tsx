@@ -87,6 +87,7 @@ export default function MetricsSetupPage() {
   };
   return (
     <div className="min-w-0">
+      <title>{`${app.name} · Metrics setup — benemetrics`}</title>
       {!app.scrapeConfig && (
         <p className="mb-4 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
           No metrics target saved yet — metrics need a target. Logs need a mapping:{" "}

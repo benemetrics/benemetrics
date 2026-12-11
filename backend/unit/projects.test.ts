@@ -223,7 +223,7 @@ describe("project routes", () => {
   it("reads the latest releases of up to 200 listed apps", async () => {
     signIn();
     reach(false);
-    const releases = [{ appId: projectId, release: "1.0" }];
+    const releases = [{ appId: projectId, release: "1.0", sessionCount: 0, crashedSessionCount: 0, trend: [] }];
     const appReleases = spyOn(eventsDAO, "appReleases").mockResolvedValue(
       releases,
     );

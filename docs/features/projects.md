@@ -93,9 +93,9 @@ not hold back the rest.
   most: an older `since` counts from 24 hours ago. The browser picks it:
   the pages show the last 24 hours.
 - `GET /api/projects/:id/releases?appIds=`: the latest release of each
-  listed app (1 to 200 ids, `appIds` repeated), `[{ appId, release }]`, a
-  row per app with events or sessions, `release` empty when none carries
-  one.
+  listed app (1 to 200 ids, `appIds` repeated), a row per app with events or sessions, including `appId`, `release`,
+  24-hour event trend and active releases' session and crash
+  counts. `release` is empty when none carries one.
 
 A project, listed or alone, carries its totals: `appCount`, unresolved
 issues as `openIssues` (counted up to 1000, shown as "1,000+") and its
@@ -247,11 +247,10 @@ writable)` as a CTE that `projectDAO.list` joins. A grant walks only the grant l
   widest column. For projects of millions of events a day, a per-hour
   count projection (as for the releases) would make the read constant. It
   counts a deleted app's events too, until they age out.
-- The releases (`eventsDAO.appReleases`) read only the listed apps, and not
-  every stored event or session: each release's first event and first
-  session come from the `releases` projections on `benemetrics_events` and
-  `benemetrics_metrics` (ClickHouse migration 0015, one row per project,
-  app and release or metric dimension). The projections need
+- The releases and app statistics (`eventsDAO.appReleases`) read only the
+  listed apps. They include event trends and session counts across active
+  releases. ClickHouse migration 0015 provides `releases` projections on
+  `benemetrics_events` and `benemetrics_metrics`. The projections need
   `deduplicate_merge_projection_mode` set to `rebuild` (the tables are
   ReplacingMergeTree), and `purgeApp` must use `ALTER TABLE … DELETE`, not
   a lightweight `DELETE` (see apps.md).

@@ -6,7 +6,8 @@
  * the statistics and the route checks are unit tests.
  */
 
-import { describe, it, expect, beforeAll } from "bun:test";
+import { describe, it, expect, beforeAll, spyOn } from "bun:test";
+import { nats } from "../nats";
 import {
   handleFetch as fetch,
   startTestApp,
@@ -167,6 +168,21 @@ describe("flag measurement", () => {
   });
 });
 
+it("matches a segment created after the project config was cached", async () => {
+  const created = await admin("POST", `/api/projects/${app.projectId}/feature-flags`, {
+    key: `flag-${uniq()}`, type: "boolean", value: false,
+    variants: [{ key: "on", name: "On", value: true, weight: 100 }],
+  });
+  expect(created.status).toBe(200);
+  const flag = await created.json() as { id: string };
+  const dryRun = (segments: string[] = []) => admin("POST", `/api/projects/${app.projectId}/feature-flags/${flag.id}/dry-run`, { targetingKey: "preview-user", segments });
+  expect((await dryRun()).status).toBe(200);
+  const response = await admin("POST", `/api/projects/${app.projectId}/feature-flags/segments`, { name: `late-${uniq()}`, rules: [] });
+  expect(response.status).toBe(200);
+  const segment = await response.json() as { id: string };
+  expect(await (await dryRun([segment.id])).json()).toMatchObject({ variant: "on", reason: "SPLIT" });
+});
+
 describe("flag event stream", () => {
   it("tells SDKs to refetch when a flag changes", async () => {
     const flag = await activeFlag();
@@ -194,6 +210,42 @@ describe("flag event stream", () => {
     });
     expect(evaluated.headers.get("etag")).toBe(event.etag);
   }, 30000);
+
+  it("closes the OFREP stream when its change subscription fails", async () => {
+    let rejectSubscription!: (error: Error) => void;
+    let unsubscribed = false;
+    const next = new Promise<IteratorResult<never>>((_, reject) => {
+      rejectSubscription = reject;
+    });
+    const subscription = {
+      [Symbol.asyncIterator]: () => ({ next: () => next }),
+      unsubscribe: () => {
+        unsubscribed = true;
+      },
+    } as unknown as ReturnType<typeof nats.subscribe>;
+    const spy = spyOn(nats, "subscribe").mockReturnValue(subscription);
+    const previousInterval = process.env.OFREP_PING_INTERVAL_MS;
+    process.env.OFREP_PING_INTERVAL_MS = "100";
+    try {
+      const response = await sdk("/ofrep/v1/events");
+      const reader = response.body!.getReader();
+      await reader.read();
+      rejectSubscription(new Error("subscription failed"));
+      const result = await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("stream did not close")), 500),
+        ),
+      ]);
+      expect(result.done).toBe(true);
+      expect(unsubscribed).toBe(true);
+    } finally {
+      spy.mockRestore();
+      if (previousInterval === undefined)
+        delete process.env.OFREP_PING_INTERVAL_MS;
+      else process.env.OFREP_PING_INTERVAL_MS = previousInterval;
+    }
+  });
 
   it("pings on the stream's own keepalive", async () => {
     const stream = await sdk("/ofrep/v1/events");

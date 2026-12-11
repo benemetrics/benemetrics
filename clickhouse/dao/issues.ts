@@ -14,6 +14,7 @@ export interface IssueListRow {
   latest_culprit: string;
   latest_level: string;
   latest_type: string;
+  first_release: string;
   last_release: string;
   latest_tags: Record<string, string>;
   latest_event_id: string;
@@ -219,6 +220,7 @@ export const issueEventsDAO = {
                     argMax(culprit, receivedAt) AS latest_culprit,
                     argMax(level, receivedAt) AS latest_level,
                     argMax(type, receivedAt) AS latest_type,
+                    argMin(release, tuple(receivedAt, eventId)) AS first_release,
                     argMax(release, receivedAt) AS last_release,
                     argMax(tags, receivedAt) AS latest_tags,
                     argMax(eventId, receivedAt) AS latest_event_id

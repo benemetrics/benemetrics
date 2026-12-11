@@ -1,69 +1,77 @@
 import { db, type DbConn } from "db";
 import { and, eq, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
-import { issuePublicFields, issues } from "db/schema/issues";
+import {
+  issuePublicFields,
+  issueRegressions,
+  issues,
+} from "db/schema/issues";
 import { apps } from "db/schema/apps";
 import { MAX_LIMIT } from "../cursor";
 
 export const issueDAO = {
+  // Records one occurrence in a single statement. createdAt is the first
+  // occurrence's receive time and never changes. An occurrence received after
+  // the issue was resolved reopens it, clearing resolvedAt as a manual
+  // unresolve does, and records the event's release in issue_regressions
+  // (once per release); an older one processed late does not reopen it.
+  // `regressed` is true only when this call reopened the issue.
   insert: (
     data: {
       appId: string;
       fingerprint: string;
-      firstRelease: string | null;
+      release: string | null;
       receivedAt: string;
     },
     conn: DbConn = db,
-  ) =>
-    // From the app's row, under a key-share lock: an app delete waits for
-    // the insert (and its job then deletes the issue), and a deleted app
-    // gets no issue (undefined).
-    conn
-      .insert(issues)
-      .select(
-        conn
-          .select({
-            appId: apps.id,
-            fingerprint: sql<string>`${data.fingerprint}`.as("fingerprint"),
-            firstRelease: sql<string | null>`${data.firstRelease}`.as(
-              "first_release",
+  ) => {
+    const upserted = conn.$with("upserted").as(
+      conn
+        .insert(issues)
+        .select(conn.select({
+          appId: apps.id,
+          fingerprint: sql<string>`${data.fingerprint}`.as("fingerprint"),
+          lastSeen: sql<string>`${data.receivedAt}::timestamptz`.as("last_seen"),
+          createdAt: sql<string>`${data.receivedAt}::timestamptz`.as("created_at"),
+        }).from(apps).where(eq(apps.id, data.appId)).for("key share"))
+        .onConflictDoUpdate({
+          target: [issues.appId, issues.fingerprint],
+          set: {
+            lastSeen: sql`GREATEST(${issues.lastSeen}, excluded.last_seen)`,
+            status: sql`CASE WHEN ${issues.status} = 'resolved' AND ${issues.resolvedAt} < excluded.last_seen THEN 'unresolved' ELSE ${issues.status} END`,
+            resolvedAt: sql`CASE WHEN ${issues.status} = 'resolved' AND ${issues.resolvedAt} < excluded.last_seen THEN NULL ELSE ${issues.resolvedAt} END`,
+          },
+        })
+        .returning({
+          id: issues.id,
+          created: sql<boolean>`xmax = 0`.as("created"),
+          regressed: sql<boolean>`COALESCE(old.status = 'resolved' AND new.status = 'unresolved', false)`.as(
+            "regressed",
+          ),
+        }),
+    );
+    const recorded = conn.$with("recorded").as(
+      conn
+        .insert(issueRegressions)
+        .select(
+          conn
+            .select({
+              issueId: upserted.id,
+              release: sql`${data.release}::text`.as("release"),
+            })
+            .from(upserted)
+            .where(
+              and(upserted.regressed, sql`${data.release}::text IS NOT NULL`),
             ),
-            lastSeen: sql<string>`${data.receivedAt}::timestamptz`.as(
-              "last_seen",
-            ),
-            createdAt: sql<string>`${data.receivedAt}::timestamptz`.as(
-              "created_at",
-            ),
-          })
-          .from(apps)
-          .where(eq(apps.id, data.appId))
-          .for("key share"),
-      )
-      .onConflictDoUpdate({
-        target: [issues.appId, issues.fingerprint],
-        set: {
-          lastSeen: sql`GREATEST(${issues.lastSeen}, ${data.receivedAt})`,
-        },
-      })
-      .returning({
-        id: issues.id,
-        created: sql<boolean>`xmax = 0`,
-      })
-      .then(([row]) => row),
-
-  // Returns the row only when this call performed resolved -> unresolved.
-  regress: (appId: string, fingerprint: string, conn: DbConn = db) =>
-    conn
-      .update(issues)
-      .set({ status: "unresolved" })
-      .where(
-        and(
-          eq(issues.appId, appId),
-          eq(issues.fingerprint, fingerprint),
-          eq(issues.status, "resolved"),
-        ),
-      )
-      .returning({ id: issues.id })
-      .then(([row]) => row),
+        )
+        .onConflictDoNothing()
+        .returning({ issueId: issueRegressions.issueId }),
+    );
+    return conn
+      .with(upserted, recorded)
+      .select()
+      .from(upserted)
+      .then(([row]) => row);
+  },
 
   findById: (id: string, appId: string) =>
     db
@@ -94,7 +102,30 @@ export const issueDAO = {
           )
           .limit(MAX_LIMIT),
 
-  // Up to 200 of the app's fingerprints in (or out of) the statuses.
+  // The issue state the releases page summarizes, with every release the
+  // issue regressed in. Fingerprints go as one JSON parameter, as above.
+  findReleaseStates: (appId: string, fingerprints: string[]) =>
+    fingerprints.length === 0
+      ? Promise.resolve([])
+      : db
+          .select({
+            fingerprint: issues.fingerprint,
+            status: issues.status,
+            regressedReleases: sql<string[]>`ARRAY(
+              SELECT ${issueRegressions.release} FROM ${issueRegressions}
+               WHERE ${issueRegressions.issueId} = ${issues.id})`,
+          })
+          .from(issues)
+          .where(
+            and(
+              eq(issues.appId, appId),
+              inArray(
+                issues.fingerprint,
+                sql`(SELECT jsonb_array_elements_text(${JSON.stringify(fingerprints)}::text::jsonb))`,
+              ),
+            ),
+          ),
+
   findFingerprintsByStatus: (
     appId: string,
     options: { included?: string[]; excluded?: string[] },

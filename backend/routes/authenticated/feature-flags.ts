@@ -8,6 +8,7 @@ import {
   targetingRuleSchema,
 } from "shared/feature-flags";
 import { featureFlagDAO, FlagInputError } from "db/dao/feature-flags";
+import { forget, keys } from "../../cache";
 import type { ProjectScoped } from "./projects";
 import {
   assertTargetingRules,
@@ -36,10 +37,9 @@ export const segmentRoutes = new Elysia<
     "/",
     async ({ body, project }) => {
       assertTargetingRules(body.rules);
-      // A project deleted after the access check: 404.
-      return await assertFound(
-        segmentDAO.create({ ...body, projectId: project.id }),
-      );
+      const segment = await assertFound(segmentDAO.create({ ...body, projectId: project.id }));
+      await forget(keys.flags(project.id));
+      return segment;
     },
     {
       body: arktype({

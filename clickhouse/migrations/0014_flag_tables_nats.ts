@@ -18,7 +18,9 @@ import type { ClickHouseMigration } from "./types";
 // sort key, so repeat rows for a user collapse on merge. A sort key cannot be
 // altered in place: an old store is renamed, recreated, refilled with its
 // rows minus `recordedAt` (the stats count distinct users, so they do not
-// change), and dropped. A store created with the new shape skips that.
+// change), and dropped. A store created with the new shape skips that. A
+// `<store>_v1` left by an attempt that failed after the rename is copied and
+// dropped on the next one; copying twice is harmless, as duplicates collapse.
 export const migration: ClickHouseMigration = {
   name: "0014_flag_tables_nats",
   statements: async (db) => {
@@ -27,23 +29,28 @@ export const migration: ClickHouseMigration = {
       [flagExposures, natsFlagExposures, flagExposuresMv],
       [flagMetrics, natsFlagMetrics, flagMetricsMv],
     ] as const) {
-      const [table] = await db.rows<{ sorting_key: string }>(
-        `SELECT sorting_key FROM system.tables
-          WHERE database = {database:String} AND name = {name:String}`,
-        { database: clickhouseConfig.database, name: store.name },
+      const tables = await db.rows<{ name: string; sorting_key: string }>(
+        `SELECT name, sorting_key FROM system.tables
+          WHERE database = {database:String} AND name IN {names:Array(String)}`,
+        {
+          database: clickhouseConfig.database,
+          names: [store.name, `${store.name}_v1`],
+        },
       );
-      if (table?.sorting_key.includes("recordedAt")) {
-        const old = `${quoteIdentifier(store.database)}.${quoteIdentifier(`${store.name}_v1`)}`;
+      const old = `${quoteIdentifier(store.database)}.${quoteIdentifier(`${store.name}_v1`)}`;
+      const oldShape = tables.some(
+        (table) =>
+          table.name === store.name && table.sorting_key.includes("recordedAt"),
+      );
+      if (oldShape)
+        statements.push(`RENAME TABLE ${store.qualifiedName} TO ${old}`);
+      statements.push(store.createTableSql());
+      if (oldShape || tables.some((table) => table.name !== store.name))
         statements.push(
-          `RENAME TABLE ${store.qualifiedName} TO ${old}`,
-          store.createTableSql(),
           `INSERT INTO ${store.qualifiedName} (${store.selectList})
            SELECT ${store.selectList} FROM ${old}`,
           `DROP TABLE ${old}`,
         );
-      } else {
-        statements.push(store.createTableSql());
-      }
       statements.push(nats.createTableSql(natsEngineConfig), view.createSql);
     }
     return statements;

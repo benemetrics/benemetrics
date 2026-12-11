@@ -59,7 +59,7 @@ describe("issueDAO", () => {
       await issueDAO.insert({
         appId: app.id,
         fingerprint,
-        firstRelease: null,
+        release: null,
         receivedAt: new Date().toISOString(),
       });
 
@@ -79,46 +79,106 @@ describe("issueDAO", () => {
       issueDAO.insert({
         appId,
         fingerprint: "fp",
-        firstRelease: null,
+        release: null,
         receivedAt: new Date().toISOString(),
       });
 
     const created = await insert(app.id);
     expect(created).toMatchObject({ created: true });
-    expect(await insert(app.id)).toEqual({ id: created!.id, created: false });
+    expect(await insert(app.id)).toMatchObject({ id: created!.id, created: false, regressed: false });
     expect(await insert(other.id)).toMatchObject({ created: true });
     expect(await insert(crypto.randomUUID())).toBeUndefined();
   });
 
-  it("reopens a resolved issue once, and only in its app", async () => {
+  it("ignores events received before resolution and reopens for later events", async () => {
     const app = await appOf();
-    const created = (await issueDAO.insert({
+    const fingerprint = crypto.randomUUID();
+
+    const { id } = (await issueDAO.insert({
       appId: app.id,
-      fingerprint: "fp",
-      firstRelease: null,
-      receivedAt: new Date().toISOString(),
+      fingerprint,
+      release: "1.0.0",
+      receivedAt: "2026-01-01T00:00:00.000Z",
     }))!;
-    expect(await issueDAO.regress(app.id, "fp")).toBeUndefined();
+    await issueDAO.update(id, app.id, {
+      status: "resolved",
+      resolvedAt: "2026-01-03T00:00:00.000Z",
+    });
+    const before = await issueDAO.insert({
+      appId: app.id,
+      fingerprint,
+      release: "1.1.0",
+      receivedAt: "2026-01-02T00:00:00.000Z",
+    });
+    expect(before?.regressed).toBe(false);
+    const after = await issueDAO.insert({
+      appId: app.id,
+      fingerprint,
+      release: "1.2.0",
+      receivedAt: "2026-01-04T00:00:00.000Z",
+    });
+    expect(after?.regressed).toBe(true);
 
-    const resolvedAt = new Date().toISOString();
-    expect(
-      await issueDAO.update(created.id, (await appOf()).id, {
-        status: "resolved",
-        resolvedAt,
-      }),
-    ).toBeUndefined();
-    expect(
-      await issueDAO.update(created.id, app.id, {
-        status: "resolved",
-        resolvedAt,
-      }),
-    ).toMatchObject({ status: "resolved", resolvedAt });
+    const [state] = await issueDAO.findReleaseStates(app.id, [fingerprint]);
+    expect(state).toMatchObject({
+      status: "unresolved",
+      regressedReleases: ["1.2.0"],
+    });
+  });
 
-    expect(await issueDAO.regress(app.id, "fp")).toEqual({ id: created.id });
-    expect(await issueDAO.regress(app.id, "fp")).toBeUndefined();
-    expect((await issueDAO.findById(created.id, app.id))?.status).toBe(
-      "unresolved",
-    );
+  it("clears resolvedAt when an event reopens the issue", async () => {
+    const app = await appOf();
+    const fingerprint = crypto.randomUUID();
+    const { id } = (await issueDAO.insert({
+      appId: app.id,
+      fingerprint,
+      release: "1.0.0",
+      receivedAt: "2026-01-01T00:00:00.000Z",
+    }))!;
+    await issueDAO.update(id, app.id, {
+      status: "resolved",
+      resolvedAt: "2026-01-02T00:00:00.000Z",
+    });
+    await issueDAO.insert({
+      appId: app.id,
+      fingerprint,
+      release: "1.1.0",
+      receivedAt: "2026-01-03T00:00:00.000Z",
+    });
+
+    expect(await issueDAO.findById(id, app.id)).toMatchObject({
+      status: "unresolved",
+      resolvedAt: null,
+    });
+  });
+
+  it("records each release an issue regressed in once", async () => {
+    const app = await appOf();
+    const fingerprint = crypto.randomUUID();
+    const { id } = (await issueDAO.insert({
+      appId: app.id,
+      fingerprint,
+      release: "1.0.0",
+      receivedAt: "2026-01-01T00:00:00.000Z",
+    }))!;
+    // Regressions in two releases stamped the same millisecond, then the
+    // first release regressing again.
+    for (const release of ["1.1.0", "1.2.0", "1.1.0"]) {
+      await issueDAO.update(id, app.id, {
+        status: "resolved",
+        resolvedAt: "2026-01-02T00:00:00.000Z",
+      });
+      const row = await issueDAO.insert({
+        appId: app.id,
+        fingerprint,
+        release,
+        receivedAt: "2026-01-03T00:00:00.000Z",
+      });
+      expect(row?.regressed).toBe(true);
+    }
+
+    const [state] = await issueDAO.findReleaseStates(app.id, [fingerprint]);
+    expect(state?.regressedReleases.toSorted()).toEqual(["1.1.0", "1.2.0"]);
   });
 
   it("counts and lists the app's fingerprints by status", async () => {
@@ -157,13 +217,13 @@ describe("issueDAO", () => {
     const created = await issueDAO.insert({
       appId: app.id,
       fingerprint: "fp",
-      firstRelease: "1.0.0",
+      release: "1.0.0",
       receivedAt: new Date().toISOString(),
     });
     await issueDAO.insert({
       appId: app.id,
       fingerprint: "fp",
-      firstRelease: "1.0.0",
+      release: "1.0.0",
       receivedAt: later,
     });
 
@@ -172,20 +232,13 @@ describe("issueDAO", () => {
     );
   });
 
-  it("keeps the first release of the issue's first event, found past 65,535 parameters", async () => {
+  it("keeps creation time when older events arrive and finds it past 65,535 parameters", async () => {
     const app = await appOf();
-    for (const firstRelease of [null, "2.0.0"])
-      await issueDAO.insert({
-        appId: app.id,
-        fingerprint: "fp",
-        firstRelease,
-        receivedAt: new Date().toISOString(),
-      });
-
+    const created = await issueDAO.insert({ appId: app.id, fingerprint: "fp", release: "2.0", receivedAt: "2026-01-02T00:00:00.000Z" });
+    await issueDAO.insert({ appId: app.id, fingerprint: "fp", release: null, receivedAt: "2026-01-01T00:00:00.000Z" });
     const fingerprints = Array.from({ length: 70_000 }, (_, i) => `x-${i}`);
     fingerprints.push("fp");
     const [found] = await issueDAO.findByIdentity(app.id, fingerprints);
-    expect(found?.fingerprint).toBe("fp");
-    expect(found?.firstRelease).toBeNull();
+    expect(found).toMatchObject({ id: created?.id, createdAt: "2026-01-02T00:00:00.000Z" });
   });
 });

@@ -18,6 +18,8 @@ import {
 import { AppForm } from "@/components/create-forms";
 import { ConfirmAction } from "@/components/confirm-action";
 import { Btn, Crumbs, Pill } from "@/components/ui-kit";
+import { useCrashFree } from "@/hooks/use-releases";
+import { crashFree } from "@/lib/data";
 
 export default function AppLayout() {
   const params = useParams();
@@ -34,6 +36,11 @@ export default function AppLayout() {
   const [editing, setEditing] = useState(false);
   const [purge, setPurge] = useState(false);
   const [revealed, setRevealed] = useState<{ appId: string; token: string } | null>(null);
+  // Service apps send no sessions.
+  const { data: sessions } = useCrashFree(
+    params.appId,
+    detail?.app.id === params.appId && detail.app.platform !== "service",
+  );
 
   if (notFound) return <NotFoundPage />;
   if (error) {
@@ -61,6 +68,7 @@ export default function AppLayout() {
     return <Navigate replace to={buildHref("/projects/$projectId/apps/$appId", params)} />;
   }
   const revealedToken = revealed?.appId === app.id ? revealed.token : null;
+  const appSessions = sessions?.appId === app.id ? sessions : null;
   const dsn = appDsn(app);
   const ingestLabel = dsnLabel(app);
 
@@ -117,6 +125,11 @@ export default function AppLayout() {
         </div>
         <div className="mt-2 flex flex-wrap gap-2">
           <Pill>{app.platform}</Pill>
+          {appSessions && appSessions.sessionCount > 0 && (
+            <Pill tone="primary">
+              crash-free {crashFree(appSessions.sessionCount, appSessions.crashedSessionCount)}
+            </Pill>
+          )}
         </div>
         <div className="mt-2 grid max-w-3xl grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
           <Btn
@@ -228,6 +241,7 @@ export default function AppLayout() {
             app,
             updateApp: (patch) => mutateApp((d) => ({ ...d, app: { ...d.app, ...patch } })),
             canWrite,
+            crashFree: appSessions,
           } satisfies AppOutlet
         }
       />

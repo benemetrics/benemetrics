@@ -78,11 +78,11 @@ export function useAppReleases(projectId: string, apps: { id: string }[]) {
     async (signal) =>
       new Map(
         (
-          await api.get<{ appId: string; release: string }[]>(
+          await api.get<{ appId: string; release: string; sessionCount: number; crashedSessionCount: number; trend: { bucketStart: string; count: number }[] }[]>(
             `/api/projects/${projectId}/releases?${query}`,
             signal,
           )
-        ).map((row) => [row.appId, row.release]),
+        ).map((row) => [row.appId, row]),
       ),
     [projectId, query],
     { enabled: apps.length > 0, fallbackError: "Failed to load the releases." },

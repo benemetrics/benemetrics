@@ -5,6 +5,6 @@ import type { AppOutlet } from "@/hooks/use-apps";
 
 export default function AlertsPage() {
   const params = useParams();
-  const { canWrite } = useOutletContext<AppOutlet>();
-  return <AlertRules appId={params.appId} projectId={params.projectId} canWrite={canWrite} />;
+  const { app, canWrite } = useOutletContext<AppOutlet>();
+  return <><title>{`${app.name} · Alerts — benemetrics`}</title><AlertRules appId={params.appId} projectId={params.projectId} canWrite={canWrite} /></>;
 }

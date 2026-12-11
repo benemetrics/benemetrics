@@ -172,6 +172,7 @@ export default function PerformancePage() {
 
   return (
     <div className="space-y-6">
+      <title>{`${app.name} · Performance — benemetrics`}</title>
       {live && (
         <div className="flex items-center justify-end">
           <Pill tone="primary">live</Pill>

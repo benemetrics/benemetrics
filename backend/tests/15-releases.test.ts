@@ -18,6 +18,7 @@
  */
 
 import { describe, it, expect } from "bun:test";
+import { metricsDAO } from "clickhouse";
 import {
   handleFetch as fetch,
   TEST_ORIGIN,
@@ -32,7 +33,7 @@ import {
 const apiRequest = makeApiRequest(() => TEST_ORIGIN);
 const baseUrl = TEST_ORIGIN;
 
-import type { summarizeReleases } from "../domain/releases";
+import { summarizeReleases } from "../domain/releases";
 
 // Mirrors the endpoint shape without retyping it.
 type ReleaseResponse = ReturnType<typeof summarizeReleases>[number];
@@ -167,6 +168,20 @@ describe("Releases (auto-created from ingestion)", () => {
     expect(await listReleases(appId)).toHaveLength(2);
   });
 
+  it("lists distinct release environments and a project's hourly trend", async () => {
+    const { projectId, appId, publicKey } = await startTestApp();
+    for (const environment of ["staging", "production", "staging", undefined])
+      await ingestStore(projectId, publicKey, { event_id: crypto.randomUUID(), release: "12.0.0", environment, message: "boom" });
+    const release = await waitForRelease(appId, "12.0.0", 4);
+    expect(release.environments).toEqual(["production", "staging"]);
+    const stats = await json<Array<{ appId: string; trend: Array<{ bucketStart: string; count: number }> }>>(
+      await apiRequest("GET", `/api/projects/${projectId}/releases?appIds=${appId}`),
+    );
+    expect(stats[0]?.appId).toBe(appId);
+    expect(stats[0]?.trend.reduce((sum, bucket) => sum + bucket.count, 0)).toBe(4);
+    expect(Date.parse(stats[0]!.trend[0]!.bucketStart) % 3_600_000).toBe(0);
+  });
+
   it("orders the list by first event, newest first", async () => {
     const { projectId, appId, publicKey } = await startTestApp();
 
@@ -260,11 +275,76 @@ describe("Releases (auto-created from ingestion)", () => {
     expect(summary61.userCount).toBe(1);
     expect(summary61.fatalCount).toBe(1);
     expect(summary61.replayCount).toBe(1);
-    expect(summary61.trend.length).toBeGreaterThan(0);
+    // Both 6.1.0 events fall in the last 24 hours.
+    expect(
+      summary61.trend.reduce((sum, bucket) => sum + bucket.count, 0),
+    ).toBe(2);
 
     expect(summary60.issueCount).toBe(2);
     expect(summary60.newIssueCount).toBe(2);
     expect(summary60.regressedIssueCount).toBe(0);
+
+    // The regression is history: ignoring the issue does not erase it from
+    // 6.1.0, and the issue showing up again in 6.2.0 is no new regression.
+    const ignored = await apiRequest(
+      "PATCH",
+      `/api/apps/${appId}/issues/${paymentIssue.id}`,
+      { status: "ignored" },
+    );
+    expect(ignored.status).toBe(200);
+    const thirdPayment = crypto.randomUUID();
+    await ingestStore(projectId, publicKey, {
+      event_id: thirdPayment,
+      release: "6.2.0",
+      message: `Payment failed ${tag}`,
+    });
+    await waitForStoredEvent(thirdPayment);
+    const after = await waitFor(
+      () => listReleases(appId),
+      (releases) =>
+        releases.some(
+          (entry) => entry.version === "6.2.0" && entry.issueCount === 1,
+        ),
+    );
+    expect(after.find((entry) => entry.version === "6.1.0")).toMatchObject({
+      regressedIssueCount: 1,
+    });
+    expect(after.find((entry) => entry.version === "6.2.0")).toMatchObject({
+      newIssueCount: 0,
+      regressedIssueCount: 0,
+    });
+  });
+
+  it("reports crash-free sessions over active releases only", async () => {
+    const { projectId, appId } = await startTestApp();
+    const sample = (
+      release: string,
+      metric: string,
+      value: number,
+      daysAgo: number,
+    ) => ({
+      projectId,
+      appId,
+      eventId: crypto.randomUUID(),
+      metric,
+      value,
+      dimension: release,
+      tags: {},
+      receivedAt: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
+    });
+    // 12.0.0 is active; 11.0.0 has been quiet for 4 days, so it is dead.
+    await metricsDAO.insert([
+      sample("12.0.0", "session_total", 4, 0),
+      sample("12.0.0", "session_crashed", 1, 0),
+      sample("11.0.0", "session_total", 10, 4),
+      sample("11.0.0", "session_crashed", 5, 4),
+    ]);
+
+    expect(
+      await json(await apiRequest("GET", `/api/apps/${appId}/crash-free`)),
+    ).toEqual({ sessionCount: 4, crashedSessionCount: 1 });
+    expect(await json(await apiRequest("GET", `/api/projects/${projectId}/releases?appIds=${appId}`)))
+      .toMatchObject([{ appId, sessionCount: 4, crashedSessionCount: 1 }]);
   });
 
   it("lists a sessions-only release with its crash-free counts", async () => {
@@ -300,6 +380,68 @@ describe("Releases (auto-created from ingestion)", () => {
           `/api/projects/${projectId}/releases?appIds=${appId}`,
         ),
       ),
-    ).toEqual([{ appId, release: "7.0.0" }]);
+    ).toMatchObject([{ appId, release: "7.0.0" }]);
+  });
+});
+
+describe("summarizeReleases", () => {
+  const release = {
+    version: "1.0.0",
+    eventCount: 3,
+    firstSeen: "2026-01-01T00:00:00.000Z",
+    lastSeen: "2026-01-02T00:00:00.000Z",
+    environments: [],
+    userCount: 0,
+    replayCount: 0,
+    sessionCount: 0,
+    crashedSessionCount: 0,
+    trend: [],
+  };
+
+  it("counts only issues that still exist, fatal ones included", () => {
+    const [summary] = summarizeReleases(
+      [
+        {
+          ...release,
+          issues: [
+            { fingerprint: "kept", fatal: true, isNew: true },
+            { fingerprint: "gone", fatal: true, isNew: true },
+          ],
+        },
+      ],
+      [
+        {
+          fingerprint: "kept",
+          status: "unresolved",
+          regressedReleases: [],
+        },
+      ],
+    );
+    expect(summary).toMatchObject({
+      issueCount: 1,
+      newIssueCount: 1,
+      unresolvedIssueCount: 1,
+      fatalCount: 1,
+    });
+    expect(summary).not.toHaveProperty("issues");
+  });
+
+  it("counts an issue that is both new and regressed only as regressed", () => {
+    const [summary] = summarizeReleases(
+      [
+        {
+          ...release,
+          issues: [{ fingerprint: "issue", fatal: false, isNew: true }],
+        },
+      ],
+      [
+        {
+          fingerprint: "issue",
+          status: "unresolved",
+          regressedReleases: ["1.0.0"],
+        },
+      ],
+    );
+    expect(summary).toMatchObject({ newIssueCount: 0, regressedIssueCount: 1 });
   });
 });

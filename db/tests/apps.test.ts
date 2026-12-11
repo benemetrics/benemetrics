@@ -19,7 +19,7 @@ const issueOf = (appId: string, fingerprint = crypto.randomUUID()) =>
   issueDAO.insert({
     appId,
     fingerprint,
-    firstRelease: null,
+    release: null,
     receivedAt: new Date().toISOString(),
   });
 

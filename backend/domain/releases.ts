@@ -4,9 +4,8 @@ export function summarizeReleases(
   releases: ReleaseData[],
   issueStates: Array<{
     fingerprint: string;
-    firstRelease: string | null;
     status: string;
-    resolvedAt: string | null;
+    regressedReleases: string[];
   }>,
 ) {
   const stateByFingerprint = new Map(
@@ -17,14 +16,16 @@ export function summarizeReleases(
     let newIssueCount = 0;
     let regressedIssueCount = 0;
     let unresolvedIssueCount = 0;
+    let fatalCount = 0;
     for (const issue of issues) {
       const state = stateByFingerprint.get(issue.fingerprint);
       if (!state) continue;
       issueCount += 1;
-      if (state.firstRelease === release.version) newIssueCount += 1;
-      else if (state.resolvedAt !== null && issue.firstSeen > state.resolvedAt)
+      if (state.regressedReleases.includes(release.version))
         regressedIssueCount += 1;
+      else if (issue.isNew) newIssueCount += 1;
       if (state.status === "unresolved") unresolvedIssueCount += 1;
+      if (issue.fatal) fatalCount += 1;
     }
     return {
       ...release,
@@ -32,6 +33,7 @@ export function summarizeReleases(
       newIssueCount,
       regressedIssueCount,
       unresolvedIssueCount,
+      fatalCount,
     };
   });
 }

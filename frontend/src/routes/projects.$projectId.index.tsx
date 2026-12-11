@@ -6,9 +6,10 @@ import { AppForm, ProjectForm, type AppFormResult } from "@/components/create-fo
 import { ConfirmAction } from "@/components/confirm-action";
 import { ProjectChannels } from "@/components/project-channels";
 import { NotFoundPage } from "@/components/not-found";
-import { Btn, Crumbs, Pending, Pill, Stat } from "@/components/ui-kit";
-import { compact, issueCount } from "@/lib/data";
+import { Btn, Crumbs, Pending, Pill, Sparkline, Stat } from "@/components/ui-kit";
+import { compact, crashFree, issueCount } from "@/lib/data";
 import { api } from "@/lib/api";
+import { lastDayByHour } from "@/lib/time";
 import { currentUser } from "@/lib/oidc";
 import {
   useAppReleases,
@@ -52,6 +53,7 @@ export default function ProjectPage() {
 
   return (
     <div key={p.id} className="space-y-6">
+      <title>{`${p.name} — benemetrics`}</title>
       <div>
         <Crumbs items={[{ label: "projects", to: "/" }, { label: p.name }]} />
         <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
@@ -267,8 +269,9 @@ function ProjectEvents({ projectId }: { projectId: string }) {
 /** A page of the project's apps: their releases load after the page, inline. */
 function AppsPage({ projectId, apps }: { projectId: string; apps: ProjectApp[] }) {
   const releases = useAppReleases(projectId, apps);
-  return apps.map((a) => (
-    <Link
+  return apps.map((a) => {
+    const stats = releases.data?.get(a.id);
+    return <Link
       key={a.id}
       to="/projects/$projectId/apps/$appId"
       params={{ projectId, appId: a.id }}
@@ -286,17 +289,21 @@ function AppsPage({ projectId, apps }: { projectId: string; apps: ProjectApp[] }
           <div>
             <span className="text-destructive">{issueCount(a.openIssues)}</span> unresolved
           </div>
+          {stats && stats.sessionCount > 0 && (
+            <div>crash-free <span className="text-primary">{crashFree(stats.sessionCount, stats.crashedSessionCount)}</span></div>
+          )}
           <div className="font-mono">
             {releases.data ? (
-              releases.data.get(a.id) || "no releases"
+              stats?.release || "no releases"
             ) : (
               <Pending loading={releases.loading} error={releases.error} />
             )}
           </div>
         </div>
+        {releases.data && <Sparkline data={lastDayByHour(stats?.trend ?? [])} label={`${a.name}: events in the last 24 hours`} />}
       </div>
-    </Link>
-  ));
+    </Link>;
+  });
 }
 
 /** A copy's apps being copied: how many so far, of how many in all. */

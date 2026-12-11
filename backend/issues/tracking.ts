@@ -25,17 +25,19 @@ export async function applyIngestedEvent(
     const regressions: TrackedIssue[] = [];
     for (const [fingerprint, list] of groups) {
       const row = await issueDAO.insert(
-        { appId, fingerprint, firstRelease: list[0]!.release, receivedAt },
+        {
+          appId,
+          fingerprint,
+          // An envelope's events share a release; skip one that carries none.
+          release: list.find((digest) => digest.release)?.release ?? null,
+          receivedAt,
+        },
         tx,
       );
       if (!row) continue;
-      const tracked = { fingerprint, title: list.at(-1)!.title };
-      if (row.created) {
-        newIssues.push({ id: row.id, ...tracked });
-      } else {
-        const regressed = await issueDAO.regress(appId, fingerprint, tx);
-        if (regressed) regressions.push({ id: regressed.id, ...tracked });
-      }
+      const tracked = { id: row.id, fingerprint, title: list.at(-1)!.title };
+      if (row.created) newIssues.push(tracked);
+      else if (row.regressed) regressions.push(tracked);
     }
 
     if (newIssues.length > 0)

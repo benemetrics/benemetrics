@@ -483,3 +483,56 @@ it("renders Not Found for a malformed project or app id", async () => {
   navigate(`/projects/${projectId}/apps/abc`);
   expect(await screen.findByText(/No route matched/)).toBeTruthy();
 });
+
+it("shows each app's crash-free sessions and 24h trend on its card", async () => {
+  signIn(["dev"]);
+  routes = {
+    ...projectRoutes(false),
+    "GET /api/projects/p/apps?limit=48": [
+      {
+        id: "a1",
+        projectId: "p",
+        name: "web",
+        platform: "frontend",
+        publicKey: "k",
+        updatedAt: "",
+      },
+    ],
+    "GET /api/projects/p/releases?appIds=a1": [
+        {
+          appId: "a1",
+          events24h: 3,
+          release: "1.0.0",
+          sessionCount: 4,
+          crashedSessionCount: 1,
+          trend: [
+            {
+              bucketStart: new Date(
+                Math.floor(Date.now() / 3_600_000) * 3_600_000,
+              ).toISOString(),
+              count: 3,
+            },
+          ],
+        },
+    ],
+  };
+  show("/projects/p", "/projects/:projectId", <ProjectPage />);
+  expect(await screen.findByText("75%")).toBeTruthy();
+  const trend = screen.getByLabelText("web: events in the last 24 hours");
+  expect(trend.querySelectorAll("rect")).toHaveLength(24);
+});
+
+it("names the browser tab after the page", async () => {
+  signIn(["admin"]);
+  routes = { "GET /api/projects?limit=100": [], ...projectRoutes(true) };
+  show("/", "/", <IndexPage />);
+  await waitFor(() => expect(document.title).toBe("Projects — benemetrics"));
+  cleanup();
+
+  show("/projects/p", "/projects/:projectId", <ProjectPage />);
+  await waitFor(() => expect(document.title).toBe("Proj — benemetrics"));
+  cleanup();
+
+  show("/", "/", <SettingsPermissionsPage />);
+  await waitFor(() => expect(document.title).toBe("Permissions — benemetrics"));
+});

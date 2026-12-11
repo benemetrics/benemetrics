@@ -33,9 +33,9 @@ newest first. Per release:
 | `crashedSessionCount`  | Session updates with status `crashed`. `abnormal` is not a crash.                           |
 
 The page splits releases into **active** (last seen within 3 days) and
-**dead**, and shows crash-free sessions per release. Active releases carry a
-pill per environment; a release with only sessions has none, since sessions
-record no environment.
+**dead**, and shows crash-free sessions per release that has sessions. Active
+releases carry a pill per environment; a release with only sessions has none,
+since sessions record no environment.
 
 `GET /api/apps/:id/releases` runs one ClickHouse statement (the list, joined
 to the issue, session and trend aggregates) and one Postgres query for the

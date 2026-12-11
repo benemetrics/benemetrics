@@ -181,10 +181,12 @@ function ActiveRow({
         <Metric label="regressed" value={release.regressedIssueCount} />
         <Metric label="affected users" value={compact(release.userCount)} />
         <Metric label="replays" value={release.replayCount} />
-        <Metric
-          label="crash-free"
-          value={crashFree(release.sessionCount, release.crashedSessionCount)}
-        />
+        {release.sessionCount > 0 && (
+          <Metric
+            label="crash-free"
+            value={crashFree(release.sessionCount, release.crashedSessionCount)}
+          />
+        )}
       </div>
 
       <Link
@@ -218,8 +220,9 @@ function DeadCard({
       </div>
       <div className="min-w-0 font-mono text-[11px] text-muted-foreground">
         quiet for {Math.round(hoursSinceReal(release.lastSeen) / 24)}d ·{" "}
-        {release.issueCount} issues · {release.replayCount} replays ·{" "}
-        {crashFree(release.sessionCount, release.crashedSessionCount)} crash-free
+        {release.issueCount} issues · {release.replayCount} replays
+        {release.sessionCount > 0 &&
+          ` · ${crashFree(release.sessionCount, release.crashedSessionCount)} crash-free`}
         <div>
           {release.newIssueCount} new issues · {release.regressedIssueCount} regressed issues
         </div>

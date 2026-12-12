@@ -194,8 +194,8 @@ export const releaseEventsDAO = {
   ): Promise<{ sessionCount: number; crashedSessionCount: number }> {
     const [row] = await chQuery<{ session_count: Count; crashed_count: Count }>(
       raw(
-        `SELECT sumIf(value, metric = 'session_total') + uniqExactIf(eventId, metric = 'session_started_unique') AS session_count,
-                sumIf(value, metric = 'session_crashed') + uniqExactIf(eventId, metric = 'session_crashed_unique') AS crashed_count
+        `SELECT sumIf(value, metric = 'session_total') + uniqExactIf((dimension, eventId), metric = 'session_started_unique') AS session_count,
+                sumIf(value, metric = 'session_crashed') + uniqExactIf((dimension, eventId), metric = 'session_crashed_unique') AS crashed_count
            FROM ${metrics.qualifiedName} FINAL
           WHERE projectId = {projectId:String}
             AND appId = {appId:String}

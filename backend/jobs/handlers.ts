@@ -62,14 +62,13 @@ export const jobHandlers: JobHandlers = {
     await projectDAO.deleteInactive(projectId, job);
   },
 
-  // The app's row went with this job's insert, which selects from the
-  // deleted row. Deletes its issues and source maps a page at a time, then
-  // the bodies, after the rows: a symbolication that found a row finds its
-  // body or nothing. Its upload chunks expire within a day.
-  "app.delete": async ({ appId }) => {
+  // The app is inactive while its children and bodies are cleaned up.
+  "app.delete": async ({ appId, projectId }) => {
     while ((await appDAO.deleteIssues(appId)).length > 0);
     while ((await sourceMapDAO.deleteByApp(appId)).length > 0);
     await deleteObjects(`sourcemaps/${appId}/`);
+    await appDAO.deleteInactive(appId);
+    if (projectId) await projectDAO.deleteInactiveIfEmpty(projectId);
   },
 
   // A deleted app's or project's stored data, due an hour after its delete

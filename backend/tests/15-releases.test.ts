@@ -240,6 +240,7 @@ describe("Releases (auto-created from ingestion)", () => {
     })));
     const first = await json<{ data: ReleaseResponse[]; nextCursor: string | null }>(await apiRequest("GET", `/api/apps/${appId}/releases?limit=2`));
     expect(first.data.map((release) => release.version)).toEqual(["d", "c"]);
+    expect(await json(await apiRequest("GET", `/api/projects/${projectId}/releases?appIds=${appId}`))).toMatchObject([{ appId, release: "d" }]);
     const second = await json<{ data: ReleaseResponse[]; nextCursor: string | null }>(await apiRequest("GET", `/api/apps/${appId}/releases?limit=2&cursor=${encodeURIComponent(first.nextCursor!)}`));
     expect(second.data.map((release) => release.version)).toEqual(["b", "a"]);
     expect(second.nextCursor).toBeNull();
@@ -442,6 +443,19 @@ describe("Releases (auto-created from ingestion)", () => {
     await waitFor(() => listReleases(appId), (rows) => rows.some((row) => row.version === "marker"));
     const release = await waitFor(() => listReleases(appId), (rows) => rows.some((row) => row.version === "repeat-crash" && row.crashedSessionCount > 0));
     expect(release.find((row) => row.version === "repeat-crash")).toMatchObject({ sessionCount: 1, crashedSessionCount: 1 });
+    expect(await json(await apiRequest("GET", `/api/apps/${appId}/crash-free`))).toEqual({ sessionCount: 2, crashedSessionCount: 1 });
+    expect(await json(await apiRequest("GET", `/api/projects/${projectId}/releases?appIds=${appId}`))).toMatchObject([{ appId, sessionCount: 2, crashedSessionCount: 1 }]);
+  });
+
+  it("counts a shared session ID once per active release", async () => {
+    const { projectId, appId } = await startTestApp();
+    const eventId = crypto.randomUUID();
+    const receivedAt = new Date().toISOString();
+    await metricsDAO.insert([
+      ...["v1", "v2"].map((dimension) => ({ projectId, appId, eventId, metric: "session_started_unique", value: 1, dimension, tags: {}, receivedAt })),
+      { projectId, appId, eventId, metric: "session_crashed_unique", value: 1, dimension: "v2", tags: {}, receivedAt },
+    ]);
+    expect(await listReleases(appId)).toHaveLength(2);
     expect(await json(await apiRequest("GET", `/api/apps/${appId}/crash-free`))).toEqual({ sessionCount: 2, crashedSessionCount: 1 });
     expect(await json(await apiRequest("GET", `/api/projects/${projectId}/releases?appIds=${appId}`))).toMatchObject([{ appId, sessionCount: 2, crashedSessionCount: 1 }]);
   });

@@ -11,6 +11,8 @@ import { storeSourceMaps } from "../source-maps";
 import { objectStore } from "../object-store";
 import { db } from "db";
 import { issues } from "db/schema/issues";
+import { apps } from "db/schema/apps";
+import { projects } from "db/schema/project";
 import { featureFlags, segments } from "db/schema/feature-flags";
 import { alertChannels } from "db/schema/alerts";
 import { eq } from "drizzle-orm";
@@ -63,6 +65,18 @@ const store = (publicKey: string, message: string) =>
   });
 
 describe("Projects & Apps across services", () => {
+  it("removes a project after its queued app cleanups finish", async () => {
+    const project = await createProject("Queued app cleanup");
+    const first = await createApp(project.id, "frontend");
+    const second = await createApp(project.id, "frontend");
+    for (const app of [first, second])
+      await issueDAO.insert({ appId: app.id, fingerprint: "f", release: null, receivedAt: new Date().toISOString() });
+    expect((await apiRequest("DELETE", `/api/projects/${project.id}`)).status).toBe(200);
+    expect(await waitFor(() => db.$count(projects, eq(projects.id, project.id)), (count) => count === 0)).toBe(0);
+    expect(await db.$count(apps, eq(apps.projectId, project.id))).toBe(0);
+    expect(await db.$count(issues, eq(issues.appId, first.id))).toBe(0);
+    expect(await db.$count(issues, eq(issues.appId, second.id))).toBe(0);
+  });
   it("ingests through an app's DSN, then deletes the project and, by its job, its apps", async () => {
     const project = await createProject("Ingest Project");
     const app = await createApp(project.id, "frontend");

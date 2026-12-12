@@ -9,7 +9,7 @@ import { apps } from "db/schema/apps";
 import { issues } from "db/schema/issues";
 import { featureFlags } from "db/schema/feature-flags";
 import { jobs as jobRows } from "db/schema/jobs";
-import { projects } from "db/schema/project";
+import { projects, activeProjects } from "db/schema/project";
 import { eq, sql } from "drizzle-orm";
 import { featureFlagDAO } from "db/dao/feature-flags";
 import { segmentDAO } from "db/dao/feature-flags/segments";
@@ -52,6 +52,16 @@ const openIssues = (appId: string, count: number, status = "unresolved") =>
   );
 
 describe("projectDAO", () => {
+  it("hides an inactive project from the view while retaining its row for cleanup", async () => {
+    const { id } = await project("view visibility");
+    await appOf(id);
+    expect(await db.$count(activeProjects, eq(activeProjects.id, id))).toBe(1);
+    await projectDAO.delete(id);
+    expect(await db.$count(activeProjects, eq(activeProjects.id, id))).toBe(0);
+    expect(await db.$count(projects, eq(projects.id, id))).toBe(1);
+    expect(await projectDAO.findById(id)).toBeUndefined();
+    expect(await appDAO.create({ projectId: id, name: "late", platform: "service" })).toBeUndefined();
+  });
   it("creates a project the admin rule reaches", async () => {
     const created = await project("Shop");
     expect(created).toMatchObject({ name: "Shop", description: "" });

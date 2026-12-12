@@ -168,15 +168,12 @@ of them.
 
 - **Rotate key:** the old key stops working immediately; SDKs must be
   updated.
-- **Delete:** removes the app with its alert rules and source map upload
-  token at once, and stops ingest (once its cached key expires, within
-  300 s). Its issues and source maps, any number, are deleted by a queued
-  job, a page at a time. Stored events, metrics and replays are
-  kept (unreachable) until retention expires them. This is deliberate, for
-  regulatory reasons: a plain delete must not destroy stored telemetry
-  before its retention period ends. Do not make purging the default, and
-  do not report the kept data as a leak or a bug. Only an explicit purge
-  removes it early:
+- **Delete:** marks the app inactive, hides it from the `active_apps` view,
+  and invalidates its cached credentials. A queued job removes its issues and
+  source maps in pages, deletes their bodies, and finally deletes the app row;
+  its platform setup, token and alert rules then cascade. Foreign keys keep the
+  issue and source-map rows attached until cleanup. Stored telemetry is kept
+  until retention expires it unless an explicit purge is requested.
 - **Delete with `purge=true`:** a background job deletes the app's events,
   metrics, issue events and replays after `APP_PURGE_DELAY_MS`
   (default 1 hour). The delay lets events already in flight land first.
@@ -188,27 +185,15 @@ of them.
   Deleting a project with `purge=true`
   queues one purge of the whole project instead
   ([projects.md](projects.md#lifecycle)).
-- **How the delete runs:** the route (writers of the project) deletes the
-  app's row if it is in the project, and from the deleted row queues its
-  `app.delete` job `{ appId }` (with `purge`, also the `app.purge` job
-  `{ projectId, appId }`, due after the delay), in one statement
-  (`appDAO.delete`; its SDK token, setups and alert rules cascade). Then
-  it forgets the app's keys and the scopes (`forgetApps`, nothing when no
-  row went). The jobs commit with the delete or not at all, and exist only
-  when a row went ([jobs.md](jobs.md)). The job deletes the app's issues
-  1000 per statement (`appDAO.deleteIssues`), then its source map rows
-  1000 per statement
-  (`sourceMapDAO.deleteByApp`), then their bodies (`sourcemaps/<appId>/`
-  in the bucket). The rows go before the bodies, so a symbolication that
-  found a row finds its body or nothing. A failure is retried, and the
-  rerun resumes with what is left. Issues and source maps hold no foreign
-  key to their app, so the row goes at once whatever their number.
-  `issueDAO.insert` reads the app's row, and `sourceMapDAO.create` its SDK
-  row, under a key-share lock, so an insert makes the delete wait for it
-  (the job then deletes the rows) and a deleted app gets none. An upload
-  that finds its app deleted deletes the bodies it just wrote, as the job
-  may have run already. The app's upload chunks are left to the bucket
-  lifecycle (a day).
+- **How the delete runs:** one statement marks the app inactive and queues
+  `app.delete` with its app and project IDs; an explicit purge is queued in
+  the same statement. A repeat queues nothing. The route invalidates the
+  app's credential and access caches after commit. The job deletes issues and
+  source-map rows in pages of 1000, removes the bodies and finally deletes
+  the inactive app row. Inserts of issues and source maps lock an active app,
+  so they cannot race past deactivation. Once the final app is gone, its job
+  also removes an inactive project whose other children have been removed.
+  A failure retries the job; upload chunks expire through bucket lifecycle.
 - **Duplicate project:** copies app names and platforms only. New keys are
   generated, and log setup, metrics setup, rules and data are not copied.
   This is by design: a duplicate starts unconfigured.
@@ -234,7 +219,9 @@ live here.
 ### Storage
 
 - `apps` checks `platform` against the four platforms and has a unique
-  `(id, platform)`, the target of each platform table's foreign key. `app_services` carries the platform in its key, pinned to
+  `(id, platform)`, the target of each platform table's foreign key. Its
+  project foreign key keeps the project until its queued deletion removes the
+  apps. `app_services` carries the platform in its key, pinned to
   `service` by a check, so the database itself refuses setup for other apps.
   The setup routes have no platform check of their own: the foreign key
   violation is their 409, like every foreign key violation.
@@ -322,6 +309,8 @@ live here.
   hash (`appKeyFields`), which `forgetApps` forgets with the scopes (the
   project delete job forgets `appRoots` alone: see
   [projects.md](projects.md#implementation-notes)).
+- Saving log configuration locks the app while it reads its public key, so a
+  concurrent rotation cannot leave the new key's cached configuration stale.
 - Permissions are resolved once per request by the resolver of
   `routes/authenticated/index.ts`, through `accessFor(user)`
   (`backend/access.ts`). An app's access is its project's, cached with its
@@ -360,10 +349,12 @@ live here.
   when it merges them away, a few hours late at most, and the daily issue
   cleanup deletes Postgres issues whose last event is older than retention.
 - A retried event (same event id) is not reliably stored once: the events
-  table keys on `(projectId, receivedAt, id)`, every retry gets a new
+  table keys on `(projectId, receivedAt, id, appId)`, every retry gets a new
   `receivedAt`, and nothing deduplicates by id. Retries are sometimes stored
   once and sometimes twice, so the test "stores a retried event id once" is a
   `todo` until ingest deduplicates.
+- Event-list pagination sends both the last event's id (`cursor`) and its
+  receive time (`before`), so retried IDs anchor the correct occurrence.
 - `ingest` holds only what every app needs: span conversion, issue digests
   and the NATS dispatch. The SDK-only steps live in `sdkItems`, which the
   envelope and `/store/` routes run first: symbolication and replay offload

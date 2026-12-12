@@ -55,16 +55,24 @@ export async function parsePrometheusText(
   return samples;
 }
 
-async function* linesOf(body: ReadableStream<Uint8Array>) {
+export async function* linesOf(body: ReadableStream<Uint8Array>) {
   const decoder = new TextDecoder();
   let pending = "";
+  let bytes = 0;
   for await (const chunk of body) {
-    const lines = (pending + decoder.decode(chunk, { stream: true })).split(
-      "\n",
-    );
-    pending = lines.pop()!;
-    if (pending.length > 64 * 1024) throw new Error("scrape line too long");
-    yield* lines;
+    let start = 0;
+    for (let i = 0; i <= chunk.length; i++) {
+      if (i < chunk.length && chunk[i] !== 10) continue;
+      bytes += i - start;
+      if (bytes > 64 * 1024) throw new Error("scrape line too long");
+      pending += decoder.decode(chunk.subarray(start, i), { stream: true });
+      if (i < chunk.length) {
+        yield pending + decoder.decode();
+        pending = "";
+        bytes = 0;
+      }
+      start = i + 1;
+    }
   }
   yield pending + decoder.decode();
 }

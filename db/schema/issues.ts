@@ -8,6 +8,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
+import { apps } from "./apps";
 
 export const issues = pgTable(
   "issues",
@@ -15,11 +16,7 @@ export const issues = pgTable(
     id: uuid("id")
       .default(sql`uuidv7()`)
       .primaryKey(),
-    // No foreign key: an app has any number of issues, so the app delete
-    // job deletes them a page at a time after the app's row is gone. The
-    // insert reads the app's row under a key-share lock, so no issue is
-    // added to a deleted app.
-    appId: uuid("app_id").notNull(),
+    appId: uuid("app_id").notNull().references(() => apps.id),
     fingerprint: text("fingerprint").notNull(),
     status: text("status").notNull().default("unresolved"),
     resolvedAt: isoTimestamp("resolved_at"),

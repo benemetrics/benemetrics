@@ -7,7 +7,7 @@ import {
 } from "db/schema/permissions";
 import { and, asc, desc, eq, gt, inArray, lt, ne, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
-import { projects } from "db/schema/project";
+import { activeProjects } from "db/schema/project";
 import { requiredRow, whereNotNull } from "db/utils";
 
 interface PermissionRuleInput {
@@ -65,16 +65,16 @@ export const permissionRuleDAO = {
       .select({
         ...permissionRulePublicFields,
         projectCount: sql<number>`(select count(*)::int from permission_rules_projects l
-          where l.permission_rule_id = permission_rules.id and exists (select 1 from projects p where p.id = l.project_id and p.active))`,
+          where l.permission_rule_id = permission_rules.id and exists (select 1 from active_projects p where p.id = l.project_id))`,
         projects: sql<{ id: string; name: string }[]>`coalesce((
           select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
           from (
             select l.project_id from permission_rules_projects l
             where l.permission_rule_id = permission_rules.id
-              and exists (select 1 from projects p where p.id = l.project_id and p.active)
+              and exists (select 1 from active_projects p where p.id = l.project_id)
             order by l.project_id limit 8
           ) l
-          join projects p on p.id = l.project_id
+          join active_projects p on p.id = l.project_id
         ), '[]'::jsonb)`,
       })
       .from(permissionRules)
@@ -93,16 +93,16 @@ export const permissionRuleDAO = {
       .select({
         ...permissionRulePublicFields,
         projectCount: sql<number>`(select count(*)::int from permission_rules_projects l
-          where l.permission_rule_id = permission_rules.id and exists (select 1 from projects p where p.id = l.project_id and p.active))`,
+          where l.permission_rule_id = permission_rules.id and exists (select 1 from active_projects p where p.id = l.project_id))`,
         projects: sql<{ id: string; name: string }[]>`coalesce((
           select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
           from (
             select l.project_id from permission_rules_projects l
             where l.permission_rule_id = permission_rules.id
-              and exists (select 1 from projects p where p.id = l.project_id and p.active)
+              and exists (select 1 from active_projects p where p.id = l.project_id)
             order by l.project_id limit 8
           ) l
-          join projects p on p.id = l.project_id
+          join active_projects p on p.id = l.project_id
         ), '[]'::jsonb)`,
       })
       .from(permissionRules)
@@ -115,9 +115,9 @@ export const permissionRuleDAO = {
   // after the cursor. The admin rule's are not listed.
   projects: (id: string, options?: { cursor?: string; limit?: number }) =>
     db
-      .select({ id: projects.id, name: projects.name })
+      .select({ id: activeProjects.id, name: activeProjects.name })
       .from(permissionsRulesProjects)
-      .innerJoin(projects, and(eq(projects.id, permissionsRulesProjects.projectId), eq(projects.active, true)))
+      .innerJoin(activeProjects, eq(activeProjects.id, permissionsRulesProjects.projectId))
       .where(
         and(
           eq(permissionsRulesProjects.permissionRuleId, id),

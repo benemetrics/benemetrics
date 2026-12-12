@@ -5,8 +5,8 @@ import {
   type AlertRuleInsert,
   alertRulePublicFields,
 } from "db/schema/alerts";
-import { apps } from "db/schema/apps";
-import { projects } from "db/schema/project";
+import { activeApps } from "db/schema/apps";
+import { activeProjects } from "db/schema/project";
 import type { AlertChannelType, AlertTrigger } from "backend/protocol/alerting";
 import {
   and,
@@ -113,8 +113,8 @@ export const alertRuleDAO = {
         eq(alertRules.trigger, trigger),
         eq(alertRules.isEnabled, true),
         whereNotNull(gt, alertRules.id, after),
-        sql`exists (select 1 from apps a join projects p on p.id = a.project_id
-          where a.id = ${appId} and p.active)`,
+        sql`exists (select 1 from active_apps a join active_projects p on p.id = a.project_id
+          where a.id = ${appId})`,
       ),
       conn,
     )
@@ -126,10 +126,10 @@ export const alertRuleDAO = {
   // skipped: they send no more alerts.
   listThresholdApps: (after?: string) =>
     db
-      .selectDistinct({ appId: alertRules.appId, projectId: apps.projectId })
+      .selectDistinct({ appId: alertRules.appId, projectId: activeApps.projectId })
       .from(alertRules)
-      .innerJoin(apps, eq(alertRules.appId, apps.id))
-      .innerJoin(projects, and(eq(projects.id, apps.projectId), eq(projects.active, true)))
+      .innerJoin(activeApps, eq(alertRules.appId, activeApps.id))
+      .innerJoin(activeProjects, eq(activeProjects.id, activeApps.projectId))
       .where(
         and(
           eq(alertRules.trigger, "threshold"),

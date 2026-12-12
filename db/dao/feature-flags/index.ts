@@ -10,7 +10,7 @@ import {
   segmentRules,
   segments,
 } from "db/schema/feature-flags";
-import { projects } from "db/schema/project";
+import { projects, activeProjects } from "db/schema/project";
 import {
   and,
   desc,
@@ -123,7 +123,7 @@ export const featureFlagDAO = {
     const segments = [...new Set(data.segments ?? [])];
     const [row] = await db.execute<{ invalid: string | null; flag: FeatureFlagRow | null }>(sql`
       with project as (
-        select id from projects where id = ${data.projectId}::uuid and active for share
+        select id from active_projects where id = ${data.projectId}::uuid for share
       ), requested as (
         select id, ordinality from unnest(${sql.param(segments)}::uuid[]) with ordinality as r(id, ordinality)
       ), valid as (
@@ -251,8 +251,8 @@ export const featureFlagDAO = {
           where ${featureFlags.projectId} = ${projectId}
         )`,
       })
-      .from(projects)
-      .where(and(eq(projects.id, projectId), eq(projects.active, true)));
+      .from(activeProjects)
+      .where(eq(activeProjects.id, projectId));
     return row;
   },
 

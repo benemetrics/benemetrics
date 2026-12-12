@@ -46,6 +46,22 @@ interface ListBody {
 }
 
 describe("Hop 4: ClickHouse -> reads", () => {
+  it("pages past the exact occurrence when event IDs repeat", async () => {
+    const app = await startTestApp();
+    const now = Date.now();
+    const repeated = crypto.randomUUID();
+    const middle = crypto.randomUUID();
+    await seedEvent(app, repeated, "old retry", new Date(now - 3000).toISOString());
+    await seedEvent(app, middle, "middle", new Date(now - 2000).toISOString());
+    await seedEvent(app, repeated, "new retry", new Date(now - 1000).toISOString());
+    const first = await (await fetch(`${TEST_ORIGIN}/api/apps/${app.appId}/events?limit=1`, { headers: ADMIN_HEADERS })).json() as ListBody;
+    expect(first.data[0]?.id).toBe(repeated);
+    const cursor = new URLSearchParams({ limit: "1", cursor: repeated, before: first.data[0]!.receivedAt });
+    const next = await (await fetch(`${TEST_ORIGIN}/api/apps/${app.appId}/events?${cursor}`, { headers: ADMIN_HEADERS })).json() as ListBody;
+    expect(next.data[0]?.id).toBe(middle);
+    expect((await fetch(`${TEST_ORIGIN}/api/apps/${app.appId}/events?cursor=x&before=invalid`, { headers: ADMIN_HEADERS })).status).toBe(400);
+    expect((await fetch(`${TEST_ORIGIN}/api/apps/${app.appId}/events?cursor=x`, { headers: ADMIN_HEADERS })).status).toBe(400);
+  });
   it("serves directly seeded rows in the list, by id, and 404s unknowns", async () => {
     const app = await startTestApp();
     const secondApp = (await (
@@ -140,7 +156,7 @@ describe("Hop 4: ClickHouse -> reads", () => {
     const cursor = paged.data[paged.data.length - 1]!.id;
     const nextPage = (await (
       await fetch(
-        `${TEST_ORIGIN}/api/apps/${app.appId}/events?limit=2&cursor=${cursor}`,
+        `${TEST_ORIGIN}/api/apps/${app.appId}/events?limit=2&cursor=${encodeURIComponent(cursor)}&before=${encodeURIComponent(paged.data.at(-1)!.receivedAt)}`,
         { headers: ADMIN_HEADERS },
       )
     ).json()) as ListBody;

@@ -69,7 +69,7 @@ An id outside the caller's scope is a 404, a write without write access a
   job then deletes the flags, segments and channels in batches, followed by
   the apps one at a time, each with its own app delete job for its issues.
   The worker deletes the inactive project row after its children are gone;
-  foreign keys keep flags, segments and channels tied to it until then.
+  foreign keys keep apps, flags, segments and channels tied to it until then.
   `purge=true` also queues the purge of the project's stored data, keyed on
   the project. The purge is asked with the delete: a repeat finds no
   project, so it queues nothing, and a project deleted without a purge
@@ -260,14 +260,16 @@ writable)` as a CTE that `projectDAO.list` joins. A grant walks only the grant l
   (`projectDAO.delete`); then, if a row went, it forgets the scopes.
   Permission links are removed in the same statement. Flags, segments and
   channels retain their project foreign keys and are removed by the job.
-  Project lookups and permission scopes filter for active projects. The
+  Project lookups, permission scopes and child creation use the regular
+  `active_projects` view, which filters inactive rows without a refresh.
+  Cleanup jobs and conditional updates use the underlying table. The
   jobs commit with the delete or not at all, and a job is only claimed once committed, so it never runs
   before its delete. A repeat deletes no row, so it queues no job and
   forgets nothing.
-- Apps hold no foreign key to their project. An app whose project is inactive is dead because
+- Apps retain their project foreign key. An app whose project is inactive is dead because
   every read of an app goes through its project: the DSN lookup
   (`appDAO.findByPublicKey`) and the upload token lookup
-  (`appSdkDAO.findByTokenHash`) join `projects`, the alert rules
+  (`appSdkDAO.findByTokenHash`) join `active_projects`, the alert rules
   (`alertRuleDAO.listEnabled`) and the threshold sweeper's apps
   (`alertRuleDAO.listThresholdApps`) require the project, and access goes through
   the project's links, which cascaded. The cached DSN and upload lookups
@@ -292,15 +294,15 @@ writable)` as a CTE that `projectDAO.list` joins. A grant walks only the grant l
   issues. The project's purge, if asked, was queued with the delete, keyed on
   the project, not its apps: it deletes the project's rows and replays by
   project. The job takes the apps one at a time, since much cascades from
-  each: one statement (`appDAO.deleteNext`) deletes the next app after the
+  each: one statement (`appDAO.deleteNext`) marks the next app inactive after the
   job's cursor, queues its `app.delete` job (see
-  [apps.md](apps.md#lifecycle); that job deletes the app's issues and
-  source maps) and moves the cursor to it, matching the job's claim. Then
+  [apps.md](apps.md#lifecycle); that job deletes the app's issues, source maps and then the app row) and moves the cursor to it, matching the job's claim. Then
   the job forgets the app's own keys (`appRoots`: the route already
   retired the scopes, and the project's apps are out of everyone's reach,
   so retiring them again per app would empty every user's access cache
-  once per app), until none is left. It then removes the inactive project
-  row, provided its claim still belongs to the worker. A failure is retried
+  once per app), until none is left. It removes the inactive project row if
+  the app cleanups have finished; otherwise the last app cleanup removes it
+  once the other project children are gone. A failure is retried
   ([jobs.md](jobs.md)), and the rerun goes on after the last app deleted;
   a crash between a delete and its `forget` leaves that app's cached keys
   to their 300 s TTL. No lock is needed: deletes racing on one app (the

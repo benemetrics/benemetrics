@@ -1,4 +1,5 @@
-import { boolean, index, pgTable, text, uuid } from "drizzle-orm/pg-core";
+import { boolean, index, pgTable, pgView, text, uuid } from "drizzle-orm/pg-core";
+import { eq } from "drizzle-orm";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
 
@@ -23,6 +24,17 @@ export const projects = pgTable(
     index("projects_search_index").on(sql`lower(${t.name}) collate "C"`, t.id),
   ],
 );
+
+export const activeProjects = pgView("active_projects").as((qb) =>
+  qb.select().from(projects).where(eq(projects.active, true)),
+);
+
+export const activeProjectPublicFields = {
+  id: activeProjects.id,
+  name: activeProjects.name,
+  description: activeProjects.description,
+  updatedAt: activeProjects.updatedAt,
+};
 
 export const projectPublicFields = {
   id: projects.id,

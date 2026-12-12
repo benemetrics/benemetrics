@@ -1,16 +1,20 @@
 import {
   check,
+  boolean,
   foreignKey,
   index,
   jsonb,
   pgTable,
+  pgView,
   text,
   unique,
   uuid,
 } from "drizzle-orm/pg-core";
 import { sql, type SQL } from "drizzle-orm/sql";
+import { eq } from "drizzle-orm";
 import { isoTimestamp } from "./timestamps";
 import type { LogConfig, ScrapeConfig } from "shared/apps";
+import { projects } from "./project";
 
 export const apps = pgTable(
   "apps",
@@ -19,7 +23,8 @@ export const apps = pgTable(
       .default(sql`uuidv7()`)
       .primaryKey(),
     // The project delete job removes apps before deleting the inactive project.
-    projectId: uuid("project_id").notNull(),
+    projectId: uuid("project_id").notNull().references(() => projects.id),
+    active: boolean("active").notNull().default(true),
     name: text("name").notNull(),
     platform: text("platform").notNull(),
     publicKey: uuid("public_key")
@@ -40,6 +45,10 @@ export const apps = pgTable(
       sql`${t.platform} in ('frontend', 'backend', 'mobile', 'service')`,
     ),
   ],
+);
+
+export const activeApps = pgView("active_apps").as((qb) =>
+  qb.select().from(apps).where(eq(apps.active, true)),
 );
 
 export const appServices = pgTable(
@@ -81,7 +90,7 @@ export const appSdks = pgTable(
   ],
 );
 
-export const hexKey = (key: SQL | typeof apps.publicKey) =>
+export const hexKey = (key: SQL | typeof apps.publicKey | typeof activeApps.publicKey) =>
   sql<string>`replace(${key}::text, '-', '')`;
 
 export const appPublicFields = {

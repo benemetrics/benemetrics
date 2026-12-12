@@ -1,10 +1,12 @@
 import { db } from "db";
 import {
   projects,
+  activeProjects,
+  activeProjectPublicFields,
   type ProjectInsert,
   projectPublicFields,
 } from "db/schema/project";
-import { apps } from "db/schema/apps";
+import { apps, activeApps } from "db/schema/apps";
 import { adminRuleId, permissionsRulesProjects, permissionsGrantsProjects } from "db/schema/permissions";
 import { and, eq, desc, gt, inArray, sql } from "drizzle-orm";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
@@ -52,16 +54,17 @@ export const projectDAO = {
         .select(
           db
             .select({
-              name: sql<string>`coalesce(${overrides.name ?? null}::text, left(${projects.name}, 193) || ' (copy)')`.as(
+              name: sql<string>`coalesce(${overrides.name ?? null}::text, left(${activeProjects.name}, 193) || ' (copy)')`.as(
                 "name",
               ),
               description:
-                sql<string>`coalesce(${overrides.description ?? null}::text, ${projects.description})`.as(
+                sql<string>`coalesce(${overrides.description ?? null}::text, ${activeProjects.description})`.as(
                   "description",
                 ),
             })
-            .from(projects)
-            .where(and(eq(projects.id, sourceId), eq(projects.active, true))),
+            .from(activeProjects)
+            .where(eq(activeProjects.id, sourceId))
+            .for("share"),
         )
         .returning(projectPublicFields),
     );
@@ -116,26 +119,26 @@ export const projectDAO = {
     const page = db.$with("page").as(
       db
         .select({
-          sourceId: sql<string>`${apps.id}`.as("source_id"),
-          name: apps.name,
-          platform: apps.platform,
+          sourceId: sql<string>`${activeApps.id}`.as("source_id"),
+          name: activeApps.name,
+          platform: activeApps.platform,
         })
-        .from(apps)
+        .from(activeApps)
         .where(
           and(
-            eq(apps.projectId, sourceId),
-            sql`exists (select 1 from projects p where p.id = ${sourceId}::uuid and p.active)`,
-            whereNotNull(gt, apps.id, job.cursor ?? undefined),
+            eq(activeApps.projectId, sourceId),
+            sql`exists (select 1 from active_projects p where p.id = ${sourceId}::uuid)`,
+            whereNotNull(gt, activeApps.id, job.cursor ?? undefined),
           ),
         )
-        .orderBy(apps.id)
+        .orderBy(activeApps.id)
         .limit(200),
     );
     const target = db.$with("target").as(
       db
-        .select({ targetId: sql<string>`${projects.id}`.as("target_id") })
-        .from(projects)
-        .where(and(eq(projects.id, projectId), eq(projects.active, true)))
+        .select({ targetId: sql<string>`${activeProjects.id}`.as("target_id") })
+        .from(activeProjects)
+        .where(eq(activeProjects.id, projectId))
         .for("share"),
     );
     const moved = db.$with("moved").as(
@@ -186,8 +189,8 @@ export const projectDAO = {
   duplication: (id: string) =>
     db
       .select({
-        copied: sql<number>`(select count(*)::int from apps a where a.project_id = ${id})`,
-        remaining: sql<number>`(select count(*)::int from apps a
+        copied: sql<number>`(select count(*)::int from active_apps a where a.project_id = ${id})`,
+        remaining: sql<number>`(select count(*)::int from active_apps a
           where a.project_id = (jobs.payload->>'sourceId')::uuid
             and (jobs.cursor is null or a.id > jobs.cursor::uuid))`,
       })
@@ -196,7 +199,7 @@ export const projectDAO = {
         and(
           sql`${jobs.payload}->>'projectId' = ${id}`,
           eq(jobs.name, "project.duplicate"),
-          sql`exists (select 1 from projects p where p.id = ${id}::uuid and p.active)`,
+          sql`exists (select 1 from active_projects p where p.id = ${id}::uuid)`,
         ),
       )
       .limit(1)
@@ -210,15 +213,15 @@ export const projectDAO = {
   findById: (id: string) =>
     db
       .select({
-        ...projectPublicFields,
-        appCount: sql<number>`(select count(*)::int from apps a where a.project_id = projects.id)`,
+        ...activeProjectPublicFields,
+        appCount: sql<number>`(select count(*)::int from active_apps a where a.project_id = active_projects.id)`,
         // Counted up to 1000 (shown as "1,000+").
-        openIssues: sql<number>`(select count(*)::int from (select 1 from apps a join issues i on i.app_id = a.id
-          where a.project_id = projects.id and i.status = 'unresolved' limit 1000) i)`,
-        flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = projects.id)`,
+        openIssues: sql<number>`(select count(*)::int from (select 1 from active_apps a join issues i on i.app_id = a.id
+          where a.project_id = active_projects.id and i.status = 'unresolved' limit 1000) i)`,
+        flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = active_projects.id)`,
       })
-      .from(projects)
-      .where(and(eq(projects.id, id), eq(projects.active, true)))
+      .from(activeProjects)
+      .where(eq(activeProjects.id, id))
       .limit(1)
       .then(([row]) => row),
 
@@ -241,18 +244,17 @@ export const projectDAO = {
     db
       .with(scope)
       .select({
-        ...projectPublicFields,
-        appCount: sql<number>`(select count(*)::int from apps a where a.project_id = projects.id)`,
+        ...activeProjectPublicFields,
+        appCount: sql<number>`(select count(*)::int from active_apps a where a.project_id = active_projects.id)`,
         // Counted up to 1000 (shown as "1,000+").
-        openIssues: sql<number>`(select count(*)::int from (select 1 from apps a join issues i on i.app_id = a.id
-          where a.project_id = projects.id and i.status = 'unresolved' limit 1000) i)`,
-        flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = projects.id)`,
+        openIssues: sql<number>`(select count(*)::int from (select 1 from active_apps a join issues i on i.app_id = a.id
+          where a.project_id = active_projects.id and i.status = 'unresolved' limit 1000) i)`,
+        flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = active_projects.id)`,
         canWrite: scope.writable,
       })
       .from(scope)
-      .innerJoin(projects, eq(projects.id, scope.projectId))
-      .where(eq(projects.active, true))
-      .orderBy(desc(projects.id))
+      .innerJoin(activeProjects, eq(activeProjects.id, scope.projectId))
+      .orderBy(desc(activeProjects.id))
       .limit(MAX_LIMIT),
 
   /**
@@ -282,24 +284,24 @@ export const projectDAO = {
   ) =>
     db
       .select({
-        id: projects.id,
-        name: projects.name,
+        id: activeProjects.id,
+        name: activeProjects.name,
         ...(page.source && {
           linked: sql<boolean>`(
             exists (select 1 from permission_rules_projects l
-                     where l.permission_rule_id = ${page.source} and l.project_id = projects.id)
+                     where l.permission_rule_id = ${page.source} and l.project_id = active_projects.id)
             or exists (select 1 from permission_grants_projects l
-                     where l.permission_grant_id = ${page.source} and l.project_id = projects.id))`,
+                     where l.permission_grant_id = ${page.source} and l.project_id = active_projects.id))`,
         }),
       })
-      .from(projects)
+      .from(activeProjects)
       .where(
-        sql`${projects.active} and (lower(${projects.name}) collate "C", ${projects.id})
+        sql`(lower(${activeProjects.name}) collate "C", ${activeProjects.id})
             > (greatest(lower(${prefix}) collate "C", lower(${page.cursorName ?? ""}) collate "C"),
                ${page.cursor ?? "00000000-0000-0000-0000-000000000000"}::uuid)
-          and lower(${projects.name}) collate "C" < lower(${prefix}) || chr(1114111)`,
+          and lower(${activeProjects.name}) collate "C" < lower(${prefix}) || chr(1114111)`,
       )
-      .orderBy(sql`lower(${projects.name}) collate "C"`, projects.id)
+      .orderBy(sql`lower(${activeProjects.name}) collate "C"`, activeProjects.id)
       .limit(cursorLimit(page.limit)),
 
   // Mark the project inactive, remove its access links, and queue its jobs
@@ -364,5 +366,14 @@ export const projectDAO = {
       eq(projects.active, false),
       sql`not exists (select 1 from apps where project_id = ${id}::uuid)`,
       sql`exists (select 1 from jobs where id = ${job.id}::uuid and attempts = ${job.attempts})`,
+    )),
+
+  deleteInactiveIfEmpty: (id: string) =>
+    db.delete(projects).where(and(
+      eq(projects.id, id), eq(projects.active, false),
+      sql`not exists (select 1 from apps where project_id = ${id}::uuid)`,
+      sql`not exists (select 1 from feature_flags where project_id = ${id}::uuid)`,
+      sql`not exists (select 1 from segments where project_id = ${id}::uuid)`,
+      sql`not exists (select 1 from alert_channels where project_id = ${id}::uuid)`,
     )),
 };

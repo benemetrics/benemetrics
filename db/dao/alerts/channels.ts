@@ -10,7 +10,7 @@ import type { AlertChannelType } from "backend/protocol/alerting";
 import { and, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { whereNotNull } from "db/utils";
-import { projects } from "db/schema/project";
+import { projects, activeProjects } from "db/schema/project";
 
 export const alertChannelDAO = {
   // Inserted from the project row under a share lock: a project delete
@@ -21,7 +21,7 @@ export const alertChannelDAO = {
       id: string; name: string; type: AlertChannelType; projectId: string; updatedAt: string; config: Record<string, unknown>; secretsConfigured: string[];
     }>(sql`with saved as (
       insert into alert_channels (name, type, project_id)
-        select ${data.name}, ${data.type}, id from projects where id = ${data.projectId}::uuid and active for share
+        select ${data.name}, ${data.type}, id from active_projects where id = ${data.projectId}::uuid for share
         returning *
     ), ${writeChannelConfig(data.config ?? {})}
     select saved.id, saved.name, saved.type, saved.project_id as "projectId", to_char(saved.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "updatedAt", ${writtenChannelConfig()} as config, ${configuredSecrets(sql`saved.id`, sql`saved.type`, true)} as "secretsConfigured" from saved`);
@@ -34,7 +34,7 @@ export const alertChannelDAO = {
     db
       .select({ ...channelWithConfigFields, config: channelConfig(sql`${alertChannels.id}`, sql`${alertChannels.type}`, true) })
       .from(alertChannels)
-      .innerJoin(projects, and(eq(projects.id, alertChannels.projectId), eq(projects.active, true)))
+      .innerJoin(activeProjects, eq(activeProjects.id, alertChannels.projectId))
       .where(eq(alertChannels.id, id))
       .limit(1)
       .then(([row]) => row),
@@ -52,7 +52,7 @@ export const alertChannelDAO = {
   findForDelivery: (projectId: string, id: string) =>
     db.select({ ...channelWithConfigFields, config: channelConfig(sql`${alertChannels.id}`, sql`${alertChannels.type}`, true) })
       .from(alertChannels)
-      .innerJoin(projects, and(eq(projects.id, alertChannels.projectId), eq(projects.active, true)))
+      .innerJoin(activeProjects, eq(activeProjects.id, alertChannels.projectId))
       .where(and(eq(alertChannels.projectId, projectId), eq(alertChannels.id, id)))
       .limit(1)
       .then(([row]) => row),

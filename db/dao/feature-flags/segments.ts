@@ -15,7 +15,7 @@ import {
   lt,
   sql,
 } from "drizzle-orm";
-import { projects } from "db/schema/project";
+import { projects, activeProjects } from "db/schema/project";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { whereNotNull } from "db/utils";
 import { violatedConstraint } from "db/pg-errors";
@@ -94,7 +94,7 @@ export const segmentDAO = {
   ) => {
     const [row] = await db.execute<SegmentRow>(sql`
       with project as (
-        select id from projects where id = ${data.projectId}::uuid and active for share
+        select id from active_projects where id = ${data.projectId}::uuid for share
       ), saved as (
         insert into segments (id, project_id, name, description, match)
         select coalesce(${data.id ?? null}::uuid, uuidv7()), id, ${data.name},

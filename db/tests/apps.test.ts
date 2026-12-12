@@ -7,6 +7,7 @@ import { alertRuleDAO } from "db/dao/alerts/rules";
 import { sourceMapDAO } from "db/dao/source-maps";
 import { apps, appSdks } from "db/schema/apps";
 import { issues } from "db/schema/issues";
+import { sourceMaps } from "db/schema/source-maps";
 import { jobs as jobRows } from "db/schema/jobs";
 import { eq, sql } from "drizzle-orm";
 
@@ -38,6 +39,71 @@ const logConfig = {
 };
 
 describe("appDAO", () => {
+  it("keeps an inactive app until its foreign-key children are cleaned up", async () => {
+    const project = await projectId();
+    const app = await appOf(project, "frontend");
+    const token = (await appSdkDAO.rotateToken(app.id))!;
+    await issueOf(app.id);
+    await sourceMapDAO.create(app.id, [{ release: "v1", dist: null, filename: "app.js.map", debugId: null, checksum: "x" }]);
+    await appDAO.delete(app.id, project);
+    expect(await appDAO.findById(app.id)).toBeUndefined();
+    expect(await appDAO.findByPublicKey(app.publicKey)).toBeUndefined();
+    expect(await appSdkDAO.findByTokenHash(Bun.SHA256.hash(token.token, "hex"))).toBeUndefined();
+    expect(await issueOf(app.id)).toBeUndefined();
+    expect(await sourceMapDAO.create(app.id, [{ release: "v2", dist: null, filename: "new.map", debugId: null, checksum: "y" }])).toEqual([]);
+    await expect(appDAO.deleteInactive(app.id).execute()).rejects.toThrow();
+    await appDAO.deleteIssues(app.id);
+    await sourceMapDAO.deleteByApp(app.id);
+    expect(await appDAO.deleteInactive(app.id)).toEqual([{ id: app.id }]);
+  });
+
+  it("deletes an inactive project after its last app cleanup completes", async () => {
+    const project = await projectId();
+    const first = await appOf(project);
+    const second = await appOf(project);
+    await projectDAO.delete(project);
+    await appDAO.delete(first.id, project);
+    await appDAO.delete(second.id, project);
+    await appDAO.deleteInactive(first.id);
+    await projectDAO.deleteInactiveIfEmpty(project);
+    expect(await db.$count(apps, eq(apps.projectId, project))).toBe(1);
+    await appDAO.deleteInactive(second.id);
+    await projectDAO.deleteInactiveIfEmpty(project);
+    await expect(db.insert(apps).values({ projectId: project, name: "orphan", platform: "service" }).execute()).rejects.toThrow();
+  });
+  it("rejects an app whose project does not exist", async () => {
+    await expect(db.insert(apps).values({ projectId: crypto.randomUUID(), name: "orphan", platform: "service" }).execute()).rejects.toThrow();
+  });
+
+  it("refuses source-map rows for a service app at the foreign key", async () => {
+    const app = await appOf(await projectId());
+    await expect(db.insert(sourceMaps).values({ appId: app.id, filename: "x.map", checksum: "x" }).execute()).rejects.toThrow();
+  });
+
+  it("rejects issue and source-map writes waiting on app deactivation", async () => {
+    const app = await appOf(await projectId(), "frontend");
+    await appSdkDAO.rotateToken(app.id);
+    const connection = await db.$client.reserve();
+    try {
+      await connection`BEGIN`;
+      await connection`UPDATE apps SET active = false WHERE id = ${app.id}`;
+      const issue = issueOf(app.id);
+      const map = sourceMapDAO.create(app.id, [{ release: "v", dist: null, filename: "x.map", debugId: null, checksum: "x" }]).execute();
+      let waiting = 0;
+      for (let i = 0; i < 100 && waiting < 2; i++) {
+        const [row] = await db.$client`SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND (query LIKE '%active_apps%' OR query LIKE '%app_sdks%')`;
+        waiting = row.count;
+        if (waiting < 2) await Bun.sleep(10);
+      }
+      expect(waiting).toBeGreaterThanOrEqual(2);
+      await connection`COMMIT`;
+      expect(await issue).toBeUndefined();
+      expect(await map).toEqual([]);
+    } finally {
+      await connection`ROLLBACK`;
+      connection.release();
+    }
+  });
   it("creates, finds, renames and rotates the key of an app", async () => {
     const project = await projectId();
     const app = await appOf(project, "frontend");
@@ -156,7 +222,7 @@ describe("appDAO", () => {
     ]);
     expect(await appDAO.findById(app.id)).toBeUndefined();
     const both = [
-      { name: "app.delete", payload: { appId: app.id }, delayed: false },
+      { name: "app.delete", payload: { appId: app.id, projectId: app.projectId }, delayed: false },
       {
         name: "app.purge",
         payload: { projectId: app.projectId, appId: app.id },
@@ -213,7 +279,7 @@ describe("appDAO", () => {
         .select({ payload: jobRows.payload })
         .from(jobRows)
         .where(sql`${jobRows.payload}->>'appId' = ${first.id}`);
-    expect(await queued()).toEqual([{ payload: { appId: first.id } }]);
+    expect(await queued()).toEqual([{ payload: { appId: first.id, projectId: project } }]);
 
     // The second app went by another delete: none is left.
     await appDAO.delete(second.id, project);
@@ -287,6 +353,28 @@ describe("appDAO", () => {
 });
 
 describe("appServiceDAO", () => {
+  it("returns the current key when a rotation commits during a log-config save", async () => {
+    const app = await appOf(await projectId());
+    await appServiceDAO.set(app.id, { logConfig });
+    const connection = await db.$client.reserve();
+    try {
+      await connection`BEGIN`;
+      const [rotated] = await connection`UPDATE apps SET public_key = gen_random_uuid() WHERE id = ${app.id} RETURNING replace(public_key::text, '-', '') AS key`;
+      const save = appServiceDAO.set(app.id, { logConfig: { ...logConfig, version: 2 } });
+      let waiting = false;
+      for (let i = 0; i < 100 && !waiting; i++) {
+        const [row] = await db.$client`SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%app_services%'`;
+        waiting = row.count > 0;
+        if (!waiting) await Bun.sleep(10);
+      }
+      expect(waiting).toBe(true);
+      await connection`COMMIT`;
+      expect((await save).publicKey).toBe(rotated.key);
+    } finally {
+      await connection`ROLLBACK`;
+      connection.release();
+    }
+  });
   it("keeps log and scrape setups to service apps", async () => {
     const project = await projectId();
     const service = await appOf(project);

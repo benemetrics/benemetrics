@@ -6,7 +6,7 @@ import {
   type PermissionGrantInsert,
 } from "db/schema/permissions";
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
-import { projects } from "db/schema/project";
+import { activeProjects } from "db/schema/project";
 import { cursorLimit } from "../cursor";
 import { requiredRow, whereNotNull } from "db/utils";
 
@@ -62,16 +62,16 @@ export const permissionGrantDAO = {
       .select({
         ...permissionGrantPublicFields,
         projectCount: sql<number>`(select count(*)::int from permission_grants_projects l
-          where l.permission_grant_id = permission_grants.id and exists (select 1 from projects p where p.id = l.project_id and p.active))`,
+          where l.permission_grant_id = permission_grants.id and exists (select 1 from active_projects p where p.id = l.project_id))`,
         projects: sql<{ id: string; name: string }[]>`coalesce((
           select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
           from (
             select l.project_id from permission_grants_projects l
             where l.permission_grant_id = permission_grants.id
-              and exists (select 1 from projects p where p.id = l.project_id and p.active)
+              and exists (select 1 from active_projects p where p.id = l.project_id)
             order by l.project_id limit 8
           ) l
-          join projects p on p.id = l.project_id
+          join active_projects p on p.id = l.project_id
         ), '[]'::jsonb)`,
       })
       .from(permissionGrants)
@@ -93,16 +93,16 @@ export const permissionGrantDAO = {
       .select({
         ...permissionGrantPublicFields,
         projectCount: sql<number>`(select count(*)::int from permission_grants_projects l
-          where l.permission_grant_id = permission_grants.id and exists (select 1 from projects p where p.id = l.project_id and p.active))`,
+          where l.permission_grant_id = permission_grants.id and exists (select 1 from active_projects p where p.id = l.project_id))`,
         projects: sql<{ id: string; name: string }[]>`coalesce((
           select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
           from (
             select l.project_id from permission_grants_projects l
             where l.permission_grant_id = permission_grants.id
-              and exists (select 1 from projects p where p.id = l.project_id and p.active)
+              and exists (select 1 from active_projects p where p.id = l.project_id)
             order by l.project_id limit 8
           ) l
-          join projects p on p.id = l.project_id
+          join active_projects p on p.id = l.project_id
         ), '[]'::jsonb)`,
       })
       .from(permissionGrants)
@@ -113,9 +113,9 @@ export const permissionGrantDAO = {
   // id), after the cursor.
   projects: (id: string, options?: { cursor?: string; limit?: number }) =>
     db
-      .select({ id: projects.id, name: projects.name })
+      .select({ id: activeProjects.id, name: activeProjects.name })
       .from(permissionsGrantsProjects)
-      .innerJoin(projects, and(eq(projects.id, permissionsGrantsProjects.projectId), eq(projects.active, true)))
+      .innerJoin(activeProjects, eq(activeProjects.id, permissionsGrantsProjects.projectId))
       .where(
         and(
           eq(permissionsGrantsProjects.permissionGrantId, id),

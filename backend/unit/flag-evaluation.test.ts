@@ -621,6 +621,20 @@ describe("flag results and promote", () => {
     );
   });
 
+  it("preserves JSON string values when promoting a winner", async () => {
+    const flag = makeFlag({ type: "json", value: '"control"', variants: arms.map((arm) => ({ ...arm, value: arm.key === "treatment" ? "true" : "control" })) });
+    admin(flag);
+    significant(flag);
+    spyOn(featureFlagDAO, "updateMerged").mockImplementation((async (
+      _id: string, _projectId: string, build: (row: FeatureFlagRow) => object,
+    ) => ({ ...flag, ...build(flag) })) as never);
+    const response = await call("POST", `${flagPath(flag)}/promote`, { key: "treatment" });
+    expect(response.status).toBe(200);
+    const promoted = await response.json() as FeatureFlagRow;
+    expect(JSON.parse(promoted.value)).toBe("true");
+    expect(evaluateFlag(promoted, "user", new Set()).value).toBe("true");
+  });
+
   it("refuses to promote when the flag changed after its results were read", async () => {
     const flag = makeFlag();
     admin(flag);

@@ -9,10 +9,19 @@ The jobs live in Postgres, in the `jobs` table, not on NATS.
 | ------------------- | ------------------------- | -------------------------------------------------------- |
 | `project.duplicate` | `{ sourceId, projectId }` | `POST /api/projects/:id/duplicate`                       |
 | `project.delete`    | `{ projectId }`           | `DELETE /api/projects/:id`                               |
-| `app.delete`        | `{ appId }`               | The app delete route, and the project delete job per app |
+| `app.delete`        | `{ appId, projectId }`    | The app delete route, and the project delete job per app |
 | `app.purge`         | `{ projectId, appId? }`   | Either delete with `purge=true`, due an hour later       |
 
 What each job does is in [projects.md](projects.md) and [apps.md](apps.md).
+
+When upgrading from the old immediate-delete schema, stop older application
+instances before starting the new version. Before applying the foreign-key
+migrations, startup removes database rows whose parent was already deleted.
+It preserves existing app-delete jobs and queues one if needed, so source-map
+bodies are still removed by the worker after startup. If an app still exists
+but its SDK row is missing, startup deletes the orphaned map bodies before
+removing their rows. Startup retries this cleanup on the next launch if it
+fails; the Postgres migration lock serializes new instances.
 
 ## Why Postgres
 

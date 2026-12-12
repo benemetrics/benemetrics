@@ -329,7 +329,7 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
                 weight: 0,
               })),
               value:
-                typeof winner.value === "string"
+                typeof winner.value === "string" && current.type !== "json"
                   ? winner.value
                   : (JSON.stringify(winner.value) ?? ""),
             };

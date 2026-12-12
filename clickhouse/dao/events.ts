@@ -1,12 +1,12 @@
 import { chInsert, chQuery } from "../client";
 import { chLimit, descKeyset } from "../cursor";
-import { raw, where, type Fragment } from "../params";
+import { raw, where } from "../params";
 import { events, type EventRow } from "../schema/events";
 import { metrics } from "../schema/metrics";
 import { toIsoTimestamp } from "../time";
 
 interface ListEventsOptions {
-  cursor?: string;
+  cursor?: { id: string; timestamp: string };
   limit?: number;
   projectId?: string;
   appId?: string;
@@ -19,22 +19,7 @@ export const eventsDAO = {
   async list(options: ListEventsOptions = {}): Promise<EventRow[]> {
     const limit = chLimit(options.limit);
 
-    // Keyset pagination: `cursor` is the id of the last event the caller saw.
-    // Its `receivedAt` anchors the slice, so a deep page never scans (or
-    // counts) the events before it.
-    let after: Fragment | undefined;
-    if (options.cursor) {
-      const anchor = await eventsDAO.findById(
-        options.cursor,
-        options.projectId,
-        options.appId,
-      );
-      if (!anchor) return [];
-      after = descKeyset("receivedAt", "id", {
-        timestamp: anchor.receivedAt,
-        id: anchor.id,
-      });
-    }
+    const after = options.cursor && descKeyset("receivedAt", "id", options.cursor);
 
     const filters = where([
       options.projectId
@@ -148,7 +133,7 @@ export const eventsDAO = {
                   sessions.crashed_count AS crashed_count,
                   trend.trend AS trend
              FROM (SELECT appId,
-                          argMaxIf(release, first_seen, release != '') AS release
+                          argMaxIf(release, (first_seen, release), release != '') AS release
                      FROM (SELECT appId, release,
                                   min(first_seen) AS first_seen
                              FROM (SELECT appId, release,
@@ -168,8 +153,8 @@ export const eventsDAO = {
                             GROUP BY appId, release)
                     GROUP BY appId) AS stats
              LEFT JOIN (SELECT appId,
-                               sumIf(value, metric = 'session_total') + uniqExactIf(eventId, metric = 'session_started_unique') AS session_count,
-                               sumIf(value, metric = 'session_crashed') + uniqExactIf(eventId, metric = 'session_crashed_unique') AS crashed_count
+                               sumIf(value, metric = 'session_total') + uniqExactIf((dimension, eventId), metric = 'session_started_unique') AS session_count,
+                               sumIf(value, metric = 'session_crashed') + uniqExactIf((dimension, eventId), metric = 'session_crashed_unique') AS crashed_count
                           FROM ${metrics.qualifiedName} FINAL
                          WHERE projectId = {projectId:String}
                            AND appId IN {appIds:Array(String)}

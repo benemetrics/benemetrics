@@ -21,7 +21,7 @@ import {
   isDisallowedLiteral,
 } from "../domain/egress";
 import { checkLogRegex, parseInput } from "shared/log-pipeline";
-import { parsePrometheusText } from "../domain/prometheus";
+import { linesOf, parsePrometheusText } from "../domain/prometheus";
 import { mergeParams, raw, where } from "clickhouse/params";
 
 describe("flag validation", () => {
@@ -369,6 +369,17 @@ describe("OTLP value and kind switches", () => {
 });
 
 describe("parsePrometheusText", () => {
+  it("rejects oversized scrape lines across and within chunks", async () => {
+    const stream = (chunks: string[]) => new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+        controller.close();
+      },
+    });
+    for (const chunks of [[`${"x".repeat(65537)}\n`], ["x".repeat(65536), "x\n"], [`${"é".repeat(32769)}\n`]])
+      await expect(Array.fromAsync(linesOf(stream(chunks)))).rejects.toThrow("scrape line too long");
+    expect(await Array.fromAsync(linesOf(stream(["a\n", "é\nb"])))).toEqual(["a", "é", "b"]);
+  });
   it("skips series named like a metric derived from events", async () => {
     const samples = await parsePrometheusText([
       "error_count 7",

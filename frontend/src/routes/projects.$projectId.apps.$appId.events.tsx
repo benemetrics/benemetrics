@@ -161,9 +161,9 @@ export default function EventsPage() {
         {!loading && visible.length === 0 && (
           <div className="p-6 text-center text-muted-foreground">No matching events.</div>
         )}
-        {visible.map((event) => (
+        {visible.map((event, index) => (
           <div
-            key={event.id}
+            key={`${event.id}:${events[index]?.receivedAt}`}
             className="flex flex-col gap-1 border-b px-3 py-2 last:border-0 hover:bg-muted/40 md:flex-row md:items-center md:gap-3"
           >
             <span className="w-20 shrink-0 text-muted-foreground">

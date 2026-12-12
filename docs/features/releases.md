@@ -87,7 +87,8 @@ It shows in three places, all from the same definition:
 
 The browser turns the counts into a percentage and fills the hours without
 events with 0. Individual session updates carrying a session ID are deduplicated
-by ID within each release. An update without a session ID remains an aggregate
+by ID within each release, including in the app-wide totals. The project overview
+uses the same first-seen and version ordering as the releases page. An update without a session ID remains an aggregate
 count because there is no stable identity to deduplicate. Older aggregate
 samples also remain as recorded; their individual session IDs were not stored,
 so duplicate updates in those samples cannot be corrected retroactively.

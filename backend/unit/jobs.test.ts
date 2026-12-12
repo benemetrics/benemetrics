@@ -100,6 +100,7 @@ describe("project delete job", () => {
 
 describe("app delete job", () => {
   it("deletes the issues and source maps a page at a time, then the bodies", async () => {
+    const deleteApp = spyOn(appDAO, "deleteInactive").mockResolvedValue([]);
     const issues = spyOn(appDAO, "deleteIssues").mockImplementation(
       pages([{ id: "1" }], [{ id: "2" }], []) as never,
     );
@@ -116,6 +117,7 @@ describe("app delete job", () => {
     expect(issues).toHaveBeenCalledTimes(3);
     expect(maps).toHaveBeenCalledTimes(2);
     expect(deleteObjects).toHaveBeenCalledWith(`sourcemaps/${appId}/`);
+    expect(deleteApp).toHaveBeenCalledWith(appId);
   });
 });
 

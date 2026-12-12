@@ -234,22 +234,31 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
   })
   .get(
     "/events",
-    async ({ app, query }) => ({
-      data: (
-        await eventsDAO.list({
-          ...query,
-          projectId: app.projectId,
-          appId: app.id,
-        })
-      ).map(({ id, receivedAt, envelopeItems }) => ({
-        id,
-        receivedAt,
-        envelopeItems,
-      })),
-    }),
+    async ({ app, query: { cursor, before, ...query } }) => {
+      const timestamp = before && /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d{1,3})?Z?$/.test(before)
+        ? new Date(`${before.replace(" ", "T")}${before.endsWith("Z") ? "" : "Z"}`)
+        : null;
+      if (!!cursor !== !!before || (before && (!timestamp || !Number.isFinite(timestamp.getTime()))))
+        return status(400, { error: "Invalid event cursor" });
+      return {
+        data: (
+          await eventsDAO.list({
+            ...query,
+            ...(cursor && timestamp ? { cursor: { id: cursor, timestamp: timestamp.toISOString() } } : {}),
+            projectId: app.projectId,
+            appId: app.id,
+          })
+        ).map(({ id, receivedAt, envelopeItems }) => ({
+          id,
+          receivedAt,
+          envelopeItems,
+        })),
+      };
+    },
     {
       query: arktype({
         cursor: "string?",
+        before: "string <= 40?",
         limit: "string.integer.parse?",
         since: "string.date.iso?",
         until: "string.date.iso?",

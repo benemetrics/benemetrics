@@ -1,6 +1,7 @@
 import { db } from "db";
 import {
   apps,
+  activeApps,
   appKeyFields,
   hexKey,
   appPublicFields,
@@ -10,7 +11,7 @@ import {
   type AppInsert,
   type AppKeys,
 } from "db/schema/apps";
-import { projects } from "db/schema/project";
+import { activeProjects } from "db/schema/project";
 import { issues } from "db/schema/issues";
 import type { ScrapeConfig } from "shared/apps";
 import { eq, and, asc, gt, inArray, isNotNull, ne, sql } from "drizzle-orm";
@@ -18,6 +19,15 @@ import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { requiredRow, whereNotNull } from "db/utils";
 import type { JobClaim } from "backend/jobs";
 import { jobs } from "db/schema/jobs";
+
+const activeAppPublicFields = {
+  id: activeApps.id,
+  name: activeApps.name,
+  projectId: activeApps.projectId,
+  platform: activeApps.platform,
+  publicKey: hexKey(activeApps.publicKey),
+  updatedAt: activeApps.updatedAt,
+};
 
 export const appDAO = {
   // A project holds any number of apps. The insert reads the project row
@@ -30,12 +40,12 @@ export const appDAO = {
       .select(
         db
           .select({
-            projectId: projects.id,
+            projectId: activeProjects.id,
             name: sql<string>`${data.name}`.as("name"),
             platform: sql<string>`${data.platform}`.as("platform"),
           })
-          .from(projects)
-          .where(and(eq(projects.id, data.projectId), eq(projects.active, true)))
+          .from(activeProjects)
+          .where(eq(activeProjects.id, data.projectId))
           .for("share"),
       )
       .returning(appPublicFields)
@@ -43,10 +53,10 @@ export const appDAO = {
 
   findById: (id: string) =>
     db
-      .select({ ...appPublicFields, ...appServiceFields })
-      .from(apps)
-      .leftJoin(appServices, eq(appServices.appId, apps.id))
-      .where(eq(apps.id, id))
+      .select({ ...activeAppPublicFields, ...appServiceFields })
+      .from(activeApps)
+      .leftJoin(appServices, eq(appServices.appId, activeApps.id))
+      .where(eq(activeApps.id, id))
       .then(([row]) => row),
 
   // The ingest app: its log setup rides along, so one cached value serves
@@ -54,24 +64,24 @@ export const appDAO = {
   findByPublicKey: (publicKey: string) =>
     db
       .select({
-        id: apps.id,
-        projectId: apps.projectId,
-        platform: apps.platform,
-        publicKey: appPublicFields.publicKey,
+        id: activeApps.id,
+        projectId: activeApps.projectId,
+        platform: activeApps.platform,
+        publicKey: hexKey(activeApps.publicKey),
         logConfig: appServices.logConfig,
       })
-      .from(apps)
+      .from(activeApps)
       // A deleted project's apps take no more events.
-      .innerJoin(projects, and(eq(projects.id, apps.projectId), eq(projects.active, true)))
-      .leftJoin(appServices, eq(appServices.appId, apps.id))
-      .where(eq(apps.publicKey, publicKey))
+      .innerJoin(activeProjects, eq(activeProjects.id, activeApps.projectId))
+      .leftJoin(appServices, eq(appServices.appId, activeApps.id))
+      .where(eq(activeApps.publicKey, publicKey))
       .then(([row]) => row),
 
   update: (id: string, data: Pick<AppInsert, "name">) =>
     db
       .update(apps)
       .set(data)
-      .where(eq(apps.id, id))
+      .where(and(eq(apps.id, id), eq(apps.active, true)))
       .returning(appPublicFields)
       .then(([row]) => row),
 
@@ -82,34 +92,34 @@ export const appDAO = {
   ) =>
     db
       .select({
-        ...appPublicFields,
+        ...activeAppPublicFields,
         // Counted up to 1000 (shown as "1,000+").
         openIssues: sql<number>`(select count(*)::int from (select 1 from issues i
-          where i.app_id = apps.id and i.status = 'unresolved' limit 1000) i)`,
+          where i.app_id = active_apps.id and i.status = 'unresolved' limit 1000) i)`,
       })
-      .from(apps)
+      .from(activeApps)
       .where(
         and(
-          eq(apps.projectId, projectId),
-          whereNotNull(gt, apps.id, options?.cursor),
+          eq(activeApps.projectId, projectId),
+          whereNotNull(gt, activeApps.id, options?.cursor),
         ),
       )
-      .orderBy(asc(apps.id))
+      .orderBy(asc(activeApps.id))
       .limit(cursorLimit(options?.limit)),
 
   rotatePublicKey: (id: string) =>
     db
       .update(apps)
       .set({ publicKey: sql`gen_random_uuid()` })
-      .where(eq(apps.id, id))
+      .where(and(eq(apps.id, id), eq(apps.active, true)))
       .returning({
         ...appPublicFields,
         oldPublicKey: hexKey(sql`old.public_key`),
       })
       .then(([row]) => row),
 
-  // The app's row, if in the project, with its SDK token, setups and alert
-  // rules (cascade), returning its keys for `forgetApps`. The same statement
+  // Deactivate the app within its project and return its keys for `forgetApps`.
+  // The same statement
   // queues, from the deleted row, the app delete job (its issues and source
   // maps, see deleteIssues) and, given `purgeAfterMs`, its purge, due then:
   // the jobs commit with the delete, and a delete that finds no row (a
@@ -121,8 +131,9 @@ export const appDAO = {
   ): Promise<AppKeys[]> => {
     const gone = db.$with("gone").as(
       db
-        .delete(apps)
-        .where(and(eq(apps.id, id), eq(apps.projectId, projectId)))
+        .update(apps)
+        .set({ active: false })
+        .where(and(eq(apps.id, id), eq(apps.projectId, projectId), eq(apps.active, true)))
         .returning({
           id: sql<string>`${apps.id}`.as("id"),
           publicKey: sql<string>`${appKeyFields.publicKey}`.as("public_key"),
@@ -138,7 +149,7 @@ export const appDAO = {
             name: sql<"app.delete">`'app.delete'`.as("name"),
             payload: sql<{
               appId: string;
-            }>`jsonb_build_object('appId', ${gone.id})`.as("payload"),
+            }>`jsonb_build_object('appId', ${gone.id}, 'projectId', ${projectId}::uuid)`.as("payload"),
           })
           .from(gone),
       ),
@@ -169,7 +180,7 @@ export const appDAO = {
   },
 
   /**
-   * The project delete job's step: deletes the deleted project's next app
+   * The project delete job's step: deactivates the deleted project's next app
    * (in id order, after the job's cursor), queues its app delete job, and
    * moves the cursor to it, in one statement, so a rerun goes on after the
    * last app deleted. Returns the cursor (the app's id) and the app's keys
@@ -184,7 +195,7 @@ export const appDAO = {
         .from(apps)
         .where(
           and(
-            eq(apps.projectId, projectId),
+            eq(apps.projectId, projectId), eq(apps.active, true),
             whereNotNull(gt, apps.id, job.cursor ?? undefined),
           ),
         )
@@ -200,11 +211,12 @@ export const appDAO = {
     );
     const gone = db.$with("gone").as(
       db
-        .delete(apps)
+        .update(apps)
+        .set({ active: false })
         .where(
           and(
             sql`${apps.id} = (select app_id from next)`,
-            eq(apps.projectId, projectId),
+            eq(apps.projectId, projectId), eq(apps.active, true),
             sql`exists (select 1 from moved)`,
           ),
         )
@@ -223,7 +235,7 @@ export const appDAO = {
             name: sql<"app.delete">`'app.delete'`.as("name"),
             payload: sql<{
               appId: string;
-            }>`jsonb_build_object('appId', ${gone.id})`.as("payload"),
+            }>`jsonb_build_object('appId', ${gone.id}, 'projectId', ${projectId}::uuid)`.as("payload"),
           })
           .from(gone),
       ),
@@ -257,6 +269,10 @@ export const appDAO = {
         ),
       )
       .returning({ id: issues.id }),
+
+  deleteInactive: (appId: string) =>
+    db.delete(apps).where(and(eq(apps.id, appId), eq(apps.active, false)))
+      .returning({ id: apps.id }),
 };
 
 export const appServiceDAO = {
@@ -264,21 +280,23 @@ export const appServiceDAO = {
     db
       .update(appServices)
       .set({ scrapeConfig: null })
-      .where(eq(appServices.appId, appId)),
+      .where(and(eq(appServices.appId, appId), sql`exists (select 1 from active_apps where id = ${appId}::uuid)`)),
 
   set: (
     appId: string,
     data: Omit<typeof appServices.$inferInsert, "appId" | "platform">,
-  ) =>
-    db
+  ) => {
+    const app = db.$with("app").as(
+      db.select({ id: apps.id, publicKey: sql<string>`${hexKey(apps.publicKey)}`.as("public_key") })
+        .from(apps).where(and(eq(apps.id, appId), eq(apps.active, true))).for("update"),
+    );
+    return db.with(app)
       .insert(appServices)
-      .values({ appId, ...data })
+      .values({ appId: sql`(select id from app)`, ...data })
       .onConflictDoUpdate({ target: appServices.appId, set: data })
-      .returning({
-        ...appServiceFields,
-        publicKey: sql<string>`(select ${hexKey(apps.publicKey)} from ${apps} where ${apps.id} = ${appServices.appId})`,
-      })
-      .then((rows) => requiredRow(rows[0])),
+      .returning({ ...appServiceFields, publicKey: sql<string>`(select public_key from app)` })
+      .then(([row]) => requiredRow(row));
+  },
 
   // Claims up to 200 due scrapes (marks them scraped now); the scraper
   // claims again until a claim comes back short. A deleted project's apps
@@ -291,14 +309,14 @@ export const appServiceDAO = {
       .from(apps)
       .where(
         and(
-          eq(apps.id, appServices.appId),
+          eq(apps.id, appServices.appId), eq(apps.active, true),
           inArray(
             appServices.appId,
             db
               .select({ appId: appServices.appId })
               .from(appServices)
-              .innerJoin(apps, eq(apps.id, appServices.appId))
-              .innerJoin(projects, and(eq(projects.id, apps.projectId), eq(projects.active, true)))
+              .innerJoin(activeApps, eq(activeApps.id, appServices.appId))
+              .innerJoin(activeProjects, eq(activeProjects.id, activeApps.projectId))
               .where(
                 and(
                   isNotNull(appServices.scrapeConfig),
@@ -327,6 +345,8 @@ export const appSdkDAO = {
     db
       .select(tokenFields)
       .from(appSdks)
+      .innerJoin(activeApps, eq(activeApps.id, appSdks.appId))
+      .innerJoin(activeProjects, eq(activeProjects.id, activeApps.projectId))
       .where(eq(appSdks.appId, appId))
       .then(([row]) => row),
 
@@ -335,8 +355,8 @@ export const appSdkDAO = {
       .select({ appId: appSdks.appId })
       .from(appSdks)
       // A deleted project's apps take no more uploads.
-      .innerJoin(apps, eq(apps.id, appSdks.appId))
-      .innerJoin(projects, and(eq(projects.id, apps.projectId), eq(projects.active, true)))
+      .innerJoin(activeApps, eq(activeApps.id, appSdks.appId))
+      .innerJoin(activeProjects, eq(activeProjects.id, activeApps.projectId))
       .where(eq(appSdks.tokenHash, tokenHash))
       .then(([row]) => row),
 
@@ -350,9 +370,10 @@ export const appSdkDAO = {
       .$with("app")
       .as(
         db
-          .select({ appId: apps.id, platform: apps.platform })
-          .from(apps)
-          .where(eq(apps.id, appId)),
+          .select({ appId: activeApps.id, platform: activeApps.platform })
+          .from(activeApps)
+          .innerJoin(activeProjects, eq(activeProjects.id, activeApps.projectId))
+          .where(eq(activeApps.id, appId)).for("share"),
       );
     const rotated = db.$with("rotated").as(
       db
@@ -404,6 +425,7 @@ export const appSdkDAO = {
       .where(
         and(
           eq(appSdks.appId, appId),
+          sql`exists (select 1 from active_apps where id = ${appId}::uuid)`,
           sql`coalesce(${appSdks.lastUsedAt}, '-infinity') < now() - interval '1 minute'`,
         ),
       ),

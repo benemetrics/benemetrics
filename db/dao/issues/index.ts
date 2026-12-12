@@ -5,7 +5,7 @@ import {
   issueRegressions,
   issues,
 } from "db/schema/issues";
-import { apps } from "db/schema/apps";
+import { activeApps } from "db/schema/apps";
 import { MAX_LIMIT } from "../cursor";
 
 export const issueDAO = {
@@ -28,11 +28,11 @@ export const issueDAO = {
       conn
         .insert(issues)
         .select(conn.select({
-          appId: apps.id,
+          appId: activeApps.id,
           fingerprint: sql<string>`${data.fingerprint}`.as("fingerprint"),
           lastSeen: sql<string>`${data.receivedAt}::timestamptz`.as("last_seen"),
           createdAt: sql<string>`${data.receivedAt}::timestamptz`.as("created_at"),
-        }).from(apps).where(eq(apps.id, data.appId)).for("key share"))
+        }).from(activeApps).where(eq(activeApps.id, data.appId)).for("share"))
         .onConflictDoUpdate({
           target: [issues.appId, issues.fingerprint],
           set: {

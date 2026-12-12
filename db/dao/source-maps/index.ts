@@ -5,9 +5,8 @@ import { MAX_LIMIT } from "../cursor";
 
 export const sourceMapDAO = {
   /**
-   * A bundle's maps, in one statement, from the app's SDK row under a
-   * key-share lock: an app delete waits for the insert (and its job then
-   * deletes the rows), and a deleted app gets none (no row returned).
+   * A bundle's maps, in one statement, from the SDK and active app under
+   * share locks. Deactivation waits for an insert, and blocks later inserts.
    * Re-uploading the same app + release + dist + filename points the row at
    * the new body. The maps must be unique by that identity: one statement
    * cannot update a row twice.
@@ -38,7 +37,7 @@ export const sourceMapDAO = {
           // 65,535 bind parameters per statement. `::text` first: Bun SQL
           // would JSON-encode a string bound straight to jsonb.
           .from(
-            sql`app_sdks s
+            sql`app_sdks s join active_apps a on a.id = s.app_id
               cross join jsonb_to_recordset(${JSON.stringify(
                 maps.map(({ debugId, ...map }) => ({
                   ...map,
@@ -47,7 +46,7 @@ export const sourceMapDAO = {
               )}::text::jsonb)
                 as m(release text, dist text, filename text, debug_id uuid, checksum text)
               where s.app_id = ${appId}
-              for key share of s`,
+              for share of s, a`,
           ),
       )
       .onConflictDoUpdate({

@@ -6,6 +6,7 @@ import {
   issues,
 } from "db/schema/issues";
 import { activeApps } from "db/schema/apps";
+import type { IssueStatus } from "shared/issues";
 import { MAX_LIMIT } from "../cursor";
 
 export const issueDAO = {
@@ -120,7 +121,7 @@ export const issueDAO = {
 
   findFingerprintsByStatus: (
     appId: string,
-    options: { included?: string[]; excluded?: string[] },
+    options: { included?: IssueStatus[]; excluded?: IssueStatus[] },
   ): Promise<string[]> =>
     db
       .select({ fingerprint: issues.fingerprint })
@@ -183,7 +184,7 @@ export const issueDAO = {
   update: (
     id: string,
     appId: string,
-    data: { status: string; resolvedAt: string | null },
+    data: { status: IssueStatus; resolvedAt: string | null },
   ) =>
     db
       .update(issues)

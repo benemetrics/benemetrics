@@ -1,3 +1,6 @@
+import { ISSUE_STATUSES } from "shared/issues";
+import type { client } from "@/lib/client";
+
 export type NumberOperator = ">" | ">=" | "<" | "<=" | "=";
 
 export type IssueQueryTerm =
@@ -22,7 +25,7 @@ export type IssueQueryTerm =
 
 const RESERVED = new Set(["assigned", "bookmarked", "has", "url"]);
 
-const STATUSES = new Set(["unresolved", "resolved", "ignored"]);
+const STATUSES = new Set<string>(ISSUE_STATUSES);
 const LEVELS = new Set(["fatal", "error", "warning", "info", "debug"]);
 const EVENT_TYPES = new Set(["error", "message"]);
 
@@ -201,28 +204,13 @@ export function parseIssueQuery(input: string): IssueQueryTerm[] {
   return terms;
 }
 
-export interface IssueFilter {
-  statuses?: string[];
-  excludedStatuses?: string[];
-  levels?: string[];
-  excludedLevels?: string[];
-  environments?: string[];
-  excludedEnvironments?: string[];
-  users?: string[];
-  excludedUsers?: string[];
-  releases?: string[];
-  excludedReleases?: string[];
-  tags?: string[];
-  excludedTags?: string[];
-  types?: string[];
-  excludedTypes?: string[];
-  text?: string[];
-  excludedText?: string[];
-  after?: string;
-  until?: string;
-  timesSeenMin?: number;
-  timesSeenMax?: number;
-}
+type IssueQuery = NonNullable<
+  NonNullable<Parameters<ReturnType<typeof client.api.apps>["issues"]["get"]>[0]>["query"]
+>;
+
+export type IssueSort = NonNullable<IssueQuery["sort"]>;
+
+export type IssueFilter = Omit<IssueQuery, "sort" | "cursor" | "limit">;
 
 export function parseIssueFilters(input: string): IssueFilter {
   const filter: IssueFilter = {};
@@ -285,17 +273,4 @@ export function parseIssueFilters(input: string): IssueFilter {
   }
 
   return filter;
-}
-
-export function issueFilterParams(filter: IssueFilter): URLSearchParams {
-  const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(filter)) {
-    if (value === undefined) continue;
-    if (Array.isArray(value)) {
-      for (const entry of value) params.append(key, entry);
-    } else {
-      params.set(key, String(value));
-    }
-  }
-  return params;
 }

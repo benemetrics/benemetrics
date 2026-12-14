@@ -119,6 +119,60 @@ describe("permissions with real tokens", () => {
   });
 });
 
+describe("a user restricted to one project", () => {
+  it("reads what it is linked to, changes nothing, and cannot reach the rest", async () => {
+    const [mine, other] = await Promise.all([
+      projectDAO.create({ name: `Mine-${uniq()}` }),
+      projectDAO.create({ name: `Other-${uniq()}` }),
+    ]);
+    const group = `readers-${uniq()}`;
+    await permissionRuleDAO.create({
+      name: group,
+      group,
+      projectIds: [mine.id],
+      isEnabled: true,
+    });
+    const token = `Bearer ${await oidcProvider.sign({
+      claims: { sub: `reader-${uniq()}`, groups: [group] },
+    })}`;
+    const asReader = async (method: string, path: string, body?: unknown) =>
+      (await admin(method, path, body, token)).status;
+    const apps = async (id: string) =>
+      (await (await admin("GET", `/api/projects/${id}/apps`)).json()) as {
+        data?: unknown[];
+      };
+
+    expect(await asReader("GET", `/api/projects/${mine.id}`)).toBe(200);
+    expect(await asReader("GET", `/api/projects/${mine.id}/apps`)).toBe(200);
+    expect(await asReader("GET", `/api/projects/${other.id}`)).toBe(404);
+    expect(await asReader("GET", `/api/projects/${other.id}/apps`)).toBe(404);
+
+    expect(
+      await asReader("PATCH", `/api/projects/${mine.id}`, { name: "Renamed" }),
+    ).toBe(403);
+    expect(
+      await asReader("POST", `/api/projects/${mine.id}/apps`, {
+        name: "web",
+        platform: "frontend",
+      }),
+    ).toBe(403);
+    expect(await asReader("POST", "/api/projects", { name: "New" })).toBe(403);
+    expect(await asReader("DELETE", `/api/projects/${mine.id}`)).toBe(403);
+    expect(await asReader("DELETE", `/api/projects/${other.id}`)).toBe(403);
+    expect(
+      await asReader(
+        "DELETE",
+        `/api/projects/${other.id}/apps/${crypto.randomUUID()}`,
+      ),
+    ).toBe(200);
+
+    const seen = await admin("GET", `/api/projects/${mine.id}`);
+    expect(((await seen.json()) as { name: string }).name).toBe(mine.name);
+    expect(await apps(mine.id)).toEqual(await apps(other.id));
+    expect((await admin("GET", `/api/projects/${other.id}`)).status).toBe(200);
+  });
+});
+
 describe("access cache", () => {
   it("caches opened projects, not listed ones, until the scopes are forgotten", async () => {
     const group = `pager-${uniq()}`;

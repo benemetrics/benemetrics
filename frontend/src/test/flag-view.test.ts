@@ -26,6 +26,7 @@ const flag: BackendFlag = {
   segments: ["segment-1"],
   status: "active",
   primaryMetric: "checkout_conversion",
+  measurementVersion: "",
   projectId: "project-1",
   updatedAt: "2026-11-12T10:00:00.000Z",
 };

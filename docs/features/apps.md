@@ -9,8 +9,9 @@ to it.
 
 | Field       | Notes                                                                                  |
 | ----------- | -------------------------------------------------------------------------------------- |
-| `name`      | Free text, trimmed, 1–200 characters. The only field `PATCH /api/apps/:id` changes.    |
+| `name`      | Free text, trimmed, 1–200 characters. `PATCH /api/apps/:id` always sends it.            |
 | `platform`  | `frontend`, `backend`, `mobile` or `service`. Fixed at creation; a change is rejected. |
+| `allowedOrigins` | The origins a browser may call the key's routes from (see Sending data). Empty at creation; only a `frontend` app may list any. `PATCH` changes it with the name. |
 | `publicKey` | The DSN key: a uuid, shown as 32 hex characters without dashes. Rotatable.             |
 | `service`   | A service app's own state (below); `null` for the other platforms.                     |
 
@@ -81,6 +82,33 @@ evaluation:
 | `POST /api/:id/store/`         | A single legacy Sentry event (must be a JSON object)                           |
 | `POST /api/:id/otlp/v1/traces` | OTLP/JSON traces, stored as transactions                                       |
 | `POST /api/:id/logs`           | Newline-separated log lines, run through the app's log setup                   |
+
+A browser may call the routes a key authenticates (the ingest endpoints above,
+`POST /api/benemetrics/flags/track` and the OFREP routes under `/ofrep/v1/`,
+the event stream included) only from an origin its app lists. A frontend app
+keeps that list in **Allowed origins** (its edit form, one origin per line, up
+to 50): each is a scheme, host and port as the browser writes it in the
+`Origin` header, such as `https://shop.example` or `http://localhost:3000`.
+No path, no trailing slash, no wildcard, and `http` or `https` only. The form
+turns an address you paste into its origin; the API refuses anything that is
+not one.
+
+Every `OPTIONS` preflight on those routes is answered the same way, whatever
+its origin or key: `204`, `Access-Control-Allow-Origin: *`, `GET, POST,
+OPTIONS`, the headers the browser asked for and a day's `Max-Age`. It looks up
+no app. The list applies to the request itself: one whose `Origin` is on it is
+answered with `Access-Control-Allow-Origin` set to that origin, `Vary: Origin`
+and `Access-Control-Expose-Headers: *`, errors included. Every other answer
+carries no CORS headers, so the page cannot read it: an origin not on the
+list, an app with an empty list (every new app starts with one), an app of
+another platform (the database refuses origins on them), an unknown key, and
+the UI's API and CLI upload routes, which are not preflighted either. No
+credentials are allowed, since the key travels in the request.
+
+The list is what a browser lets a page read, not authentication or a filter on
+what is stored. The preflight lets the page's request through, so a page on
+another origin can still send an event with a public key; it just cannot see
+the answer. A script outside a browser can send events with it anyway.
 
 Ingest waits for JetStream to acknowledge the event, live notification, and
 any extracted metric samples before returning success. Messages are batched

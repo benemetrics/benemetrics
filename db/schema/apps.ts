@@ -13,7 +13,7 @@ import {
 import { sql, type SQL } from "drizzle-orm/sql";
 import { eq } from "drizzle-orm";
 import { isoTimestamp } from "./timestamps";
-import type { LogConfig, ScrapeConfig } from "shared/apps";
+import type { LogConfig, Platform, ScrapeConfig } from "shared/apps";
 import { projects } from "./project";
 
 export const apps = pgTable(
@@ -25,7 +25,11 @@ export const apps = pgTable(
     projectId: uuid("project_id").notNull().references(() => projects.id),
     active: boolean("active").notNull().default(true),
     name: text("name").notNull(),
-    platform: text("platform").notNull(),
+    platform: text("platform").$type<Platform>().notNull(),
+    allowedOrigins: text("allowed_origins")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
     publicKey: uuid("public_key")
       .default(sql`gen_random_uuid()`)
       .notNull()
@@ -41,6 +45,10 @@ export const apps = pgTable(
     check(
       "apps_platform",
       sql`${t.platform} in ('frontend', 'backend', 'mobile', 'service')`,
+    ),
+    check(
+      "apps_allowed_origins_frontend",
+      sql`${t.platform} = 'frontend' or cardinality(${t.allowedOrigins}) = 0`,
     ),
   ],
 );
@@ -96,6 +104,7 @@ export const appPublicFields = {
   name: apps.name,
   projectId: apps.projectId,
   platform: apps.platform,
+  allowedOrigins: apps.allowedOrigins,
   publicKey: hexKey(apps.publicKey),
   updatedAt: apps.updatedAt,
 };

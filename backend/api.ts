@@ -1,5 +1,6 @@
 import { Elysia, ElysiaCustomStatusResponse } from "elysia";
 import { violatedConstraint } from "db/pg-errors";
+import { publicCors } from "./cors";
 import { publicRoutes } from "./routes/public";
 import { authenticatedRoutes } from "./routes/authenticated";
 import { adminRoutes } from "./routes/admin";
@@ -11,6 +12,8 @@ import { NatsPayloadTooLargeError, NatsPublishError } from "./nats-bucket";
 // `api.handle` and start nothing else. The error mapping is global, so it
 // also answers for the server's own routes.
 export const api = new Elysia({ name: "api" })
+  .use(publicCors)
+  .get("/livez", () => new Response(null, { status: 200 }))
   .onError({ as: "global" }, ({ code, error, set }) => {
     if (error instanceof NatsPayloadTooLargeError) {
       set.status = 413;
@@ -51,6 +54,10 @@ export const api = new Elysia({ name: "api" })
       return {
         error: `A resource with the same unique key already exists (${constraint})`,
       };
+    }
+    if (violatedConstraint(error, "23514") === "apps_allowed_origins_frontend") {
+      set.status = 400;
+      return { error: "Only frontend apps have allowed origins" };
     }
     const foreignKey = violatedConstraint(error, "23503");
     if (foreignKey) {

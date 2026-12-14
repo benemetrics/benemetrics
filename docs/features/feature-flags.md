@@ -101,7 +101,7 @@ The flags page never loads a whole project.
   complete when those groups are outside the loaded group page. Its results
   (`GET /feature-flags/:id/results`) refetch when it changes and every 30s
   while the tab is visible.
-- **Sidebar trophies** come from `GET /feature-flags/winners?ids=a|b`, at most
+- **Sidebar trophies** come from `GET /feature-flags/winners?ids=a&ids=b`, at most
   50 loaded flags per request, refreshed every 30s while the tab is visible.
 - **Header counts** come from `GET /feature-flags/counts`.
 - **Edits** apply the saved entity in place after the 200, without reloading

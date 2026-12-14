@@ -9,6 +9,7 @@ import {
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
 import { apps } from "./apps";
+import type { IssueStatus } from "shared/issues";
 
 export const issues = pgTable(
   "issues",
@@ -18,7 +19,7 @@ export const issues = pgTable(
       .primaryKey(),
     appId: uuid("app_id").notNull().references(() => apps.id),
     fingerprint: text("fingerprint").notNull(),
-    status: text("status").notNull().default("unresolved"),
+    status: text("status").$type<IssueStatus>().notNull().default("unresolved"),
     resolvedAt: isoTimestamp("resolved_at"),
     lastSeen: isoTimestamp("last_seen").notNull(),
     createdAt: isoTimestamp("created_at")

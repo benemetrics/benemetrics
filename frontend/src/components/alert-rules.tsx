@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { timeAgoReal } from "@/lib/time";
 import { alertMetrics } from "@/lib/alerts";
 import type { AlertMetric } from "@/lib/data";
-import { api } from "@/lib/api";
+import { call, client } from "@/lib/client";
 import {
   useAlertRules,
   useMeasurements,
@@ -129,7 +129,7 @@ export function AlertRules({
       trigger: draft.trigger,
       channelIds: draft.channelIds,
     };
-    const body: Record<string, unknown> =
+    const body =
       draft.trigger === "threshold"
         ? {
             ...base,
@@ -149,14 +149,13 @@ export function AlertRules({
       // The answer is the saved rule: it replaces its row, or heads the
       // list (newest first), without reloading every page.
       if (draft.id) {
-        const saved = await api.patch<BackendAlertRule>(
-          `/api/apps/${appId}/rules/${draft.id}`,
-          body,
+        const saved = await call(
+          client.api.apps({ appId }).rules({ ruleId: draft.id }).patch(body),
         );
         replace(saved);
         toast.success("Alert rule saved");
       } else {
-        const created = await api.post<BackendAlertRule>(`/api/apps/${appId}/rules`, body);
+        const created = await call(client.api.apps({ appId }).rules.post(body));
         mutate((current) => ({ ...current, rules: [created, ...current.rules] }));
         toast.success("Alert rule created");
       }
@@ -178,9 +177,9 @@ export function AlertRules({
     setToggling(rule.id);
     try {
       replace(
-        await api.patch<BackendAlertRule>(`/api/apps/${appId}/rules/${rule.id}`, {
-          isEnabled: enabled,
-        }),
+        await call(
+          client.api.apps({ appId }).rules({ ruleId: rule.id }).patch({ isEnabled: enabled }),
+        ),
       );
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not update the rule");
@@ -556,7 +555,7 @@ export function AlertRules({
         onConfirm={async () => {
           if (!removing) return;
           try {
-            await api.delete(`/api/apps/${appId}/rules/${removing.id}`);
+            await call(client.api.apps({ appId }).rules({ ruleId: removing.id }).delete());
             mutate((current) => ({
               ...current,
               rules: current.rules.filter(({ id }) => id !== removing.id),

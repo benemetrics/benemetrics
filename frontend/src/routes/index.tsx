@@ -3,13 +3,12 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ArrowRight, Boxes, Plus } from "lucide-react";
 import { compact, issueCount } from "@/lib/data";
-import { api } from "@/lib/api";
+import { abortable, call, client } from "@/lib/client";
 import {
   useProjectEvents,
   useProjects,
   type ProjectApp,
   type ProjectCounts,
-  type ProjectRecord,
 } from "@/hooks/use-projects";
 import { useResource } from "@/hooks/use-resource";
 import { Btn, Crumbs, Pending, Pill } from "@/components/ui-kit";
@@ -63,7 +62,7 @@ export default function Index() {
       {creating && (
         <ProjectForm
           onCancel={() => setCreating(false)}
-          submit={(input) => api.post<ProjectRecord>("/api/projects", input)}
+          submit={(input) => call(client.api.projects.post(input))}
           onDone={(p) => {
             setCreating(false);
             navigate({ to: "/projects/$projectId", params: { projectId: p.id } });
@@ -108,7 +107,8 @@ export default function Index() {
 function ProjectCard({ p }: { p: ProjectCounts }) {
   const events = useProjectEvents(p.id);
   const apps = useResource(
-    (signal) => api.get<ProjectApp[]>(`/api/projects/${p.id}/apps?limit=8`, signal),
+    (signal) =>
+      call(client.api.projects({ projectId: p.id }).apps.get({ query: { limit: 8 }, ...abortable(signal) })),
     [p.id],
     // A project without apps has no names to load.
     { enabled: p.appCount > 0, fallbackError: "Failed to load the apps." },

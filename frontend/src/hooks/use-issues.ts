@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "@/lib/api";
-import { issueFilterParams, parseIssueFilters } from "@/lib/issue-query";
+import { abortable, call, client } from "@/lib/client";
+import { parseIssueFilters, type IssueSort } from "@/lib/issue-query";
 import { useResource } from "./use-resource";
 import type { BackendIssue, IssueOccurrenceRecord } from "@/lib/issue-view";
 import type { IssueStatus } from "@/lib/data";
-import { mainPayload, type StoredEventRecord } from "@/lib/event-view";
+import { mainPayload } from "@/lib/event-view";
 
 const ISSUE_PAGE_SIZE = 20;
 
@@ -50,6 +50,7 @@ function newIssueRow(appId: string, issue: LiveTrackedIssue, batch: LiveIssueBat
     firstRelease: first?.release ?? null,
     lastRelease: digests.at(-1)?.release ?? null,
     status: "unresolved",
+    resolvedAt: null,
     eventCount: digests.length,
     userCount: new Set(digests.flatMap(({ user }) => (user ? [user] : []))).size,
     tags: JSON.stringify(first?.tags ?? {}),
@@ -59,7 +60,7 @@ function newIssueRow(appId: string, issue: LiveTrackedIssue, batch: LiveIssueBat
   };
 }
 
-function sortIssues(rows: BackendIssue[], sort: string): BackendIssue[] {
+function sortIssues(rows: BackendIssue[], sort: IssueSort): BackendIssue[] {
   return [...rows].sort((a, b) => {
     const delta =
       sort === "frequent"
@@ -73,7 +74,7 @@ function sortIssues(rows: BackendIssue[], sort: string): BackendIssue[] {
   });
 }
 
-export function useAppIssues(appId: string | undefined, query: string, sort: string) {
+export function useAppIssues(appId: string | undefined, query: string, sort: IssueSort) {
   const [issues, setIssues] = useState<BackendIssue[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -106,14 +107,12 @@ export function useAppIssues(appId: string | undefined, query: string, sort: str
     let alive = true;
     setLoading(true);
     setError(null);
-    const params = issueFilterParams(filters);
-    params.set("sort", sort);
-    params.set("limit", String(ISSUE_PAGE_SIZE));
-    void api
-      .get<{
-        data: BackendIssue[];
-        meta: { sort: string; nextCursor?: string };
-      }>(`/api/apps/${appId}/issues?${params.toString()}`, controller.signal)
+    void call(
+      client.api.apps({ appId }).issues.get({
+        query: { ...filters, sort, limit: ISSUE_PAGE_SIZE },
+        ...abortable(controller.signal),
+      }),
+    )
       .then((page) => {
         if (!alive) return;
         setIssues(page.data);
@@ -140,14 +139,11 @@ export function useAppIssues(appId: string | undefined, query: string, sort: str
     if (!appId || !filters || !nextCursor || loadingMore) return;
     setLoadingMore(true);
     try {
-      const params = issueFilterParams(filters);
-      params.set("sort", sort);
-      params.set("limit", String(ISSUE_PAGE_SIZE));
-      params.set("cursor", nextCursor);
-      const page = await api.get<{
-        data: BackendIssue[];
-        meta: { sort: string; nextCursor?: string };
-      }>(`/api/apps/${appId}/issues?${params.toString()}`);
+      const page = await call(
+        client.api.apps({ appId }).issues.get({
+          query: { ...filters, sort, limit: ISSUE_PAGE_SIZE, cursor: nextCursor },
+        }),
+      );
       setIssues((current) => [...current, ...page.data]);
       setNextCursor(page.meta.nextCursor ?? null);
       setHasMore(!!page.meta.nextCursor);
@@ -248,18 +244,17 @@ export function useIssueDetail(appId: string | undefined, issueId: string | unde
   }>(
     async (signal) => {
       const id = issueId!;
-      const record = await api.get<BackendIssue>(`/api/apps/${appId}/issues/${id}`, signal);
+      const issues = client.api.apps({ appId: appId! }).issues({ id });
+      const record = await call(issues.get(abortable(signal)));
       const [events, event] = await Promise.all([
-        api.get<{ data: IssueOccurrenceRecord[] }>(
-          `/api/apps/${appId}/issues/${id}/events?limit=20`,
-          signal,
-        ),
+        call(issues.events.get({ query: { limit: 20 }, ...abortable(signal) })),
         record.latestEventId
-          ? api
-              .get<StoredEventRecord>(
-                `/api/apps/${record.appId}/events/${record.latestEventId}`,
-                signal,
-              )
+          ? call(
+              client.api
+                .apps({ appId: record.appId })
+                .events({ eventId: encodeURIComponent(record.latestEventId) })
+                .get(abortable(signal)),
+            )
               .then(({ envelopeItems }) => mainPayload(envelopeItems))
               .catch(() => null)
           : Promise.resolve(null),
@@ -283,11 +278,9 @@ export function useIssueDetail(appId: string | undefined, issueId: string | unde
   };
 }
 
-export type StatusCounts = Record<IssueStatus, number>;
-
 export function useIssueCounts(appId: string | undefined) {
-  const resource = useResource<StatusCounts>(
-    (signal) => api.get<StatusCounts>(`/api/apps/${appId}/issues/counts`, signal),
+  const resource = useResource(
+    (signal) => call(client.api.apps({ appId: appId! }).issues.counts.get(abortable(signal))),
     [appId],
     { enabled: !!appId },
   );

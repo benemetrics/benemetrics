@@ -353,6 +353,20 @@ describe("assemble", () => {
     expect(created).toEqual([]);
   });
 
+  it("refuses a bundle holding a file over 10 MiB once inflated, storing nothing", async () => {
+    created.length = 0;
+    const result = await upload(
+      zipSync({
+        "manifest.json": strToU8(JSON.stringify({ files: {} })),
+        "big.js": new Uint8Array(11 * 2 ** 20),
+      }) as Uint8Array<ArrayBuffer>,
+      { version: "1" },
+    );
+    expect(result.state).toBe("error");
+    expect(result.detail).toContain("too large");
+    expect(created).toEqual([]);
+  });
+
   it("stores nothing for a null manifest or manifest entry", async () => {
     for (const manifest of [null, { files: { "a.js.map": null } }]) {
       const zip = zipSync({

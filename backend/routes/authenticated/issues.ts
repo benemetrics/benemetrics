@@ -9,6 +9,7 @@ import {
   listIssues,
   PAGE_SIZE,
 } from "../../domain/issues";
+import { ISSUE_STATUSES } from "shared/issues";
 import type { AppScoped } from "./apps";
 import { live, TOPICS } from "../../nats";
 
@@ -65,6 +66,6 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
       })) ?? status(404, ""),
     {
       params: issueParams,
-      body: arktype({ status: "'unresolved' | 'resolved' | 'ignored'" }),
+      body: arktype({ status: arktype.enumerated(...ISSUE_STATUSES) }),
     },
   );

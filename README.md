@@ -1,0 +1,61 @@
+# Benemetrics
+
+A lightweight, self-hosted alternative to Sentry: error tracking, performance
+metrics, session replay, alerting and feature flags with experiment results,
+on Bun, Postgres, ClickHouse, NATS JetStream, Valkey and an S3-compatible
+object store. Sentry SDKs and `sentry-cli` work against it.
+
+## Run it locally
+
+```
+docker compose up -d      # the full stack, from docker-compose.yml
+```
+
+The compose files ship development passwords. For development with the API on
+the host, use `docker-compose.dev.yml` and `bun run dev`.
+
+Sign-in is OpenID Connect only: set `OIDC_ISSUER`, `OIDC_CLIENT_ID` and, for
+who may administer, `OIDC_ADMIN_GROUP`.
+
+## Deploy it
+
+The Helm chart in `helm/benemetrics` installs the API, the side-effects
+consumer and, optionally, every dependency:
+
+```
+helm install benemetrics oci://ghcr.io/benemetrics/charts/benemetrics \
+  --set oidc.issuer=https://idp.example.com/realms/benemetrics \
+  --set oidc.clientId=benemetrics
+```
+
+The chart runs the image of its `appVersion`. To run another one, such as a
+release candidate, set it: `--set image.tag=1.0.0-rc.1`. Helm installs only
+stable chart versions unless you pass `--version` (or `--devel`).
+
+See [docs/features/deployment.md](docs/features/deployment.md) for values,
+secrets, upgrades, network policies and how a release is published.
+
+## Send it data
+
+Create a project and an app in the UI, then point a Sentry SDK at the app's
+DSN. A browser (a `frontend` app) can only reach it from the origins its app
+lists under **Allowed origins** in the app's edit form; a new app lists none.
+See [docs/features/apps.md](docs/features/apps.md).
+
+## Develop
+
+```
+bun install
+bun run typecheck
+bun run test:unit          # mocked, fast
+bun run test:dao           # queries, against a real Postgres
+bun run test:integration   # flows across services
+bun run test:e2e           # real browser and server
+```
+
+The tests need the services in `docker-compose.dev.yml`. Feature behavior is
+described in [docs/features](docs/features).
+
+## License
+
+[MIT](LICENSE)

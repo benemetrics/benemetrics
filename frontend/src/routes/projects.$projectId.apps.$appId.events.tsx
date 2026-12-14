@@ -41,11 +41,11 @@ export default function EventsPage() {
         ? sinceInput
         : presetSince;
   const until = !invalid && time === "range" ? untilInput : undefined;
-  const filter = new URLSearchParams({
+  const filter = {
     ...(since ? { since } : {}),
     ...(until ? { until } : {}),
     ...(level !== "all" ? { level } : {}),
-  }).toString();
+  };
 
   const {
     events,

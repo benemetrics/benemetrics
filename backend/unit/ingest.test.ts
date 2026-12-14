@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { appDAO } from "db/dao/apps";
+import type { Platform } from "shared/apps";
 import { events, metrics, TOPICS } from "../nats";
 import { api } from "../api";
 import type { BenemetricsEventMessage } from "../protocol/events";
@@ -13,11 +14,12 @@ const appId = "0190f5a0-0000-7000-8000-00000000000a";
 const publicKey = "0".repeat(32);
 
 /** An app behind the key (a service app by default), with the NATS pushes captured. */
-function sdkApp(platform = "service") {
+function sdkApp(platform: Platform = "service") {
   spyOn(appDAO, "findByPublicKey").mockResolvedValue({
     id: appId,
     projectId,
     platform,
+    allowedOrigins: [],
     publicKey,
     logConfig: null,
   });

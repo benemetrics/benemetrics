@@ -2,6 +2,11 @@
 
 Elysia renders the requested React route to an HTML stream. Data shown in the
 application still loads from its API routes in the browser after hydration.
+The browser calls them through an Eden client typed from the backend's `App`
+type (`frontend/src/lib/client.ts`), so the types of every response, query and
+body come from the routes themselves; the frontend declares no copies. A
+request outside 2xx throws an `ApiError`, and a 401 refreshes the session once
+and retries.
 Browser session tokens stay in session storage; the server renders the initial
 page without user-specific permissions and the browser applies them after
 hydration and OIDC startup.

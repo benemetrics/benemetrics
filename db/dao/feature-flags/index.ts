@@ -1,5 +1,6 @@
 import type {
   FeatureFlagStatus,
+  FeatureFlagType,
   FeatureFlagVariant,
 } from "shared/feature-flags";
 import { db, type DbConn } from "db";
@@ -461,7 +462,7 @@ export const featureFlagDAO = {
     cursor?: string;
     limit?: number;
     status?: FeatureFlagStatus;
-    type?: string;
+    type?: FeatureFlagType;
     search?: string;
     projectId: string;
   }) => {

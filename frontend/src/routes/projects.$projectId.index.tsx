@@ -8,7 +8,7 @@ import { ProjectChannels } from "@/components/project-channels";
 import { NotFoundPage } from "@/components/not-found";
 import { Btn, Crumbs, Pending, Pill, Sparkline, Stat } from "@/components/ui-kit";
 import { compact, crashFree, issueCount } from "@/lib/data";
-import { api } from "@/lib/api";
+import { call, client } from "@/lib/client";
 import { lastDayByHour } from "@/lib/time";
 import { useCurrentUser } from "@/lib/oidc";
 import {
@@ -18,7 +18,6 @@ import {
   useProjectDetail,
   useProjectEvents,
   type ProjectApp,
-  type ProjectRecord,
 } from "@/hooks/use-projects";
 
 export default function ProjectPage() {
@@ -77,9 +76,8 @@ export default function ProjectPage() {
                   onClick={async () => {
                     setDuplicating(true);
                     try {
-                      const copy = await api.post<ProjectRecord>(
-                        `/api/projects/${p.id}/duplicate`,
-                        {},
+                      const copy = await call(
+                        client.api.projects({ projectId: p.id }).duplicate.post({}),
                       );
                       toast.success("Project duplicated; its apps are being copied");
                       navigate({
@@ -119,7 +117,7 @@ export default function ProjectPage() {
         <ProjectForm
           project={p}
           onCancel={() => setForm(null)}
-          submit={(input) => api.patch<ProjectRecord>(`/api/projects/${p.id}`, input)}
+          submit={(input) => call(client.api.projects({ projectId: p.id }).patch(input))}
           onDone={() => {
             setForm(null);
             reload();
@@ -156,7 +154,9 @@ export default function ProjectPage() {
             <AppForm
               projectName={p.name}
               onCancel={() => setForm(null)}
-              submit={(input) => api.post<AppFormResult>(`/api/projects/${p.id}/apps`, input)}
+              submit={({ name, platform }) =>
+                call(client.api.projects({ projectId: p.id }).apps.post({ name, platform }))
+              }
               onDone={(a) =>
                 navigate({
                   to: "/projects/$projectId/apps/$appId",
@@ -188,7 +188,7 @@ export default function ProjectPage() {
         danger
         onConfirm={async () => {
           try {
-            await api.delete(`/api/projects/${p.id}?purge=${purge}`);
+            await call(client.api.projects({ projectId: p.id }).delete(undefined, { query: { purge: purge ? "true" : "false" } }));
             toast.success("Project deleted");
             navigate({ to: "/" });
           } catch (cause) {

@@ -12,6 +12,7 @@ const record: BackendIssue = {
   firstRelease: "1.0.0",
   lastRelease: "1.2.0",
   status: "unresolved",
+  resolvedAt: null,
   eventCount: 42,
   userCount: 17,
   tags: JSON.stringify({

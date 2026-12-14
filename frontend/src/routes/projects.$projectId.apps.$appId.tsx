@@ -6,14 +6,13 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useCurrentUser } from "@/lib/oidc";
-import { api, appDsn } from "@/lib/api";
+import { appDsn } from "@/lib/api";
+import { call, client } from "@/lib/client";
 import { appTabs, dsnLabel, visibleAppTabs } from "@/lib/app-tabs";
 import { timeAgoReal } from "@/lib/time";
 import {
   useAppDetail,
   type AppOutlet,
-  type AppRecord,
-  type SourceMapTokenRecord,
 } from "@/hooks/use-apps";
 import { AppForm } from "@/components/create-forms";
 import { ConfirmAction } from "@/components/confirm-action";
@@ -75,8 +74,8 @@ export default function AppLayout() {
 
   const rotateToken = async () => {
     try {
-      const rotated = await api.post<SourceMapTokenRecord & { token: string }>(
-        `/api/apps/${app.id}/source-map-token/rotate`,
+      const rotated = await call(
+        client.api.apps({ appId: app.id })["source-map-token"].rotate.post(),
       );
       setRevealed({ appId: app.id, token: rotated.token });
       mutateApp((d) => ({
@@ -160,10 +159,15 @@ export default function AppLayout() {
           projectName={project.name}
           app={app}
           onCancel={() => setEditing(false)}
-          submit={(input) => api.patch<AppRecord>(`/api/apps/${app.id}`, { name: input.name })}
+          submit={({ name, allowedOrigins }) =>
+            call(client.api.apps({ appId: app.id }).patch({ name, allowedOrigins }))
+          }
           onDone={(saved) => {
             setEditing(false);
-            mutateApp((d) => ({ ...d, app: { ...d.app, name: saved.name } }));
+            mutateApp((d) => ({
+              ...d,
+              app: { ...d.app, name: saved.name, allowedOrigins: saved.allowedOrigins },
+            }));
             toast.success("App saved");
           }}
         />
@@ -266,7 +270,7 @@ export default function AppLayout() {
         onConfirm={async () => {
           setAction(null);
           try {
-            const rotated = await api.post<AppRecord>(`/api/apps/${app.id}/rotate-key`);
+            const rotated = await call(client.api.apps({ appId: app.id })["rotate-key"].post());
             mutateApp((d) => ({ ...d, app: { ...d.app, ...rotated } }));
             toast.success(`${ingestLabel} public key rotated`);
           } catch (cause) {
@@ -284,7 +288,12 @@ export default function AppLayout() {
         onConfirm={async () => {
           setAction(null);
           try {
-            await api.delete(`/api/projects/${project.id}/apps/${app.id}?purge=${purge}`);
+            await call(
+              client.api
+                .projects({ projectId: project.id })
+                .apps({ appId: app.id })
+                .delete(undefined, { query: { purge: purge ? "true" : "false" } }),
+            );
             toast.success("App deleted");
             navigate({
               to: "/projects/$projectId",

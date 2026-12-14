@@ -4,7 +4,7 @@ description: Benemetrics — a lightweight Sentry alternative (errors, performan
 type: application
 
 # The chart version. Bump it on every template change.
-version: 0.2.0
+version: 0.2.1
 
 # The app version. Defaults to the image tag when the tag is empty.
 appVersion: "1.0.0"

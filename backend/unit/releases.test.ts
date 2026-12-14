@@ -2,6 +2,7 @@
  * The release list: ClickHouse's per-release aggregates, with each
  * release's issues classified from their state in Postgres.
  */
+import type { IssueStatus } from "shared/issues";
 import { describe, expect, it, spyOn } from "bun:test";
 import { issueDAO } from "db/dao/issues";
 import { scopeDAO } from "db/dao/permissions/scope";
@@ -29,7 +30,7 @@ const release = (
   crashedSessionCount: 0,
   trend: [],
 });
-const state = (fingerprint: string, regressedReleases: string[] = [], status = "unresolved") => ({ fingerprint, status, regressedReleases });
+const state = (fingerprint: string, regressedReleases: string[] = [], status: IssueStatus = "unresolved") => ({ fingerprint, status, regressedReleases });
 
 describe("summarizeReleases", () => {
   it("classifies existing issues and gives regression priority over new", () => {

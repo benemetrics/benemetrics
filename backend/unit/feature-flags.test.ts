@@ -23,7 +23,7 @@ const segment = {
   projectId,
   name: "pro",
   description: "",
-  match: "all",
+  match: "all" as const,
   rules: [],
   updatedAt: "2026-12-09T00:00:00.000Z",
 };

@@ -5,12 +5,13 @@ import { Btn } from "@/components/ui-kit";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { ConfirmAction } from "@/components/confirm-action";
-import { api } from "@/lib/api";
+import { call, client } from "@/lib/client";
 import { cn } from "@/lib/utils";
 import {
   fresher,
   useGrantSearch,
   useLinkedProjects,
+  type ScopeKind,
   useProjectSearch,
   useRules,
   type PermissionGrantRecord,
@@ -30,23 +31,23 @@ const toggled = (project: ProjectOption, on: boolean) =>
   on ? { addProjectIds: [project.id] } : { removeProjectIds: [project.id] };
 
 /**
- * Saves a rule or grant (`path`), then reloads its row for `onSaved`: the
- * count and first projects change with its links. False when not saved.
+ * Waits for a rule's or grant's `write`, then reloads its row for `onSaved`:
+ * the count and first projects change with its links. False when not saved.
  */
 async function saveRow<T>(
-  path: string,
-  patch: ScopePatch,
+  write: Promise<unknown>,
+  reload: () => Promise<T>,
   onSaved: (fresh: T) => void,
   failure: string,
 ) {
   try {
-    await api.patch(path, patch);
+    await write;
   } catch (cause) {
     toast.error(cause instanceof Error ? cause.message : failure);
     return false;
   }
   try {
-    onSaved(await api.get<T>(path));
+    onSaved(await reload());
   } catch {
     toast.error("Saved, but the row could not be reloaded.");
   }
@@ -93,7 +94,7 @@ type Toggle = (project: ProjectOption, on: boolean) => void | Promise<boolean | 
  * A rule's or grant's projects: chips for the ones `selected` names (a
  * saved row's first 8), "+N more" up to `count`, and a picker with two
  * tabs: All (search every project; with a `source`, the linked ones come
- * ticked) and Linked (every link of `linkedPath`, a page at a time). A
+ * ticked) and Linked (every link of the `source`, a page at a time). A
  * project's chip and rows are locked while its save runs, so two quick
  * clicks cannot reach the server out of order.
  */
@@ -101,7 +102,7 @@ function ProjectPicker({
   selected,
   count,
   source,
-  linkedPath,
+  kind,
   onToggle,
   label,
 }: {
@@ -109,8 +110,8 @@ function ProjectPicker({
   count?: number;
   /** The rule or grant being edited, whose links the search marks. */
   source?: string | undefined;
-  /** Its linked projects route; without one there is no Linked tab. */
-  linkedPath?: string | undefined;
+  /** What `source` is; without both there is no Linked tab. */
+  kind?: ScopeKind | undefined;
   /** Resolves false when the change was not saved. */
   onToggle: Toggle;
   label: string;
@@ -144,7 +145,7 @@ function ProjectPicker({
         />
       ))}
       <Popover open={open} onOpenChange={setOpen}>
-        {more > 0 && linkedPath && (
+        {more > 0 && kind && source && (
           <button
             type="button"
             onClick={() => {
@@ -168,7 +169,7 @@ function ProjectPicker({
           </button>
         </PopoverTrigger>
         <PopoverContent align="start" className="w-64 p-1">
-          {linkedPath && (
+          {kind && source && (
             <div role="tablist" className="mb-1 flex gap-1 border-b pb-1">
               {(
                 [
@@ -192,8 +193,8 @@ function ProjectPicker({
               ))}
             </div>
           )}
-          {tab === "linked" && linkedPath ? (
-            <LinkedProjects path={linkedPath} pending={pending} toggle={toggle} />
+          {tab === "linked" && kind && source ? (
+            <LinkedProjects kind={kind} id={source} pending={pending} toggle={toggle} />
           ) : (
             <ProjectSearch selected={selected} source={source} pending={pending} toggle={toggle} />
           )}
@@ -249,15 +250,17 @@ function ProjectSearch({
  * ticked back. No name filter: the All tab's search marks the links.
  */
 function LinkedProjects({
-  path,
+  kind,
+  id,
   pending,
   toggle,
 }: {
-  path: string;
+  kind: ScopeKind;
+  id: string;
   pending: ReadonlySet<string>;
   toggle: Toggle;
 }) {
-  const list = useLinkedProjects(path);
+  const list = useLinkedProjects(kind, id);
   return (
     <>
       <p className="px-2 pb-1 text-[11px] text-muted-foreground">
@@ -409,8 +412,9 @@ function RuleRow({
   onSaved: (fresh: PermissionRuleRecord) => void;
   onRemove: () => void;
 }) {
-  const path = `/api/permissions/rules/${rule.id}`;
-  const save = (patch: ScopePatch) => saveRow(path, patch, onSaved, "Could not update the group");
+  const row = client.api.permissions.rules({ id: rule.id });
+  const save = (patch: ScopePatch) =>
+    saveRow(call(row.patch(patch)), () => call(row.get()), onSaved, "Could not update the group");
   return (
     <div className="grid gap-3 p-3 md:grid-cols-[16rem_minmax(0,1fr)_auto] md:items-center">
       <div className="min-w-0 space-y-1">
@@ -425,7 +429,7 @@ function RuleRow({
         selected={rule.projects}
         count={rule.projectCount}
         source={rule.id}
-        linkedPath={`${path}/projects`}
+        kind="rules"
         onToggle={(project, on) => save(toggled(project, on))}
       />
       <div className="flex flex-wrap items-center gap-3">
@@ -475,13 +479,15 @@ export default function PermissionsPage() {
     if (!newName.trim() || !newOidc.trim()) return;
     let id: string;
     try {
-      ({ id } = await api.post<{ id: string }>("/api/permissions/rules", {
-        name: newName.trim(),
-        group: newOidc.trim(),
-        projectIds: newProjects.map(({ id }) => id),
-        isEnabled: newEnabled,
-        canWrite: newCanWrite,
-      }));
+      ({ id } = await call(
+        client.api.permissions.rules.post({
+          name: newName.trim(),
+          group: newOidc.trim(),
+          projectIds: newProjects.map(({ id }) => id),
+          isEnabled: newEnabled,
+          canWrite: newCanWrite,
+        }),
+      ));
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not create the group");
       return;
@@ -494,8 +500,7 @@ export default function PermissionsPage() {
     setNewEnabled(true);
     setTried(false);
     // Newest first: the new group heads the list (or the list reloads).
-    api
-      .get<PermissionRuleRecord>(`/api/permissions/rules/${id}`)
+    call(client.api.permissions.rules({ id }).get())
       .then((created) => mutate((current) => ({ ...current, rules: [created, ...current.rules] })))
       .catch(reload);
   };
@@ -651,7 +656,7 @@ export default function PermissionsPage() {
         onConfirm={async () => {
           if (!removingRule) return;
           try {
-            await api.delete(`/api/permissions/rules/${removingRule.id}`);
+            await call(client.api.permissions.rules({ id: removingRule.id }).delete());
             mutate((current) => ({
               ...current,
               rules: current.rules.filter(({ id }) => id !== removingRule.id),
@@ -684,9 +689,10 @@ function GrantsSection() {
   };
   const save = async (patch: ScopePatch) => {
     if (!grant) return false;
+    const row = client.api.permissions.grants({ id: grant.id });
     const ok = await saveRow(
-      `/api/permissions/grants/${grant.id}`,
-      patch,
+      call(row.patch(patch)),
+      () => call(row.get()),
       saved,
       "Could not update access",
     );
@@ -701,12 +707,14 @@ function GrantsSection() {
     if (!identityId) return;
     let id: string;
     try {
-      ({ id } = await api.post<{ id: string }>("/api/permissions/grants", {
-        identityId,
-        label: identityId,
-        projectIds: [],
-        isEnabled: true,
-      }));
+      ({ id } = await call(
+        client.api.permissions.grants.post({
+          identityId,
+          label: identityId,
+          projectIds: [],
+          isEnabled: true,
+        }),
+      ));
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not create the grant");
       return;
@@ -715,8 +723,7 @@ function GrantsSection() {
     setNewIdentity("");
     // The search shows the new user; it opens once its row loads.
     setQuery(identityId);
-    api
-      .get<PermissionGrantRecord>(`/api/permissions/grants/${id}`)
+    call(client.api.permissions.grants({ id }).get())
       .then(setGrant)
       .catch(() => toast.error("Created, but the user could not be loaded."));
   };
@@ -795,7 +802,7 @@ function GrantsSection() {
               selected={grant.projects}
               count={grant.projectCount}
               source={grant.id}
-              linkedPath={`/api/permissions/grants/${grant.id}/projects`}
+              kind="grants"
               onToggle={(project, on) => save(toggled(project, on))}
             />
           </div>
@@ -861,7 +868,7 @@ function GrantsSection() {
         onConfirm={async () => {
           if (!removing) return;
           try {
-            await api.delete(`/api/permissions/grants/${removing.id}`);
+            await call(client.api.permissions.grants({ id: removing.id }).delete());
             mutate((current) => ({
               ...current,
               grants: current.grants.filter(({ id }) => id !== removing.id),

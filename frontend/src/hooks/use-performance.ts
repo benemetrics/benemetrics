@@ -1,28 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { abortable, call, client, type Data } from "@/lib/client";
 
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 
-export interface PerfBreakdownRow {
-  dimension: string;
-  count: number;
-  mean: number;
-  p50: number;
-  p75: number;
-  p95: number;
-  p99: number;
-}
+const metrics = (appId: string) => client.api.apps({ appId }).metrics;
 
-interface SeriesPoint {
-  dimension: string;
-  bucketStart: string;
-  count: number;
-  mean: number;
-  p50: number;
-  p95: number;
-  p99: number;
-}
+type PerfBreakdownRow = Data<ReturnType<typeof metrics>["breakdown"]["get"]>["data"][number];
+
+type SeriesPoint = Data<ReturnType<typeof metrics>["series"]["get"]>["points"][number];
 
 export interface PerformanceTransaction {
   name: string;
@@ -50,16 +36,11 @@ async function fetchBreakdown(
   signal: AbortSignal,
   total = false,
 ): Promise<PerfBreakdownRow[]> {
-  const params = new URLSearchParams({
-    metric,
-    from,
-    to,
-    limit: "100",
-    total: String(total),
-  });
-  const response = await api.get<{ data: PerfBreakdownRow[] }>(
-    `/api/apps/${appId}/metrics/breakdown?${params.toString()}`,
-    signal,
+  const response = await call(
+    metrics(appId).breakdown.get({
+      query: { metric, from, to, limit: 100, total: total ? "true" : "false" },
+      ...abortable(signal),
+    }),
   );
   return response.data;
 }
@@ -72,16 +53,11 @@ async function fetchTransactionSeries(
   to: string,
   signal: AbortSignal,
 ): Promise<SeriesPoint[]> {
-  const params = new URLSearchParams({
-    metric: "duration",
-    from,
-    to,
-    stepSeconds: "3600",
-    top: "100",
-  });
-  const response = await api.get<{ points: SeriesPoint[] }>(
-    `/api/apps/${appId}/metrics/series?${params.toString()}`,
-    signal,
+  const response = await call(
+    metrics(appId).series.get({
+      query: { metric: "duration", from, to, stepSeconds: 3600, top: 100 },
+      ...abortable(signal),
+    }),
   );
   return response.points;
 }

@@ -24,7 +24,7 @@ import {
   cursorQuery,
   idCursorQuery,
 } from "../../domain/route-schemas";
-import { logConfigSchema, scrapeConfigSchema } from "shared/apps";
+import { allowedOriginsSchema, logConfigSchema, scrapeConfigSchema } from "shared/apps";
 import { live, TOPICS } from "../../nats";
 import type { Authenticated } from ".";
 import { issueRoutes } from "./issues";
@@ -80,9 +80,18 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
   )
   .patch(
     "/",
-    async ({ app, body }) =>
-      (await appDAO.update(app.id, body)) ?? status(404, ""),
-    { body: arktype({ name: displayName }).onUndeclaredKey("reject") },
+    async ({ app, body }) => {
+      const updated = await appDAO.update(app.id, body);
+      if (!updated) return status(404, "");
+      await forget(keys.apps.byPublicKey(updated.publicKey));
+      return updated;
+    },
+    {
+      body: arktype({
+        name: displayName,
+        "allowedOrigins?": allowedOriginsSchema,
+      }).onUndeclaredKey("reject"),
+    },
   )
   .get(
     "/rules",

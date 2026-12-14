@@ -7,7 +7,7 @@ import { ChannelIcon } from "@/components/channel-icon";
 import { Btn, Pill } from "@/components/ui-kit";
 import type { ChannelType } from "@/lib/data";
 import { channelTarget, channelTypes, channelVerified } from "@/lib/channels";
-import { api } from "@/lib/api";
+import { call, client } from "@/lib/client";
 import { useProjectChannels, type ChannelRecord } from "@/hooks/use-channels";
 
 function channelView(channel: ChannelRecord) {
@@ -59,18 +59,16 @@ export function ProjectChannels({ projectId, canWrite }: { projectId: string; ca
               // the list (newest first), without reloading every page.
               submit={async (input) => {
                 if (editingChannel) {
-                  const saved = await api.patch<ChannelRecord>(
-                    `/api/projects/${projectId}/channels/${editingChannel.id}`,
-                    input,
+                  const saved = await call(
+                    client.api.projects({ projectId }).channels({ channelId: editingChannel.id }).patch(input),
                   );
                   mutate((current) => ({
                     ...current,
                     channels: current.channels.map((c) => (c.id === saved.id ? saved : c)),
                   }));
                 } else {
-                  const created = await api.post<ChannelRecord>(
-                    `/api/projects/${projectId}/channels`,
-                    input,
+                  const created = await call(
+                    client.api.projects({ projectId }).channels.post(input),
                   );
                   mutate((current) => ({ ...current, channels: [created, ...current.channels] }));
                 }
@@ -123,11 +121,11 @@ export function ProjectChannels({ projectId, canWrite }: { projectId: string; ca
                     disabled={!canWrite}
                     onClick={async () => {
                       try {
-                        const result = await api.post<{
-                          result: { ok: boolean; error?: string };
-                        }>(`/api/projects/${projectId}/channels/${c.id}/test`);
-                        if (result.result.ok) toast.success(`${c.name} notified`);
-                        else toast.error(result.result.error ?? `${c.name} test failed`);
+                        const { result } = await call(
+                          client.api.projects({ projectId }).channels({ channelId: c.id }).test.post(),
+                        );
+                        if (result.ok) toast.success(`${c.name} notified`);
+                        else toast.error("error" in result ? result.error : `${c.name} test failed`);
                       } catch (cause) {
                         toast.error(
                           cause instanceof Error ? cause.message : "Test delivery failed",
@@ -185,7 +183,9 @@ export function ProjectChannels({ projectId, canWrite }: { projectId: string; ca
         onConfirm={async () => {
           if (!deletingChannel) return;
           try {
-            await api.delete(`/api/projects/${projectId}/channels/${deletingChannel.id}`);
+            await call(
+              client.api.projects({ projectId }).channels({ channelId: deletingChannel.id }).delete(),
+            );
             if (editingChannel?.id === deletingChannel.id) setEditingChannel(null);
             mutate((current) => ({
               ...current,

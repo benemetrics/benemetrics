@@ -111,30 +111,15 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
   unauthorizedHandler = handler;
 }
 
-export interface ApiRequestInit {
-  method?: string;
-  body?: unknown;
-  headers?: Record<string, string>;
-  signal?: AbortSignal;
-}
-
 /** A request with the session's bearer token, sent again once after a refresh on 401. */
-export async function authorizedFetch(path: string, init: ApiRequestInit = {}): Promise<Response> {
-  const request = async (): Promise<Response> => {
+export async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const request = (): Promise<Response> => {
     const headers = new Headers(init.headers);
-    if (init.body !== undefined && !headers.has("content-type")) {
-      headers.set("content-type", "application/json");
-    }
     const token = getToken();
     if (token && !headers.has("authorization")) {
       headers.set("authorization", `Bearer ${token}`);
     }
-    return fetch(path, {
-      method: init.method ?? "GET",
-      headers,
-      ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-      ...(init.signal ? { signal: init.signal } : {}),
-    });
+    return fetch(path, { ...init, headers });
   };
 
   const response = await request();
@@ -142,45 +127,6 @@ export async function authorizedFetch(path: string, init: ApiRequestInit = {}): 
     ? request()
     : response;
 }
-
-export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Promise<T> {
-  const response = await authorizedFetch(path, init);
-  const body =
-    response.status === 204
-      ? undefined
-      : (response.headers.get("content-type") ?? "").includes("application/json")
-        ? await response.json().catch(() => undefined)
-        : await response.text();
-  if (!response.ok) {
-    const error = (body as { error?: unknown } | undefined)?.error;
-    throw new ApiError(
-      response.status,
-      typeof error === "string" ? error : `${response.status} ${response.statusText}`,
-      body,
-    );
-  }
-  return body as T;
-}
-
-export const api = {
-  get: <T>(path: string, signal?: AbortSignal) => apiFetch<T>(path, signal ? { signal } : {}),
-  post: <T>(path: string, body?: unknown) =>
-    apiFetch<T>(path, {
-      method: "POST",
-      ...(body === undefined ? {} : { body }),
-    }),
-  patch: <T>(path: string, body?: unknown) =>
-    apiFetch<T>(path, {
-      method: "PATCH",
-      ...(body === undefined ? {} : { body }),
-    }),
-  put: <T>(path: string, body?: unknown) =>
-    apiFetch<T>(path, {
-      method: "PUT",
-      ...(body === undefined ? {} : { body }),
-    }),
-  delete: <T>(path: string) => apiFetch<T>(path, { method: "DELETE" }),
-};
 
 export function appDsn(app: { publicKey: string }): string {
   return `${window.location.protocol}//${app.publicKey}@${window.location.host}/1`;

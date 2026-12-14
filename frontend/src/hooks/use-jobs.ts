@@ -1,23 +1,18 @@
 import { useCallback } from "react";
-import { api } from "@/lib/api";
+import { abortable, call, client, type Data } from "@/lib/client";
 import { useResource } from "./use-resource";
 
 /** A background job on its third claim or later: it keeps retrying. */
-export interface FailingJob {
-  id: string;
-  name: string;
-  payload: Record<string, unknown>;
-  attempts: number;
-  runAfter: string;
-  lastError: string | null;
-}
+type FailingJob = Data<typeof client.api.jobs.get>[number];
 
 const PAGE_SIZE = 50;
 
 async function jobsPage(cursor: string, signal?: AbortSignal) {
-  const jobs = await api.get<FailingJob[]>(
-    `/api/jobs?limit=${PAGE_SIZE}${cursor && `&cursor=${cursor}`}`,
-    signal,
+  const jobs = await call(
+    client.api.jobs.get({
+      query: { limit: PAGE_SIZE, ...(cursor && { cursor }) },
+      ...abortable(signal),
+    }),
   );
   return { jobs, more: jobs.length === PAGE_SIZE };
 }

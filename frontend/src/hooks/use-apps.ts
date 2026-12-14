@@ -1,25 +1,10 @@
-import { api, ApiError } from "@/lib/api";
+import { ApiError } from "@/lib/api";
+import { abortable, call, client, type Data } from "@/lib/client";
 import { currentUser } from "@/lib/oidc";
-import type { LogConfig, Platform, ScrapeConfig } from "shared/apps";
-import type { ProjectRecord } from "./use-projects";
 import type { CrashFree } from "./use-releases";
 import { NotFoundError, useResource } from "./use-resource";
 
-export interface AppRecord {
-  id: string;
-  projectId: string;
-  name: string;
-  platform: Platform;
-  publicKey: string;
-  updatedAt: string;
-}
-
-export interface AppService {
-  logConfig: LogConfig | null;
-  scrapeConfig: ScrapeConfig | null;
-}
-
-export interface AppDetail extends AppRecord, AppService {}
+export type AppDetail = Data<ReturnType<typeof client.api.apps>["get"]>;
 
 export interface AppOutlet {
   app: AppDetail;
@@ -28,24 +13,19 @@ export interface AppOutlet {
   crashFree: CrashFree | null;
 }
 
-export interface SourceMapTokenRecord {
-  tokenPrefix: string;
-  lastUsedAt: string | null;
-}
-
 export function useAppDetail(projectId: string | undefined, appId: string | undefined) {
   return useResource(
     async (signal) => {
       const [project, app, sourceMapToken] = await Promise.all([
-        api.get<ProjectRecord>(`/api/projects/${projectId}`, signal),
-        api.get<AppDetail>(`/api/apps/${appId}`, signal),
+        call(client.api.projects({ projectId: projectId! }).get(abortable(signal))),
+        call(client.api.apps({ appId: appId! }).get(abortable(signal))),
         currentUser().isAdmin
-          ? api
-              .get<SourceMapTokenRecord>(`/api/apps/${appId}/source-map-token`, signal)
-              .catch((cause: unknown) => {
-                if (!(cause instanceof ApiError) || cause.status !== 404) throw cause;
-                return null;
-              })
+          ? call(
+              client.api.apps({ appId: appId! })["source-map-token"].get(abortable(signal)),
+            ).catch((cause: unknown) => {
+              if (!(cause instanceof ApiError) || cause.status !== 404) throw cause;
+              return null;
+            })
           : null,
       ]);
       if (app.projectId !== projectId) throw new NotFoundError();

@@ -1,35 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError } from "@/lib/api";
+import { ApiError } from "@/lib/api";
+import { abortable, call, client, type Data } from "@/lib/client";
 
 const PAGE_SIZE = 20;
 
-export interface AlertNotificationRecord {
-  title: string;
-  message: string;
-  severity: string;
-  ruleName: string;
-  trigger: string;
-  metric: string | null;
-  value: number | null;
-  threshold: number | null;
-  appId: string | null;
-  occurredAt: string;
-}
-
-export interface DeliveryChannelRecord {
-  id: string;
-  name: string;
-  type: string;
-}
-
-export interface DeadLetterRecord {
-  seq: number;
-  notification: AlertNotificationRecord | null;
-  channel: DeliveryChannelRecord | null;
-  attempts: number;
-  error: string;
-  failedAt: string;
-}
+type DeadLetterRecord = Data<typeof client.api.notifications.dlq.get>[number];
 
 export function useDeadLetters() {
   const [items, setItems] = useState<DeadLetterRecord[]>([]);
@@ -47,8 +22,12 @@ export function useDeadLetters() {
     let alive = true;
     setLoading(true);
     setError(null);
-    void api
-      .get<DeadLetterRecord[]>(`/api/notifications/dlq?limit=${PAGE_SIZE}`, controller.signal)
+    void call(
+      client.api.notifications.dlq.get({
+        query: { limit: PAGE_SIZE },
+        ...abortable(controller.signal),
+      }),
+    )
       .then((rows) => {
         if (!alive) return;
         setItems(rows);
@@ -80,8 +59,8 @@ export function useDeadLetters() {
     if (!last) return;
     setLoadingMore(true);
     try {
-      const rows = await api.get<DeadLetterRecord[]>(
-        `/api/notifications/dlq?limit=${PAGE_SIZE}&cursor=${last.seq}`,
+      const rows = await call(
+        client.api.notifications.dlq.get({ query: { limit: PAGE_SIZE, cursor: last.seq } }),
       );
       setItems((current) => [...current, ...rows]);
       setHasMore(rows.length === PAGE_SIZE);
@@ -94,7 +73,7 @@ export function useDeadLetters() {
 
   const resend = useCallback(
     async (seq: number) => {
-      await api.post(`/api/notifications/dlq/${seq}/resend`);
+      await call(client.api.notifications.dlq({ seq }).resend.post());
       reload();
     },
     [reload],
@@ -102,7 +81,7 @@ export function useDeadLetters() {
 
   const dismiss = useCallback(
     async (seq: number) => {
-      await api.delete(`/api/notifications/dlq/${seq}`);
+      await call(client.api.notifications.dlq({ seq }).delete());
       reload();
     },
     [reload],

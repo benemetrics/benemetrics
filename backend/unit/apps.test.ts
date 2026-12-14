@@ -15,7 +15,8 @@ const app = {
   id: appId,
   projectId,
   name: "web",
-  platform: "service",
+  platform: "service" as const,
+  allowedOrigins: [] as string[],
   publicKey,
   updatedAt: "2026-12-09T00:00:00.000Z",
 };
@@ -61,6 +62,75 @@ describe("app routes", () => {
       ).status,
     ).toBe(400);
     expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves the allowed origins of an app and forgets its cached key", async () => {
+    signIn();
+    reach();
+    const origins = ["https://shop.example", "http://localhost:3000"];
+    const update = spyOn(appDAO, "update").mockResolvedValue({
+      ...app,
+      allowedOrigins: origins,
+    });
+    const forget = spyOn(cache, "forget");
+
+    const response = await call("PATCH", `/api/apps/${appId}`, {
+      name: "web",
+      allowedOrigins: origins,
+    });
+
+    expect(response.status).toBe(200);
+    expect(update).toHaveBeenCalledWith(appId, { name: "web", allowedOrigins: origins });
+    expect(forget).toHaveBeenCalledWith(cache.keys.apps.byPublicKey(publicKey));
+  });
+
+  it("accepts only an origin as written by a browser, 50 at most (400)", async () => {
+    signIn();
+    reach();
+    const update = spyOn(appDAO, "update").mockResolvedValue(app);
+
+    for (const origin of [
+      "*",
+      "shop.example",
+      "https://shop.example/",
+      "https://shop.example/path",
+      "https://SHOP.example",
+      "https://shop.example:443",
+      "ftp://shop.example",
+      "https://",
+    ])
+      expect(
+        (await call("PATCH", `/api/apps/${appId}`, { name: "web", allowedOrigins: [origin] }))
+          .status,
+      ).toBe(400);
+    expect(
+      (
+        await call("PATCH", `/api/apps/${appId}`, {
+          name: "web",
+          allowedOrigins: Array.from({ length: 51 }, (_, i) => `https://s${i}.example`),
+        })
+      ).status,
+    ).toBe(400);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("refuses allowed origins on an app that is not a frontend app (400)", async () => {
+    signIn();
+    reach();
+    spyOn(appDAO, "update").mockRejectedValue(
+      Object.assign(new Error("violates"), {
+        errno: "23514",
+        constraint: "apps_allowed_origins_frontend",
+      }),
+    );
+
+    const response = await call("PATCH", `/api/apps/${appId}`, {
+      name: "api",
+      allowedOrigins: ["https://shop.example"],
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Only frontend apps have allowed origins" });
   });
 
   it("trims app and rule names to 1-200 characters, and refuses a body that is not JSON (400)", async () => {

@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Link, useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
 import { IssueDetail } from "@/components/issue-detail";
-import { api } from "@/lib/api";
+import { call, client } from "@/lib/client";
 import { framesFromEventPayload, occurrencesToEvents, toIssueView } from "@/lib/issue-view";
 import type { IssueStatus } from "@/lib/data";
 import { useIssueDetail } from "@/hooks/use-issues";
@@ -43,7 +43,7 @@ export default function IssuePage() {
   const updateStatus = async (status: IssueStatus) => {
     setOverride(status);
     try {
-      await api.patch(`/api/apps/${params.appId}/issues/${view.id}`, { status });
+      await call(client.api.apps({ appId: params.appId }).issues({ id: view.id }).patch({ status }));
     } catch (cause) {
       setOverride(undefined);
       toast.error(cause instanceof Error ? cause.message : "Could not update the issue");

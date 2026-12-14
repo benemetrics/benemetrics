@@ -24,7 +24,7 @@ it("keeps loaded flags and waits for the server before applying an edit", async 
     projectId: "p",
     updatedAt: "2025-01-01T00:00:00.000Z",
   }));
-  let resolveSave!: (response: Response) => void;
+  let resolveSave: ((response: Response) => void) | undefined;
   let listRequests = 0;
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input), "http://localhost");
@@ -58,7 +58,8 @@ it("keeps loaded flags and waits for the server before applying an edit", async 
   fireEvent.click(screen.getByRole("button", { name: "Save flag" }));
   expect(screen.getByRole("button", { name: "Saving…" })).toBeTruthy();
   expect(within(screen.getByLabelText("Flag list")).queryByText("flag-50")).toBeTruthy();
-  resolveSave(
+  await waitFor(() => expect(resolveSave).toBeDefined());
+  resolveSave!(
     Response.json({ ...flags[50], description: "after", updatedAt: "2025-01-02T00:00:00.000Z" }),
   );
   expect(await screen.findByText("after")).toBeTruthy();

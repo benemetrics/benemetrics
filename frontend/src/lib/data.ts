@@ -1,6 +1,8 @@
 export type Level = "fatal" | "error" | "warning" | "info";
 
-export type IssueStatus = "unresolved" | "resolved" | "ignored";
+import type { IssueStatus } from "shared/issues";
+
+export type { IssueStatus };
 
 export interface Frame {
   file: string;

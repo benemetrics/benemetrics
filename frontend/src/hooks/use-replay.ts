@@ -1,13 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
-
-type ReplayPage = {
-  replayId: string;
-  available: boolean;
-  segments: Array<{ key: string; url: string; bytes: number }>;
-  nextCursor: string | null;
-  hasMore: boolean;
-};
+import { call, client } from "@/lib/client";
 
 export type RrwebEvent = Record<string, unknown>;
 
@@ -30,27 +22,27 @@ export function useReplay(appId: string | undefined, replayId: string | null, op
 
     void (async () => {
       try {
-        const segments: ReplayPage["segments"] = [];
+        const urls: string[] = [];
         let cursor: string | undefined;
         for (let page = 0; page < 200; page += 1) {
-          const params = new URLSearchParams({ limit: "50" });
-          if (cursor) params.set("cursor", cursor);
-          const result = await api.get<ReplayPage>(
-            `/api/apps/${appId}/replays/${encodeURIComponent(replayId)}?${params.toString()}`,
+          const result = await call(
+            client.api.apps({ appId }).replays({ replayId: encodeURIComponent(replayId) }).get({
+              query: { limit: 50, ...(cursor && { cursor }) },
+            }),
           );
           if (!alive) return;
           if (!result.available) {
             setState("missing");
             return;
           }
-          segments.push(...result.segments);
+          urls.push(...result.segments.map(({ url }) => url));
           if (!result.hasMore || !result.nextCursor) break;
           cursor = result.nextCursor;
         }
 
         const rrweb: RrwebEvent[] = [];
-        for (const segment of segments) {
-          const response = await fetch(segment.url);
+        for (const url of urls) {
+          const response = await fetch(url);
           if (!response.ok) {
             throw new Error(`segment fetch failed (${response.status})`);
           }

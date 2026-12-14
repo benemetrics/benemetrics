@@ -226,6 +226,17 @@ configurable with `dependencies.postgres.podSecurityContext`; change it if you
 use another image. `imagePullSecrets` apply to every pod, the bundled stores and
 the bucket hook included, so they can come from a private registry or mirror.
 
+## API health
+
+The API answers `GET /livez` with an empty 200 and no authentication. It
+renders nothing and checks no store: it only shows the process is serving, so
+it can be asked often. The chart's startup and liveness probes use it. The
+readiness probe asks `/`, the page the users get, so a pod only joins the
+Service once it can render it. Readiness does not check Postgres, NATS or
+ClickHouse: an outage of one would otherwise take every replica out of the
+Service at once, and the routes that need no store would stop answering with
+it. The probes are configurable under `backend.probes`.
+
 ## Consumer health
 
 The consumer worker serves two endpoints on `consumer.healthPort` (8081):
@@ -234,6 +245,13 @@ itself, so a closed connection never recovers and the pod must restart), and
 `/readyz` answers 200 once both jobs, events and notifications, pull from their
 durable consumers. The chart's startup, readiness and liveness probes use them
 and are configurable under `consumer.probes`.
+
+## Stopping
+
+On `SIGTERM` or `SIGINT` the API stops accepting connections, gives the requests
+in flight up to 5 seconds, and exits 0. The cap exists because the live issue
+streams never end on their own; their clients reconnect to another replica. The
+consumer closes its subscriptions and the job queue first (see above).
 
 ## Starting together
 
@@ -249,6 +267,35 @@ after the wait, so the startup probes allow 200 x 2 s, longer than three sequent
 it that way if you raise the attempts. The bucket lifecycle rule is
 the exception: it is retried in the background, because the bucket is created by
 a post-install hook that runs only after the API is ready.
+
+## Production secrets
+
+With `NODE_ENV=production` (the image sets it) the API and the consumer refuse
+to start without `CLICKHOUSE_NATS_PASSWORD`, and the object store needs
+explicit credentials: the development defaults in the code never apply. The
+chart sets both from its Secrets. The compose files fall back to development
+passwords for local use; set `CLICKHOUSE_NATS_PASSWORD` (and the other
+passwords) in the environment before using them anywhere reachable.
+
+## Releasing
+
+Push a tag `vX.Y.Z` (the chart's `appVersion` must be `X.Y.Z`). The image
+workflow then runs, in order: the test suite, the multi-arch image build and
+push (`ghcr.io/<owner>/<name>:X.Y.Z` and `:X.Y`), the chart install and
+upgrade on kind with that image, and the chart push
+(`oci://ghcr.io/<owner>/charts/benemetrics`, at the chart's own `version`:
+bump it on every template change, or the push replaces that version). A
+failing test stops the build, so nothing is published for that tag.
+
+GitHub creates a package private the first time CI pushes it. Make both the
+image and the chart package public (Package settings, Change visibility) to let
+clusters pull them anonymously; while they are private, give the cluster a
+pull secret (`imagePullSecrets`) that can read the package, or the pods stay in
+`ImagePullBackOff`. Install with:
+
+```
+helm install benemetrics oci://ghcr.io/<owner>/charts/benemetrics --version <chart version> -f values.yaml
+```
 
 ## Testing the chart
 

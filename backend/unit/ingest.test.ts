@@ -5,7 +5,7 @@ import { api } from "../api";
 import type { BenemetricsEventMessage } from "../protocol/events";
 import * as objectStoreModule from "../object-store";
 import * as sourceMaps from "../source-maps";
-import { replayObjectPrefix } from "../domain/ingest";
+import { ingest as ingestEnvelope, replayObjectPrefix } from "../domain/ingest";
 import { NatsPayloadTooLargeError, NatsPublishError } from "../nats-bucket";
 
 const projectId = "0190f5a0-0000-7000-8000-000000000001";
@@ -65,6 +65,30 @@ describe("ingest input", () => {
       ? Promise.reject(new NatsPublishError(new Error("down")))
       : Promise.resolve()) as never);
     expect((await ingest("store/", '{"message":"test"}')).status).toBe(503);
+  });
+
+  it("publishes nothing when a later event of the envelope cannot be processed", async () => {
+    const { pushed, samples } = sdkApp();
+    const broken = {
+      get event_id(): string {
+        throw new Error("unreadable event");
+      },
+    };
+    await expect(
+      ingestEnvelope(
+        { projectId, id: appId },
+        {
+          header: { event_id: "a".repeat(32) },
+          items: [
+            { header: { type: "event" }, payload: { message: "first" } },
+            { header: { type: "event" }, payload: broken },
+          ],
+        } as never,
+        "envelope",
+      ),
+    ).rejects.toThrow("unreadable event");
+    expect(pushed).not.toHaveBeenCalled();
+    expect(samples).not.toHaveBeenCalled();
   });
 
   it("returns 413 when a telemetry row exceeds the broker limit", async () => {

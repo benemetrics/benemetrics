@@ -295,7 +295,7 @@ export async function ingest(
         ...later.map((item) => [item]),
       ]
     : [items];
-  const pending: Promise<void>[] = [];
+  const messages: BenemetricsEventMessage[] = [];
   for (const [index, original] of groups.entries()) {
     const itemId = (original[0]?.payload as Record<string, unknown> | null)?.event_id;
     const id = index === 0
@@ -314,7 +314,7 @@ export async function ingest(
         : { ...item, payload: { ...payload, event_id: id } };
     });
     const header = index === 0 ? parsed.header : { ...parsed.header, event_id: id };
-    pending.push(dispatchIngestedEvent(app, {
+    messages.push({
       id,
       projectId: app.projectId,
       appId: app.id,
@@ -328,8 +328,8 @@ export async function ingest(
       release: extractRelease({ items: group }) ?? "",
       receivedAt: new Date().toISOString(),
       type,
-    }));
+    });
   }
-  await Promise.all(pending);
+  await Promise.all(messages.map((message) => dispatchIngestedEvent(app, message)));
   return { id: eventId };
 }

@@ -15,7 +15,7 @@ test("hydrates server markup before displaying the browser session", async () =>
   const errors: unknown[] = [];
   let root: ReturnType<typeof hydrateRoot> | undefined;
   await act(async () => {
-    root = hydrateRoot(document.getElementById("root")!, <App location="/overview" />, {
+    root = hydrateRoot(document.getElementById("root")!, <App />, {
       onRecoverableError: (error) => errors.push(error),
     });
   });

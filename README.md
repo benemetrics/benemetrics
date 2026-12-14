@@ -28,8 +28,19 @@ helm install benemetrics oci://ghcr.io/benemetrics/charts/benemetrics \
   --set oidc.clientId=benemetrics
 ```
 
+The chart runs the image of its `appVersion`. To run another one, such as a
+release candidate, set it: `--set image.tag=1.0.0-rc.1`. Helm installs only
+stable chart versions unless you pass `--version` (or `--devel`).
+
 See [docs/features/deployment.md](docs/features/deployment.md) for values,
 secrets, upgrades, network policies and how a release is published.
+
+## Send it data
+
+Create a project and an app in the UI, then point a Sentry SDK at the app's
+DSN. A browser (a `frontend` app) can only reach it from the origins its app
+lists under **Allowed origins** in the app's edit form; a new app lists none.
+See [docs/features/apps.md](docs/features/apps.md).
 
 ## Develop
 

@@ -172,7 +172,7 @@ describe("channel routes", () => {
       config: { url: "http://hooks.example.com" },
     });
     const send = spyOn(notifiers, "webhook").mockResolvedValue();
-    spyOn(console, "error").mockReturnValue();
+    const log = spyOn(console, "error").mockReturnValue();
 
     const ok = await call("POST", `${channelPath}/test`);
     expect(await ok.json()).toEqual({
@@ -183,12 +183,13 @@ describe("channel routes", () => {
       { url: "http://hooks.example.com" },
     );
 
-    send.mockRejectedValue(new Error("connect ECONNREFUSED 10.0.0.1:5432"));
+    send.mockRejectedValue(new Error("connect failed for https://hooks.example.com/private-token"));
     const failed = await call("POST", `${channelPath}/test`);
     expect(failed.status).toBe(200);
     expect(await failed.json()).toMatchObject({
       result: { ok: false, error: "delivery failed" },
     });
+    expect(JSON.stringify(log.mock.calls)).not.toContain("private-token");
   });
 });
 

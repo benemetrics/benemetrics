@@ -41,10 +41,8 @@ export async function sendWebhook(
       body,
       signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
     });
-  } catch (err) {
-    throw new Error(
-      `webhook ${host} failed to connect: ${err instanceof Error ? err.message : err}`,
-    );
+  } catch {
+    throw new Error(`webhook ${host} failed to connect`);
   }
   if (!response.ok) {
     throw new Error(`webhook ${host} responded with status ${response.status}`);

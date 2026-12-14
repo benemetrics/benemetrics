@@ -115,12 +115,6 @@ export async function dispatchIngestedEvent(
   app: { projectId: string; id: string },
   message: BenemetricsEventMessage,
 ): Promise<void> {
-  events.push(`${TOPICS.EVENTS}.${app.projectId}.${app.id}`, message);
-  events.push(`${TOPICS.LIVE}.events.${app.id}`, {
-    id: message.id,
-    receivedAt: message.receivedAt,
-    envelopeItems: message.envelopeItems,
-  });
   const samples = extractMetricSamples({
     projectId: app.projectId,
     appId: app.id,
@@ -128,7 +122,15 @@ export async function dispatchIngestedEvent(
     items: parseStoredEnvelope(message)?.items ?? [],
     receivedAt: message.receivedAt,
   });
-  metrics.push(TOPICS.METRICS, samples);
+  await Promise.all([
+    events.push(`${TOPICS.EVENTS}.${app.projectId}.${app.id}`, message),
+    events.push(`${TOPICS.LIVE}.events.${app.id}`, {
+      id: message.id,
+      receivedAt: message.receivedAt,
+      envelopeItems: message.envelopeItems,
+    }),
+    ...(samples.length ? [metrics.push(TOPICS.METRICS, samples)] : []),
+  ]);
 }
 
 const UPLOAD_TIMEOUT_MS = 5000;
@@ -293,6 +295,7 @@ export async function ingest(
         ...later.map((item) => [item]),
       ]
     : [items];
+  const pending: Promise<void>[] = [];
   for (const [index, original] of groups.entries()) {
     const itemId = (original[0]?.payload as Record<string, unknown> | null)?.event_id;
     const id = index === 0
@@ -311,7 +314,7 @@ export async function ingest(
         : { ...item, payload: { ...payload, event_id: id } };
     });
     const header = index === 0 ? parsed.header : { ...parsed.header, event_id: id };
-    await dispatchIngestedEvent(app, {
+    pending.push(dispatchIngestedEvent(app, {
       id,
       projectId: app.projectId,
       appId: app.id,
@@ -325,7 +328,8 @@ export async function ingest(
       release: extractRelease({ items: group }) ?? "",
       receivedAt: new Date().toISOString(),
       type,
-    });
+    }));
   }
+  await Promise.all(pending);
   return { id: eventId };
 }

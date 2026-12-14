@@ -22,13 +22,6 @@ export interface ReleaseData {
 type Count = string | number;
 
 export const releaseEventsDAO = {
-  // A page of releases, each joined to its issues, environments, users,
-  // replays, sessions and 24h trend. The joined aggregates keep only the
-  // listed releases. Materializing `listed` computes the page only once for
-  // the joins and IN sets; the projections also pre-aggregate release and
-  // hourly event data. No FINAL except on sessions: uniqExact, groupUniqArray and
-  // min/max are not changed by redelivered rows, but session counts are
-  // summed, so redelivered samples must collapse.
   async list(
     projectId: string,
     appId: string,
@@ -162,7 +155,6 @@ export const releaseEventsDAO = {
     }));
   },
 
-  // Overall counts stay accurate while the browser loads releases one page at a time.
   async totals(projectId: string, appId: string) {
     const [row] = await chQuery<{ active: Count; dead: Count; event_count: Count }>(raw(
       `SELECT countIf(last_seen >= now64(3) - INTERVAL 3 DAY) AS active,
@@ -185,9 +177,6 @@ export const releaseEventsDAO = {
     return { active: Number(row?.active ?? 0), dead: Number(row?.dead ?? 0), eventCount: Number(row?.event_count ?? 0) };
   },
 
-  // The app's sessions and crashed sessions over its active releases: those
-  // with an event or a session start in the last 3 days, as the releases page
-  // marks them active. FINAL: session counts are summed.
   async crashFree(
     projectId: string,
     appId: string,

@@ -4,11 +4,11 @@ import { Bug, Settings } from "lucide-react";
 import { Toaster } from "@/components/ui/sonner";
 import { NotificationBell } from "@/components/notifications";
 import { Link } from "@/components/app-link";
-import { currentUser, signOut } from "@/lib/oidc";
+import { useCurrentUser, signOut } from "@/lib/oidc";
 
 export function RootLayout() {
   const { pathname } = useLocation();
-  const user = currentUser();
+  const user = useCurrentUser();
   const label = user.name ?? user.email;
   const initials = (label ?? "?")
     .split(/[\s@.]+/)

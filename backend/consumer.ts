@@ -1,7 +1,7 @@
 import { applyIngestedEvent } from "./issues/tracking";
 import type { IssueDigest } from "./domain/issue-digest";
 import { alertChannelDAO } from "db/dao/alerts/channels";
-import { closeNats, natsStream, STREAMS, TOPICS } from "./nats";
+import { closeNats, nats, natsStream, STREAMS, TOPICS } from "./nats";
 import { STREAM_CONSUMERS } from "./stream-consumers";
 import type { BenemetricsEventMessage } from "./protocol/events";
 import { notifiers } from "./alert-channels";
@@ -58,13 +58,10 @@ export async function handleNotification(message: JsMsg): Promise<void> {
   let delivery: NotificationDelivery;
   try {
     delivery = message.json() as NotificationDelivery;
-  } catch (err) {
+  } catch {
     // A malformed message can never parse: drop it instead of
     // redelivering forever and blocking the queue behind it.
-    console.error(
-      "[NOTIFICATION] Dropping unparsable message:",
-      err instanceof Error ? err.message : err,
-    );
+    console.error("[NOTIFICATION] Dropping unparsable message");
     message.ack();
     return;
   }
@@ -83,11 +80,8 @@ export async function handleNotification(message: JsMsg): Promise<void> {
     }
     await notifiers[full.type](notification, full.config);
     message.ack();
-  } catch (err) {
-    console.error(
-      "[NOTIFICATION] Delivery failed:",
-      err instanceof Error ? err.message : err,
-    );
+  } catch {
+    console.error(`[NOTIFICATION] Delivery failed for channel ${delivery?.channel?.id ?? "unknown"}`);
     message.nak(
       NOTIFICATION_RETRY_MS[
         Math.min(
@@ -104,14 +98,18 @@ export async function handleNotification(message: JsMsg): Promise<void> {
 // would race with stale loops writing to a closed database. `stopConsumers`
 // detaches them in `afterAll`.
 let stopped = false;
-const subscriptions: ConsumerMessages[] = [];
+const subscriptions = new Set<ConsumerMessages>();
+const attached = new Set<string>();
+
+const consumerJobs = [
+  [STREAMS.CONSUMERS, STREAM_CONSUMERS.events, handleEvents],
+  [STREAMS.QUEUE, STREAM_CONSUMERS.notifications, handleNotification],
+] as const;
 
 /** Runs each job on its durable consumer, one message at a time. */
 export function startConsumers(): void {
-  for (const [stream, name, handle] of [
-    [STREAMS.CONSUMERS, STREAM_CONSUMERS.events, handleEvents],
-    [STREAMS.QUEUE, STREAM_CONSUMERS.notifications, handleNotification],
-  ] as const)
+  stopped = false;
+  for (const [stream, name, handle] of consumerJobs)
     void (async () => {
       // The durable may be recreated (a deployment restart, the test harness
       // resetting the suite's consumers): retry instead of dying.
@@ -121,28 +119,45 @@ export function startConsumers(): void {
           const messages = await (
             await natsStream.consumers.get(stream, name)
           ).consume();
-          subscriptions.push(messages);
+          subscriptions.add(messages);
           if (stopped) return void (await messages.close());
-          for await (const message of messages) await handle(message);
-          return;
+          attached.add(name);
+          try {
+            for await (const message of messages) await handle(message);
+          } finally {
+            subscriptions.delete(messages);
+          }
         } catch (err) {
           console.error(
             `[consumer] ${name} unavailable, retrying:`,
             err instanceof Error ? err.message : err,
           );
-          await new Promise((resolve) => setTimeout(resolve, 500));
         }
+        attached.delete(name);
+        await new Promise((resolve) => setTimeout(resolve, 500));
       }
     })();
 }
 
+export function healthResponse(path: string): Response {
+  const open = !nats.isClosed();
+  if (path === "/livez") return new Response(null, { status: open ? 200 : 503 });
+  if (path === "/readyz")
+    return new Response(null, {
+      status: open && attached.size === consumerJobs.length ? 200 : 503,
+    });
+  return new Response(null, { status: 404 });
+}
+
 export async function stopConsumers(): Promise<void> {
   stopped = true;
-  for (const messages of subscriptions.splice(0)) {
+  attached.clear();
+  for (const messages of subscriptions) {
     try {
       await messages.close();
     } catch {}
   }
+  subscriptions.clear();
   try {
     // Closing the connection also cancels the pull requests still in flight,
     // so the next file's consumer is the only receiver.

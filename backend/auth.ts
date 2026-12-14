@@ -50,8 +50,7 @@ export const verifyWithIdP = async (token: string) => {
         .filter((group) => group.length > 0),
     );
     return { id: `${payload.iss}-${payload.sub}`, groups };
-  } catch (error) {
-    console.log(error);
+  } catch {
     return null;
   }
 };

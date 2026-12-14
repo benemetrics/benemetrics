@@ -98,7 +98,7 @@ async function scrapeTarget(target: {
   if (samples.length === 0) return;
   const receivedAt = new Date().toISOString();
   const eventId = crypto.randomUUID();
-  metrics.push(
+  await metrics.push(
     TOPICS.METRICS,
     samples.map((sample): MetricSample => ({
       projectId: target.projectId,

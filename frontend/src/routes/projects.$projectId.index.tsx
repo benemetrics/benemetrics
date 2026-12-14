@@ -10,7 +10,7 @@ import { Btn, Crumbs, Pending, Pill, Sparkline, Stat } from "@/components/ui-kit
 import { compact, crashFree, issueCount } from "@/lib/data";
 import { api } from "@/lib/api";
 import { lastDayByHour } from "@/lib/time";
-import { currentUser } from "@/lib/oidc";
+import { useCurrentUser } from "@/lib/oidc";
 import {
   useAppReleases,
   useDuplication,
@@ -22,6 +22,7 @@ import {
 } from "@/hooks/use-projects";
 
 export default function ProjectPage() {
+  const user = useCurrentUser();
   const { projectId } = useParams();
   const navigate = useNavigate();
   const { data: p, notFound, error, reload } = useProjectDetail(projectId);
@@ -67,7 +68,7 @@ export default function ProjectPage() {
             >
               <Pencil className="h-4 w-4" />
             </Btn>
-            {currentUser().isAdmin && (
+            {user.isAdmin && (
               <>
                 <Btn
                   title="Duplicate project"

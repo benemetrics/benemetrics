@@ -29,8 +29,7 @@ x-app-environment: &app-environment
   INGEST_MAX_OTLP_SPANS: ${INGEST_MAX_OTLP_SPANS:-1000}
   TRUST_PROXY: ${TRUST_PROXY:-false}
   INGEST_BLOCK_TTL_HOURS: ${INGEST_BLOCK_TTL_HOURS:-24}
-  # OIDC is validated at runtime, and the same public values are passed as
-  # build args below so the SPA bundle can start the login flow.
+  # Public OIDC settings are sent to the browser at runtime.
   OIDC_ISSUER: ${OIDC_ISSUER:-}
   OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
   OIDC_SCOPES: ${OIDC_SCOPES:-}
@@ -40,7 +39,7 @@ x-app-environment: &app-environment
 
 services:
   postgres:
-    image: postgres:18-alpine
+    image: postgres:18.7-alpine3.24
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: mysecretpassword
@@ -60,7 +59,7 @@ services:
 
   # Permission cache and alerting lock. Auth requests fail closed without it.
   valkey:
-    image: valkey/valkey:8-alpine
+    image: valkey/valkey:8.1.12-alpine3.24
     command: ["valkey-server", "--save", "", "--appendonly", "no"]
     ports:
       - "6379:6379"
@@ -110,7 +109,7 @@ services:
   # JetStream buffers the ingested events until ClickHouse consumes them by
   # configuration (NATS table engine + durable pull consumer + MV).
   nats:
-    image: nats:latest
+    image: nats:2.15.3
     environment:
       NATS_CLIENT_PORT: "4222"
       NATS_MONITOR_PORT: "8222"
@@ -139,7 +138,7 @@ services:
           memory: 1G
 
   rustfs:
-    image: rustfs/rustfs:latest
+    image: rustfs/rustfs:1.0.7
     depends_on:
       rustfs-perms:
         condition: service_completed_successfully
@@ -166,7 +165,7 @@ services:
 
   # RustFS runs as UID 10001; the named volumes need matching ownership.
   rustfs-perms:
-    image: alpine
+    image: alpine:3.25.0
     command: chown -R 10001:10001 /data /app/logs
     volumes:
       - rustfs_data:/data
@@ -176,7 +175,7 @@ services:
   # the UI to fetch the presigned segment URLs (GET/HEAD) cross-origin;
   # safe to re-run (existing objects and rules are replaced idempotently).
   rustfs-init:
-    image: rustfs/rc:latest
+    image: rustfs/rc:v0.1.38
     depends_on:
       - rustfs
     entrypoint: >
@@ -200,7 +199,7 @@ services:
   # is the recommendation for a real one: the issuer URL is what the backend
   # and the browser agree on, so it must match the provider's own URL.
   keycloak:
-    image: quay.io/keycloak/keycloak:26.4
+    image: quay.io/keycloak/keycloak:26.4.7
     command: ["start", "--import-realm"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
@@ -218,11 +217,6 @@ services:
   backend:
     build:
       context: .
-      args:
-        OIDC_ISSUER: ${OIDC_ISSUER:-}
-        OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
-        OIDC_SCOPES: ${OIDC_SCOPES:-}
-        OIDC_ALLOW_INSECURE_HTTP: ${OIDC_ALLOW_INSECURE_HTTP:-false}
     depends_on:
       postgres:
         condition: service_started

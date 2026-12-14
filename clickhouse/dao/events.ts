@@ -88,15 +88,6 @@ export const eventsDAO = {
     )[0];
   },
 
-  // A project's events received since `since`, at most the last 24 hours: an
-  // older `since` counts from 24 hours ago (the browser's clock may be off,
-  // so it is clamped, not refused). The range is read only, which the
-  // (projectId, receivedAt) sort key bounds, so a count reads at most a day
-  // of the project's rows. count() reads no column beyond the key; a
-  // redelivered event counts twice until merges drop the duplicate (no
-  // FINAL, no uniq(id), which would read every id). It counts every app of
-  // the project, a deleted one's events included. An aggregate without
-  // GROUP BY always returns its one row.
   countProjectEvents: (projectId: string, since: string) =>
     chQuery<{ count: number }>(
       raw(
@@ -109,14 +100,6 @@ export const eventsDAO = {
       ),
     ).then(([row]) => ({ count: row?.count ?? 0 })),
 
-  // Per app: its latest release, the newest by first
-  // event or session, as on the releases page;
-  // its sessions and crashed sessions over its active releases (an event or
-  // a session start in the last 3 days), as releaseEventsDAO.crashFree; and
-  // its events per hour over the last 24 hours. No FINAL but on sessions:
-  // redelivered rows share an id, so uniqExact dedups the trend, and
-  // duplicates never change a release's first appearance; session counts are
-  // summed, so redelivered samples must collapse.
   appReleases: async (projectId: string, appIds: string[]) =>
     (
       await chQuery<{

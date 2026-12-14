@@ -1,5 +1,8 @@
 # Feature flags
 
+Flag tracking waits for its exposure and metric publications. Evaluation keeps
+exposure recording best effort, so a broker failure does not stop evaluation.
+
 A feature flag is a value an SDK reads at runtime: `boolean`, `string`,
 `number` or `json`. It belongs to one project and is served over
 [OFREP](https://openfeature.dev/specification/appendix-c) to any app of that
@@ -58,9 +61,15 @@ authorized by the app's DSN key.
 - **Bucketing** is stateless: a hash of `flagKey:targetingKey` into 1000
   buckets, walked against the weights. The same user gets the same arm for
   the same config; nothing is stored per user.
-- **Config cache**: a project's flags, segments and ETag load in one query
-  into Redis (`flags:<projectId>`). Every OFREP route serves from it, so an
-  SDK request costs two Redis round trips and no Postgres query. Each write
+- **Config cache**: a project's flags, segments and ETag load into Redis
+  (`flags:<projectId>`) on a miss. The load reads them 200 rows at a time
+  (`MAX_LIMIT`), by id, in one repeatable-read transaction, so the pages are one
+  snapshot and a flag never points at a segment the pages missed: a miss costs
+  one query for the project, then a query per page of flags and per page of
+  segments, so a project has no flag or segment limit. Every OFREP route serves
+  from it, so an SDK request costs two Redis round trips and no Postgres
+  query. The whole config still lives in one Redis value, so a very large
+  project makes that value large. Each write
   `forget()`s the tree after its commit, segment creation included: no flag
   serves a new segment yet, but dry-run reads its rules from the tree.
 - **ETag**: a digest of every flag's id, status and `updatedAt`. Segment

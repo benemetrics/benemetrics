@@ -3,9 +3,9 @@ import { Elysia } from "elysia";
 import { api } from "./api";
 import { staticPlugin } from "@elysiajs/static";
 import { initClickHouse, retentionCutoff, retentionDAO } from "clickhouse";
-import { setBucketTtl } from "./s3-ttl";
+import { setBucketTtlWhenReady } from "./s3-ttl";
 import { join } from "node:path";
-import ui from "../frontend/public/index.html";
+import { renderPage } from "../frontend/server";
 import { startAlertSweeper } from "./alerting/sweeper";
 import { startMetricsScraper } from "./domain/prometheus";
 import { issueDAO } from "db/dao/issues";
@@ -23,52 +23,57 @@ const SERVER_PORT = Number(process.env.PORT) || 31337;
 await permissionRuleDAO.setAdminGroup(process.env.OIDC_ADMIN_GROUP ?? "admin");
 await forget(keys.scopes);
 
-export const app = new Elysia({
-  serve: {
-    routes: {
-      // SPA routes render the app shell; API requests are handed back to
-      // Elysia. A bare `/*` native route answers only GET/HEAD and returns a
-      // 405 for any other method whose path it matches, which would shadow
-      // ingestion requests such as `/api/:id/envelope/` (the Sentry SDK
-      // always appends the trailing slash).
-      "/*": ui,
-      "/api/*": (request: Request): Response | Promise<Response> =>
-        app.fetch(request),
-    },
-  },
-})
+export const app = new Elysia()
   // First: its global error mapping applies only to routes registered after
   // it, and the static plugin's routes must answer 404 as JSON too.
   .use(api)
   .use(
     await staticPlugin({
-      assets: join(import.meta.dir, "../frontend/public"),
+      assets: process.env.NODE_ENV === "production" ? join(import.meta.dir, "public") : join(import.meta.dir, "../frontend/public"),
       prefix: "/",
-      bunFullstack: true,
+      alwaysStatic: true,
     }),
-  );
+  )
+  .use(await staticPlugin({
+    assets: process.env.NODE_ENV === "production" ? join(import.meta.dir, "assets") : join(import.meta.dir, "../dist/assets"),
+    prefix: "/assets",
+    alwaysStatic: process.env.NODE_ENV === "production",
+    maxAge: 0,
+    etag: false,
+    headers: { "cache-control": "no-cache" },
+  }))
+  .get("/", ({ request }) => renderPage(request.url))
+  .get("/*", ({ request, status }) => {
+    const path = new URL(request.url).pathname;
+    if (path === "/api" || path.startsWith("/api/") || path.startsWith("/assets/")) return status(404, { error: "Not found" });
+    return renderPage(request.url);
+  });
 
 if (import.meta.main) {
+  try {
+    await initClickHouse();
+  } catch (err) {
+    console.error(
+      "[Server] Failed to initialize required services:",
+      err instanceof Error ? err.message : err,
+    );
+    process.exit(1);
+  }
   app.listen(SERVER_PORT, async () => {
     console.log(`[Server] Sentry backend listening on port ${SERVER_PORT}`);
-    try {
-      await initClickHouse();
-    } catch (err) {
-      console.error(
-        "[Server] Failed to initialize required services:",
-        err instanceof Error ? err.message : err,
-      );
-      process.exit(1);
-    }
     // The bucket lifecycle follows the events TTL and always expires the
     // source map upload chunks; set at boot too, so a new bucket gets both.
-    const { error } = await retentionDAO
+    // Not awaited: it waits for a bucket the chart creates after this boot.
+    void retentionDAO
       .read()
       .then(({ interval }) =>
-        setBucketTtl(interval?.amount ?? 0, interval?.unit ?? "day"),
+        setBucketTtlWhenReady(interval?.amount ?? 0, interval?.unit ?? "day"),
       )
-      .catch((err: Error) => ({ error: err.message }));
-    if (error) console.error(`[s3] Failed to set the bucket lifecycle: ${error}`);
+      .catch((err: Error) => ({ error: err.message }))
+      .then(({ error }) => {
+        if (error)
+          console.error(`[s3] Failed to set the bucket lifecycle: ${error}`);
+      });
     startAlertSweeper();
     startMetricsScraper();
 

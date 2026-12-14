@@ -22,7 +22,6 @@ export const apps = pgTable(
     id: uuid("id")
       .default(sql`uuidv7()`)
       .primaryKey(),
-    // The project delete job removes apps before deleting the inactive project.
     projectId: uuid("project_id").notNull().references(() => projects.id),
     active: boolean("active").notNull().default(true),
     name: text("name").notNull(),
@@ -37,7 +36,6 @@ export const apps = pgTable(
       .$onUpdate(() => sql`now()`),
   },
   (t) => [
-    // A project's apps a page at a time, oldest first.
     index().on(t.projectId, t.id),
     unique().on(t.id, t.platform),
     check(

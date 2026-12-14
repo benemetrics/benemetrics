@@ -95,7 +95,6 @@ export const segmentRoutes = new Elysia<
   .delete(
     "/:id",
     async ({ params: { id }, project }) => {
-      // A segment of another project, or a missing one, is a no-op 200.
       if (await segmentDAO.delete(id, project.id))
         await publishFlagChange(project.id);
     },
@@ -113,7 +112,6 @@ const removedFields = {
   "rolloutPercentage?": "never",
 } as const;
 
-// The DAO's refusals of a flag's own data are the client's error (400).
 function badInput(error: unknown): never {
   if (error instanceof FlagInputError)
     throw status(400, { error: error.message });
@@ -129,7 +127,6 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
       const variants = body.variants ?? [];
       assertVariants(variants, body.type);
       assertValue(body.type, body.value);
-      // A project deleted after the access check: 404, telling no one.
       const created = await assertFound(
         featureFlagDAO
           .create({
@@ -196,10 +193,6 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
       .get("/segments", ({ params: { id }, project }) =>
         segmentDAO.listForFlag(id, project.id),
       )
-      // One statement each, scoped to the project, so they need no lookup
-      // first. The client sends the flag's type (fixed at creation), so the
-      // value and variants are checked here; the statement applies the patch
-      // only if the stored type matches (400 otherwise).
       .patch(
         "/",
         async ({ params: { id }, project, body }) => {
@@ -245,7 +238,6 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
           body: arktype({ status: flagStatusSchema }),
         },
       )
-      // Results, dry-run and promote need the flag before anything else.
       .resolve(async ({ params: { id }, project }) => ({
         flag: await assertFound(featureFlagDAO.findById(id, project.id)),
       }))
@@ -342,7 +334,6 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
   .delete(
     "/:id",
     async ({ params: { id }, project }) => {
-      // A flag of another project, or a missing one, is a no-op 200.
       const result = await featureFlagDAO.delete(id, project.id);
       if (!result) return;
       // Removing a served flag would make SDKs get FLAG_NOT_FOUND; live

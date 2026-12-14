@@ -18,11 +18,7 @@ interface PermissionRuleInput {
   canWrite?: boolean;
 }
 
-// The admin rule (adminRuleId) is left out of every route: it is neither
-// listed, changed nor deleted here.
 export const permissionRuleDAO = {
-  // The rule and its links in one statement; a missing project fails the
-  // link's foreign key (409).
   create: (input: PermissionRuleInput) => {
     const projectIds = input.projectIds ?? [];
     const rule = db.$with("rule").as(
@@ -55,11 +51,6 @@ export const permissionRuleDAO = {
       .then((rows) => ({ ...requiredRow(rows[0]), projectIds }));
   },
 
-  // A page of rules, each with its number of links and its first 8 linked
-  // projects named, in link-index order (project id): 8 index entries and a
-  // count, however many projects a rule links. Raw names in the subqueries:
-  // Drizzle drops table names from columns in a single-table select, which
-  // makes correlated references ambiguous.
   list: (options?: { cursor?: string; limit?: number }) =>
     db
       .select({
@@ -87,7 +78,6 @@ export const permissionRuleDAO = {
       .orderBy(desc(permissionRules.id))
       .limit(cursorLimit(options?.limit)),
 
-  // One rule as the list shows it, to refresh its row after a change.
   findById: (id: string) =>
     db
       .select({
@@ -111,8 +101,6 @@ export const permissionRuleDAO = {
       )
       .then(([row]) => row),
 
-  // A page of the rule's linked projects, in link-index order (project id),
-  // after the cursor. The admin rule's are not listed.
   projects: (id: string, options?: { cursor?: string; limit?: number }) =>
     db
       .select({ id: activeProjects.id, name: activeProjects.name })
@@ -128,10 +116,6 @@ export const permissionRuleDAO = {
       .orderBy(asc(permissionsRulesProjects.projectId))
       .limit(cursorLimit(options?.limit)),
 
-  // One statement: the row, the links it removes and the ones it adds
-  // (already there: kept). A change, not the whole list, so a rule can link
-  // any number of projects. A project in both lists is removed. Undefined
-  // fields are left as they are. An unknown or admin rule changes nothing.
   update: (
     id: string,
     data: Partial<Omit<PermissionRuleInput, "projectIds">> & {
@@ -200,7 +184,6 @@ export const permissionRuleDAO = {
       .then(([row]) => row);
   },
 
-  // The links cascade with the rule.
   delete: (id: string) =>
     db
       .delete(permissionRules)
@@ -208,7 +191,6 @@ export const permissionRuleDAO = {
         and(eq(permissionRules.id, id), ne(permissionRules.id, adminRuleId)),
       ),
 
-  // The admin rule follows OIDC_ADMIN_GROUP; the server sets it on start.
   setAdminGroup: (group: string) =>
     db
       .update(permissionRules)

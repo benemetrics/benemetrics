@@ -5,9 +5,13 @@
 // keep the process alive. Postgres migrations apply on import
 // (see `db/index.ts`); ClickHouse tables are ensured by the API boot, which
 // the chart's wait-for-api gate orders first.
-const { startConsumers, stopConsumers } = await import("./consumer");
+const { healthResponse, startConsumers, stopConsumers } = await import("./consumer");
 const { jobs } = await import("./jobs");
 const { jobHandlers } = await import("./jobs/handlers");
+const health = Bun.serve({
+  port: Number(process.env.HEALTH_PORT) || 8081,
+  fetch: (request) => healthResponse(new URL(request.url).pathname),
+});
 startConsumers();
 // The background jobs (backend/jobs). Safe on any number of processes: each
 // job goes to one worker.
@@ -17,6 +21,7 @@ const shutdown = async () => {
   try {
     await stopConsumers();
     await jobs.stop();
+    await health.stop();
   } finally {
     process.exit(0);
   }

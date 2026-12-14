@@ -38,7 +38,22 @@ describe("server", () => {
       const response = await fetch(`${origin}${path}`);
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toContain("text/html");
+      expect(await response.text()).toContain('src="/assets/main.js"');
     }
+  });
+
+  it("serves built assets and does not fall back to HTML for missing assets", async () => {
+    const js = await fetch(`${origin}/assets/main.js`);
+    expect(js.status).toBe(200);
+    expect(js.headers.get("content-type")).toContain("javascript");
+    const missing = await fetch(`${origin}/assets/missing.js`);
+    expect(missing.status).toBe(404);
+  });
+
+  it("supports HEAD for page requests", async () => {
+    const response = await fetch(`${origin}/overview`, { method: "HEAD" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/html");
   });
 
   it("serves favicon.ico and robots.txt", async () => {

@@ -1,18 +1,21 @@
-import React from "react";
-import { createRoot } from "react-dom/client";
+import React, { useEffect, useState } from "react";
+import { hydrateRoot } from "react-dom/client";
 import { App } from "./src/App";
 import { bootstrapOidc } from "./src/lib/oidc";
 import "./src/styles.css";
 
-const root = createRoot(document.getElementById("root")!);
+const location = window.location.pathname + window.location.search;
 
-// Resolve the OIDC session before rendering: an active provider sends the
-// browser into the authorization-code flow from startup, and the callback
-// exchanges its code before the router reads the URL.
+function ClientApp() {
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  return <App location={hydrated ? undefined : location} />;
+}
+
 void bootstrapOidc().finally(() => {
-  root.render(
+  hydrateRoot(document.getElementById("root")!,
     <React.StrictMode>
-      <App />
+      <ClientApp />
     </React.StrictMode>,
   );
 });

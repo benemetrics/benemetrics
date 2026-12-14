@@ -33,9 +33,6 @@ export const issues = pgTable(
   ],
 );
 
-// Each release in which an event reopened the resolved issue. Kept apart from
-// the issue's status: resolving or ignoring the issue later does not rewrite
-// which releases it regressed in.
 export const issueRegressions = pgTable(
   "issue_regressions",
   {

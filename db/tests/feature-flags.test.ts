@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import type { TargetingRule } from "shared/feature-flags";
 import { projectDAO } from "db/dao/projects";
 import { featureFlagDAO, FlagInputError } from "db/dao/feature-flags";
@@ -719,5 +719,121 @@ describe("flag measurement versions", () => {
     expect(version(await featureFlagDAO.findById(flag.id, project))).toBe(version(edited));
     await segmentDAO.update(segment.id, project, { match: "any" });
     expect(version(await featureFlagDAO.findById(flag.id, project))).not.toBe(version(edited));
+  });
+});
+
+describe("featureFlagDAO.servingConfig", () => {
+  for (const size of [0, 1, 200, 201, 401]) {
+    it(`serves every one of ${size} flags and segments, in id order`, async () => {
+      const project = await projectId();
+      const flagRows =
+        size === 0
+          ? []
+          : await db
+              .insert(featureFlags)
+              .values(
+                Array.from({ length: size }, (_, index) => ({
+                  projectId: project,
+                  key: `flag-${index}`,
+                  type: "boolean",
+                })),
+              )
+              .returning({ id: featureFlags.id });
+      const segmentRows =
+        size === 0
+          ? []
+          : await db
+              .insert(segments)
+              .values(
+                Array.from({ length: size }, (_, index) => ({
+                  projectId: project,
+                  name: `segment-${index}`,
+                })),
+              )
+              .returning({ id: segments.id });
+
+      const config = requiredRow(await featureFlagDAO.servingConfig(project));
+      expect(config.flags.map(({ id }) => id)).toEqual(
+        flagRows.map(({ id }) => id).sort(),
+      );
+      expect(config.segments.map(({ id }) => id)).toEqual(
+        segmentRows.map(({ id }) => id).sort(),
+      );
+    });
+  }
+
+  it("keeps each flag's segments and variants, and each segment's rules", async () => {
+    const project = await projectId();
+    const segment = await createSegment({
+      projectId: project,
+      name: "paid",
+      rules: [{ attribute: "plan", operator: "equals", value: "paid" }],
+    });
+    const flag = await createFlag({
+      projectId: project,
+      key: "multi",
+      type: "string",
+      segments: [segment.id],
+      variants: [
+        { key: "a", name: "A", value: "a", weight: 60 },
+        { key: "b", name: "B", value: "b", weight: 40 },
+      ],
+    });
+
+    const config = requiredRow(await featureFlagDAO.servingConfig(project));
+    expect(config.flags).toEqual([
+      expect.objectContaining({
+        id: flag.id,
+        segments: [segment.id],
+        variants: [
+          { key: "a", name: "A", value: "a", weight: 60 },
+          { key: "b", name: "B", value: "b", weight: 40 },
+        ],
+      }),
+    ]);
+    expect(config.segments).toEqual([
+      {
+        id: segment.id,
+        match: segment.match,
+        rules: [{ attribute: "plan", operator: "equals", value: "paid" }],
+      },
+    ]);
+  });
+
+  it("moves its ETag with a flag on any page, and only then", async () => {
+    const project = await projectId();
+    const rows = await db
+      .insert(featureFlags)
+      .values(
+        Array.from({ length: 250 }, (_, index) => ({
+          projectId: project,
+          key: `flag-${index}`,
+          type: "boolean",
+        })),
+      )
+      .returning({ id: featureFlags.id });
+    const before = await etagOf(project);
+    expect(await etagOf(project)).toBe(before);
+
+    const last = requiredRow(rows.map(({ id }) => id).sort().at(-1));
+    await db
+      .update(featureFlags)
+      .set({ status: "active" })
+      .where(eq(featureFlags.id, last));
+    expect(await etagOf(project)).not.toBe(before);
+  });
+
+  it("reads every page in one repeatable-read transaction", async () => {
+    const project = await projectId();
+    const transaction = spyOn(db, "transaction");
+    try {
+      await featureFlagDAO.servingConfig(project);
+      expect(transaction).toHaveBeenCalledTimes(1);
+      expect(transaction.mock.calls[0]?.[1]).toEqual({
+        isolationLevel: "repeatable read",
+      });
+    } finally {
+      transaction.mockRestore();
+    }
   });
 });

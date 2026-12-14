@@ -39,7 +39,7 @@ x-app-environment: &app-environment
 
 services:
   postgres:
-    image: postgres:18-alpine
+    image: postgres:18.7-alpine3.24
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: mysecretpassword
@@ -53,7 +53,7 @@ services:
   # and drops it after. Throwaway data, so it lives in memory, without
   # durability, which makes creating and filling databases fast.
   postgres-test:
-    image: postgres:18-alpine
+    image: postgres:18.7-alpine3.24
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -71,7 +71,7 @@ services:
       - "5433:5432"
 
   valkey:
-    image: valkey/valkey:8-alpine
+    image: valkey/valkey:8.1.12-alpine3.24
     command: ["valkey-server", "--save", "", "--appendonly", "no"]
     ports:
       - "6379:6379"
@@ -84,7 +84,7 @@ services:
       retries: 5
 
   clickhouse:
-    image: clickhouse/clickhouse-server:latest
+    image: clickhouse/clickhouse-server:26.11.12.3
     environment:
       CLICKHOUSE_SKIP_USER_SETUP: "1"
     ports:
@@ -99,7 +99,7 @@ services:
 
   # JetStream buffers ingested events until ClickHouse consumes them.
   nats:
-    image: nats:latest
+    image: nats:2.15.3
     environment:
       NATS_CLIENT_PORT: "4222"
       NATS_MONITOR_PORT: "8222"
@@ -120,7 +120,7 @@ services:
       - nats_data:/data
 
   rustfs:
-    image: rustfs/rustfs:latest
+    image: rustfs/rustfs:1.0.7
     depends_on:
       rustfs-perms:
         condition: service_completed_successfully
@@ -136,13 +136,13 @@ services:
       - rustfs_data:/data
 
   rustfs-perms:
-    image: alpine
+    image: alpine:3.25.0
     command: chown -R 10001:10001 /data
     volumes:
       - rustfs_data:/data
 
   rustfs-init:
-    image: rustfs/rc:latest
+    image: rustfs/rc:v0.1.38
     depends_on:
       - rustfs
     entrypoint: >
@@ -155,7 +155,7 @@ services:
   # Local identity provider (Keycloak). Realm clients/groups/users are
   # imported from the config below; it speaks plain HTTP for local dev.
   keycloak:
-    image: quay.io/keycloak/keycloak:26.4
+    image: quay.io/keycloak/keycloak:26.4.7
     command: ["start", "--import-realm"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
@@ -183,11 +183,11 @@ services:
   # The API in dev mode: `bun --hot` watches the mounted source tree and
   # reloads on every change. Authentication is OIDC-only via Keycloak.
   backend:
-    image: oven/bun:1
+    image: oven/bun:1.4.5
     working_dir: /usr/src/app
     volumes:
       - .:/usr/src/app
-    command: bun --hot backend/index.ts
+    command: bun run dev
     depends_on:
       postgres:
         condition: service_started

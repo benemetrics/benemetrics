@@ -9,12 +9,6 @@ import { activeApps } from "db/schema/apps";
 import { MAX_LIMIT } from "../cursor";
 
 export const issueDAO = {
-  // Records one occurrence in a single statement. createdAt is the first
-  // occurrence's receive time and never changes. An occurrence received after
-  // the issue was resolved reopens it, clearing resolvedAt as a manual
-  // unresolve does, and records the event's release in issue_regressions
-  // (once per release); an older one processed late does not reopen it.
-  // `regressed` is true only when this call reopened the issue.
   insert: (
     data: {
       appId: string;
@@ -102,8 +96,6 @@ export const issueDAO = {
           )
           .limit(MAX_LIMIT),
 
-  // The issue state the releases page summarizes, with every release the
-  // issue regressed in. Fingerprints go as one JSON parameter, as above.
   findReleaseStates: (appId: string, fingerprints: string[]) =>
     fingerprints.length === 0
       ? Promise.resolve([])
@@ -171,9 +163,6 @@ export const issueDAO = {
       ),
     ),
 
-  // The retention cleanup: a page of issues last seen before the cutoff (up
-  // to 1000), returning how many it deleted; the caller repeats until a
-  // page comes back short.
   deleteStale: async (cutoff: string): Promise<number> =>
     (
       await db

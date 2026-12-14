@@ -16,6 +16,7 @@ import {
   desc,
   eq,
   getColumns,
+  gt,
   inArray,
   lt,
   sql,
@@ -32,7 +33,6 @@ export type FeatureFlagRow = typeof featureFlags.$inferSelect & {
   variants: FeatureFlagVariant[];
 };
 
-// The fields evaluation reads; OFREP serves them from the cache.
 export type ServingFlag = Pick<
   FeatureFlagRow,
   | "id"
@@ -53,8 +53,6 @@ export type FeatureFlagPatch = Partial<
   variants?: FeatureFlagVariant[];
 };
 
-// A write the flag's own data refuses (the route's 400): a segment outside
-// the project, or a patch checked against another type than the flag's.
 export class FlagInputError extends Error {}
 
 const featureFlagWithSegments = {
@@ -107,12 +105,6 @@ async function setVariants(
 }
 
 export const featureFlagDAO = {
-  // One statement: the active project under a share lock (a project delete
-  // waits for it), the requested segments checked against the project, then
-  // the flag, its segment links and variants. Undefined when the project is
-  // gone or inactive (the route's 404); FlagInputError (400) names the
-  // first segment outside the project, and nothing is stored. The column
-  // defaults are restated because `insert … select` cannot use DEFAULT.
   create: async (
     data: Omit<PgInsertValue<typeof featureFlags>, "id"> & {
       id?: string;
@@ -167,8 +159,6 @@ export const featureFlagDAO = {
     return row?.flag ?? undefined;
   },
 
-  // Scoped to the project in the WHERE: a flag of another project is not
-  // found, the same as a missing one.
   findById: (id: string, projectId: string) =>
     selectFlags(
       and(eq(featureFlags.id, id), eq(featureFlags.projectId, projectId)),
@@ -181,7 +171,6 @@ export const featureFlagDAO = {
       and(inArray(featureFlags.id, ids), eq(featureFlags.projectId, projectId)),
     ),
 
-  // The flags page header: how many flags the project has in each status.
   countByStatus: (projectId: string) =>
     db
       .select({
@@ -192,83 +181,104 @@ export const featureFlagDAO = {
       .where(eq(featureFlags.projectId, projectId))
       .groupBy(featureFlags.status),
 
-  // Everything OFREP serves for a project, read in one statement so the
-  // flags, segments and ETag come from the same snapshot. The ETag is a
-  // digest of every flag's id, status and updatedAt; segment and variant
-  // edits bump updatedAt. No row means the project is gone or inactive
-  // (being deleted), so its flags stop serving.
-  servingConfig: async (projectId: string) => {
-    const [row] = await db
-      .select({
-        flags: sql<ServingFlag[]>`coalesce((
-          select jsonb_agg(jsonb_build_object(
-            'id', ${featureFlags.id},
-            'key', ${featureFlags.key},
-            'type', ${featureFlags.type},
-            'value', ${featureFlags.value},
-            'status', ${featureFlags.status},
-            'projectId', ${featureFlags.projectId},
-            'measurementVersion', ${featureFlags.measurementVersion},
-            'segments', coalesce((
-              select jsonb_agg(${flagSegments.segmentId} order by ${flagSegments.position}, ${flagSegments.segmentId})
-              from ${flagSegments}
-              where ${flagSegments.flagId} = ${featureFlags.id}
-            ), '[]'::jsonb),
-            'variants', coalesce((
-              select jsonb_agg(jsonb_build_object(
-                'key', ${flagVariants.key},
-                'name', ${flagVariants.name},
-                'value', ${flagVariants.value},
-                'weight', ${flagVariants.weight}
-              ) order by ${flagVariants.position})
-              from ${flagVariants}
-              where ${flagVariants.flagId} = ${featureFlags.id}
-            ), '[]'::jsonb)
-          ) order by ${featureFlags.id})
-          from ${featureFlags}
-          where ${featureFlags.projectId} = ${projectId}
-        ), '[]'::jsonb)`,
-        segments: sql<ServingSegment[]>`coalesce((
-          select jsonb_agg(jsonb_build_object(
-            'id', ${segments.id},
-            'match', ${segments.match},
-            'rules', coalesce((
-              select jsonb_agg(jsonb_build_object(
-                'attribute', ${segmentRules.attribute},
-                'operator', ${segmentRules.operator},
-                'value', ${segmentRules.value}
-              ) order by ${segmentRules.position})
-              from ${segmentRules}
-              where ${segmentRules.segmentId} = ${segments.id}
-            ), '[]'::jsonb)
-          ))
-          from ${segments}
-          where ${segments.projectId} = ${projectId}
-        ), '[]'::jsonb)`,
-        etag: sql<string>`(
-          select '"' || md5(coalesce(string_agg(${featureFlags.id}::text || ':' || ${featureFlags.status} || ':' || ${featureFlags.updatedAt}::text, '|' order by ${featureFlags.id}), '')) || '"'
-          from ${featureFlags}
-          where ${featureFlags.projectId} = ${projectId}
-        )`,
-      })
-      .from(activeProjects)
-      .where(eq(activeProjects.id, projectId));
-    return row;
-  },
+  servingConfig: (projectId: string) =>
+    db.transaction(
+      async (tx) => {
+        const [project] = await tx
+          .select({ id: activeProjects.id })
+          .from(activeProjects)
+          .where(eq(activeProjects.id, projectId));
+        if (!project) return undefined;
 
-  // The PATCH, in one statement: the flag in the project, only if it has
-  // the `type` the patch was checked against (the route validates the value
-  // and variants for it), and the segments checked against the project, as
-  // in create. A given list of segments or variants replaces the flag's:
-  // rows left out are deleted, the others upserted (disjoint rows, so the
-  // sub-statements never touch one row twice). Undefined when the flag is
-  // not in the project (404); FlagInputError (400) when its type differs or
-  // a segment is outside the project, and nothing is stored.
-  //
-  // Repeatable read: a statement reads one snapshot, so under read committed
-  // two PATCHes at once could each miss the links the other inserted and
-  // leave the union. Here the second fails on the flag row the first changed
-  // (40001), and runs again on the new snapshot.
+        const flags: ServingFlag[] = [];
+        const stamps: string[] = [];
+        for (let after: string | undefined; ; ) {
+          const page = await tx
+            .select({
+              flag: sql<ServingFlag>`jsonb_build_object(
+                'id', ${featureFlags.id},
+                'key', ${featureFlags.key},
+                'type', ${featureFlags.type},
+                'value', ${featureFlags.value},
+                'status', ${featureFlags.status},
+                'projectId', ${featureFlags.projectId},
+                'measurementVersion', ${featureFlags.measurementVersion},
+                'segments', coalesce((
+                  select jsonb_agg(${flagSegments.segmentId} order by ${flagSegments.position}, ${flagSegments.segmentId})
+                  from ${flagSegments}
+                  where ${flagSegments.flagId} = ${featureFlags.id}
+                ), '[]'::jsonb),
+                'variants', coalesce((
+                  select jsonb_agg(jsonb_build_object(
+                    'key', ${flagVariants.key},
+                    'name', ${flagVariants.name},
+                    'value', ${flagVariants.value},
+                    'weight', ${flagVariants.weight}
+                  ) order by ${flagVariants.position})
+                  from ${flagVariants}
+                  where ${flagVariants.flagId} = ${featureFlags.id}
+                ), '[]'::jsonb)
+              )`,
+              stamp: sql<string>`${featureFlags.id}::text || ':' || ${featureFlags.status} || ':' || ${featureFlags.updatedAt}::text`,
+            })
+            .from(featureFlags)
+            .where(
+              and(
+                eq(featureFlags.projectId, projectId),
+                after ? gt(featureFlags.id, after) : undefined,
+              ),
+            )
+            .orderBy(featureFlags.id)
+            .limit(MAX_LIMIT);
+          for (const { flag, stamp } of page) {
+            flags.push(flag);
+            stamps.push(stamp);
+          }
+          after = page.at(-1)?.flag.id;
+          if (page.length < MAX_LIMIT) break;
+        }
+
+        const servingSegments: ServingSegment[] = [];
+        for (let after: string | undefined; ; ) {
+          const page = await tx
+            .select({
+              segment: sql<ServingSegment>`jsonb_build_object(
+                'id', ${segments.id},
+                'match', ${segments.match},
+                'rules', coalesce((
+                  select jsonb_agg(jsonb_build_object(
+                    'attribute', ${segmentRules.attribute},
+                    'operator', ${segmentRules.operator},
+                    'value', ${segmentRules.value}
+                  ) order by ${segmentRules.position})
+                  from ${segmentRules}
+                  where ${segmentRules.segmentId} = ${segments.id}
+                ), '[]'::jsonb)
+              )`,
+            })
+            .from(segments)
+            .where(
+              and(
+                eq(segments.projectId, projectId),
+                after ? gt(segments.id, after) : undefined,
+              ),
+            )
+            .orderBy(segments.id)
+            .limit(MAX_LIMIT);
+          servingSegments.push(...page.map(({ segment }) => segment));
+          after = page.at(-1)?.segment.id;
+          if (page.length < MAX_LIMIT) break;
+        }
+
+        return {
+          flags,
+          segments: servingSegments,
+          etag: `"${new Bun.CryptoHasher("md5").update(stamps.join("|")).digest("hex")}"`,
+        };
+      },
+      { isolationLevel: "repeatable read" },
+    ),
+
   update: async (
     id: string,
     projectId: string,
@@ -379,11 +389,6 @@ export const featureFlagDAO = {
     }
   },
 
-  // A status change, in one statement. Archived is final: the condition sits
-  // in the UPDATE's WHERE, so a flag archived concurrently is never revived.
-  // Undefined when the flag is not in the project (404); `flag` is null when
-  // it is archived (400). Repeatable read, as for update, so the returned
-  // segments and variants are those of the row it changed.
   setStatus: async (
     id: string,
     projectId: string,
@@ -423,10 +428,6 @@ export const featureFlagDAO = {
     }
   },
 
-  // Promote's read-merge-write under a row lock: the winner's value comes
-  // from the stored variants. Two concurrent writes queue on `FOR UPDATE`,
-  // so the second merges onto the first's result. The lock is scoped to the
-  // project: a flag of another project is not found (undefined).
   updateMerged: async (
     id: string,
     projectId: string,
@@ -478,8 +479,6 @@ export const featureFlagDAO = {
       );
     }
 
-    // Newest first by id (a uuidv7, so creation order): edits never move a
-    // flag, and the cursor is the last row's id.
     return await selectFlags(
       and(scope, ...filters, whereNotNull(lt, featureFlags.id, options.cursor)),
     )
@@ -487,9 +486,6 @@ export const featureFlagDAO = {
       .limit(limit);
   },
 
-  // Only drafts: the status check sits in the DELETE's WHERE so a flag
-  // activated concurrently is never removed. One statement returns the flag
-  // as it stood and whether it went; no row means it was never in the project.
   delete: async (id: string, projectId: string) => {
     const deleted = db.$with("deleted").as(
       db
@@ -516,9 +512,6 @@ export const featureFlagDAO = {
     return row;
   },
 
-  // The project delete job's step: up to 200 of a deleted project's flags,
-  // with their variants and segment links (cascade). Returns their ids,
-  // none once all are gone; a live project's flags are never taken.
   deleteByProject: (projectId: string) =>
     db
       .delete(featureFlags)

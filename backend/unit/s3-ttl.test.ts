@@ -5,7 +5,7 @@ import {
   PutBucketLifecycleConfigurationCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
-import { setBucketTtl } from "../s3-ttl";
+import { setBucketTtl, setBucketTtlWhenReady } from "../s3-ttl";
 
 const bucket = process.env.S3_BUCKET ?? "benemetrics";
 
@@ -65,5 +65,37 @@ describe("setBucketTtl", () => {
     const failed = await setBucketTtl(1, "day");
     expect(failed.ttlDays).toBeNull();
     expect(failed.error).toBeString();
+  });
+});
+
+describe("setBucketTtlWhenReady", () => {
+  const missing = Object.assign(
+    new Error("The specified bucket does not exist"),
+    { name: "NoSuchBucket" },
+  );
+
+  it("tries again until the bucket exists", async () => {
+    const send = spyOn(S3Client.prototype, "send")
+      .mockRejectedValueOnce(missing as never)
+      .mockRejectedValueOnce(missing as never)
+      .mockResolvedValue({} as never);
+    expect(await setBucketTtlWhenReady(1, "day", { delayMs: 1 })).toEqual({
+      bucket,
+      ttlDays: 1,
+      error: null,
+    });
+    expect(send).toHaveBeenCalledTimes(3);
+  });
+
+  it("gives up after its attempts and reports the last failure", async () => {
+    const send = spyOn(S3Client.prototype, "send").mockRejectedValue(
+      missing as never,
+    );
+    const result = await setBucketTtlWhenReady(1, "day", {
+      attempts: 4,
+      delayMs: 1,
+    });
+    expect(result.error).toBe("The specified bucket does not exist");
+    expect(send).toHaveBeenCalledTimes(4);
   });
 });

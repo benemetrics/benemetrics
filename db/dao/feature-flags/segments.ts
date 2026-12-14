@@ -83,9 +83,6 @@ export const segmentDAO = {
       )
       .orderBy(flagSegments.position),
 
-  // One statement: the active project under a share lock (a project delete
-  // waits for it), then the segment and its rules. Undefined when the
-  // project is gone or inactive (the route's 404).
   create: async (
     data: Omit<SegmentInsert, "id"> & {
       id?: string;
@@ -123,17 +120,6 @@ export const segmentDAO = {
         )
     ).map((row) => row.id),
 
-  // The PATCH, in one statement, scoped to the project: a segment of
-  // another project is not found (undefined), the same as a missing one.
-  // Given rules replace the segment's by position: positions past the new
-  // count are deleted, the others upserted (disjoint rows). A new audience
-  // (rules or match) bumps every linked flag's updatedAt, so ETags move and
-  // SSE clients refetch.
-  //
-  // Repeatable read, as for featureFlagDAO.update: under read committed two
-  // PATCHes at once could each miss the rules the other wrote. Here the
-  // second fails on the segment row the first changed (40001) and runs
-  // again on the new snapshot.
   update: async (id: string, projectId: string, patch: SegmentPatch) => {
     const hasRules = patch.rules !== undefined;
     const audienceChanged = hasRules || patch.match !== undefined;
@@ -188,10 +174,6 @@ export const segmentDAO = {
     }
   },
 
-  // One statement deletes the segment and touches every linked flag: its
-  // audience changes, so its version must move even when another segment
-  // remains. The touch reads flag_segments as it stood before the delete
-  // cascades. Returns whether the segment was in the project and went.
   delete: async (id: string, projectId: string) => {
     const deleted = db.$with("deleted").as(
       db
@@ -226,8 +208,6 @@ export const segmentDAO = {
     return rows.length > 0;
   },
 
-  // Each segment carries how many flags target it, so the UI never needs
-  // every flag to show it.
   list: (options: { projectId: string; cursor?: string; limit?: number }) =>
     db
       .select({
@@ -247,9 +227,6 @@ export const segmentDAO = {
       .orderBy(desc(segments.id))
       .limit(cursorLimit(options.limit)),
 
-  // The project delete job's step: up to 200 of a deleted project's
-  // segments, with their rules and flag links (cascade). Returns their ids,
-  // none once all are gone; a live project's segments are never taken.
   deleteByProject: (projectId: string) =>
     db
       .delete(segments)

@@ -2,6 +2,7 @@ import {
   PutBucketLifecycleConfigurationCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
+import { s3Credentials } from "./s3-credentials";
 
 // A second S3 client, purpose-built for bucket lifecycle (TTL) management.
 // The object-store client (`objectStore` in object-store.ts, bun's S3Client)
@@ -10,10 +11,7 @@ import {
 const s3Ttl = new S3Client({
   endpoint: process.env.S3_ENDPOINT ?? "http://localhost:9100",
   region: process.env.S3_REGION ?? "us-east-1",
-  credentials: {
-    accessKeyId: process.env.S3_ACCESS_KEY_ID ?? "rustfsadmin",
-    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? "rustfsadmin",
-  },
+  credentials: s3Credentials,
   // Bun-compatible / RustFS / MinIO endpoints are not AWS; path-style is
   // required so the bucket is addressed in the URL path, not as a subdomain.
   forcePathStyle: true,
@@ -82,5 +80,17 @@ export async function setBucketTtl(
       ttlDays: null,
       error: err?.message ?? "Failed to set the S3 bucket TTL.",
     };
+  }
+}
+
+export async function setBucketTtlWhenReady(
+  amount: number,
+  unit: "day" | "week" | "month" | "year",
+  { attempts = 60, delayMs = 5_000 } = {},
+) {
+  for (let attempt = 1; ; attempt++) {
+    const result = await setBucketTtl(amount, unit);
+    if (!result.error || attempt >= attempts) return result;
+    await Bun.sleep(delayMs);
   }
 }

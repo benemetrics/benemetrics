@@ -13,9 +13,6 @@ import { whereNotNull } from "db/utils";
 import { projects, activeProjects } from "db/schema/project";
 
 export const alertChannelDAO = {
-  // Inserted from the project row under a share lock: a project delete
-  // waits for the insert to commit (and its job then deletes the channel
-  // too), and a project already deleted adds nothing (undefined, a 404).
   create: async (data: { name: string; type: string; projectId: string; config?: Record<string, unknown> }) => {
     const [created] = await db.execute<{
       id: string; name: string; type: AlertChannelType; projectId: string; updatedAt: string; config: Record<string, unknown>; secretsConfigured: string[];
@@ -28,8 +25,6 @@ export const alertChannelDAO = {
     return created;
   },
 
-  // Notification delivery: a deleted project's channels deliver nothing
-  // from the delete on, before its job reaches them.
   findById: (id: string) =>
     db
       .select({ ...channelWithConfigFields, config: channelConfig(sql`${alertChannels.id}`, sql`${alertChannels.type}`, true) })
@@ -139,8 +134,6 @@ export const alertChannelDAO = {
       .orderBy(desc(alertChannels.id))
       .limit(cursorLimit(page.limit)),
 
-  // A page of the project's channels (up to 200, in id order, after
-  // `after`), for a rule that targets them all.
   listIdentities: (projectId: string, after?: string, conn: DbConn = db) =>
     conn
       .select({
@@ -158,10 +151,6 @@ export const alertChannelDAO = {
       .orderBy(alertChannels.id)
       .limit(MAX_LIMIT),
 
-  // The project delete job's step: up to 200 of a deleted project's
-  // channels, with their configuration, secrets and rule targets (cascade).
-  // Returns their ids, none once all are gone; a live project's channels
-  // are never taken.
   deleteByProject: (projectId: string) =>
     db
       .delete(alertChannels)

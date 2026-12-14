@@ -193,11 +193,15 @@ describe("webhook notifier", () => {
 
   it("reports connection and status failures", async () => {
     mockFetch(async () => {
-      throw new Error("boom");
+      throw new Error("connection failed for https://example.test/private-token");
     });
-    await expect(
-      sendWebhook(notification, { url: "http://127.0.0.1/" }),
-    ).rejects.toThrow("webhook 127.0.0.1 failed to connect");
+    try {
+      await sendWebhook(notification, { url: "http://127.0.0.1/" });
+      throw new Error("expected delivery failure");
+    } catch (error) {
+      expect((error as Error).message).toContain("webhook 127.0.0.1 failed to connect");
+      expect((error as Error).message).not.toContain("private-token");
+    }
 
     mockFetch(async () => jsonResponse({}, 400));
     await expect(

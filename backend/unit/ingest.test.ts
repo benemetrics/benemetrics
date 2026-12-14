@@ -6,6 +6,7 @@ import type { BenemetricsEventMessage } from "../protocol/events";
 import * as objectStoreModule from "../object-store";
 import * as sourceMaps from "../source-maps";
 import { replayObjectPrefix } from "../domain/ingest";
+import { NatsPayloadTooLargeError, NatsPublishError } from "../nats-bucket";
 
 const projectId = "0190f5a0-0000-7000-8000-000000000001";
 const appId = "0190f5a0-0000-7000-8000-00000000000a";
@@ -37,6 +38,40 @@ const stored = (pushed: ReturnType<typeof sdkApp>["pushed"]) =>
     .map(([, message]) => message as BenemetricsEventMessage);
 
 describe("ingest input", () => {
+  it("waits for event, live and metric acknowledgements before answering", async () => {
+    const { pushed, samples } = sdkApp();
+    const eventAck = Promise.withResolvers<void>();
+    const liveAck = Promise.withResolvers<void>();
+    const metricAck = Promise.withResolvers<void>();
+    pushed.mockImplementation((subject) => (subject.startsWith(TOPICS.LIVE) ? liveAck.promise : eventAck.promise) as never);
+    samples.mockReturnValue(metricAck.promise as never);
+    let completed = false;
+    const response = ingest("store/", '{"message":"test"}').then((value) => { completed = true; return value; });
+    await Bun.sleep(10);
+    expect(pushed).toHaveBeenCalledTimes(2);
+    expect(samples).toHaveBeenCalled();
+    expect(completed).toBe(false);
+    eventAck.resolve();
+    liveAck.resolve();
+    await Bun.sleep(0);
+    expect(completed).toBe(false);
+    metricAck.resolve();
+    expect((await response).status).toBe(200);
+  });
+
+  it("returns 503 when a batch publish fails", async () => {
+    const { pushed } = sdkApp();
+    pushed.mockImplementation((subject) => (subject.startsWith(TOPICS.EVENTS)
+      ? Promise.reject(new NatsPublishError(new Error("down")))
+      : Promise.resolve()) as never);
+    expect((await ingest("store/", '{"message":"test"}')).status).toBe(503);
+  });
+
+  it("returns 413 when a telemetry row exceeds the broker limit", async () => {
+    const { pushed } = sdkApp();
+    pushed.mockImplementation(() => Promise.reject(new NatsPayloadTooLargeError()) as never);
+    expect((await ingest("store/", '{"message":"test"}')).status).toBe(413);
+  });
   it("keeps generated IDs stable for later events on envelope retries", async () => {
     const { pushed } = sdkApp();
     const body = (id: string) => [

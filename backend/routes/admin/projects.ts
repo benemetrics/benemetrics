@@ -19,8 +19,6 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
       "description?": projectDescription,
     }),
   })
-  // Every project, searched by name prefix, for the permission pickers;
-  // `source` (a rule or grant) marks the projects it links.
   .get(
     "/search",
     ({ query: { q, ...page } }) => projectDAO.search(q ?? "", page),
@@ -39,12 +37,6 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
     { params: arktype({ projectId: "string.uuid" }) },
     (project) =>
       project
-        // Marked inactive, with its links removed, in the statement that
-        // queues its job (backend/jobs), which deletes its flags, segments,
-        // channels and apps, whatever their number, then the project, and
-        // with `purge` its purge, an hour later. The purge is asked with the
-        // delete: a repeat changes nothing, so it queues nothing and forgets
-        // nothing. Forgetting its flag config stops OFREP serving it at once.
         .delete(
           "/",
           async ({ params: { projectId }, query }) => {
@@ -61,9 +53,6 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
           },
           { query: arktype({ purge: "'true' | 'false'?" }) },
         )
-        // The copy at once, in the statement that queues its job
-        // (backend/jobs), which copies its apps a page at a time, whatever
-        // their number.
         .post(
           "/duplicate",
           ({ params: { projectId: sourceId }, body }) =>

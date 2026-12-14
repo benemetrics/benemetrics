@@ -139,7 +139,6 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
     },
     { params: ruleParams },
   )
-  // The app's measurement names, by prefix (`q`), for the rule editor.
   .get(
     "/measurements",
     ({ app, query: { q, ...page } }) =>
@@ -266,7 +265,6 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
       }),
     },
   )
-  // The app's live events, as `/events` returns them (see `live`).
   .get(
     "/events/live",
     async function* ({ app, query: { since }, request, server, set }) {

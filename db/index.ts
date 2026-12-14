@@ -6,7 +6,21 @@ import { cleanupLegacyOrphans } from "./upgrade-cleanup";
 // a database of its own (db/test-database.ts).
 if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
 export const db = drizzle(process.env.DATABASE_URL);
-const migrationConnection = await db.$client.reserve();
+const attempts = Number(process.env.INIT_RETRY_ATTEMPTS) || 5;
+const delayMs = Number(process.env.INIT_RETRY_DELAY_MS) || 1000;
+let migrationConnection: Awaited<ReturnType<typeof db.$client.reserve>>;
+for (let attempt = 1; ; attempt++) {
+  try {
+    migrationConnection = await db.$client.reserve();
+    break;
+  } catch (error) {
+    if (attempt >= attempts) throw error;
+    console.error(
+      `[db] Postgres is not ready, retrying (${attempt}/${attempts}): ${error instanceof Error ? error.message : error}`,
+    );
+    await Bun.sleep(delayMs);
+  }
+}
 try {
   await migrationConnection`SELECT pg_advisory_lock(hashtext('benemetrics-postgres-migrations'))`;
   await cleanupLegacyOrphans(migrationConnection);

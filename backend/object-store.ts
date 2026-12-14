@@ -1,4 +1,5 @@
 import { S3Client } from "bun";
+import { s3Credentials } from "./s3-credentials";
 
 // The bucket holds the replays (`replays/<projectId>/<appId>/...`), the
 // source map bodies (`sourcemaps/<appId>/<checksum>`) and the source map
@@ -8,8 +9,7 @@ export function objectStore(): S3Client {
   return new S3Client({
     bucket: process.env.S3_BUCKET ?? "benemetrics",
     endpoint: process.env.S3_ENDPOINT ?? "http://localhost:9100",
-    accessKeyId: process.env.S3_ACCESS_KEY_ID ?? "rustfsadmin",
-    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? "rustfsadmin",
+    ...s3Credentials,
     region: process.env.S3_REGION ?? "us-east-1",
   });
 }

@@ -129,14 +129,11 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
           channel.config,
         );
         return { result: { ...base, ok: true } };
-      } catch (error) {
+      } catch {
         // The detail stays in the server log: echoing upstream status
         // text or connection errors would turn the test endpoint into a
         // port/status oracle for the internal network.
-        console.error(
-          `[alerting] test delivery failed via ${channel.type} channel "${channel.name}":`,
-          error instanceof Error ? error.message : error,
-        );
+        console.error(`[alerting] test delivery failed for ${channel.type} channel ${channel.id}`);
         return {
           result: { ...base, ok: false, error: "delivery failed" },
         };
@@ -148,22 +145,15 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
     ...(await assertFound(projectDAO.findById(id))),
     canWrite: project.writable,
   }))
-  // A copy's duplication progress while its job runs (`{ copied,
-  // remaining }`); 404 once it is done, or for a project not being copied.
   .get("/duplication", ({ params: { projectId: id } }) =>
     assertFound(projectDAO.duplication(id)),
   )
-  // The project's events since `since` (the browser picks it: the last day
-  // on the projects pages), counted over the last 24 hours at most.
   .get(
     "/events/count",
     ({ params: { projectId: id }, query: { since } }) =>
       eventsDAO.countProjectEvents(id, since),
     { query: arktype({ since: "string.date.iso" }) },
   )
-  // The latest release of each listed app of the project (a page of its
-  // apps, at most 200): a row per listed app with events or sessions, its
-  // release empty when none carries one.
   .get(
     "/releases",
     ({ params: { projectId: id }, query: { appIds } }) =>
@@ -198,11 +188,6 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
       }),
     },
   )
-  // Deleted at once, in the statement that queues its job (backend/jobs),
-  // which deletes the app's issues and source maps a page at a time, and
-  // with `purge` its purge, an hour later. The purge is asked with the
-  // delete: a repeat, an unknown id or another project's app deletes
-  // nothing, so it queues nothing.
   .delete(
     "/apps/:appId",
     async ({ params: { projectId, appId }, query }) =>

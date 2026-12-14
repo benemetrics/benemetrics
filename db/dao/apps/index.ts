@@ -30,10 +30,6 @@ const activeAppPublicFields = {
 };
 
 export const appDAO = {
-  // A project holds any number of apps. The insert reads the project row
-  // under a share lock, so a project delete waits for it to commit (and
-  // its job then deletes the app too), and a project already deleted adds
-  // nothing (undefined).
   create: (data: Pick<AppInsert, "projectId" | "name" | "platform">) =>
     db
       .insert(apps)
@@ -59,8 +55,6 @@ export const appDAO = {
       .where(eq(activeApps.id, id))
       .then(([row]) => row),
 
-  // The ingest app: its log setup rides along, so one cached value serves
-  // the envelope routes and the log route.
   findByPublicKey: (publicKey: string) =>
     db
       .select({
@@ -71,7 +65,6 @@ export const appDAO = {
         logConfig: appServices.logConfig,
       })
       .from(activeApps)
-      // A deleted project's apps take no more events.
       .innerJoin(activeProjects, eq(activeProjects.id, activeApps.projectId))
       .leftJoin(appServices, eq(appServices.appId, activeApps.id))
       .where(eq(activeApps.publicKey, publicKey))
@@ -93,7 +86,6 @@ export const appDAO = {
     db
       .select({
         ...activeAppPublicFields,
-        // Counted up to 1000 (shown as "1,000+").
         openIssues: sql<number>`(select count(*)::int from (select 1 from issues i
           where i.app_id = active_apps.id and i.status = 'unresolved' limit 1000) i)`,
       })
@@ -118,12 +110,6 @@ export const appDAO = {
       })
       .then(([row]) => row),
 
-  // Deactivate the app within its project and return its keys for `forgetApps`.
-  // The same statement
-  // queues, from the deleted row, the app delete job (its issues and source
-  // maps, see deleteIssues) and, given `purgeAfterMs`, its purge, due then:
-  // the jobs commit with the delete, and a delete that finds no row (a
-  // repeat, another project's app, an unknown id) queues nothing.
   delete: (
     id: string,
     projectId: string,
@@ -254,7 +240,6 @@ export const appDAO = {
       .then(([row]) => row);
   },
 
-  // The app delete job: a page of a deleted app's issues (up to 1000).
   deleteIssues: (appId: string) =>
     db
       .delete(issues)
@@ -298,10 +283,6 @@ export const appServiceDAO = {
       .then(([row]) => requiredRow(row));
   },
 
-  // Claims up to 200 due scrapes (marks them scraped now); the scraper
-  // claims again until a claim comes back short. A deleted project's apps
-  // are never due. `skip locked`: replicas claiming at once split the due
-  // scrapes instead of waiting on each other.
   claimDueScrapes: () =>
     db
       .update(appServices)
@@ -354,14 +335,11 @@ export const appSdkDAO = {
     db
       .select({ appId: appSdks.appId })
       .from(appSdks)
-      // A deleted project's apps take no more uploads.
       .innerJoin(activeApps, eq(activeApps.id, appSdks.appId))
       .innerJoin(activeProjects, eq(activeProjects.id, activeApps.projectId))
       .where(eq(appSdks.tokenHash, tokenHash))
       .then(([row]) => row),
 
-  // A new token for the app, in one statement with the app's lookup:
-  // undefined for no app (404), null for a service app (no source maps).
   rotateToken: async (appId: string) => {
     const token = `smt_${crypto.randomUUID().replaceAll("-", "")}`;
     const tokenHash = Bun.SHA256.hash(token, "hex");

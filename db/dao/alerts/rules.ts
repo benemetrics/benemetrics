@@ -99,8 +99,6 @@ export const alertRuleDAO = {
       .orderBy(desc(alertRules.id))
       .limit(cursorLimit(options.limit)),
 
-  // A page of the app's enabled rules of one trigger (up to 200, in id
-  // order, after `after`). A deleted project's apps send no more alerts.
   listEnabled: (
     appId: string,
     trigger: AlertTrigger,
@@ -121,9 +119,6 @@ export const alertRuleDAO = {
       .orderBy(alertRules.id)
       .limit(MAX_LIMIT),
 
-  // The sweeper: a page of the apps with an enabled threshold rule (up to
-  // 200, in app id order, after `after`). A deleted project's apps are
-  // skipped: they send no more alerts.
   listThresholdApps: (after?: string) =>
     db
       .selectDistinct({ appId: alertRules.appId, projectId: activeApps.projectId })

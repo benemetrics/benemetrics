@@ -17,9 +17,6 @@ export const projects = pgTable(
       .default(sql`now()`)
       .$onUpdate(() => sql`now()`),
   },
-  // The admin project search: a name prefix, case-insensitive, in name
-  // order. A btree in C collation serves the prefix as a range for any
-  // length, empty and one letter included, which a trigram index cannot.
   (t) => [
     index("projects_search_index").on(sql`lower(${t.name}) collate "C"`, t.id),
   ],

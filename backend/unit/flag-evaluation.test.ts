@@ -330,7 +330,7 @@ function sdkApp(flags: FeatureFlagRow[] = [], etag = '"v1"') {
     segments: [{ id: audience, match: "all", rules: [] }],
     etag,
   });
-  return { config, push: spyOn(metrics, "push").mockReturnValue() };
+  return { config, push: spyOn(metrics, "push").mockResolvedValue() };
 }
 
 describe("OFREP evaluation", () => {

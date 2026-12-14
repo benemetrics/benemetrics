@@ -20,8 +20,6 @@ export const projectDAO = {
     const project = db
       .$with("project")
       .as(db.insert(projects).values(data).returning(projectPublicFields));
-    // Linked to the admin rule in the same statement, so admins reach the
-    // new project like any other linked project.
     const adminLink = db.$with("admin_link").as(
       db.insert(permissionsRulesProjects).select(
         db
@@ -41,9 +39,6 @@ export const projectDAO = {
       .then((rows) => requiredRow(rows[0]));
   },
 
-  // The copy of a project, its admin link and the duplicate job that copies
-  // its apps (copyApps), in one statement, so the job commits with the copy.
-  // No source: undefined (404), and no job.
   duplicate: (
     sourceId: string,
     overrides: { name?: string; description?: string },
@@ -68,8 +63,6 @@ export const projectDAO = {
         )
         .returning(projectPublicFields),
     );
-    // Linked to the admin rule in the same statement, so admins reach the
-    // new project like any other linked project.
     const adminLink = db.$with("admin_link").as(
       db.insert(permissionsRulesProjects).select(
         db
@@ -215,7 +208,6 @@ export const projectDAO = {
       .select({
         ...activeProjectPublicFields,
         appCount: sql<number>`(select count(*)::int from active_apps a where a.project_id = active_projects.id)`,
-        // Counted up to 1000 (shown as "1,000+").
         openIssues: sql<number>`(select count(*)::int from (select 1 from active_apps a join issues i on i.app_id = a.id
           where a.project_id = active_projects.id and i.status = 'unresolved' limit 1000) i)`,
         flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = active_projects.id)`,
@@ -246,7 +238,6 @@ export const projectDAO = {
       .select({
         ...activeProjectPublicFields,
         appCount: sql<number>`(select count(*)::int from active_apps a where a.project_id = active_projects.id)`,
-        // Counted up to 1000 (shown as "1,000+").
         openIssues: sql<number>`(select count(*)::int from (select 1 from active_apps a join issues i on i.app_id = a.id
           where a.project_id = active_projects.id and i.status = 'unresolved' limit 1000) i)`,
         flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = active_projects.id)`,
@@ -304,13 +295,6 @@ export const projectDAO = {
       .orderBy(sql`lower(${activeProjects.name}) collate "C"`, activeProjects.id)
       .limit(cursorLimit(page.limit)),
 
-  // Mark the project inactive, remove its access links, and queue its jobs
-  // atomically. The worker removes its children before the project row. The same statement
-  // queues it from the deleted row, and given `purgeAfterMs` the project's
-  // purge, due then: the jobs commit with the delete, and a delete that
-  // finds no row (a repeat, an unknown id) queues nothing. Returns the
-  // deleted row's id, if any. The links' tables hold one row per (source,
-  // project), so their cascade is bounded by the number of sources.
   delete: (id: string, purgeAfterMs?: number) => {
     const gone = db.$with("gone").as(
       db

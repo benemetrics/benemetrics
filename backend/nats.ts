@@ -13,70 +13,31 @@ import { natsFlagExposures } from "clickhouse/schema/flag-exposures";
 import { natsFlagMetrics } from "clickhouse/schema/flag-metrics";
 import { natsMetrics } from "clickhouse/schema/metrics";
 import { STREAMS, TOPICS } from "./topics";
-
-class Bucket {
-  private buffers = new Map<string, unknown[]>();
-  private timer: ReturnType<typeof setInterval>;
-  private stopped = false;
-  private inflight = new Set<Promise<void>>();
-
-  constructor() {
-    this.timer = setInterval(() => {
-      const task = this.commit().catch((error) => {
-        // A close during shutdown cancels in-flight publishes; that is
-        // expected, so only report real publish failures.
-        if (!this.stopped) console.error("[nats] publish failed:", error);
-      });
-      this.inflight.add(task);
-      void task.finally(() => this.inflight.delete(task));
-    }, 100);
-  }
-
-  stop(): void {
-    this.stopped = true;
-    clearInterval(this.timer);
-    this.buffers.clear();
-  }
-
-  async drain(): Promise<void> {
-    await Promise.allSettled([...this.inflight]);
-  }
-
-  private commit = async () => {
-    const pending = [...this.buffers];
-    this.buffers = new Map();
-    for (const [subject, batch] of pending) {
-      if (batch.length === 0) continue;
-      // JSONEachRow: one object per line, each ending in a newline, so the
-      // messages of a live stream concatenate into lines too. Samples arrive
-      // batched per ingest (arrays), so flatten first — otherwise two
-      // ingests sharing a tick merge into an unparsable multi-line array
-      // batch that ClickHouse drops.
-      await natsStream.publish(
-        subject,
-        batch
-          .flatMap((event) => (Array.isArray(event) ? event : [event]))
-          .map((row) => `${JSON.stringify(row)}\n`)
-          .join(""),
-      );
-    }
-  };
-
-  push(subject: string, data: unknown): void {
-    const batch = this.buffers.get(subject);
-    if (batch) batch.push(data);
-    else this.buffers.set(subject, [data]);
-  }
-}
+import { Bucket } from "./nats-bucket";
 
 export { STREAMS, TOPICS } from "./topics";
 export { STREAM_CONSUMERS as CONSUMERS };
 
-export const nats = await connect({
-  servers: env.NATS_SERVERS,
-  user: env.NATS_AUTH_USER,
-  pass: env.NATS_AUTH_PASSWORD,
-});
+// `waitOnFirstConnect` never gives up, so the attempts are counted here.
+const attempts = Number(env.INIT_RETRY_ATTEMPTS) || 5;
+const delayMs = Number(env.INIT_RETRY_DELAY_MS) || 1000;
+export const nats = await (async () => {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await connect({
+        servers: env.NATS_SERVERS,
+        user: env.NATS_AUTH_USER,
+        pass: env.NATS_AUTH_PASSWORD,
+      });
+    } catch (error) {
+      if (attempt >= attempts) throw error;
+      console.error(
+        `[nats] NATS is not ready, retrying (${attempt}/${attempts}): ${error instanceof Error ? error.message : error}`,
+      );
+      await Bun.sleep(delayMs);
+    }
+  }
+})();
 
 export const manager = await jetstreamManager(nats);
 
@@ -235,9 +196,9 @@ for (const { stream, name, subject, maxDeliver } of consumerConfigs) {
   }
 }
 
-export const events = new Bucket();
+export const events = new Bucket((subject, payload) => natsStream.publish(subject, payload), () => nats.info?.max_payload ?? 1_048_576);
 
-export const metrics = new Bucket();
+export const metrics = new Bucket((subject, payload) => natsStream.publish(subject, payload), () => nats.info?.max_payload ?? 1_048_576);
 
 /**
  * Closes the shared connection and stops the batch timers. The test preload
@@ -247,8 +208,6 @@ export const metrics = new Bucket();
  * redelivered after the consumer's ack wait.
  */
 export async function closeNats(): Promise<void> {
-  events.stop();
-  metrics.stop();
-  await Promise.all([events.drain(), metrics.drain()]);
+  await Promise.all([events.stop(), metrics.stop()]);
   await nats.close();
 }

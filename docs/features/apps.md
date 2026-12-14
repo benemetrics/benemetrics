@@ -82,6 +82,13 @@ evaluation:
 | `POST /api/:id/otlp/v1/traces` | OTLP/JSON traces, stored as transactions                                       |
 | `POST /api/:id/logs`           | Newline-separated log lines, run through the app's log setup                   |
 
+Ingest waits for JetStream to acknowledge the event, live notification, and
+any extracted metric samples before returning success. Messages are batched
+for up to 100 ms and split at the broker's payload limit; a single row larger
+than that limit receives 413. A publish failure receives 503. The subjects
+are published separately, so a failed request can have partially published
+data and a retry can produce duplicates.
+
 Defaults for the size limits are listed below. Each can be overridden with an
 `INGEST_MAX_*` environment variable:
 
@@ -253,7 +260,11 @@ live here.
   chunk rule always, and a `replays/` rule for the events TTL (none for a
   zero amount). Source map bodies never expire; they go with their app.
   The server sets the lifecycle at boot from the events TTL, so a new
-  bucket gets both rules, and again on every retention save.
+  bucket gets both rules, and again on every retention save. The boot call
+  runs in the background and tries again every five seconds for five minutes
+  (`setBucketTtlWhenReady`), because the Helm chart creates the bucket in a
+  post-install hook, after the API has started. Past that it logs the failure,
+  and the next retention save applies the lifecycle.
 - Upload requests resolve their token through the cache under
   `keys.apps.byToken(tokenHash)`, and a rotation forgets the old hash's root.
   `lastUsedAt` is

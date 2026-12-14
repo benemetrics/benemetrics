@@ -1,5 +1,5 @@
-# Build stage - bundle the app with Bun (backend + frontend HTML import)
-FROM oven/bun:1 AS base
+# Build stage
+FROM oven/bun:1.4.5 AS base
 WORKDIR /usr/src/app
 
 # Install dependencies (root + the frontend package, which owns the UI deps)
@@ -15,29 +15,16 @@ COPY clickhouse/ ./clickhouse/
 COPY shared/ ./shared/
 COPY tsconfig.json bunfig.toml ./
 
-# Public OIDC settings are inlined into the SPA bundle. They are public
-# identifiers (issuer/client id), never secrets. Pass them as build args so a
-# production image can authenticate without a runtime config endpoint.
-ARG OIDC_ISSUER
-ARG OIDC_CLIENT_ID
-ARG OIDC_SCOPES
-ARG OIDC_ALLOW_INSECURE_HTTP
-RUN OIDC_ISSUER="$OIDC_ISSUER" \
-    OIDC_CLIENT_ID="$OIDC_CLIENT_ID" \
-    OIDC_SCOPES="$OIDC_SCOPES" \
-    OIDC_ALLOW_INSECURE_HTTP="$OIDC_ALLOW_INSECURE_HTTP" \
-    bun run build
+RUN bun run build
 
 # Drizzle reads db/migrations from disk at runtime, relative to the bundle
 # directory
 RUN cp -r db/migrations dist/migrations
 
 # Production stage
-FROM oven/bun:1-slim
+FROM oven/bun:1.4.5-slim
 WORKDIR /usr/src/app
 
-# The HTML manifest resolves asset paths relative to the working directory,
-# so the dist contents are copied into WORKDIR (per bun fullstack docs)
 COPY --from=base /usr/src/app/dist ./
 
 # Set environment

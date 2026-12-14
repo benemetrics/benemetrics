@@ -151,6 +151,8 @@ The page never loads every rule, grant or link:
   Each type stores its supported configuration in its own table and its
   credentials in a one-to-one secrets table. API queries return only public
   fields and the names of configured secrets; delivery reads both rows.
+  Delivery failures log the channel identity without upstream error text,
+  which can contain webhook URLs or credentials.
   Changing a channel's type removes
   the old configuration and secrets. Only supported configuration fields
   are stored. No existing configuration is migrated.

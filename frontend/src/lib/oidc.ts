@@ -1,4 +1,5 @@
 import * as client from "openid-client";
+import { useSyncExternalStore } from "react";
 import authEnv from "./auth-env";
 import {
   clearSession,
@@ -228,4 +229,9 @@ export function currentUser(): {
   isAdmin: boolean;
 } {
   return { isAuthenticated: Boolean(getToken()), ...readIdTokenClaims() };
+}
+
+export function useCurrentUser() {
+  const token = useSyncExternalStore(() => () => {}, getToken, () => null);
+  return token ? currentUser() : { isAuthenticated: false, isAdmin: false, name: undefined, email: undefined };
 }

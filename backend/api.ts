@@ -4,6 +4,7 @@ import { publicRoutes } from "./routes/public";
 import { authenticatedRoutes } from "./routes/authenticated";
 import { adminRoutes } from "./routes/admin";
 import { openFeatureRoutes } from "./routes/public/ofrep";
+import { NatsPayloadTooLargeError, NatsPublishError } from "./nats-bucket";
 
 // Every route and the error mapping, apart from the server (index.ts: the
 // UI, the boot work, the listener), so unit tests drive it with
@@ -11,6 +12,14 @@ import { openFeatureRoutes } from "./routes/public/ofrep";
 // also answers for the server's own routes.
 export const api = new Elysia({ name: "api" })
   .onError({ as: "global" }, ({ code, error, set }) => {
+    if (error instanceof NatsPayloadTooLargeError) {
+      set.status = 413;
+      return { error: "Telemetry message exceeds the broker limit" };
+    }
+    if (error instanceof NatsPublishError) {
+      set.status = 503;
+      return { error: "Telemetry temporarily unavailable" };
+    }
     if (error instanceof ElysiaCustomStatusResponse) {
       set.status = error.code;
       return error.response;

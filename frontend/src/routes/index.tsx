@@ -14,9 +14,10 @@ import {
 import { useResource } from "@/hooks/use-resource";
 import { Btn, Crumbs, Pending, Pill } from "@/components/ui-kit";
 import { ProjectForm } from "@/components/create-forms";
-import { currentUser } from "@/lib/oidc";
+import { useCurrentUser } from "@/lib/oidc";
 
 export default function Index() {
+  const user = useCurrentUser();
   const [creating, setCreating] = useState(false);
   const navigate = useNavigate();
   const { data, error, loading, reload, loadMore } = useProjects();
@@ -50,7 +51,7 @@ export default function Index() {
               Every project groups the apps that ship together.
             </p>
           </div>
-          {currentUser().isAdmin && (
+          {user.isAdmin && (
             <Btn variant="primary" onClick={() => setCreating((v) => !v)}>
               <Plus className="h-4 w-4" />
               New project
@@ -81,7 +82,7 @@ export default function Index() {
 
       {!loading && !error && projects?.length === 0 && (
         <div className="panel p-6 text-center text-sm text-muted-foreground">
-          No projects yet{currentUser().isAdmin && " — create one to get started"}.
+          No projects yet{user.isAdmin && " — create one to get started"}.
         </div>
       )}
 

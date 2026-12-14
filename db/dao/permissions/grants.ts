@@ -11,8 +11,6 @@ import { cursorLimit } from "../cursor";
 import { requiredRow, whereNotNull } from "db/utils";
 
 export const permissionGrantDAO = {
-  // The grant and its links in one statement; a missing project fails the
-  // link's foreign key (409).
   create: (input: PermissionGrantInsert & { projectIds?: string[] }) => {
     const { projectIds = [], ...values } = input;
     const grant = db
@@ -87,7 +85,6 @@ export const permissionGrantDAO = {
       )
       .limit(cursorLimit(page.limit)),
 
-  // One grant as the search shows it, to refresh it after a change.
   findById: (id: string) =>
     db
       .select({
@@ -109,8 +106,6 @@ export const permissionGrantDAO = {
       .where(eq(permissionGrants.id, id))
       .then(([row]) => row),
 
-  // A page of the grant's linked projects, in link-index order (project
-  // id), after the cursor.
   projects: (id: string, options?: { cursor?: string; limit?: number }) =>
     db
       .select({ id: activeProjects.id, name: activeProjects.name })
@@ -129,10 +124,6 @@ export const permissionGrantDAO = {
       .orderBy(asc(permissionsGrantsProjects.projectId))
       .limit(cursorLimit(options?.limit)),
 
-  // One statement: the row, the links it removes and the ones it adds
-  // (already there: kept). A change, not the whole list, so a grant can
-  // link any number of projects. A project in both lists is removed.
-  // Undefined fields are left as they are. An unknown grant changes nothing.
   update: (
     id: string,
     data: Partial<PermissionGrantInsert> & {
@@ -192,7 +183,6 @@ export const permissionGrantDAO = {
       .then(([row]) => row);
   },
 
-  // The links cascade with the grant.
   delete: (id: string) =>
     db.delete(permissionGrants).where(eq(permissionGrants.id, id)),
 };

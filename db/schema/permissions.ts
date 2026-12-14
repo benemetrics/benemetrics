@@ -20,7 +20,6 @@ export const permissionRules = pgTable(
   },
   (table) => [
     uniqueIndex().on(table.name),
-    // Every access check finds the rules of the caller's groups.
     index().on(table.group),
   ],
 );
@@ -42,8 +41,6 @@ export const permissionGrants = pgTable(
   },
   (table) => [
     uniqueIndex().on(table.identityId),
-    // The admin identity search: a prefix, case-insensitive, in identity
-    // order, as a range of a C-collation btree (see projects_search_index).
     index("permission_grants_search_index").on(
       sql`lower(${table.identityId}) collate "C"`,
       table.id,
@@ -51,13 +48,6 @@ export const permissionGrants = pgTable(
   ],
 );
 
-// A user's projects are read source by source, each source's links in
-// project order a page at a time: the unique (source, project) index serves
-// that walk and the single-project probe, and keeps a project linked once
-// per source (the updates add links with ON CONFLICT DO NOTHING). There is
-// deliberately no project-only index: the planner would walk it in project
-// order filtering by source, reading every link before it finds a user with
-// few. Links go with their source and with their project (cascade).
 export const permissionsGrantsProjects = pgTable(
   "permission_grants_projects",
   {
@@ -90,11 +80,6 @@ export const permissionsRulesProjects = pgTable(
   (t) => [uniqueIndex().on(t.permissionRuleId, t.projectId)],
 );
 
-// The admin group's rule: enabled, writable and linked to every project, so
-// admins reach projects through the permission tables like everyone else. A
-// migration seeds it and links the existing projects, project inserts link
-// it, the server sets its group from OIDC_ADMIN_GROUP on start, and the rule
-// routes neither list nor change it.
 export const adminRuleId = "00000000-0000-7000-8000-000000000001";
 
 export type PermissionGrantInsert = typeof permissionGrants.$inferInsert;

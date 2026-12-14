@@ -200,11 +200,6 @@ export const metricsDAO = {
     return Number.isFinite(value) ? value : null;
   },
 
-  // The app's measurement names starting with `prefix`, in name order, a
-  // page at a time. `projectId` is the sort-key prefix: without it the read
-  // scans every project's parts. GROUP BY without FINAL reads the `releases`
-  // projection (0014: a row per metric and dimension), not every sample;
-  // duplicates cannot change a set of names.
   async listMeasurements(options: {
     projectId: string;
     appId: string;

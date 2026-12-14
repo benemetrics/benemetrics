@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { db } from "db";
+import type { Platform } from "shared/apps";
 import { projectDAO } from "db/dao/projects";
 import { appDAO } from "db/dao/apps";
 import { scopeDAO } from "db/dao/permissions/scope";
@@ -38,7 +39,7 @@ const queuedFor = (projectId: string) =>
     .where(sql`${jobRows.payload}->>'projectId' = ${projectId}`)
     .orderBy(jobRows.name);
 
-const appOf = async (projectId: string, platform = "service") =>
+const appOf = async (projectId: string, platform: Platform = "service") =>
   (await appDAO.create({ projectId, name: "a", platform }))!;
 
 const openIssues = (appId: string, count: number, status = "unresolved") =>

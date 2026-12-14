@@ -1,4 +1,3 @@
-import type { ProjectRecord } from "@/hooks/use-projects";
 import { useState, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import {
@@ -74,7 +73,11 @@ export interface ProjectFormInput {
   description: string;
 }
 
-export type ProjectFormResult = Pick<ProjectRecord, "id" | "name" | "description">;
+export interface ProjectFormResult {
+  id: string;
+  name: string;
+  description: string;
+}
 
 export function ProjectForm({
   project,

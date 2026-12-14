@@ -18,8 +18,9 @@ import {
   sourceType,
 } from "@/lib/log-setup";
 import { copyToClipboard } from "@/lib/clipboard";
-import { api, appDsn } from "@/lib/api";
-import type { AppOutlet, AppService } from "@/hooks/use-apps";
+import { appDsn } from "@/lib/api";
+import { call, client } from "@/lib/client";
+import type { AppOutlet } from "@/hooks/use-apps";
 import { Btn } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
 import { Link, useParams } from "@/components/app-link";
@@ -53,7 +54,7 @@ export default function LogSetupPage() {
       const { samples: _, ...config } = p;
       const version = p.version + 1;
       updateApp(
-        await api.put<AppService>(`/api/apps/${params.appId}/log-config`, { ...config, version }),
+        await call(client.api.apps({ appId: params.appId }) ["log-config"].put({ ...config, version })),
       );
       setP({ ...p, version });
       setDirty(false);

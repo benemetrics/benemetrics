@@ -570,7 +570,7 @@ describe("flag results and promote", () => {
     });
     const answered = await call(
       "GET",
-      `/api/projects/${projectId}/feature-flags/winners?ids=${flag.id}%7C${other}`,
+      `/api/projects/${projectId}/feature-flags/winners?ids=${flag.id}&ids=${other}`,
     );
     expect(await answered.json()).toEqual({ [flag.id]: "treatment" });
     expect(findByIds).toHaveBeenCalledWith([flag.id, other], projectId);
@@ -584,7 +584,7 @@ describe("flag results and promote", () => {
     const uuid = crypto.randomUUID();
     for (const ids of [
       "nope",
-      Array.from({ length: 51 }, () => uuid).join("%7C"),
+      Array.from({ length: 51 }, () => uuid).join("&ids="),
     ])
       expect(
         (

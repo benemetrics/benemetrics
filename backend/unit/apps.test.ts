@@ -15,7 +15,7 @@ const app = {
   id: appId,
   projectId,
   name: "web",
-  platform: "service",
+  platform: "service" as const,
   publicKey,
   updatedAt: "2026-12-09T00:00:00.000Z",
 };

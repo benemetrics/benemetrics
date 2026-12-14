@@ -143,6 +143,23 @@ export async function authorizedFetch(path: string, init: ApiRequestInit = {}): 
     : response;
 }
 
+/** A request as the Eden client sends it, with the session's bearer token, sent again once after a refresh on 401. */
+export async function bearerFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const request = (): Promise<Response> => {
+    const headers = new Headers(init.headers);
+    const token = getToken();
+    if (token && !headers.has("authorization")) {
+      headers.set("authorization", `Bearer ${token}`);
+    }
+    return fetch(path, { ...init, headers });
+  };
+
+  const response = await request();
+  return response.status === 401 && unauthorizedHandler && (await unauthorizedHandler())
+    ? request()
+    : response;
+}
+
 export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Promise<T> {
   const response = await authorizedFetch(path, init);
   const body =

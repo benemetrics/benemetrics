@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { db } from "db";
+import type { Platform } from "shared/apps";
 import { projectDAO } from "db/dao/projects";
 import { appDAO, appSdkDAO, appServiceDAO } from "db/dao/apps";
 import { issueDAO } from "db/dao/issues";
@@ -13,7 +14,7 @@ import { eq, sql } from "drizzle-orm";
 
 const projectId = async () => (await projectDAO.create({ name: "p" })).id;
 
-const appOf = async (projectId: string, platform = "service") =>
+const appOf = async (projectId: string, platform: Platform = "service") =>
   (await appDAO.create({ projectId, name: "a", platform }))!;
 
 const issueOf = (appId: string, fingerprint = crypto.randomUUID()) =>

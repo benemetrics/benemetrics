@@ -1,29 +1,17 @@
 import { useCallback, useEffect } from "react";
-import { api } from "@/lib/api";
-import type { AppRecord } from "./use-apps";
+import { abortable, call, client, type Data } from "@/lib/client";
 import { useResource } from "./use-resource";
 
-export interface ProjectRecord {
-  id: string;
-  name: string;
-  description: string;
-  updatedAt: string;
-  canWrite?: boolean;
-}
-
 /** A project with its counts. It holds any number of apps, listed a page at a time. */
-export interface ProjectCounts extends ProjectRecord {
-  appCount: number;
-  openIssues: number;
-  flags: number;
-}
+export type ProjectCounts = Data<ReturnType<typeof client.api.projects>["get"]>;
 
 /** An app as a project lists it, with its unresolved issues. */
-export type ProjectApp = AppRecord & { openIssues: number };
+export type ProjectApp = Data<ReturnType<typeof client.api.projects>["apps"]["get"]>[number];
 
 export function useProjectDetail(projectId: string | undefined) {
   return useResource(
-    (signal) => api.get<ProjectCounts>(`/api/projects/${projectId}`, signal),
+    (signal) =>
+      call(client.api.projects({ projectId: projectId! }).get(abortable(signal))),
     [projectId],
     { enabled: !!projectId, fallbackError: "Failed to load project." },
   );
@@ -40,9 +28,8 @@ export function useDuplication(projectId: string | undefined) {
   const { data, loading, notFound, error, reload } = useResource(
     async (signal) => ({
       projectId,
-      ...(await api.get<{ copied: number; remaining: number }>(
-        `/api/projects/${projectId}/duplication`,
-        signal,
+      ...(await call(
+        client.api.projects({ projectId: projectId! }).duplication.get(abortable(signal)),
       )),
     }),
     [projectId],
@@ -62,9 +49,11 @@ export function useDuplication(projectId: string | undefined) {
 export function useProjectEvents(projectId: string) {
   return useResource(
     (signal) =>
-      api.get<{ count: number }>(
-        `/api/projects/${projectId}/events/count?since=${new Date(Date.now() - 86_400_000).toISOString()}`,
-        signal,
+      call(
+        client.api.projects({ projectId }).events.count.get({
+          query: { since: new Date(Date.now() - 86_400_000).toISOString() },
+          ...abortable(signal),
+        }),
       ),
     [projectId],
     { fallbackError: "Failed to load the events." },
@@ -73,18 +62,20 @@ export function useProjectEvents(projectId: string) {
 
 /** The latest release of each app of a page, by app id; none for an empty page. */
 export function useAppReleases(projectId: string, apps: { id: string }[]) {
-  const query = apps.map(({ id }) => `appIds=${id}`).join("&");
+  const appIds = apps.map(({ id }) => id);
   return useResource(
     async (signal) =>
       new Map(
         (
-          await api.get<{ appId: string; release: string; sessionCount: number; crashedSessionCount: number; trend: { bucketStart: string; count: number }[] }[]>(
-            `/api/projects/${projectId}/releases?${query}`,
-            signal,
+          await call(
+            client.api.projects({ projectId }).releases.get({
+              query: { appIds },
+              ...abortable(signal),
+            }),
           )
         ).map((row) => [row.appId, row]),
       ),
-    [projectId, query],
+    [projectId, appIds.join("&")],
     { enabled: apps.length > 0, fallbackError: "Failed to load the releases." },
   );
 }
@@ -93,9 +84,11 @@ export function useAppReleases(projectId: string, apps: { id: string }[]) {
 const PAGE_SIZE = 24;
 
 async function projectsPage(cursor: string, signal?: AbortSignal) {
-  const projects = await api.get<ProjectCounts[]>(
-    `/api/projects?limit=${PAGE_SIZE}${cursor && `&cursor=${cursor}`}`,
-    signal,
+  const projects = await call(
+    client.api.projects.get({
+      query: { limit: PAGE_SIZE, ...(cursor && { cursor }) },
+      ...abortable(signal),
+    }),
   );
   return { projects, more: projects.length === PAGE_SIZE };
 }
@@ -125,9 +118,11 @@ const APPS_PAGE_SIZE = 48;
 
 /** A page of a project's apps, kept apart: each page loads its own releases. */
 async function appsPage(projectId: string, cursor: string, signal?: AbortSignal) {
-  const apps = await api.get<ProjectApp[]>(
-    `/api/projects/${projectId}/apps?limit=${APPS_PAGE_SIZE}${cursor && `&cursor=${cursor}`}`,
-    signal,
+  const apps = await call(
+    client.api.projects({ projectId }).apps.get({
+      query: { limit: APPS_PAGE_SIZE, ...(cursor && { cursor }) },
+      ...abortable(signal),
+    }),
   );
   return { pages: [apps], more: apps.length === APPS_PAGE_SIZE };
 }

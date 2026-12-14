@@ -180,10 +180,9 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
     async ({ query, project }) =>
       computeWinners(await featureFlagDAO.findByIds(query.ids, project.id)),
     {
-      // "|"-separated: the framework splits commas into arrays first.
       query: arktype({
-        ids: arktype("string")
-          .pipe((ids) => ids.split("|"))
+        ids: arktype("string.uuid | string.uuid[]")
+          .pipe((ids) => (Array.isArray(ids) ? ids : [ids]))
           .to("string.uuid[] <= 50"),
       }),
     },

@@ -13,7 +13,7 @@ import {
 import { sql, type SQL } from "drizzle-orm/sql";
 import { eq } from "drizzle-orm";
 import { isoTimestamp } from "./timestamps";
-import type { LogConfig, ScrapeConfig } from "shared/apps";
+import type { LogConfig, Platform, ScrapeConfig } from "shared/apps";
 import { projects } from "./project";
 
 export const apps = pgTable(
@@ -25,7 +25,7 @@ export const apps = pgTable(
     projectId: uuid("project_id").notNull().references(() => projects.id),
     active: boolean("active").notNull().default(true),
     name: text("name").notNull(),
-    platform: text("platform").notNull(),
+    platform: text("platform").$type<Platform>().notNull(),
     publicKey: uuid("public_key")
       .default(sql`gen_random_uuid()`)
       .notNull()

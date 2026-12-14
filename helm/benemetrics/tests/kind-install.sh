@@ -125,7 +125,11 @@ client() {
 member="app.kubernetes.io/name=benemetrics,app.kubernetes.io/instance=$release,app.kubernetes.io/component=backend"
 answer="$(client "$member" valkey-cli -h "$name-valkey" ping 2>&1 || true)"
 grep -q 'NOAUTH' <<<"$answer" || fail "an unauthenticated client must be refused, got: $answer"
-answer="$(client "$member" valkey-cli -h "$name-valkey" -a "$valkey_password" --no-auth-warning ping 2>&1 || true)"
+for _ in 1 2 3 4 5; do
+  answer="$(client "$member" valkey-cli -h "$name-valkey" -a "$valkey_password" --no-auth-warning ping 2>&1 || true)"
+  grep -q 'PONG' <<<"$answer" && break
+  sleep 3
+done
 grep -q 'PONG' <<<"$answer" || fail "the chart's pods must reach Valkey with the password, got: $answer"
 if client "app=outsider" timeout 10 valkey-cli -h "$name-valkey" -a "$valkey_password" --no-auth-warning ping >/dev/null 2>&1; then
   fail 'a pod outside the chart must not reach Valkey'

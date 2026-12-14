@@ -9,7 +9,7 @@ cp -R "$chart" "$tmp_dir/chart"
 base=(--set oidc.issuer=https://idp.example.com --set oidc.clientId=test --set clickhouse.password=ch --set objectStorage.accessKeyId=access --set objectStorage.secretAccessKey=secret --set nats.auth.password=app)
 external=(--set clickhouse.natsExistingSecret=ch-nats-v1 --set clickhouse.natsExistingSecretKey=token)
 
-for template in templates/backend-deployment.yaml templates/dependencies/nats.yaml; do
+for template in templates/backend-deployment.yaml templates/consumer-deployment.yaml templates/dependencies/nats.yaml; do
   pod="$(helm template test "$chart" "${base[@]}" "${external[@]}" --show-only "$template")"
   reference="$(grep -A5 'name: CLICKHOUSE_NATS_PASSWORD' <<<"$pod")"
   grep -q 'name: "ch-nats-v1"' <<<"$reference"

@@ -250,6 +250,15 @@ it that way if you raise the attempts. The bucket lifecycle rule is
 the exception: it is retried in the background, because the bucket is created by
 a post-install hook that runs only after the API is ready.
 
+## Production secrets
+
+With `NODE_ENV=production` (the image sets it) the API and the consumer refuse
+to start without `CLICKHOUSE_NATS_PASSWORD`, and the object store needs
+explicit credentials: the development defaults in the code never apply. The
+chart sets both from its Secrets. The compose files fall back to development
+passwords for local use; set `CLICKHOUSE_NATS_PASSWORD` (and the other
+passwords) in the environment before using them anywhere reachable.
+
 ## Releasing
 
 Push a tag `vX.Y.Z` (the chart's `appVersion` must be `X.Y.Z`). The image

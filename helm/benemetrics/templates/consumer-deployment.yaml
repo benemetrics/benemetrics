@@ -144,6 +144,13 @@ spec:
                 secretKeyRef:
                   name: {{ default (include "benemetrics.secretName" .) .Values.clickhouse.existingSecret | quote }}
                   key: {{ ternary .Values.clickhouse.existingSecretKey "clickhouse-password" (not (empty .Values.clickhouse.existingSecret)) | quote }}
+            - name: CLICKHOUSE_NATS_USER
+              value: {{ .Values.clickhouse.natsUser | quote }}
+            - name: CLICKHOUSE_NATS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "benemetrics.clickhouseNatsSecretName" . | quote }}
+                  key: {{ include "benemetrics.clickhouseNatsSecretKey" . | quote }}
             - name: CLICKHOUSE_NATS_URL
               value: {{ include "benemetrics.clickhouseNatsUrl" . | quote }}
             - name: S3_ENDPOINT

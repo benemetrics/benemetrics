@@ -44,10 +44,10 @@ backend:
     port: 80
     annotations: {}
 
-  # There is no health endpoint: the root redirects to the UI, and that
-  # redirect is the liveness signal. The process listens only after it has
-  # waited for its stores (config.initRetry*), so the startup window must be
-  # longer than three sequential waits (Postgres, NATS, ClickHouse).
+  # Startup and liveness ask /livez, which answers 200 and renders nothing;
+  # readiness asks the page the users get. The process listens only after it
+  # has waited for its stores (config.initRetry*), so the startup window must
+  # be longer than three sequential waits (Postgres, NATS, ClickHouse).
   probes:
     startup:
       enabled: true

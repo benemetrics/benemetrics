@@ -226,6 +226,17 @@ configurable with `dependencies.postgres.podSecurityContext`; change it if you
 use another image. `imagePullSecrets` apply to every pod, the bundled stores and
 the bucket hook included, so they can come from a private registry or mirror.
 
+## API health
+
+The API answers `GET /livez` with an empty 200 and no authentication. It
+renders nothing and checks no store: it only shows the process is serving, so
+it can be asked often. The chart's startup and liveness probes use it. The
+readiness probe asks `/`, the page the users get, so a pod only joins the
+Service once it can render it. Readiness does not check Postgres, NATS or
+ClickHouse: an outage of one would otherwise take every replica out of the
+Service at once, and the routes that need no store would stop answering with
+it. The probes are configurable under `backend.probes`.
+
 ## Consumer health
 
 The consumer worker serves two endpoints on `consumer.healthPort` (8081):

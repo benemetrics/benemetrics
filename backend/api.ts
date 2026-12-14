@@ -13,6 +13,7 @@ import { NatsPayloadTooLargeError, NatsPublishError } from "./nats-bucket";
 // also answers for the server's own routes.
 export const api = new Elysia({ name: "api" })
   .use(publicCors)
+  .get("/livez", () => new Response(null, { status: 200 }))
   .onError({ as: "global" }, ({ code, error, set }) => {
     if (error instanceof NatsPayloadTooLargeError) {
       set.status = 413;

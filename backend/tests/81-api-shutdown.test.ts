@@ -9,10 +9,16 @@ it("finishes in-flight work and exits 0 on SIGTERM", async () => {
     stderr: "ignore",
   });
   try {
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      if (await fetch(`http://127.0.0.1:${port}/api/nope`).then(() => true, () => false)) break;
-      await Bun.sleep(100);
+    let live = false;
+    for (let attempt = 0; attempt < 100 && !live; attempt += 1) {
+      live = await fetch(`http://127.0.0.1:${port}/livez`).then(
+        async (response) =>
+          response.status === 200 && !(await response.text()) && !response.headers.get("content-type")?.includes("html"),
+        () => false,
+      );
+      if (!live) await Bun.sleep(100);
     }
+    expect(live).toBe(true);
     child.kill("SIGTERM");
     expect(await Promise.race([child.exited, Bun.sleep(15_000).then(() => "hung")])).toBe(0);
   } finally {

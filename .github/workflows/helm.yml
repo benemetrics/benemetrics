@@ -59,6 +59,7 @@ jobs:
           bash helm/benemetrics/tests/network-policy.sh
           bash helm/benemetrics/tests/security-context.sh
           bash helm/benemetrics/tests/consumer-probes.sh
+          bash helm/benemetrics/tests/backend-probes.sh
           bash helm/benemetrics/tests/init-retry.sh
 
       - name: Render the chart

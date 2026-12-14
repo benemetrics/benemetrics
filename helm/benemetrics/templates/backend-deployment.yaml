@@ -183,7 +183,7 @@ spec:
           {{- if .Values.backend.probes.startup.enabled }}
           startupProbe:
             httpGet:
-              path: /
+              path: /livez
               port: http
             failureThreshold: {{ .Values.backend.probes.startup.failureThreshold }}
             periodSeconds: {{ .Values.backend.probes.startup.periodSeconds }}
@@ -199,7 +199,7 @@ spec:
           {{- if .Values.backend.probes.liveness.enabled }}
           livenessProbe:
             httpGet:
-              path: /
+              path: /livez
               port: http
             periodSeconds: {{ .Values.backend.probes.liveness.periodSeconds }}
             failureThreshold: {{ .Values.backend.probes.liveness.failureThreshold }}

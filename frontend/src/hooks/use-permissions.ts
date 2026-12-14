@@ -1,31 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { abortable, call, client, type Data } from "@/lib/client";
 import { useResource } from "./use-resource";
 
-/** A rule or grant row: its link count and its first 8 linked projects. */
-interface ScopeRow {
-  id: string;
-  projectCount: number;
-  projects: ProjectOption[];
-  isEnabled: boolean;
-  canWrite: boolean;
-  updatedAt: string;
-}
+export type PermissionRuleRecord = Data<typeof client.api.permissions.rules.get>[number];
 
-export interface PermissionRuleRecord extends ScopeRow {
-  name: string;
-  group: string;
-}
+export type PermissionGrantRecord = Data<typeof client.api.permissions.grants.get>[number];
 
-export interface PermissionGrantRecord extends ScopeRow {
-  identityId: string;
-  label: string | null;
-}
-
-export interface ProjectOption {
-  id: string;
-  name: string;
-}
+export type ProjectOption = PermissionRuleRecord["projects"][number];
 
 // 50 fills the picker's list a few times over.
 const PAGE_SIZE = 50;
@@ -34,13 +15,11 @@ const PAGE_SIZE = 50;
  * The fresher of a row and its reload: saves reload their row, and an older
  * reload answering last must not undo a newer one.
  */
-export const fresher = <T extends ScopeRow>(row: T, fresh: T) =>
+export const fresher = <T extends { id: string; updatedAt: string }>(row: T, fresh: T) =>
   row.id === fresh.id && fresh.updatedAt >= row.updatedAt ? fresh : row;
 
 /** A search result; `linked` when the search names a rule or grant. */
-export interface SearchedProject extends ProjectOption {
-  linked?: boolean;
-}
+export type SearchedProject = Data<typeof client.api.projects.search.get>[number];
 
 async function searchPage(
   query: string,
@@ -48,13 +27,17 @@ async function searchPage(
   last?: ProjectOption,
   signal?: AbortSignal,
 ) {
-  const params = new URLSearchParams({
-    q: query,
-    limit: String(PAGE_SIZE),
-    ...(source && { source }),
-    ...(last && { cursor: last.id, cursorName: last.name }),
-  });
-  const projects = await api.get<SearchedProject[]>(`/api/projects/search?${params}`, signal);
+  const projects = await call(
+    client.api.projects.search.get({
+      query: {
+        q: query,
+        limit: PAGE_SIZE,
+        ...(source && { source }),
+        ...(last && { cursor: last.id, cursorName: last.name }),
+      },
+      ...abortable(signal),
+    }),
+  );
   return { projects, more: projects.length === PAGE_SIZE };
 }
 
@@ -85,14 +68,19 @@ export function useProjectSearch(query: string, source?: string) {
   return { ...resource, loadMore };
 }
 
+export type ScopeKind = "rules" | "grants";
+
 async function linkedPage(
-  path: string,
+  kind: ScopeKind,
+  id: string,
   cursor: string,
   signal?: AbortSignal,
 ): Promise<{ projects: SearchedProject[]; more: boolean }> {
-  const projects = await api.get<SearchedProject[]>(
-    `${path}?limit=${PAGE_SIZE}${cursor && `&cursor=${cursor}`}`,
-    signal,
+  const projects = await call(
+    client.api.permissions[kind]({ id }).projects.get({
+      query: { limit: PAGE_SIZE, ...(cursor && { cursor }) },
+      ...abortable(signal),
+    }),
   );
   return {
     projects: projects.map((project) => ({ ...project, linked: true })),
@@ -101,31 +89,33 @@ async function linkedPage(
 }
 
 /**
- * Every project a rule or grant links (`path`, its projects route), in
- * link order (project id), one page at a time.
+ * Every project a rule or grant links, in link order (project id), one page
+ * at a time.
  */
-export function useLinkedProjects(path: string) {
-  const resource = useResource((signal) => linkedPage(path, "", signal), [path], {
+export function useLinkedProjects(kind: ScopeKind, id: string) {
+  const resource = useResource((signal) => linkedPage(kind, id, "", signal), [kind, id], {
     fallbackError: "Failed to load the linked projects.",
   });
   const { data, mutate } = resource;
   const loadMore = useCallback(async () => {
     const cursor = data?.more && data.projects.at(-1)?.id;
     if (!cursor) return;
-    const next = await linkedPage(path, cursor);
+    const next = await linkedPage(kind, id, cursor);
     mutate((current) =>
       current.projects.at(-1)?.id === cursor
         ? { projects: [...current.projects, ...next.projects], more: next.more }
         : current,
     );
-  }, [data, mutate, path]);
+  }, [data, mutate, kind, id]);
   return { ...resource, loadMore };
 }
 
 async function rulesPage(cursor: string, signal?: AbortSignal) {
-  const rules = await api.get<PermissionRuleRecord[]>(
-    `/api/permissions/rules?limit=${PAGE_SIZE}${cursor && `&cursor=${cursor}`}`,
-    signal,
+  const rules = await call(
+    client.api.permissions.rules.get({
+      query: { limit: PAGE_SIZE, ...(cursor && { cursor }) },
+      ...abortable(signal),
+    }),
   );
   return { rules, more: rules.length === PAGE_SIZE };
 }
@@ -150,12 +140,16 @@ export function useRules() {
 }
 
 async function grantsPage(query: string, last?: PermissionGrantRecord, signal?: AbortSignal) {
-  const params = new URLSearchParams({
-    q: query,
-    limit: String(PAGE_SIZE),
-    ...(last && { cursor: last.id, cursorIdentity: last.identityId }),
-  });
-  const grants = await api.get<PermissionGrantRecord[]>(`/api/permissions/grants?${params}`, signal);
+  const grants = await call(
+    client.api.permissions.grants.get({
+      query: {
+        q: query,
+        limit: PAGE_SIZE,
+        ...(last && { cursor: last.id, cursorIdentity: last.identityId }),
+      },
+      ...abortable(signal),
+    }),
+  );
   return { grants, more: grants.length === PAGE_SIZE };
 }
 
@@ -181,25 +175,11 @@ export function useGrantSearch(query: string) {
   return { ...resource, loadMore };
 }
 
-export type TtlUnit = "day" | "week" | "month" | "year";
+type EventsTtlResponse = Data<(typeof client.api.settings)["events-ttl"]["get"]>;
 
-export interface EventsTtl {
-  amount: number;
-  unit: TtlUnit;
-}
+type EventsTtl = NonNullable<EventsTtlResponse["events"]["interval"]>;
 
-interface EventsTtlResponse {
-  events: {
-    table: string;
-    expression: string;
-    interval: EventsTtl | null;
-  };
-}
-
-export interface SaveTtlResult {
-  events: EventsTtlResponse["events"];
-  s3Error?: string;
-}
+export type TtlUnit = EventsTtl["unit"];
 
 export function useEventsRetention() {
   const [ttl, setTtl] = useState<EventsTtl | null>(null);
@@ -216,8 +196,7 @@ export function useEventsRetention() {
     setLoading(true);
     setError(null);
     setS3Error(null);
-    void api
-      .get<EventsTtlResponse>("/api/settings/events-ttl", controller.signal)
+    void call(client.api.settings["events-ttl"].get(abortable(controller.signal)))
       .then((response) => {
         if (!alive) return;
         setTtl(response.events.interval);
@@ -235,8 +214,8 @@ export function useEventsRetention() {
     };
   }, [reloadKey]);
 
-  const save = useCallback(async (next: EventsTtl): Promise<SaveTtlResult> => {
-    const result = await api.put<SaveTtlResult>("/api/settings/events-ttl", next);
+  const save = useCallback(async (next: EventsTtl) => {
+    const result = await call(client.api.settings["events-ttl"].put(next));
     setTtl(result.events.interval);
     setS3Error(result.s3Error ?? null);
     return result;

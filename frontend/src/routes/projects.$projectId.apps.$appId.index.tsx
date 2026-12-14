@@ -10,7 +10,7 @@ import { IssueDetail } from "@/components/issue-detail";
 import { cn } from "@/lib/utils";
 type IssueSort = "last seen" | "most frequent" | "first seen" | "users";
 import { useParams } from "@/components/app-link";
-import { api } from "@/lib/api";
+import { call, client } from "@/lib/client";
 import { occurrencesToEvents, framesFromEventPayload, toIssueView } from "@/lib/issue-view";
 import { useLive } from "@/hooks/use-live";
 import type { AppOutlet } from "@/hooks/use-apps";
@@ -97,7 +97,7 @@ export default function IssuesPage() {
       statusOverrides[id] ?? issues.find((issue) => issue.id === id)?.status ?? "unresolved";
     setStatusOverrides((current) => ({ ...current, [id]: status }));
     try {
-      await api.patch(`/api/apps/${params.appId}/issues/${id}`, { status });
+      await call(client.api.apps({ appId: params.appId }).issues({ id }).patch({ status }));
       reload();
       reloadCounts();
     } catch (cause) {

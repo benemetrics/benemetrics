@@ -1,8 +1,8 @@
 import { Link, useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
 import { useResource } from "@/hooks/use-resource";
-import { api } from "@/lib/api";
-import { eventLevel, mainPayload, type StoredEventRecord } from "@/lib/event-view";
+import { abortable, call, client } from "@/lib/client";
+import { eventLevel, mainPayload } from "@/lib/event-view";
 
 function titleOf(payload: Record<string, unknown>): string {
   const exception = payload["exception"] as
@@ -22,9 +22,11 @@ export default function EventDetailPage() {
     async (signal) =>
       mainPayload(
         (
-          await api.get<StoredEventRecord>(
-            `/api/apps/${params.appId}/events/${params["eventId"]}`,
-            signal,
+          await call(
+            client.api
+              .apps({ appId: params.appId! })
+              .events({ eventId: params["eventId"]! })
+              .get(abortable(signal)),
           )
         ).envelopeItems,
       ),

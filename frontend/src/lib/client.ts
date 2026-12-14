@@ -1,11 +1,11 @@
 import { treaty } from "@elysiajs/eden";
 import type { App } from "../../../backend";
-import { ApiError, bearerFetch } from "./api";
+import { ApiError, authorizedFetch } from "./api";
 
 export const client = treaty<App>("", {
   keepDomain: true,
   parseDate: false,
-  fetcher: ((url, init) => bearerFetch(String(url), init)) as typeof fetch,
+  fetcher: ((url, init) => authorizedFetch(String(url), init)) as typeof fetch,
 });
 
 type Answer<T> = {

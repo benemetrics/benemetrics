@@ -1,41 +1,18 @@
 import { useState } from "react";
-import { api } from "@/lib/api";
+import { abortable, call, client, type Data } from "@/lib/client";
 import { lastDayByHour } from "@/lib/time";
 import { useResource } from "./use-resource";
 
-export interface ReleaseSummary {
-  version: string;
-  firstSeen: string;
-  lastSeen: string;
-  eventCount: number;
-  issueCount: number;
-  newIssueCount: number;
-  regressedIssueCount: number;
-  unresolvedIssueCount: number;
-  userCount: number;
-  fatalCount: number;
-  environments: string[];
-  replayCount: number;
-  sessionCount: number;
-  crashedSessionCount: number;
-  trend: number[];
-}
+type ReleasePage = Data<ReturnType<typeof client.api.apps>["releases"]["get"]>;
 
-type ReleaseResponse = Omit<ReleaseSummary, "trend"> & {
-  trend: Array<{ bucketStart: string; count: number }>;
-};
-
-interface ReleasePage {
-  data: ReleaseResponse[];
-  nextCursor: string | null;
-}
+export type ReleaseSummary = Omit<ReleasePage["data"][number], "trend"> & { trend: number[] };
 
 export function useReleases(appId: string | undefined) {
   const [moreError, setMoreError] = useState<{ appId: string | undefined; message: string } | null>(null);
   const [loadingMore, setLoadingMore] = useState<string | undefined>();
   const resource = useResource(
     async (signal) => {
-      const page = await api.get<ReleasePage>(`/api/apps/${appId}/releases`, signal);
+      const page = await call(client.api.apps({ appId: appId! }).releases.get(abortable(signal)));
       return { appId, data: page.data.map((release) => ({ ...release, trend: lastDayByHour(release.trend) })), nextCursor: page.nextCursor };
     },
     [appId],
@@ -48,7 +25,7 @@ export function useReleases(appId: string | undefined) {
     setLoadingMore(appId);
     setMoreError(null);
     try {
-      const page = await api.get<ReleasePage>(`/api/apps/${appId}/releases?cursor=${encodeURIComponent(cursor)}`);
+      const page = await call(client.api.apps({ appId: appId! }).releases.get({ query: { cursor } }));
       resource.mutate((current) => current.appId === appId && current.nextCursor === cursor
         ? { ...current, data: [...current.data, ...page.data.map((release) => ({ ...release, trend: lastDayByHour(release.trend) }))], nextCursor: page.nextCursor }
         : current);
@@ -64,7 +41,7 @@ export function useReleases(appId: string | undefined) {
 
 export function useReleaseTotals(appId: string | undefined) {
   const resource = useResource(
-    async (signal) => ({ appId, ...(await api.get<{ active: number; dead: number; eventCount: number }>(`/api/apps/${appId}/releases/totals`, signal)) }),
+    async (signal) => ({ appId, ...(await call(client.api.apps({ appId: appId! }).releases.totals.get(abortable(signal)))) }),
     [appId],
     { enabled: !!appId, fallbackError: "Failed to load release totals." },
   );
@@ -73,16 +50,13 @@ export function useReleaseTotals(appId: string | undefined) {
 
 // Sessions and crashed sessions over the app's active releases. Tagged with
 // the app, so a page switching apps never shows the previous app's figure.
-export interface CrashFree {
-  sessionCount: number;
-  crashedSessionCount: number;
-}
+export type CrashFree = Data<ReturnType<typeof client.api.apps>["crash-free"]["get"]>;
 
 export function useCrashFree(appId: string | undefined, enabled: boolean) {
   return useResource<CrashFree & { appId: string }>(
     async (signal) => ({
       appId: appId!,
-      ...(await api.get<CrashFree>(`/api/apps/${appId!}/crash-free`, signal)),
+      ...(await call(client.api.apps({ appId: appId! })["crash-free"].get(abortable(signal)))),
     }),
     [appId],
     { enabled: enabled && !!appId, fallbackError: "Failed to load crash-free sessions." },

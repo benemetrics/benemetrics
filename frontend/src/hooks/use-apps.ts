@@ -6,18 +6,12 @@ import { NotFoundError, useResource } from "./use-resource";
 
 export type AppDetail = Data<ReturnType<typeof client.api.apps>["get"]>;
 
-export type AppRecord = Omit<AppDetail, "logConfig" | "scrapeConfig">;
-
 export interface AppOutlet {
   app: AppDetail;
   updateApp: (patch: Partial<AppDetail>) => void;
   canWrite: boolean;
   crashFree: CrashFree | null;
 }
-
-export type SourceMapTokenRecord = Data<
-  ReturnType<typeof client.api.apps>["source-map-token"]["get"]
->;
 
 export function useAppDetail(projectId: string | undefined, appId: string | undefined) {
   return useResource(

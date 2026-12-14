@@ -250,6 +250,26 @@ it that way if you raise the attempts. The bucket lifecycle rule is
 the exception: it is retried in the background, because the bucket is created by
 a post-install hook that runs only after the API is ready.
 
+## Releasing
+
+Push a tag `vX.Y.Z` (the chart's `appVersion` must be `X.Y.Z`). The image
+workflow then runs, in order: the test suite, the multi-arch image build and
+push (`ghcr.io/<owner>/<name>:X.Y.Z` and `:X.Y`), the chart install and
+upgrade on kind with that image, and the chart push
+(`oci://ghcr.io/<owner>/charts/benemetrics`, at the chart's own `version`:
+bump it on every template change, or the push replaces that version). A
+failing test stops the build, so nothing is published for that tag.
+
+GitHub creates a package private the first time CI pushes it. Make both the
+image and the chart package public (Package settings, Change visibility) to let
+clusters pull them anonymously; while they are private, give the cluster a
+pull secret (`imagePullSecrets`) that can read the package, or the pods stay in
+`ImagePullBackOff`. Install with:
+
+```
+helm install benemetrics oci://ghcr.io/<owner>/charts/benemetrics --version <chart version> -f values.yaml
+```
+
 ## Testing the chart
 
 `helm/benemetrics/tests/*.sh` render the chart and check its settings; CI runs

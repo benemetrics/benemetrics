@@ -39,6 +39,10 @@ spec:
         {{- include "benemetrics.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: objectstorage
     spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: objectstorage
           image: "{{ .Values.dependencies.objectStorage.image.repository }}:{{ .Values.dependencies.objectStorage.image.tag }}"
@@ -54,13 +58,23 @@ spec:
             - name: RUSTFS_ACCESS_KEY
               valueFrom:
                 secretKeyRef:
+                  {{- if .Values.objectStorage.existingSecret }}
+                  name: {{ .Values.objectStorage.existingSecret | quote }}
+                  key: {{ .Values.objectStorage.existingSecretKeys.accessKeyId | quote }}
+                  {{- else }}
                   name: {{ include "benemetrics.secretName" . }}
                   key: object-storage-access-key-id
+                  {{- end }}
             - name: RUSTFS_SECRET_KEY
               valueFrom:
                 secretKeyRef:
+                  {{- if .Values.objectStorage.existingSecret }}
+                  name: {{ .Values.objectStorage.existingSecret | quote }}
+                  key: {{ .Values.objectStorage.existingSecretKeys.secretAccessKey | quote }}
+                  {{- else }}
                   name: {{ include "benemetrics.secretName" . }}
                   key: object-storage-secret-access-key
+                  {{- end }}
             - name: RUSTFS_CONSOLE_ENABLE
               value: "true"
             - name: RUSTFS_OBS_LOG_DIRECTORY
@@ -78,6 +92,8 @@ spec:
             periodSeconds: 10
           resources:
             {{- toYaml .Values.dependencies.objectStorage.resources | nindent 12 }}
+          securityContext:
+            {{- include "benemetrics.containerSecurityContext" . | nindent 12 }}
       volumes:
         - name: data
           {{- if .Values.dependencies.objectStorage.persistence.enabled }}
@@ -90,9 +106,13 @@ spec:
           emptyDir: {}
       # RustFS runs as UID 10001; the volumes need a matching group.
       securityContext:
+        runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
         fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
   {{- if .Values.dependencies.objectStorage.persistence.enabled }}
   volumeClaimTemplates:
     - metadata:

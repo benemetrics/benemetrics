@@ -10,8 +10,8 @@ import { useParams } from "@/components/app-link";
 import type { AppOutlet } from "@/hooks/use-apps";
 import { NotFoundPage } from "@/components/not-found";
 import { useAppEvents } from "@/hooks/use-events";
-import { useAppLiveFeed } from "@/hooks/use-live-feed";
-import { toEventView, type EventView } from "@/lib/event-view";
+import { useLive } from "@/hooks/use-live";
+import { toEventView, type EventView, type StoredEventRecord } from "@/lib/event-view";
 
 const LEVELS: Array<Level | "all"> = ["all", "fatal", "error", "warning", "info"];
 
@@ -57,13 +57,14 @@ export default function EventsPage() {
     loadMore,
     prepend,
   } = useAppEvents(params.appId, filter, !invalid);
-  const live = useAppLiveFeed({
-    projectId: params.projectId,
-    appId: params.appId,
-    onEvent: (item) => {
-      if (!until && (level === "all" || toEventView(item).level === level)) prepend(item);
+  // A live event is newer than any closed range: it is added only when the
+  // range is open-ended and the level matches.
+  const live = useLive<StoredEventRecord>(
+    params.appId && `/api/apps/${params.appId}/events/live`,
+    (record) => {
+      if (!until && (level === "all" || toEventView(record).level === level)) prepend(record);
     },
-  });
+  );
 
   const visible = useMemo(() => events.map(toEventView), [events]);
 
@@ -160,9 +161,9 @@ export default function EventsPage() {
         {!loading && visible.length === 0 && (
           <div className="p-6 text-center text-muted-foreground">No matching events.</div>
         )}
-        {visible.map((event) => (
+        {visible.map((event, index) => (
           <div
-            key={event.id}
+            key={`${event.id}:${events[index]?.receivedAt}`}
             className="flex flex-col gap-1 border-b px-3 py-2 last:border-0 hover:bg-muted/40 md:flex-row md:items-center md:gap-3"
           >
             <span className="w-20 shrink-0 text-muted-foreground">

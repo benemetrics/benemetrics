@@ -11,15 +11,15 @@ import { cn } from "@/lib/utils";
 type IssueSort = "last seen" | "most frequent" | "first seen" | "users";
 import { useParams } from "@/components/app-link";
 import { api } from "@/lib/api";
-import {
-  occurrencesToEvents,
-  framesFromEventPayload,
-  toIssueView,
-  type BackendIssue,
-} from "@/lib/issue-view";
-import { useAppLiveFeed } from "@/hooks/use-live-feed";
+import { occurrencesToEvents, framesFromEventPayload, toIssueView } from "@/lib/issue-view";
+import { useLive } from "@/hooks/use-live";
 import type { AppOutlet } from "@/hooks/use-apps";
-import { useAppIssues, useIssueCounts, useIssueDetail } from "@/hooks/use-issues";
+import {
+  useAppIssues,
+  useIssueCounts,
+  useIssueDetail,
+  type LiveIssueBatch,
+} from "@/hooks/use-issues";
 
 const SORT_MAP: Record<IssueSort, "new" | "frequent" | "first-seen" | "users"> = {
   "last seen": "new",
@@ -56,45 +56,26 @@ export default function IssuesPage() {
   const statusTerm = filter === "all" || hasStatusTerm ? "" : `is:${filter}`;
   const query = [q.trim(), statusTerm].filter(Boolean).join(" ");
 
-  const {
-    issues,
-    loading,
-    loadingMore,
-    error,
-    hasMore,
-    reload,
-    loadMore,
-    applyEventDigests,
-    applyLiveIssues,
-  } = useAppIssues(params.appId, query, SORT_MAP[sort]);
+  const { issues, loading, loadingMore, error, hasMore, reload, loadMore, applyLiveBatch } =
+    useAppIssues(params.appId, query, SORT_MAP[sort]);
   const { counts, reload: reloadCounts } = useIssueCounts(params.appId);
   const detail = useIssueDetail(params.appId, selectedId ?? undefined);
-  const live = useAppLiveFeed({
-    projectId: params.projectId,
-    appId: params.appId,
-    onEvent: (item) => applyEventDigests(item.issueEvents, item.receivedAt),
-    onIssues: (update) => {
-      void (async () => {
-        const unique = [...new Map(update.issues.map((tracked) => [tracked.id, tracked])).values()];
-        const rows = await Promise.all(
-          unique.map((tracked) =>
-            api
-              .get<BackendIssue>(`/api/apps/${params.appId}/issues/${tracked.id}`)
-              .catch(() => null),
-          ),
-        );
-        applyLiveIssues(rows.filter((row): row is BackendIssue => row !== null));
-        setStatusOverrides((current) => {
-          const next = { ...current };
-          for (const row of rows) {
-            if (row) delete next[row.id];
-          }
-          return next;
-        });
-        reloadCounts();
-      })();
+  const live = useLive<LiveIssueBatch>(
+    params.appId && `/api/apps/${params.appId}/issues/live`,
+    (batch) => {
+      applyLiveBatch(batch);
+      const changed = [...batch.newIssues, ...batch.regressions];
+      if (changed.length === 0) return;
+      // The batch's status wins over a local override; the counts by status
+      // moved, so they are read again.
+      setStatusOverrides((current) => {
+        const next = { ...current };
+        for (const { id } of changed) delete next[id];
+        return next;
+      });
+      reloadCounts();
     },
-  });
+  );
 
   const views = issues.map((record) => toIssueView(record, statusOverrides[record.id]));
   const selected = views.find((issue) => issue.id === selectedId) ?? null;

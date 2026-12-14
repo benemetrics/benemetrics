@@ -5,17 +5,40 @@ import {
   type AlertRuleInsert,
   alertRulePublicFields,
 } from "db/schema/alerts";
-import { apps } from "db/schema/apps";
-import type { AlertTrigger } from "backend/protocol/alerting";
-import { and, desc, eq, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
-import { cursorLimit } from "../cursor";
-import { one, whereNotNull } from "db/utils";
+import { activeApps } from "db/schema/apps";
+import { activeProjects } from "db/schema/project";
+import type { AlertChannelType, AlertTrigger } from "backend/protocol/alerting";
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  isNull,
+  lt,
+  lte,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
+import { cursorLimit, MAX_LIMIT } from "../cursor";
+import { requiredRow, whereNotNull } from "db/utils";
 
+// The rule with its target channels: their ids for the edit form, and
+// named and typed for the alerts page and the evaluator, which then need
+// no channel list. A rule targets at most 100 (ruleFields); none means
+// every project channel.
 const alertRuleWithChannels = {
   ...alertRulePublicFields,
   channelIds: sql<
     string[]
   >`coalesce(jsonb_agg(${alertRuleChannels.channelId} order by ${alertRuleChannels.channelId}) filter (where ${alertRuleChannels.channelId} is not null), '[]'::jsonb)`,
+  channels: sql<
+    { id: string; name: string; type: AlertChannelType }[]
+  >`coalesce((
+    select jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name, 'type', c.type) order by c.name, c.id)
+    from alert_rule_channels rc join alert_channels c on c.id = rc.channel_id
+    where rc.rule_id = alert_rules.id
+  ), '[]'::jsonb)`,
 };
 
 function selectRulesWithChannels(where?: SQL, conn: DbConn = db) {
@@ -45,16 +68,20 @@ async function setChannels(
 export const alertRuleDAO = {
   create: async (data: Omit<AlertRuleInsert, "id">, channelIds: string[]) => {
     const { id } = await db.transaction(async (tx) => {
-      const row = one(
-        await tx
-          .insert(alertRules)
-          .values(data)
-          .returning({ id: alertRules.id }),
+      const row = requiredRow(
+        (
+          await tx
+            .insert(alertRules)
+            .values(data)
+            .returning({ id: alertRules.id })
+        )[0],
       );
       await setChannels(row.id, channelIds, tx);
       return row;
     });
-    return one(await selectRulesWithChannels(eq(alertRules.id, id)).limit(1));
+    return requiredRow(
+      (await selectRulesWithChannels(eq(alertRules.id, id)).limit(1))[0],
+    );
   },
 
   findById: (id: string) =>
@@ -72,27 +99,41 @@ export const alertRuleDAO = {
       .orderBy(desc(alertRules.id))
       .limit(cursorLimit(options.limit)),
 
-  listEnabled: (appId: string, trigger: AlertTrigger, conn: DbConn = db) =>
+  listEnabled: (
+    appId: string,
+    trigger: AlertTrigger,
+    after?: string,
+    conn: DbConn = db,
+  ) =>
     selectRulesWithChannels(
       and(
         eq(alertRules.appId, appId),
         eq(alertRules.trigger, trigger),
         eq(alertRules.isEnabled, true),
+        whereNotNull(gt, alertRules.id, after),
+        sql`exists (select 1 from active_apps a join active_projects p on p.id = a.project_id
+          where a.id = ${appId})`,
       ),
       conn,
-    ),
+    )
+      .orderBy(alertRules.id)
+      .limit(MAX_LIMIT),
 
-  listThresholdApps: () =>
+  listThresholdApps: (after?: string) =>
     db
-      .selectDistinct({ appId: alertRules.appId, projectId: apps.projectId })
+      .selectDistinct({ appId: alertRules.appId, projectId: activeApps.projectId })
       .from(alertRules)
-      .innerJoin(apps, eq(alertRules.appId, apps.id))
+      .innerJoin(activeApps, eq(alertRules.appId, activeApps.id))
+      .innerJoin(activeProjects, eq(activeProjects.id, activeApps.projectId))
       .where(
         and(
           eq(alertRules.trigger, "threshold"),
           eq(alertRules.isEnabled, true),
+          whereNotNull(gt, alertRules.appId, after),
         ),
-      ),
+      )
+      .orderBy(alertRules.appId)
+      .limit(MAX_LIMIT),
 
   updateMerged: async (
     appId: string,

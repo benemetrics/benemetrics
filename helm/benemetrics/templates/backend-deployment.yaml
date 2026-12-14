@@ -1,3 +1,11 @@
+{{- $secret := lookup "v1" "Secret" .Release.Namespace (include "benemetrics.secretName" .) | default dict -}}
+{{- $oldPassword := get (default dict $secret.data) "clickhouse-nats-password" | default "" | b64dec -}}
+{{- $deployed := include "benemetrics.clickhouseNatsDeployed" . | fromJson -}}
+{{- $oldRef := $deployed.ref -}}
+{{- $oldPassword = default $deployed.value $oldPassword -}}
+{{- /* The restart is needed when the password's source or value changed. */ -}}
+{{- $newRef := printf "%s/%s" (include "benemetrics.clickhouseNatsSecretName" .) (include "benemetrics.clickhouseNatsSecretKey" .) -}}
+{{- $moved := and $oldRef (ne $oldRef $newRef) (or .Values.clickhouse.natsExistingSecret (ne $oldRef "value")) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -6,6 +14,11 @@ metadata:
     {{- include "benemetrics.labels" . | nindent 4 }}
     app.kubernetes.io/component: backend
 spec:
+  {{- if and .Release.IsUpgrade (or $moved (and $oldPassword .Values.clickhouse.natsPassword (ne $oldPassword .Values.clickhouse.natsPassword))) }}
+  strategy:
+    type: Recreate
+    rollingUpdate: null
+  {{- end }}
   {{- if not .Values.backend.autoscaling.enabled }}
   replicas: {{ .Values.backend.replicaCount }}
   {{- end }}
@@ -40,6 +53,8 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: backend
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
@@ -55,15 +70,32 @@ spec:
               value: production
             - name: PORT
               value: {{ .Values.backend.port | quote }}
-            - name: DATABASE_URL
+            {{- include "benemetrics.databaseEnv" . | trim | nindent 12 }}
+            {{- if include "benemetrics.valkeyBundled" . }}
+            - name: VALKEY_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "benemetrics.secretName" . }}
-                  key: database-url
+                  name: {{ include "benemetrics.valkeySecretName" . | quote }}
+                  key: {{ include "benemetrics.valkeySecretKey" . | quote }}
+            {{- end }}
             - name: REDIS_URL
+              {{- if .Values.valkey.existingSecret }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.valkey.existingSecret | quote }}
+                  key: {{ .Values.valkey.existingSecretKey | quote }}
+              {{- else }}
               value: {{ include "benemetrics.valkeyUrl" . | quote }}
+              {{- end }}
             - name: NATS_SERVERS
+              {{- if .Values.nats.existingSecret }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.nats.existingSecret | quote }}
+                  key: {{ .Values.nats.existingSecretKey | quote }}
+              {{- else }}
               value: {{ include "benemetrics.natsServers" . | quote }}
+              {{- end }}
             - name: NATS_STREAM_MAX_BYTES
               value: {{ .Values.nats.streamMaxBytes | int64 | quote }}
             - name: NATS_AUTH_USER
@@ -74,17 +106,20 @@ spec:
             - name: NATS_AUTH_PASSWORD
               valueFrom:
                 secretKeyRef:
+                  {{- if .Values.nats.auth.existingSecret }}
+                  name: {{ .Values.nats.auth.existingSecret | quote }}
+                  key: {{ .Values.nats.auth.existingSecretKey | quote }}
+                  {{- else }}
                   name: {{ include "benemetrics.secretName" . }}
                   key: nats-auth-password
-            - name: NATS_AUTH_KEY_SEED
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "benemetrics.secretName" . }}
-                  key: nats-auth-key-seed
+                  {{- end }}
             - name: CLICKHOUSE_NATS_USER
               value: {{ .Values.clickhouse.natsUser | quote }}
             - name: CLICKHOUSE_NATS_PASSWORD
-              value: {{ .Values.clickhouse.natsPassword | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "benemetrics.clickhouseNatsSecretName" . | quote }}
+                  key: {{ include "benemetrics.clickhouseNatsSecretKey" . | quote }}
             - name: CLICKHOUSE_HOST
               value: {{ include "benemetrics.clickhouseHost" . | quote }}
             - name: CLICKHOUSE_PORT
@@ -96,8 +131,8 @@ spec:
             - name: CLICKHOUSE_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "benemetrics.secretName" . }}
-                  key: clickhouse-password
+                  name: {{ default (include "benemetrics.secretName" .) .Values.clickhouse.existingSecret | quote }}
+                  key: {{ ternary .Values.clickhouse.existingSecretKey "clickhouse-password" (not (empty .Values.clickhouse.existingSecret)) | quote }}
             - name: CLICKHOUSE_NATS_URL
               value: {{ include "benemetrics.clickhouseNatsUrl" . | quote }}
             - name: S3_ENDPOINT
@@ -109,13 +144,23 @@ spec:
             - name: S3_ACCESS_KEY_ID
               valueFrom:
                 secretKeyRef:
+                  {{- if .Values.objectStorage.existingSecret }}
+                  name: {{ .Values.objectStorage.existingSecret | quote }}
+                  key: {{ .Values.objectStorage.existingSecretKeys.accessKeyId | quote }}
+                  {{- else }}
                   name: {{ include "benemetrics.secretName" . }}
                   key: object-storage-access-key-id
+                  {{- end }}
             - name: S3_SECRET_ACCESS_KEY
               valueFrom:
                 secretKeyRef:
+                  {{- if .Values.objectStorage.existingSecret }}
+                  name: {{ .Values.objectStorage.existingSecret | quote }}
+                  key: {{ .Values.objectStorage.existingSecretKeys.secretAccessKey | quote }}
+                  {{- else }}
                   name: {{ include "benemetrics.secretName" . }}
                   key: object-storage-secret-access-key
+                  {{- end }}
             - name: ALERT_EVALUATION_CRON
               value: {{ .Values.config.alertEvaluationCron | quote }}
             - name: INIT_RETRY_ATTEMPTS
@@ -163,10 +208,16 @@ spec:
             {{- toYaml .Values.backend.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop:
                 - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
       {{- with .Values.backend.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

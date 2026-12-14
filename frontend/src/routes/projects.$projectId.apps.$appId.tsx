@@ -5,7 +5,7 @@ import { Copy, Pencil, RotateCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { copyToClipboard } from "@/lib/clipboard";
-import { currentUser } from "@/lib/oidc";
+import { useCurrentUser } from "@/lib/oidc";
 import { api, appDsn } from "@/lib/api";
 import { appTabs, dsnLabel, visibleAppTabs } from "@/lib/app-tabs";
 import { timeAgoReal } from "@/lib/time";
@@ -22,6 +22,7 @@ import { useCrashFree } from "@/hooks/use-releases";
 import { crashFree } from "@/lib/data";
 
 export default function AppLayout() {
+  const user = useCurrentUser();
   const params = useParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -168,7 +169,7 @@ export default function AppLayout() {
         />
       )}
 
-      {app.platform !== "service" && currentUser().isAdmin && (
+      {app.platform !== "service" && user.isAdmin && (
         <div className="panel flex flex-wrap items-center gap-3 p-3 text-xs">
           <div className="min-w-0 flex-1">
             <div className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
@@ -283,7 +284,7 @@ export default function AppLayout() {
         onConfirm={async () => {
           setAction(null);
           try {
-            await api.delete(`/api/apps/${app.id}?purge=${purge}`);
+            await api.delete(`/api/projects/${project.id}/apps/${app.id}?purge=${purge}`);
             toast.success("App deleted");
             navigate({
               to: "/projects/$projectId",

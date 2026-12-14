@@ -23,7 +23,8 @@ function channelView(channel: ChannelRecord) {
 }
 
 export function ProjectChannels({ projectId, canWrite }: { projectId: string; canWrite: boolean }) {
-  const { channels, error: channelsError, reload: reloadChannels } = useProjectChannels(projectId);
+  const { data, error: channelsError, loadMore, mutate } = useProjectChannels(projectId);
+  const channels = data?.channels;
   const [adding, setAdding] = useState(false);
   const [editingChannel, setEditingChannel] = useState<ReturnType<typeof channelView> | null>(null);
   const [deletingChannel, setDeletingChannel] = useState<ChannelRecord | null>(null);
@@ -54,16 +55,30 @@ export function ProjectChannels({ projectId, canWrite }: { projectId: string; ca
                 setAdding(false);
                 setEditingChannel(null);
               }}
-              submit={(input) =>
-                editingChannel
-                  ? api.patch(`/api/projects/${projectId}/channels/${editingChannel.id}`, input)
-                  : api.post(`/api/projects/${projectId}/channels`, input)
-              }
+              // The answer is the saved channel: it replaces its row, or heads
+              // the list (newest first), without reloading every page.
+              submit={async (input) => {
+                if (editingChannel) {
+                  const saved = await api.patch<ChannelRecord>(
+                    `/api/projects/${projectId}/channels/${editingChannel.id}`,
+                    input,
+                  );
+                  mutate((current) => ({
+                    ...current,
+                    channels: current.channels.map((c) => (c.id === saved.id ? saved : c)),
+                  }));
+                } else {
+                  const created = await api.post<ChannelRecord>(
+                    `/api/projects/${projectId}/channels`,
+                    input,
+                  );
+                  mutate((current) => ({ ...current, channels: [created, ...current.channels] }));
+                }
+              }}
               onDone={() => {
                 const editing = editingChannel !== null;
                 setAdding(false);
                 setEditingChannel(null);
-                reloadChannels();
                 toast.success(editing ? "Channel updated" : "Channel added");
               }}
             />
@@ -147,6 +162,17 @@ export function ProjectChannels({ projectId, canWrite }: { projectId: string; ca
             );
           })}
         </div>
+        {data?.more && (
+          <div className="mt-3 flex justify-center">
+            <Btn
+              onClick={() =>
+                void loadMore().catch(() => toast.error("Failed to load more channels."))
+              }
+            >
+              Load more channels
+            </Btn>
+          </div>
+        )}
       </section>
 
       <ConfirmAction
@@ -161,8 +187,11 @@ export function ProjectChannels({ projectId, canWrite }: { projectId: string; ca
           try {
             await api.delete(`/api/projects/${projectId}/channels/${deletingChannel.id}`);
             if (editingChannel?.id === deletingChannel.id) setEditingChannel(null);
+            mutate((current) => ({
+              ...current,
+              channels: current.channels.filter(({ id }) => id !== deletingChannel.id),
+            }));
             setDeletingChannel(null);
-            reloadChannels();
             toast.success("Channel deleted");
           } catch (cause) {
             toast.error(cause instanceof Error ? cause.message : "Could not delete channel");

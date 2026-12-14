@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, getToken } from "@/lib/api";
-import { subscribeSubject } from "@/lib/live-events";
+import { api } from "@/lib/api";
 
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -193,34 +192,4 @@ export function useAppPerformance(appId: string) {
   }, [appId, reloadKey]);
 
   return { transactions, vitals, loading, error, reload };
-}
-
-export function useLiveMetrics(projectId: string, appId: string, onRefetch: () => void): boolean {
-  const [connected, setConnected] = useState(false);
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const close = subscribeSubject(
-      `benemetrics.metrics.${projectId}.${appId}`,
-      {
-        onStatus: (status) => setConnected(status === "connected"),
-        // Throttled, not debounced: under steady traffic a debounce would
-        // keep postponing the refetch forever.
-        onMessage: () => {
-          if (timer) return;
-          timer = setTimeout(() => {
-            timer = null;
-            onRefetch();
-          }, 2000);
-        },
-      },
-      { getAuthToken: () => getToken() },
-    );
-    return () => {
-      if (timer) clearTimeout(timer);
-      close();
-    };
-  }, [projectId, appId, onRefetch]);
-
-  return connected;
 }

@@ -4,26 +4,32 @@ import {
   alertRuleChannels,
   alertRules,
   channelWithConfigFields,
-  type AlertChannelInsert,
 } from "db/schema/alerts";
+import { channelConfig, configuredSecrets, writeChannelConfig, writtenChannelConfig } from "db/schema/channel-config";
 import type { AlertChannelType } from "backend/protocol/alerting";
-import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
-import { cursorLimit } from "../cursor";
+import { and, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
+import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { whereNotNull } from "db/utils";
+import { projects, activeProjects } from "db/schema/project";
 
 export const alertChannelDAO = {
-  create: async (data: Omit<AlertChannelInsert, "id">) => {
-    const [created] = await db
-      .insert(alertChannels)
-      .values(data)
-      .returning(channelWithConfigFields);
+  create: async (data: { name: string; type: string; projectId: string; config?: Record<string, unknown> }) => {
+    const [created] = await db.execute<{
+      id: string; name: string; type: AlertChannelType; projectId: string; updatedAt: string; config: Record<string, unknown>; secretsConfigured: string[];
+    }>(sql`with saved as (
+      insert into alert_channels (name, type, project_id)
+        select ${data.name}, ${data.type}, id from active_projects where id = ${data.projectId}::uuid for share
+        returning *
+    ), ${writeChannelConfig(data.config ?? {})}
+    select saved.id, saved.name, saved.type, saved.project_id as "projectId", to_char(saved.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "updatedAt", ${writtenChannelConfig()} as config, ${configuredSecrets(sql`saved.id`, sql`saved.type`, true)} as "secretsConfigured" from saved`);
     return created;
   },
 
   findById: (id: string) =>
     db
-      .select(channelWithConfigFields)
+      .select({ ...channelWithConfigFields, config: channelConfig(sql`${alertChannels.id}`, sql`${alertChannels.type}`, true) })
       .from(alertChannels)
+      .innerJoin(activeProjects, eq(activeProjects.id, alertChannels.projectId))
       .where(eq(alertChannels.id, id))
       .limit(1)
       .then(([row]) => row),
@@ -35,6 +41,14 @@ export const alertChannelDAO = {
       .where(
         and(eq(alertChannels.projectId, projectId), eq(alertChannels.id, id)),
       )
+      .limit(1)
+      .then(([row]) => row),
+
+  findForDelivery: (projectId: string, id: string) =>
+    db.select({ ...channelWithConfigFields, config: channelConfig(sql`${alertChannels.id}`, sql`${alertChannels.type}`, true) })
+      .from(alertChannels)
+      .innerJoin(activeProjects, eq(activeProjects.id, alertChannels.projectId))
+      .where(and(eq(alertChannels.projectId, projectId), eq(alertChannels.id, id)))
       .limit(1)
       .then(([row]) => row),
 
@@ -53,7 +67,8 @@ export const alertChannelDAO = {
   // that never saw the secrets cannot wipe them ("" clears). A type change
   // replaces the config: the old type's secrets would not be redacted under
   // the new type's keys. Merged in SQL (SET reads the stored row) so
-  // concurrent PATCHes never overwrite each other's config.
+  // concurrent PATCHes never overwrite each other's config. `::text` first:
+  // Bun SQL would JSON-encode a string bound straight to jsonb.
   update: (
     projectId: string,
     id: string,
@@ -61,20 +76,13 @@ export const alertChannelDAO = {
       config = {},
       ...data
     }: { name?: string; type?: string; config?: Record<string, unknown> },
-  ) =>
-    db
-      .update(alertChannels)
-      .set({
-        ...data,
-        config: sql`CASE WHEN ${data.type ?? null}::text <> ${alertChannels.type}
-          THEN ${JSON.stringify(config)}::jsonb
-          ELSE ${alertChannels.config} || ${JSON.stringify(config)}::jsonb END`,
-      })
-      .where(
-        and(eq(alertChannels.projectId, projectId), eq(alertChannels.id, id)),
-      )
-      .returning(channelWithConfigFields)
-      .then(([row]) => row),
+  ) => db.execute<{
+    id: string; name: string; type: AlertChannelType; projectId: string; updatedAt: string; config: Record<string, unknown>; secretsConfigured: string[];
+  }>(sql`with saved as (
+    update alert_channels set name = coalesce(${data.name ?? null}, name), type = coalesce(${data.type ?? null}, type), updated_at = now()
+    where project_id = ${projectId}::uuid and id = ${id}::uuid returning *
+  ), ${writeChannelConfig(config)}
+  select saved.id, saved.name, saved.type, saved.project_id as "projectId", to_char(saved.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "updatedAt", ${writtenChannelConfig()} as config, ${configuredSecrets(sql`saved.id`, sql`saved.type`, true)} as "secretsConfigured" from saved`).then(([row]) => row),
 
   /**
    * Deletes the channel unless it is the only target of some rule (that rule
@@ -126,7 +134,7 @@ export const alertChannelDAO = {
       .orderBy(desc(alertChannels.id))
       .limit(cursorLimit(page.limit)),
 
-  listIdentities: (projectId: string, conn: DbConn = db) =>
+  listIdentities: (projectId: string, after?: string, conn: DbConn = db) =>
     conn
       .select({
         id: alertChannels.id,
@@ -134,5 +142,32 @@ export const alertChannelDAO = {
         type: sql<AlertChannelType>`${alertChannels.type}`,
       })
       .from(alertChannels)
-      .where(eq(alertChannels.projectId, projectId)),
+      .where(
+        and(
+          eq(alertChannels.projectId, projectId),
+          whereNotNull(gt, alertChannels.id, after),
+        ),
+      )
+      .orderBy(alertChannels.id)
+      .limit(MAX_LIMIT),
+
+  deleteByProject: (projectId: string) =>
+    db
+      .delete(alertChannels)
+      .where(
+        inArray(
+          alertChannels.id,
+          db
+            .select({ id: alertChannels.id })
+            .from(alertChannels)
+            .where(
+              and(
+                eq(alertChannels.projectId, projectId),
+                sql`exists (select 1 from ${projects} where ${projects.id} = ${projectId} and not ${projects.active})`,
+              ),
+            )
+            .limit(MAX_LIMIT),
+        ),
+      )
+      .returning({ id: alertChannels.id }),
 };

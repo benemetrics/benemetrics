@@ -66,7 +66,7 @@ export function useAppEvents(appId: string | undefined, filter: string, enabled 
     setLoadingMore(true);
     try {
       const page = await api.get<{ data: StoredEventRecord[] }>(
-        `/api/apps/${appId}/events?limit=${EVENT_PAGE_SIZE}&cursor=${encodeURIComponent(last.id)}&${filter}`,
+        `/api/apps/${appId}/events?limit=${EVENT_PAGE_SIZE}&cursor=${encodeURIComponent(last.id)}&before=${encodeURIComponent(last.receivedAt)}&${filter}`,
       );
       setEvents((current) => [...current, ...page.data]);
       setHasMore(page.data.length === EVENT_PAGE_SIZE);
@@ -77,9 +77,10 @@ export function useAppEvents(appId: string | undefined, filter: string, enabled 
     }
   }, [appId, filter, events, hasMore, loadingMore]);
 
+  // Adds a live event on top, once.
   const prepend = useCallback((record: StoredEventRecord) => {
     setEvents((current) =>
-      current.some((event) => event.id === record.id) ? current : [record, ...current],
+      current.some((event) => event.id === record.id && event.receivedAt === record.receivedAt) ? current : [record, ...current],
     );
   }, []);
 

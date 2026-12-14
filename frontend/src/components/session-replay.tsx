@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { MonitorPlay, X } from "lucide-react";
-import rrwebPlayer from "rrweb-player";
 import "rrweb-player/dist/style.css";
 import { useReplay, type RrwebEvent } from "@/hooks/use-replay";
 
@@ -87,17 +86,18 @@ function ReplayPlayer({ events }: { events: RrwebEvent[] }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!ref.current) return;
-    const player = new rrwebPlayer({
-      target: ref.current,
-      props: {
-        events: events as never,
-        autoPlay: false,
-        showController: true,
-        speed: 1,
-      },
+    let player: { $destroy: () => void } | undefined;
+    let disposed = false;
+    void import("rrweb-player").then(({ default: Player }) => {
+      if (disposed || !ref.current) return;
+      player = new Player({
+        target: ref.current,
+        props: { events: events as never, autoPlay: false, showController: true, speed: 1 },
+      }) as unknown as { $destroy: () => void };
     });
     return () => {
-      (player as unknown as { $destroy: () => void }).$destroy();
+      disposed = true;
+      player?.$destroy();
     };
   }, [events]);
   return <div ref={ref} />;

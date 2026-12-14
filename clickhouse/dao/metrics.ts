@@ -200,28 +200,30 @@ export const metricsDAO = {
     return Number.isFinite(value) ? value : null;
   },
 
-  // `projectId` is the sort-key prefix: without it the read scans every
-  // project's parts.
   async listMeasurements(options: {
     projectId: string;
     appId: string;
+    prefix?: string;
     cursor?: string;
     limit?: number;
   }): Promise<string[]> {
     return (
       await chQuery<{ metric: string }>(
         raw(
-          `SELECT DISTINCT metric
-           FROM ${metrics.qualifiedName} FINAL
+          `SELECT metric
+           FROM ${metrics.qualifiedName}
           WHERE projectId = {projectId:String}
             AND appId = {appId:String}
             AND metric > {cursor:String}
-            AND metric NOT IN ('event_count', 'error_count', 'fatal_count', 'failure_rate', 'session_total', 'session_crashed')
+            AND startsWith(metric, {prefix:String})
+            AND metric NOT IN ('event_count', 'error_count', 'fatal_count', 'failure_rate', 'session_total', 'session_crashed', 'session_started_unique', 'session_crashed_unique')
+          GROUP BY metric
           ORDER BY metric ASC
           LIMIT {limit:UInt32}`,
           {
             projectId: options.projectId,
             appId: options.appId,
+            prefix: options.prefix ?? "",
             cursor: options.cursor ?? "",
             limit: chLimit(options.limit),
           },

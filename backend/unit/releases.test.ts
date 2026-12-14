@@ -1,0 +1,79 @@
+/**
+ * The release list: ClickHouse's per-release aggregates, with each
+ * release's issues classified from their state in Postgres.
+ */
+import { describe, expect, it, spyOn } from "bun:test";
+import { issueDAO } from "db/dao/issues";
+import { scopeDAO } from "db/dao/permissions/scope";
+import { releaseEventsDAO } from "clickhouse";
+import type { ReleaseData } from "clickhouse/dao/releases";
+import { summarizeReleases } from "../domain/releases";
+import { call, signIn } from "./helpers";
+
+const appId = "0190f5a0-0000-7000-8000-00000000000a";
+const projectId = "0190f5a0-0000-7000-8000-000000000001";
+
+const release = (
+  version: string,
+  issues: ReleaseData["issues"],
+): ReleaseData => ({
+  version,
+  eventCount: issues.length,
+  firstSeen: "2026-12-01T00:00:00.000Z",
+  lastSeen: "2026-12-02T00:00:00.000Z",
+  issues,
+  userCount: 0,
+  environments: [],
+  replayCount: 0,
+  sessionCount: 0,
+  crashedSessionCount: 0,
+  trend: [],
+});
+const state = (fingerprint: string, regressedReleases: string[] = [], status = "unresolved") => ({ fingerprint, status, regressedReleases });
+
+describe("summarizeReleases", () => {
+  it("classifies existing issues and gives regression priority over new", () => {
+    const [summary] = summarizeReleases(
+      [release("2.0", [
+        { fingerprint: "new", isNew: true, fatal: true },
+        { fingerprint: "regressed", isNew: true, fatal: false },
+        { fingerprint: "fixed", isNew: false, fatal: false },
+        { fingerprint: "deleted", isNew: true, fatal: true },
+      ])],
+      [state("new"), state("regressed", ["2.0"]), state("fixed", [], "resolved")],
+    );
+    expect(summary).toMatchObject({ issueCount: 3, newIssueCount: 1, regressedIssueCount: 1, unresolvedIssueCount: 2, fatalCount: 1 });
+    expect(summary).not.toHaveProperty("issues");
+  });
+});
+
+describe("release route", () => {
+  it("looks up each issue state once across the app's releases", async () => {
+    signIn();
+    spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable: false });
+    const issue = { fingerprint: "a", isNew: true, fatal: false };
+    const list = spyOn(releaseEventsDAO, "list").mockResolvedValue([
+      release("2.0", [issue]),
+      release("1.0", [issue]),
+    ]);
+    const states = spyOn(issueDAO, "findReleaseStates").mockResolvedValue([
+      state("a"),
+    ]);
+
+    const response = await call("GET", `/api/apps/${appId}/releases`);
+
+    expect(list).toHaveBeenCalledWith(projectId, appId, { limit: 20, after: undefined });
+    expect(states).toHaveBeenCalledWith(appId, ["a"]);
+    expect(
+      ((await response.json()) as { data: { newIssueCount: number }[] }).data.map(
+        ({ newIssueCount }) => newIssueCount,
+      ),
+    ).toEqual([1, 1]);
+  });
+
+  it("404s an app out of scope, such as a deleted one", async () => {
+    signIn();
+    spyOn(scopeDAO, "app").mockResolvedValue(undefined);
+    expect((await call("GET", `/api/apps/${appId}/releases`)).status).toBe(404);
+  });
+});

@@ -205,6 +205,7 @@ export function evaluateMany(
       exposures.push({
         projectId: flag.projectId,
         flagId: flag.id,
+        measurementVersion: flag.measurementVersion,
         variantKey: result.variantKey,
         userId: targetingKey,
       });
@@ -216,7 +217,10 @@ export function evaluateMany(
       metadata: { flagType: flag.type },
     });
   }
-  if (exposures.length > 0) metrics.push(TOPICS.FLAG_EXPOSURES, exposures);
+  if (exposures.length > 0)
+    void Promise.resolve(metrics.push(TOPICS.FLAG_EXPOSURES, exposures)).catch((error) =>
+      console.error("[flags] exposure publish failed:", error),
+    );
   return entries;
 }
 

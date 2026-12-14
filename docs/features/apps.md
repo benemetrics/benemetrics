@@ -47,10 +47,10 @@ source map upload token:
 | `tokenPrefix` | The first 8 characters, shown in the UI to tell tokens apart.            |
 | `lastUsedAt`  | The last upload that used it, at minute resolution. Reset by a rotation. |
 
-The row is created by the first rotation, and the app's uploaded source maps
-hang off it. A check pins its platform to the SDK platforms, so the database
-itself refuses source maps for a service app; rotating a service app's token
-is a 400.
+The row is created by the first rotation, and an upload inserts the app's
+source maps from it. A check pins its platform to the SDK platforms, so a
+service app never has one and takes no source maps; rotating a service
+app's token is a 400.
 
 ## Access
 
@@ -81,6 +81,13 @@ evaluation:
 | `POST /api/:id/store/`         | A single legacy Sentry event (must be a JSON object)                           |
 | `POST /api/:id/otlp/v1/traces` | OTLP/JSON traces, stored as transactions                                       |
 | `POST /api/:id/logs`           | Newline-separated log lines, run through the app's log setup                   |
+
+Ingest waits for JetStream to acknowledge the event, live notification, and
+any extracted metric samples before returning success. Messages are batched
+for up to 100 ms and split at the broker's payload limit; a single row larger
+than that limit receives 413. A publish failure receives 503. The subjects
+are published separately, so a failed request can have partially published
+data and a retry can produce duplicates.
 
 Defaults for the size limits are listed below. Each can be overridden with an
 `INGEST_MAX_*` environment variable:
@@ -137,7 +144,7 @@ default:
 ^(?<ts>\S+ \S+) \[(?<level>\w+)\] (?<svc>[\w-]+): (?<body>.*)$
 ```
 
-The app and its log setup are cached for up to an hour; saving the log setup,
+The app and its log setup are cached for up to 300 s; saving the log setup,
 rotating the key or deleting the app takes effect at once.
 
 ### Metrics setup (Prometheus scraping)
@@ -154,7 +161,7 @@ The scraper does **not**:
 - **Keep histogram `_bucket` series.**
 - **Keep series named like a derived metric:** `event_count`,
   `error_count`, `fatal_count`, `session_total`, `session_crashed`,
-  `duration` and `failure_rate`. SDK measurements named like the first five
+  `session_started_unique`, `session_crashed_unique`, `duration` and `failure_rate`. SDK measurements named like the first five
   are dropped too.
 - **Reach blocked addresses:** IP literals are rejected when saving, and
   every fetch and redirect is egress-checked. Loopback is allowed.
@@ -168,22 +175,32 @@ of them.
 
 - **Rotate key:** the old key stops working immediately; SDKs must be
   updated.
-- **Delete:** removes the app with its issues, alert rules, source maps and
-  source map upload token, and stops ingest at once. Stored events, metrics and replays are
-  kept (unreachable) until retention expires them. This is deliberate, for
-  regulatory reasons: a plain delete must not destroy stored telemetry
-  before its retention period ends. Do not make purging the default, and
-  do not report the kept data as a leak or a bug. Only an explicit purge
-  removes it early:
+- **Delete:** marks the app inactive, hides it from the `active_apps` view,
+  and invalidates its cached credentials. A queued job removes its issues and
+  source maps in pages, deletes their bodies, and finally deletes the app row;
+  its platform setup, token and alert rules then cascade. Foreign keys keep the
+  issue and source-map rows attached until cleanup. Stored telemetry is kept
+  until retention expires it unless an explicit purge is requested.
 - **Delete with `purge=true`:** a background job deletes the app's events,
   metrics, issue events and replays after `APP_PURGE_DELAY_MS`
   (default 1 hour). The delay lets events already in flight land first.
-  The job is published inside the delete's transaction, before the commit
-  (`beforeCommit` of `appDAO.delete` and `projectDAO.delete`): a publish
-  that fails rolls the delete back, and a commit that fails after the
-  publish leaves a job that purges nothing, since it skips an app that
-  still exists. The delay must therefore outlast the commit. Deleting a
-  project with `purge=true` queues this for each of its apps.
+  The route queues it with the delete, from the deleted row: the purge is
+  asked with the delete, and a repeat, an unknown id or another project's
+  app deletes nothing and queues nothing. Each purge is a ClickHouse
+  mutation, so no request may queue one for an app it did not delete. An
+  app deleted without a purge keeps its data until retention expires it.
+  Deleting a project with `purge=true`
+  queues one purge of the whole project instead
+  ([projects.md](projects.md#lifecycle)).
+- **How the delete runs:** one statement marks the app inactive and queues
+  `app.delete` with its app and project IDs; an explicit purge is queued in
+  the same statement. A repeat queues nothing. The route invalidates the
+  app's credential and access caches after commit. The job deletes issues and
+  source-map rows in pages of 1000, removes the bodies and finally deletes
+  the inactive app row. Inserts of issues and source maps lock an active app,
+  so they cannot race past deactivation. Once the final app is gone, its job
+  also removes an inactive project whose other children have been removed.
+  A failure retries the job; upload chunks expire through bucket lifecycle.
 - **Duplicate project:** copies app names and platforms only. New keys are
   generated, and log setup, metrics setup, rules and data are not copied.
   This is by design: a duplicate starts unconfigured.
@@ -209,16 +226,45 @@ live here.
 ### Storage
 
 - `apps` checks `platform` against the four platforms and has a unique
-  `(id, platform)`, the target of each platform table's foreign key. `app_services` carries the platform in its key, pinned to
+  `(id, platform)`, the target of each platform table's foreign key. Its
+  project foreign key keeps the project until its queued deletion removes the
+  apps. `app_services` carries the platform in its key, pinned to
   `service` by a check, so the database itself refuses setup for other apps.
   The setup routes have no platform check of their own: the foreign key
   violation is their 409, like every foreign key violation.
 - `app_sdks` does the same for the SDK platforms. Its row has no single
   platform to default to, so the rotation copies it from `apps` in one
-  `insert … select` that skips service apps; an empty result is the
-  rotation's 400. `source_maps` and `source_map_chunks` reference
-  `app_sdks`, so source maps cannot exist without an SDK row and are deleted
-  with it.
+  `insert … select` that skips service apps. The same statement reads the
+  app, so no app (404) and a service app (400) need no second query.
+- Source maps live in the S3 bucket (`benemetrics` by default; S3 is
+  required), not in Postgres. A `source_maps` row holds a map's identity
+  (release, dist, filename, debug ID) and the SHA-256 of its body, stored
+  at `sourcemaps/<appId>/<checksum>`. A body unchanged across releases is
+  stored once, and the parsed-map cache keys on the object, which never
+  changes: a re-upload with another body names another object. An
+  assemble stores every body, then the bundle's rows in one statement
+  (the last map wins a repeated identity, as one statement cannot update
+  a row twice).
+- Symbolication reads only the maps an event's frames can use, newest
+  first and at most 200: those of its debug IDs, and the release's maps
+  whose file, minus `.map`, has the basename of a frame's file or of its
+  URL path (a query string stays in the first, not the second). Every way
+  a frame matches a map by name (its URL, `~/path`, its basename) is one of
+  those, so the filter drops no candidate; a release holds any number of
+  maps.
+- Upload chunks go to `sourcemaps/chunks/<appId>/<sha1>`; the assemble
+  accepts only SHA-1 names, since each names a key. They stay until the
+  bucket lifecycle expires them after a day (S3's shortest), as the CLI
+  assembles again after an "ok" and that call must find them too.
+  `setBucketTtl` (`backend/s3-ttl.ts`) writes the whole lifecycle: that
+  chunk rule always, and a `replays/` rule for the events TTL (none for a
+  zero amount). Source map bodies never expire; they go with their app.
+  The server sets the lifecycle at boot from the events TTL, so a new
+  bucket gets both rules, and again on every retention save. The boot call
+  runs in the background and tries again every five seconds for five minutes
+  (`setBucketTtlWhenReady`), because the Helm chart creates the bucket in a
+  post-install hook, after the API has started. Past that it logs the failure,
+  and the next retention save applies the lifecycle.
 - Upload requests resolve their token through the cache under
   `keys.apps.byToken(tokenHash)`, and a rotation forgets the old hash's root.
   `lastUsedAt` is
@@ -226,8 +272,17 @@ live here.
   waits on it.
 - Event-store reads pass the app's `projectId`: it is the prefix of the
   ClickHouse sort key.
-- A purge job's NATS message id is `app-purge:<appId>`, so repeated deletes
-  queue one purge.
+- Only a delete that removed the app queues its purge: a repeat queues
+  none. A purge that runs twice (a retried job) deletes nothing more: the
+  deletes are idempotent.
+- `purgeApp` deletes with `ALTER TABLE … DELETE`, a background mutation,
+  never a lightweight `DELETE`: `benemetrics_events` and
+  `benemetrics_metrics` carry the `releases` projection, a lightweight
+  delete that removes every row of a part drops the part's projection, and
+  ClickHouse never merges parts whose projections differ, so parts pile up
+  and every later delete slows. The mutation rewrites the parts it touches,
+  and a part left empty is removed. The tables keep lightweight deletes
+  refused (the default `lightweight_mutation_projection_mode`).
 
 ### Ingest
 
@@ -262,15 +317,16 @@ live here.
   the key returns `old.public_key`, rotating the upload token returns
   `old.token_hash`, saving the log setup returns the app's public key, and
   deleting an app or project returns each app's id, public key and token
-  hash (`appKeyFields`), which `forgetApps` forgets.
+  hash (`appKeyFields`), which `forgetApps` forgets with the scopes (the
+  project delete job forgets `appRoots` alone: see
+  [projects.md](projects.md#implementation-notes)).
+- Saving log configuration locks the app while it reads its public key, so a
+  concurrent rotation cannot leave the new key's cached configuration stale.
 - Permissions are resolved once per request by the resolver of
   `routes/authenticated/index.ts`, through `accessFor(user)`
-  (`backend/access.ts`). Per user and sorted IdP groups, two Redis sets
-  under `scopes:<v>:<user>:<groups>` hold the readable ids (`<id>`) and the
-  writable ones (`<id>:w`) of apps and projects; `*` marks a loaded set.
-  Admins (the `OIDC_ADMIN_GROUP` claim) share one pair holding every
-  project and app. A check is one `SMISMEMBER`. Any grant, rule, project or
-  app write calls `forget(keys.scopes)`.
+  (`backend/access.ts`). An app's access is its project's, cached with its
+  project id in the scope cache described in
+  [projects.md](projects.md#implementation-notes).
 - The `/apps/:appId` and `/projects/:projectId` resolvers answer 404 for an
   id outside the caller's scope, 403 for a mutation without write access,
   and 200 with no body for a DELETE outside the scope (the delete is
@@ -281,16 +337,35 @@ live here.
 - A cached project id can outlive its app for a request already past the
   access check, so every write scopes itself to the app id and returns
   `undefined` for a missing row, and the routes answer 404.
-- The NATS live feed allows a user the subjects of the projects in their
-  scope.
+- The live views read two streams of JSON lines, behind the same `/:appId`
+  access check as every app route: `GET /api/apps/:appId/issues/live`, one
+  line per ingest batch from the issue tracker (`receivedAt`, new issues,
+  regressions, digests), and `GET /api/apps/:appId/events/live`, each
+  ingested event as `/events` returns it (`id`, `receivedAt`,
+  `envelopeItems`). Both are published to the `LIVE` stream (memory, 5
+  minutes, 256 MB, oldest out) on `benemetrics.live.issues.<appId>` and
+  `benemetrics.live.events.<appId>`; events go through the same 100 ms
+  batches as the ClickHouse stream, and every row of a batch ends in a
+  newline, so messages concatenate into lines.
+- Both routes yield from `live` (`backend/nats.ts`): its own ordered
+  consumer from `since` (or now), the stored bytes as they are. Elysia
+  writes them as they are pulled, so a slow reader slows its own consumer
+  only. The first line, `{ receivedAt }`, is the start time, which gives the
+  browser the point to resume from even when nothing arrives. The server
+  ends a stream after 5 minutes, so access is checked again on the
+  reconnect; the browser reconnects with `?since=<receivedAt>` of the last
+  line it read and applies a repeated line idempotently. Browsers never
+  connect to NATS.
 - Nothing filters by retention at read time. ClickHouse drops expired rows
   when it merges them away, a few hours late at most, and the daily issue
   cleanup deletes Postgres issues whose last event is older than retention.
 - A retried event (same event id) is not reliably stored once: the events
-  table keys on `(projectId, receivedAt, id)`, every retry gets a new
+  table keys on `(projectId, receivedAt, id, appId)`, every retry gets a new
   `receivedAt`, and nothing deduplicates by id. Retries are sometimes stored
   once and sometimes twice, so the test "stores a retried event id once" is a
   `todo` until ingest deduplicates.
+- Event-list pagination sends both the last event's id (`cursor`) and its
+  receive time (`before`), so retried IDs anchor the correct occurrence.
 - `ingest` holds only what every app needs: span conversion, issue digests
   and the NATS dispatch. The SDK-only steps live in `sdkItems`, which the
   envelope and `/store/` routes run first: symbolication and replay offload
@@ -307,9 +382,6 @@ live here.
   issue query language (`release:"…"`).
 - Source maps are applied before issues are grouped, and grouping uses the
   original frame positions.
-- Each ingested event pings the browser live feed on the app's own subject.
-  The ping is empty: the page refetches, and sample tag values never reach
-  browsers. Session counts alone do not ping, since no live view shows them.
 - Some SDKs send an item with `length: 0` and put its payload on the next
   line. The parser looks ahead: another item header there means the item was
   an empty placeholder.
@@ -340,10 +412,14 @@ after they were resolved. See [releases](releases.md).
 
 ### Scraping
 
-- The schedule is the `scraped_at` column of `app_services`. Each sweep runs
-  one `UPDATE … RETURNING` that claims the due targets and stamps them, so
-  replicas share one schedule without a lock: Postgres row locks hand each
-  target to exactly one sweeper. Saving a scrape setup clears `scraped_at`,
+- The schedule is the `scraped_at` column of `app_services`. Each sweep
+  claims the due targets 200 at a time with an `UPDATE … RETURNING` that
+  stamps them, until a claim comes back short. The claim picks its rows
+  `FOR UPDATE SKIP LOCKED`, so replicas share one schedule without a lock
+  and without waiting on each other: each target goes to exactly one
+  sweeper. A deleted project's apps are never due (the claim joins
+  `projects`), so they stop being scraped at once, before the project
+  delete job reaches them. Saving a scrape setup clears `scraped_at`,
   so a changed URL is scraped on the next sweep.
 - The sweep runs once a minute, a few milliseconds either side; due checks
   allow 5 s of slack, or a 60 s target would be scraped every two minutes.
@@ -358,6 +434,12 @@ after they were resolved. See [releases](releases.md).
 
 - An alert rule PATCH merges inside `updateMerged`, against the locked row:
   concurrent PATCHes merge onto the latest state instead of overwriting it.
+- A rule carries its target channels twice: `channelIds` for the
+  evaluator and `channels` (named) for the alerts page, which pages its
+  rules and never loads every project channel to name them. A rule targets
+  at most 100 channels. The page's delivery picker, and the project page's
+  channel list, read the channels a page at a time. A save puts the
+  answered row in place instead of reloading the list.
 - A replay's object prefix is built from the scope-checked app row, never
   from the request, so a replay id can only address that app's segments.
 
@@ -373,9 +455,15 @@ after they were resolved. See [releases](releases.md).
 - The Events tab takes a preset's start time when the preset is picked: a
   fresh `Date.now()` on every render would change the query and refetch in a
   loop. A live event is newer than any closed range, so it is added only when
-  the range is open-ended.
+  the range is open-ended, and once (by id).
+- The Issues tab adds a live batch's new issues only while the filter is a
+  status alone (another filter could exclude them).
+- The Performance tab reloads on live events, throttled to one reload in 2
+  seconds: under steady traffic a debounce would never fire.
+- `useLive` reads a live stream with a reader loop: Safari does not iterate a
+  `ReadableStream`.
 - The event routes return stored rows as they are (`id`, `receivedAt`,
-  `envelopeItems`), the same shape the live feed carries. The browser parses
+  `envelopeItems`). The browser parses
   them with `lib/event-view.ts` for the list, the event page and an issue's
   latest event; the server never parses a stored event to read it.
 - The Events level filter mirrors the ClickHouse `level` column: `debug`

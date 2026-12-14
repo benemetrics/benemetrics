@@ -4,11 +4,11 @@
  * Samples are seeded directly (bypassing ingestion entirely); the metrics
  * API must serve them: a bucketed series with quantiles and the auto
  * step, a dimension breakdown, and the project / app / environment
- * scopes. ClickHouse is the samples store — no ingestion involved.
+ * scopes. ClickHouse is the samples store — no ingestion involved. The
+ * routes' bounds and access are unit tested (backend/unit/metrics.test.ts).
  */
 
 import { describe, it, expect } from "bun:test";
-import { oidcProvider } from "e2e/oidc-provider";
 import { metricsDAO } from "clickhouse";
 import {
   ADMIN_HEADERS,
@@ -95,6 +95,42 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
     expect(point.p50).toBeCloseTo(250);
     expect(point.p95).toBeCloseTo(385);
     expect(point.p99).toBeCloseTo(397);
+  }, 20000);
+
+  it("buckets the series on an explicit stepSeconds", async () => {
+    const app = await startTestApp();
+    const base = Math.floor(Date.now() / 120_000) * 120_000 - 240_000;
+    // Two samples in the first 120s bucket, one in the next.
+    await metricsDAO.insert(
+      [10, 70, 130].map((offsetSeconds, index) => ({
+        projectId: app.projectId,
+        appId: app.appId,
+        eventId: crypto.randomUUID(),
+        metric: "duration",
+        value: (index + 1) * 100,
+        dimension: "GET /step",
+        tags: {},
+        receivedAt: new Date(base + offsetSeconds * 1000).toISOString(),
+      })),
+    );
+    const from = new Date(base).toISOString();
+    const to = new Date(base + 240_000).toISOString();
+    const response = await fetch(
+      `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/series?metric=duration&stepSeconds=120&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+      { headers: ADMIN_HEADERS },
+    );
+    expect(response.status).toBe(200);
+    const series = (await response.json()) as SeriesBody;
+    expect(
+      series.points.map((point) => [
+        Date.parse(point.bucketStart) - base,
+        point.count,
+        point.mean,
+      ]),
+    ).toEqual([
+      [0, 2, 150],
+      [120_000, 1, 300],
+    ]);
   }, 20000);
 
   it("splits the series per dimension for the top dimensions", async () => {
@@ -287,90 +323,5 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
       )
     ).json()) as BreakdownBody;
     expect(empty.data).toEqual([]);
-  }, 20000);
-
-  it("rejects an inverted range and unknown apps", async () => {
-    const app = await startTestApp();
-    const now = Date.now();
-    const inverted = await fetch(
-      `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/series?metric=duration&from=${new Date(now).toISOString()}&to=${new Date(now - 60_000).toISOString()}`,
-      { headers: ADMIN_HEADERS },
-    );
-    expect(inverted.status).toBe(400);
-
-    const unknownApp = await fetch(
-      `${TEST_ORIGIN}/api/apps/${crypto.randomUUID()}/metrics/series?metric=duration`,
-      { headers: ADMIN_HEADERS },
-    );
-    expect(unknownApp.status).toBe(404);
-
-    const unauthenticated = await fetch(
-      `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/series?metric=duration`,
-    );
-    expect(unauthenticated.status).toBe(401);
-  }, 20000);
-
-  it("confines a non-admin read to their projects and apps", async () => {
-    const owned = await startTestApp();
-    const other = await startTestApp();
-    const group = `metrics-scope-${crypto.randomUUID()}`;
-
-    const rule = await fetch(`${TEST_ORIGIN}/api/permissions/rules`, {
-      method: "POST",
-      headers: ADMIN_HEADERS,
-      body: JSON.stringify({
-        name: `Metrics Scope ${group}`,
-        group,
-        isEnabled: true,
-        projectIds: [owned.projectId],
-      }),
-    });
-    expect(rule.status).toBe(200);
-
-    const token = await oidcProvider.sign({
-      claims: { sub: `metrics-${group}`, groups: [group] },
-    });
-    const headers = { Authorization: `Bearer ${token}` };
-
-    const base = Math.floor(Date.now() / 60_000) * 60_000;
-    const sample = (projectId: string, appId: string, value: number) => ({
-      projectId,
-      appId,
-      eventId: crypto.randomUUID(),
-      metric: "duration",
-      value,
-      dimension: "GET /scoped",
-      tags: {},
-      receivedAt: new Date(base + 1_000).toISOString(),
-    });
-    await metricsDAO.insert([
-      sample(owned.projectId, owned.appId, 100),
-      sample(other.projectId, other.appId, 900),
-    ]);
-
-    const from = new Date(base - 10 * 60_000).toISOString();
-    const to = new Date(base + 60_000).toISOString();
-    const series = async (appId: string) => {
-      const response = await fetch(
-        `${TEST_ORIGIN}/api/apps/${appId}/metrics/series?metric=duration&from=${from}&to=${to}`,
-        { headers },
-      );
-      return {
-        status: response.status,
-        body:
-          response.status === 200
-            ? ((await response.json()) as SeriesBody)
-            : ({} as SeriesBody),
-      };
-    };
-
-    // The owned app is readable, and only its samples come back.
-    const owned200 = await series(owned.appId);
-    expect(owned200.status).toBe(200);
-    expect(owned200.body.points).toHaveLength(1);
-    expect(owned200.body.points[0]!.mean).toBe(100);
-
-    // Another project's app is not.
-    expect((await series(other.appId)).status).toBe(404);
   }, 20000);
 });

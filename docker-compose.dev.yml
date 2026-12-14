@@ -4,7 +4,6 @@
 # Usage:
 #   docker compose -f docker-compose.dev.yml up -d
 #   # API: http://localhost:31337   UI: http://localhost:31337
-#   # NATS WebSocket (live feed): ws://localhost:9222
 #   # Keycloak (OIDC provider): http://localhost:8080 (admin/admin)
 #
 # Authentication is OIDC only. It is wired to Keycloak:
@@ -16,11 +15,9 @@ x-app-environment: &app-environment
   REDIS_URL: redis://valkey:6379
   NATS_SERVERS: nats://nats:4222
   NATS_STREAM_MAX_BYTES: "1073741824"
-  # The backend's NATS config user (AUTH account; also the auth-callout
-  # service) and the issuer seed that signs the admission verdicts.
+  # The backend's NATS user.
   NATS_AUTH_USER: ${NATS_AUTH_USER:-sentries-auth}
   NATS_AUTH_PASSWORD: ${NATS_AUTH_PASSWORD:-sentries-dev-auth-pass}
-  NATS_AUTH_KEY_SEED: ${NATS_AUTH_KEY_SEED:-SAAICRLV2CKHUW4DJ4UWKWWZOXS7K4AZ7F3DWLXHXA5FUVBM2OUZ3O3ITM}
   CLICKHOUSE_NATS_USER: ${CLICKHOUSE_NATS_USER:-sentries-internal}
   CLICKHOUSE_NATS_PASSWORD: ${CLICKHOUSE_NATS_PASSWORD:-sentries-dev-internal-pass}
   CLICKHOUSE_HOST: clickhouse
@@ -28,7 +25,7 @@ x-app-environment: &app-environment
   CLICKHOUSE_DATABASE: default
   CLICKHOUSE_NATS_URL: nats:4222
   S3_ENDPOINT: http://rustfs:9000
-  S3_BUCKET: benemetrics-replays
+  S3_BUCKET: benemetrics
   S3_REGION: us-east-1
   S3_ACCESS_KEY_ID: rustfsadmin
   S3_SECRET_ACCESS_KEY: rustfsadmin
@@ -42,7 +39,7 @@ x-app-environment: &app-environment
 
 services:
   postgres:
-    image: postgres:18-alpine
+    image: postgres:19.0-alpine3.24
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: mysecretpassword
@@ -52,8 +49,29 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql
 
+  # The DAO tests' server: drizzle-orm-test creates a database per test file
+  # and drops it after. Throwaway data, so it lives in memory, without
+  # durability, which makes creating and filling databases fast.
+  postgres-test:
+    image: postgres:19.0-alpine3.24
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    command:
+      [
+        "postgres",
+        "-c", "fsync=off",
+        "-c", "synchronous_commit=off",
+        "-c", "full_page_writes=off",
+        "-c", "max_connections=200",
+      ]
+    tmpfs:
+      - /var/lib/postgresql
+    ports:
+      - "5433:5432"
+
   valkey:
-    image: valkey/valkey:8-alpine
+    image: valkey/valkey:8.1.12-alpine3.24
     command: ["valkey-server", "--save", "", "--appendonly", "no"]
     ports:
       - "6379:6379"
@@ -66,7 +84,7 @@ services:
       retries: 5
 
   clickhouse:
-    image: clickhouse/clickhouse-server:latest
+    image: clickhouse/clickhouse-server:26.11.20.21
     environment:
       CLICKHOUSE_SKIP_USER_SETUP: "1"
     ports:
@@ -79,22 +97,18 @@ services:
         soft: 262144
         hard: 262144
 
-  # JetStream buffers ingested events until ClickHouse consumes them; its
-  # WebSocket port (9222) is what the UI live feed subscribes to directly.
+  # JetStream buffers ingested events until ClickHouse consumes them.
   nats:
-    image: nats:latest
+    image: nats:2.15.3
     environment:
       NATS_CLIENT_PORT: "4222"
       NATS_MONITOR_PORT: "8222"
-      NATS_WEBSOCKET_PORT: "9222"
       NATS_STORE_DIR: /data
       NATS_MAX_FILE_STORE: 4GB
-      # Auth callout — dev mirrors production.
       NATS_AUTH_USER: ${NATS_AUTH_USER:-sentries-auth}
       NATS_AUTH_PASSWORD: ${NATS_AUTH_PASSWORD:-sentries-dev-auth-pass}
       NATS_INTERNAL_USER: ${CLICKHOUSE_NATS_USER:-sentries-internal}
       NATS_INTERNAL_PASSWORD: ${CLICKHOUSE_NATS_PASSWORD:-sentries-dev-internal-pass}
-      NATS_AUTH_ISSUER: ${NATS_AUTH_ISSUER:-ABXKA3OBISZQTV5R2PFJ32RIYZAWKGFEKODJ76RMD7JGMGVGL6D6HT3W}
     configs:
       - source: nats-server
         target: /etc/nats/nats-server.conf
@@ -102,12 +116,11 @@ services:
     ports:
       - "4222:4222"
       - "8222:8222"
-      - "9222:9222"
     volumes:
       - nats_data:/data
 
   rustfs:
-    image: rustfs/rustfs:latest
+    image: rustfs/rustfs:1.0.7
     depends_on:
       rustfs-perms:
         condition: service_completed_successfully
@@ -123,26 +136,26 @@ services:
       - rustfs_data:/data
 
   rustfs-perms:
-    image: alpine
+    image: alpine:3.25.0
     command: chown -R 10001:10001 /data
     volumes:
       - rustfs_data:/data
 
   rustfs-init:
-    image: rustfs/rc:latest
+    image: rustfs/rc:v0.1.38
     depends_on:
       - rustfs
     entrypoint: >
       /bin/sh -c "
       until rc alias set local http://rustfs:9000 rustfsadmin rustfsadmin; do sleep 1; done;
       until rc ls local/ >/dev/null 2>&1; do sleep 1; done;
-      rc ls local/benemetrics-replays >/dev/null 2>&1 || rc mb local/benemetrics-replays;
+      rc ls local/benemetrics >/dev/null 2>&1 || rc mb local/benemetrics;
       "
 
   # Local identity provider (Keycloak). Realm clients/groups/users are
   # imported from the config below; it speaks plain HTTP for local dev.
   keycloak:
-    image: quay.io/keycloak/keycloak:26.4
+    image: quay.io/keycloak/keycloak:26.4.7
     command: ["start", "--import-realm"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
@@ -170,11 +183,11 @@ services:
   # The API in dev mode: `bun --hot` watches the mounted source tree and
   # reloads on every change. Authentication is OIDC-only via Keycloak.
   backend:
-    image: oven/bun:1
+    image: oven/bun:1.4.5
     working_dir: /usr/src/app
     volumes:
       - .:/usr/src/app
-    command: bun --hot backend/index.ts
+    command: bun run dev
     depends_on:
       postgres:
         condition: service_started
@@ -211,24 +224,14 @@ configs:
         max_file_store: $$NATS_MAX_FILE_STORE
       }
 
-      websocket {
-        port: $$NATS_WEBSOCKET_PORT
-        no_tls: true
-      }
-
-      # Everything shares the global account; the isolation is the callout's
-      # per-user claim (sub-only, app shards). The config
-      # users bypass the callout: the backend is the auth service itself and
-      # the ClickHouse engine is a deployment-internal consumer.
+      # Only the deployment connects: the backend, and the ClickHouse engine
+      # consuming the streams. Browsers never do (live issues are streamed by
+      # the API).
       authorization {
         users: [
           { user: $$NATS_AUTH_USER, password: $$NATS_AUTH_PASSWORD }
           { user: $$NATS_INTERNAL_USER, password: $$NATS_INTERNAL_PASSWORD }
         ]
-        auth_callout {
-          issuer: $$NATS_AUTH_ISSUER
-          auth_users: [ $$NATS_AUTH_USER, $$NATS_INTERNAL_USER ]
-        }
       }
 
   keycloak-realm:

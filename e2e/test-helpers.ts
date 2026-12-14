@@ -60,9 +60,7 @@ export async function primeSession(
 ): Promise<void> {
   // Load a static asset of the app's origin: it does not boot the SPA (so
   // no provider redirect), but sessionStorage is writable for the origin.
-  const html = await (await fetch(`${baseUrl}`)).text();
-  const asset = html.match(/(?:href|src)="(\/_bun\/[^"]+)"/)?.[1];
-  await view.navigate(`${baseUrl}${asset ?? "/_bun/"}`);
+  await view.navigate(`${baseUrl}/assets/main.css`);
   await view.evaluate(
     `sessionStorage.setItem("benemetrics.credential", ${JSON.stringify(token)})`,
   );

@@ -48,7 +48,7 @@ export const migration: ClickHouseMigration = {
       if (oldShape || tables.some((table) => table.name !== store.name))
         statements.push(
           `INSERT INTO ${store.qualifiedName} (${store.selectList})
-           SELECT ${store.selectList} FROM ${old}`,
+           SELECT ${store.selectList.replace("`measurementVersion`", "'' AS `measurementVersion`")} FROM ${old}`,
           `DROP TABLE ${old}`,
         );
       statements.push(nats.createTableSql(natsEngineConfig), view.createSql);

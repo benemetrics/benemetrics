@@ -5,15 +5,10 @@ import {
   issueRegressions,
   issues,
 } from "db/schema/issues";
-import { apps } from "db/schema/apps";
+import { activeApps } from "db/schema/apps";
+import { MAX_LIMIT } from "../cursor";
 
 export const issueDAO = {
-  // Records one occurrence in a single statement. createdAt is the first
-  // occurrence's receive time and never changes. An occurrence received after
-  // the issue was resolved reopens it, clearing resolvedAt as a manual
-  // unresolve does, and records the event's release in issue_regressions
-  // (once per release); an older one processed late does not reopen it.
-  // `regressed` is true only when this call reopened the issue.
   insert: (
     data: {
       appId: string;
@@ -26,12 +21,12 @@ export const issueDAO = {
     const upserted = conn.$with("upserted").as(
       conn
         .insert(issues)
-        .values({
-          appId: data.appId,
-          fingerprint: data.fingerprint,
-          lastSeen: data.receivedAt,
-          createdAt: data.receivedAt,
-        })
+        .select(conn.select({
+          appId: activeApps.id,
+          fingerprint: sql<string>`${data.fingerprint}`.as("fingerprint"),
+          lastSeen: sql<string>`${data.receivedAt}::timestamptz`.as("last_seen"),
+          createdAt: sql<string>`${data.receivedAt}::timestamptz`.as("created_at"),
+        }).from(activeApps).where(eq(activeApps.id, data.appId)).for("share"))
         .onConflictDoUpdate({
           target: [issues.appId, issues.fingerprint],
           set: {
@@ -69,7 +64,7 @@ export const issueDAO = {
       .with(upserted, recorded)
       .select()
       .from(upserted)
-      .then(([row]) => row!);
+      .then(([row]) => row);
   },
 
   findById: (id: string, appId: string) =>
@@ -80,6 +75,7 @@ export const issueDAO = {
       .limit(1)
       .then(([row]) => row),
 
+  // The issues of up to 200 fingerprints; a caller with more asks in chunks.
   // The fingerprints go as one JSON parameter: a list can exceed Postgres's
   // 65,535 bind parameters per statement. `::text` first: Bun SQL would
   // JSON-encode a string bound straight to jsonb.
@@ -97,10 +93,9 @@ export const issueDAO = {
                 sql`(SELECT jsonb_array_elements_text(${JSON.stringify(fingerprints)}::text::jsonb))`,
               ),
             ),
-          ),
+          )
+          .limit(MAX_LIMIT),
 
-  // The issue state the releases page summarizes, with every release the
-  // issue regressed in. Fingerprints go as one JSON parameter, as above.
   findReleaseStates: (appId: string, fingerprints: string[]) =>
     fingerprints.length === 0
       ? Promise.resolve([])
@@ -125,7 +120,7 @@ export const issueDAO = {
 
   findFingerprintsByStatus: (
     appId: string,
-    options: { included?: string[]; excluded?: string[]; limit: number },
+    options: { included?: string[]; excluded?: string[] },
   ): Promise<string[]> =>
     db
       .select({ fingerprint: issues.fingerprint })
@@ -141,7 +136,7 @@ export const issueDAO = {
             : undefined,
         ),
       )
-      .limit(options.limit)
+      .limit(MAX_LIMIT)
       .then((rows) => rows.map(({ fingerprint }) => fingerprint)),
 
   countByStatus: async (
@@ -160,16 +155,6 @@ export const issueDAO = {
     return counts;
   },
 
-  countUnresolvedByProject: (projectId: string) =>
-    db
-      .select({ appId: issues.appId, count: sql<number>`count(*)::int` })
-      .from(issues)
-      .innerJoin(apps, eq(apps.id, issues.appId))
-      .where(
-        and(eq(apps.projectId, projectId), eq(issues.status, "unresolved")),
-      )
-      .groupBy(issues.appId),
-
   countNewSince: async (appId: string, since: string): Promise<number> =>
     Number(
       await db.$count(
@@ -182,7 +167,16 @@ export const issueDAO = {
     (
       await db
         .delete(issues)
-        .where(lt(issues.lastSeen, cutoff))
+        .where(
+          inArray(
+            issues.id,
+            db
+              .select({ id: issues.id })
+              .from(issues)
+              .where(lt(issues.lastSeen, cutoff))
+              .limit(1000),
+          ),
+        )
         .returning({ id: issues.id })
     ).length,
 

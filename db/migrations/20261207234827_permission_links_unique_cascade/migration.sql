@@ -1,0 +1,6 @@
+DROP INDEX "permission_grants_projects_permission_grant_id_project_id_index";--> statement-breakpoint
+CREATE UNIQUE INDEX "permission_grants_projects_permission_grant_id_project_id_index" ON "permission_grants_projects" ("permission_grant_id","project_id");--> statement-breakpoint
+DROP INDEX "permission_rules_projects_permission_rule_id_project_id_index";--> statement-breakpoint
+CREATE UNIQUE INDEX "permission_rules_projects_permission_rule_id_project_id_index" ON "permission_rules_projects" ("permission_rule_id","project_id");--> statement-breakpoint
+ALTER TABLE "permission_grants_projects" DROP CONSTRAINT "permission_grants_projects_WfhI4HSJd0p5_fkey", ADD CONSTRAINT "permission_grants_projects_WfhI4HSJd0p5_fkey" FOREIGN KEY ("permission_grant_id") REFERENCES "permission_grants"("id") ON DELETE CASCADE;--> statement-breakpoint
+ALTER TABLE "permission_rules_projects" DROP CONSTRAINT "permission_rules_projects_5H2ZsM6DHAWP_fkey", ADD CONSTRAINT "permission_rules_projects_5H2ZsM6DHAWP_fkey" FOREIGN KEY ("permission_rule_id") REFERENCES "permission_rules"("id") ON DELETE CASCADE;

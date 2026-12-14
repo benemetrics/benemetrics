@@ -1,0 +1,65 @@
+import { appDAO } from "db/dao/apps";
+import { projectDAO } from "db/dao/projects";
+import { featureFlagDAO } from "db/dao/feature-flags";
+import { segmentDAO } from "db/dao/feature-flags/segments";
+import { alertChannelDAO } from "db/dao/alerts/channels";
+import { sourceMapDAO } from "db/dao/source-maps";
+import { retentionDAO } from "clickhouse";
+import { appRoots } from "../auth";
+import { forget } from "../cache";
+import { purgeReplays } from "../domain/ingest";
+import { deleteObjects } from "../object-store";
+import type { JobHandlers } from ".";
+
+export const jobHandlers: JobHandlers = {
+  "project.duplicate": async ({ sourceId, projectId }, job) => {
+    for (
+      let cursor = await projectDAO.copyApps(sourceId, projectId, job);
+      cursor;
+      cursor = await projectDAO.copyApps(sourceId, projectId, job)
+    )
+      job.cursor = cursor;
+  },
+
+  "project.delete": async ({ projectId }, job) => {
+    while ((await featureFlagDAO.deleteByProject(projectId)).length > 0);
+    while ((await segmentDAO.deleteByProject(projectId)).length > 0);
+    while ((await alertChannelDAO.deleteByProject(projectId)).length > 0);
+    for (
+      let next = await appDAO.deleteNext(projectId, job);
+      next?.cursor;
+      next = await appDAO.deleteNext(projectId, job)
+    ) {
+      job.cursor = next.cursor;
+      if (next.publicKey)
+        await forget(
+          ...appRoots([
+            {
+              id: next.cursor,
+              publicKey: next.publicKey,
+              tokenHash: next.tokenHash,
+            },
+          ]),
+        );
+    }
+    await projectDAO.deleteInactive(projectId, job);
+  },
+
+  "app.delete": async ({ appId, projectId }) => {
+    while ((await appDAO.deleteIssues(appId)).length > 0);
+    while ((await sourceMapDAO.deleteByApp(appId)).length > 0);
+    await deleteObjects(`sourcemaps/${appId}/`);
+    await appDAO.deleteInactive(appId);
+    if (projectId) await projectDAO.deleteInactiveIfEmpty(projectId);
+  },
+
+  "app.purge": async ({ projectId, appId }) => {
+    if (appId) {
+      await retentionDAO.purgeApp(projectId, appId);
+      await purgeReplays(projectId, appId);
+    } else {
+      await retentionDAO.purgeProject(projectId);
+      await purgeReplays(projectId);
+    }
+  },
+};

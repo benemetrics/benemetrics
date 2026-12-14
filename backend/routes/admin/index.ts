@@ -6,6 +6,7 @@ import { settingsRoutes } from "./settings";
 import { notificationRoutes } from "./notifications";
 import { adminProjectRoutes } from "./projects";
 import { adminAppRoutes } from "./apps";
+import { adminJobRoutes } from "./jobs";
 
 /** The context an admin route module receives from this resolver. */
 export type Admin = {
@@ -26,4 +27,5 @@ export const adminRoutes = new Elysia({ name: "admin-routes" })
   .use(settingsRoutes)
   .use(notificationRoutes)
   .use(adminProjectRoutes)
-  .use(adminAppRoutes);
+  .use(adminAppRoutes)
+  .use(adminJobRoutes);

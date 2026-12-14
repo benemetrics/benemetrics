@@ -33,13 +33,6 @@ Benemetrics is installed as release "{{ .Release.Name }}" in namespace "{{ .Rele
    There is no admin token or API-key credential.
 {{- end }}
 
-{{- if .Values.dependencies.nats.enabled }}
-
-The live feed (the browser subscribes to NATS over WebSocket) needs the
-WebSocket listener to be reachable from the browser. The UI falls back to
-ws://<ui-host>:{{ .Values.nats.websocketPort }}, so publish that port
-(dependencies.nats.websocket.service.type) or inject your own ws:// endpoint.
-{{- end }}
 
 {{- if .Values.consumer.enabled }}
 

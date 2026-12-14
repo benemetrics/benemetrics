@@ -9,23 +9,25 @@
  * before any backend import; test-env is imported by preload.)
  */
 import { acquireTestLock } from "./test-lock";
+import { testDatabase } from "../db/test-database";
+
+// A database of its own for this file, dropped by the preload's afterAll.
+export const database = await testDatabase();
+process.env.DATABASE_URL = database.url;
 
 // The object store is S3-required (compose RustFS). These must come before
 // any backend import: Bun's global `s3` client reads them at first use, and
 // the backend modules initialize on import.
-process.env.S3_BUCKET ??= "benemetrics-replays";
+process.env.S3_BUCKET ??= "benemetrics";
 process.env.S3_ENDPOINT ??= "http://localhost:9100";
 process.env.S3_ACCESS_KEY_ID ??= "rustfsadmin";
 process.env.S3_SECRET_ACCESS_KEY ??= "rustfsadmin";
 process.env.S3_REGION ??= "us-east-1";
 // The compose defaults: the suite talks to the same NATS the dev deployment
-// uses, and the auth callout in backend/consumer.ts hard-requires the signing
-// key (it runs in-process here, subscription included).
+// uses.
 process.env.NATS_SERVERS ??= "nats://localhost:4222";
 process.env.NATS_AUTH_USER ??= "sentries-auth";
 process.env.NATS_AUTH_PASSWORD ??= "sentries-dev-auth-pass";
-process.env.NATS_AUTH_KEY_SEED ??=
-  "SAAICRLV2CKHUW4DJ4UWKWWZOXS7K4AZ7F3DWLXHXA5FUVBM2OUZ3O3ITM";
 process.env.REDIS_URL ??= "redis://localhost:6379/15";
 // The OFREP stream's keepalive (and its key re-check) every 200ms instead
 // of every 20s, so stream tests see a ping without waiting.
@@ -40,6 +42,7 @@ await acquireTestLock();
 
 const { redis } = await import("bun");
 await redis.flushdb();
+await import("../backend/nats");
 
 // Purge NATS streams and (re)create the test consumers BEFORE any backend
 // module loads: backend/consumer.ts starts consuming on import, so stale
@@ -65,6 +68,9 @@ await redis.flushdb();
   const stale = [
     ["QUEUE", "benemetrics-backend-consumer-notifications"],
     ["QUEUE", "benemetrics-backend-consumer-app-purges"],
+    ["QUEUE", "benemetrics-backend-consumer-app-deletes"],
+    ["QUEUE", "benemetrics-backend-consumer-project-deletes"],
+    ["QUEUE", "benemetrics-backend-consumer-project-duplicates"],
     ["CONSUMERS", "benemetrics-backend-consumer-events"],
   ] as const;
   for (const [stream, name] of stale) {
@@ -81,7 +87,6 @@ await redis.flushdb();
     ["CONSUMERS", "clickhouse-flag-metrics", "benemetrics.flags.metrics"],
     ["CONSUMERS", STREAM_CONSUMERS.events, "benemetrics.events.*.*"],
     ["QUEUE", STREAM_CONSUMERS.notifications, "snotify.deliver"],
-    ["QUEUE", STREAM_CONSUMERS.appPurges, "benemetrics.apps.purge"],
   ] as const) {
     try {
       await manager.consumers.delete(stream, name);

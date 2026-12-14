@@ -1,0 +1,1 @@
+CREATE VIEW "active_projects" AS (select "id", "name", "description", "active", "updated_at" from "projects" where "projects"."active" = true);

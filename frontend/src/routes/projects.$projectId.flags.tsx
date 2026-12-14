@@ -179,9 +179,7 @@ export default function FlagsPage() {
     try {
       const updated = await api.patch<BackendFlag>(
         `/api/projects/${project.id}/feature-flags/${flag.flagId}`,
-        {
-          segments: ids,
-        },
+        { type: flag.type, segments: ids },
       );
       updateFlag(updated);
     } catch (cause) {
@@ -195,6 +193,7 @@ export default function FlagsPage() {
     run(
       api
         .patch<BackendFlag>(`/api/projects/${project.id}/feature-flags/${flag.flagId}`, {
+          type: flag.type,
           variants: toBackendVariants(
             flag.variants.map((v, j) => ({ ...v, weight: j === index ? 100 : 0 })),
           ),
@@ -211,6 +210,7 @@ export default function FlagsPage() {
       const updated = await api.patch<BackendFlag>(
         `/api/projects/${project.id}/feature-flags/${existing.flagId}`,
         {
+          type: existing.type,
           description: input.description,
           value,
           variants,
@@ -294,7 +294,8 @@ export default function FlagsPage() {
             onSaved={(updated) => {
               segments.setRows((rows) =>
                 rows.map((row) =>
-                  row.id === updated.id ? { ...updated, flagCount: row.flagCount } : row,
+                  // A saved segment comes back without its flag count: keep it.
+                  row.id === updated.id ? { ...row, ...updated } : row,
                 ),
               );
               attached.mutate((current) => ({

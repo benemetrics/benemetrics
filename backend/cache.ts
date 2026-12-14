@@ -6,7 +6,6 @@ import { redis } from "bun";
 // before the commit fills it under the old version, where nobody reads.
 export const keys = {
   apps: {
-    byId: (id: string) => `apps:${id}`,
     byPublicKey: (publicKey: string) => `apps:${publicKey}`,
     byToken: (tokenHash: string) => `apps:upload:${tokenHash}`,
   },

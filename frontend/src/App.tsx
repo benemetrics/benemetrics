@@ -1,4 +1,4 @@
-import { createBrowserRouter, Navigate, Outlet, RouterProvider, useParams } from "react-router-dom";
+import { BrowserRouter, Navigate, Outlet, StaticRouter, useParams, useRoutes } from "react-router-dom";
 import { RootLayout } from "./components/root-layout";
 import { NotFoundPage } from "./components/not-found";
 import IndexPage from "./routes/index";
@@ -7,6 +7,7 @@ import RedirectingPage from "./routes/redirecting";
 import SettingsLayout from "./routes/settings";
 import SettingsPermissionsPage from "./routes/settings.permissions";
 import SettingsRetentionPage from "./routes/settings.retention";
+import SettingsJobsPage from "./routes/settings.jobs";
 import NotificationsPage from "./routes/notifications";
 import ProjectPage from "./routes/projects.$projectId.index";
 import ProjectFlagsPage from "./routes/projects.$projectId.flags";
@@ -27,7 +28,7 @@ function UuidParams() {
   return uuid.test(projectId!) && (!appId || uuid.test(appId)) ? <Outlet /> : <NotFoundPage />;
 }
 
-const router = createBrowserRouter([
+const routes = [
   {
     element: <RootLayout />,
     children: [
@@ -49,6 +50,7 @@ const router = createBrowserRouter([
           },
           { path: "permissions", element: <SettingsPermissionsPage /> },
           { path: "retention", element: <SettingsRetentionPage /> },
+          { path: "jobs", element: <SettingsJobsPage /> },
         ],
       },
       {
@@ -77,8 +79,14 @@ const router = createBrowserRouter([
       { path: "*", element: <NotFoundPage /> },
     ],
   },
-]);
+];
 
-export function App() {
-  return <RouterProvider router={router} />;
+function Routes() {
+  return useRoutes(routes);
+}
+
+export function App({ location }: { location?: string } = {}) {
+  return location === undefined
+    ? <BrowserRouter><Routes /></BrowserRouter>
+    : <StaticRouter location={location}><Routes /></StaticRouter>;
 }

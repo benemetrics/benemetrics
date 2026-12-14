@@ -10,6 +10,7 @@ import {
   PAGE_SIZE,
 } from "../../domain/issues";
 import type { AppScoped } from "./apps";
+import { live, TOPICS } from "../../nats";
 
 // "+": "ignore" keeps the parent's appId: ArkType cannot delete keys from
 // Bun's non-configurable router params.
@@ -22,6 +23,16 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
     query: issueFiltersSchema,
   })
   .get("/counts", ({ app }) => issueDAO.countByStatus(app.id))
+  // The app's live issues: the issue tracker's batches (see `live`).
+  .get(
+    "/live",
+    async function* ({ app, query: { since }, request, server, set }) {
+      set.headers["content-type"] = "application/x-ndjson";
+      server?.timeout(request, 0);
+      yield* live(`${TOPICS.LIVE}.issues.${app.id}`, since);
+    },
+    { query: arktype({ "since?": "string.date.iso" }) },
+  )
   .get(
     "/:id",
     async ({ app, params: { id } }) =>

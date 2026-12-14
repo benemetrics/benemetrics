@@ -21,14 +21,18 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Check that the chart installs this release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: bash helm/benemetrics/tests/release-version.sh "${GITHUB_REF_NAME}"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
 
       - name: Log in to GitHub Container Registry
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -36,7 +40,7 @@ jobs:
 
       - name: Extract metadata for Docker
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051
         with:
           images: ghcr.io/${{ env.IMAGE_NAME }}
           tags: |
@@ -45,18 +49,17 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable={{is_default_branch}}
-            type=sha,prefix={{branch}}-
+            type=sha,prefix=sha-
 
       - name: Build and push Docker image
         id: build
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25
         with:
           context: .
           file: ./Dockerfile
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' }}
-          tags: |
-            ghcr.io/${{ env.IMAGE_NAME }}:latest
+          tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
       - name: Image digest
@@ -68,7 +71,7 @@ jobs:
     if: github.event_name == 'pull_request'
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       # ClickHouse consumes NATS by configuration: the
       # two containers share a docker network so the NATS engine table can
@@ -88,18 +91,18 @@ jobs:
           docker run -d --name nats --network benemetrics-test \
             -p 4222:4222 -p 8222:8222 \
             -v /tmp/nats-server.conf:/etc/nats/nats-server.conf:ro \
-            nats:latest -c /etc/nats/nats-server.conf
+            nats:2.10.29 -c /etc/nats/nats-server.conf
           docker run -d --name clickhouse --network benemetrics-test -p 8123:8123 \
             -e CLICKHOUSE_SKIP_USER_SETUP=1 \
-            clickhouse/clickhouse-server:latest
+            clickhouse/clickhouse-server:26.11.12.3
           docker run -d --name valkey --network benemetrics-test -p 6379:6379 \
-            valkey/valkey:8-alpine
+            valkey/valkey:8.1.12-alpine3.24
           # The DAO and integration suites copy a migrated template into a
           # database per test file (db/test-database.ts); TEST_DATABASE_URL
           # defaults to this server.
           docker run -d --name postgres-test -p 5433:5432 \
             -e POSTGRES_PASSWORD=postgres \
-            postgres:18-alpine -c fsync=off -c synchronous_commit=off \
+            postgres:18.7-alpine3.24 -c fsync=off -c synchronous_commit=off \
             -c full_page_writes=off -c max_connections=200
 
       # e2e/preload.ts defaults the replay segment store here; the init
@@ -108,8 +111,8 @@ jobs:
         run: |
           docker run -d --name rustfs --network benemetrics-test -p 9100:9000 \
             -e RUSTFS_ACCESS_KEY=rustfsadmin -e RUSTFS_SECRET_KEY=rustfsadmin \
-            rustfs/rustfs:latest
-          docker run --rm --network benemetrics-test --entrypoint /bin/sh rustfs/rc:latest -c "
+            rustfs/rustfs:1.0.7
+          docker run --rm --network benemetrics-test --entrypoint /bin/sh rustfs/rc:v0.1.38 -c "
             until rc alias set local http://rustfs:9000 rustfsadmin rustfsadmin; do sleep 1; done;
             until rc ls local/ >/dev/null 2>&1; do sleep 1; done;
             rc ls local/benemetrics >/dev/null 2>&1 || rc mb local/benemetrics;
@@ -117,9 +120,9 @@ jobs:
             "
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v1
+        uses: oven-sh/setup-bun@f4d14e03ff726c06358e5557344e1da148b56cf7
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       - name: Install dependencies
         run: bun install --frozen-lockfile

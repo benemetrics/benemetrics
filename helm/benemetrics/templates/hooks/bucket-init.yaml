@@ -18,27 +18,55 @@ spec:
         {{- include "benemetrics.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: objectstorage
     spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         # Creates the bucket the replay segments are offloaded to and allows
         # the UI to fetch the presigned segment URLs (GET/HEAD) cross-origin.
         # Safe to re-run: the existing objects and rules are replaced
         # idempotently.
         - name: bucket-init
-          image: rustfs/rc:latest
+          image: "{{ .Values.dependencies.objectStorage.clientImage.repository }}:{{ .Values.dependencies.objectStorage.clientImage.tag }}"
+          securityContext:
+            {{- include "benemetrics.containerSecurityContext" . | nindent 12 }}
+          # The client keeps its configuration under HOME.
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           env:
+            - name: HOME
+              value: /tmp
             - name: ENDPOINT
               value: {{ printf "http://%s-objectstorage:9000" (include "benemetrics.fullname" .) | quote }}
             - name: ACCESS_KEY
               valueFrom:
                 secretKeyRef:
+                  {{- if .Values.objectStorage.existingSecret }}
+                  name: {{ .Values.objectStorage.existingSecret | quote }}
+                  key: {{ .Values.objectStorage.existingSecretKeys.accessKeyId | quote }}
+                  {{- else }}
                   name: {{ include "benemetrics.secretName" . }}
                   key: object-storage-access-key-id
+                  {{- end }}
             - name: SECRET_KEY
               valueFrom:
                 secretKeyRef:
+                  {{- if .Values.objectStorage.existingSecret }}
+                  name: {{ .Values.objectStorage.existingSecret | quote }}
+                  key: {{ .Values.objectStorage.existingSecretKeys.secretAccessKey | quote }}
+                  {{- else }}
                   name: {{ include "benemetrics.secretName" . }}
                   key: object-storage-secret-access-key
+                  {{- end }}
             - name: BUCKET
               value: {{ .Values.objectStorage.bucket | quote }}
           command:
@@ -51,4 +79,7 @@ spec:
               rc ls "local/$BUCKET" >/dev/null 2>&1 || rc mb "local/$BUCKET"
               printf '%s' '{"rules":[{"allowedOrigins":[{{ range $i, $o := .Values.dependencies.objectStorage.bucket.allowedOrigins }}{{ if $i }},{{ end }}"{{ $o }}"{{ end }}],"allowedMethods":["GET","HEAD"],"allowedHeaders":["*"],"exposeHeaders":["ETag","Content-Length","Content-Type"],"maxAgeSeconds":3000}]}' \
                 | rc bucket cors set "local/$BUCKET" -
+      volumes:
+        - name: tmp
+          emptyDir: {}
 {{- end }}

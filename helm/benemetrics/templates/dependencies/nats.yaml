@@ -23,8 +23,8 @@ data:
     # the API).
     authorization {
       users: [
-        { user: {{ .Values.nats.auth.user | quote }}, password: {{ include "benemetrics.natsAuthPassword" . | quote }} }
-        { user: {{ .Values.clickhouse.natsUser | quote }}, password: {{ .Values.clickhouse.natsPassword | quote }} }
+        { user: {{ .Values.nats.auth.user | quote }}, password: $NATS_AUTH_PASSWORD_QUOTED }
+        { user: {{ .Values.clickhouse.natsUser | quote }}, password: $CLICKHOUSE_NATS_PASSWORD_QUOTED }
       ]
     }
 ---
@@ -64,14 +64,48 @@ spec:
       app.kubernetes.io/component: nats
   template:
     metadata:
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
       labels:
         {{- include "benemetrics.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: nats
     spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: nats
           image: "{{ .Values.dependencies.nats.image.repository }}:{{ .Values.dependencies.nats.image.tag }}"
           imagePullPolicy: {{ .Values.dependencies.nats.image.pullPolicy }}
+          env:
+            - name: NATS_AUTH_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  {{- if .Values.nats.auth.existingSecret }}
+                  name: {{ .Values.nats.auth.existingSecret | quote }}
+                  key: {{ .Values.nats.auth.existingSecretKey | quote }}
+                  {{- else }}
+                  name: {{ include "benemetrics.secretName" . }}
+                  key: nats-auth-password
+                  {{- end }}
+            - name: CLICKHOUSE_NATS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "benemetrics.clickhouseNatsSecretName" . | quote }}
+                  key: {{ include "benemetrics.clickhouseNatsSecretKey" . | quote }}
+            - name: NATS_AUTH_PASSWORD_QUOTED
+              value: '"$(NATS_AUTH_PASSWORD)"'
+            - name: CLICKHOUSE_NATS_PASSWORD_QUOTED
+              value: '"$(CLICKHOUSE_NATS_PASSWORD)"'
           args:
             - -c
             - /etc/nats/nats-server.conf
@@ -94,6 +128,8 @@ spec:
             periodSeconds: 10
           resources:
             {{- toYaml .Values.dependencies.nats.resources | nindent 12 }}
+          securityContext:
+            {{- include "benemetrics.containerSecurityContext" . | nindent 12 }}
       volumes:
         - name: config
           configMap:

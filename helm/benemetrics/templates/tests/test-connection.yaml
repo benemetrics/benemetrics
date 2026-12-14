@@ -9,10 +9,23 @@ metadata:
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
 spec:
   restartPolicy: Never
+  automountServiceAccountToken: false
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    seccompProfile:
+      type: RuntimeDefault
   containers:
     - name: api
       image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
       imagePullPolicy: {{ .Values.image.pullPolicy }}
+      securityContext:
+        {{- include "benemetrics.containerSecurityContext" . | nindent 8 }}
+        readOnlyRootFilesystem: true
       env:
         - name: BASE_URL
           value: "http://{{ include "benemetrics.fullname" . }}-backend:{{ .Values.backend.service.port }}"

@@ -91,10 +91,10 @@ jobs:
           docker run -d --name nats --network benemetrics-test \
             -p 4222:4222 -p 8222:8222 \
             -v /tmp/nats-server.conf:/etc/nats/nats-server.conf:ro \
-            nats:2.10.29 -c /etc/nats/nats-server.conf
+            nats:2.15.3 -c /etc/nats/nats-server.conf
           docker run -d --name clickhouse --network benemetrics-test -p 8123:8123 \
             -e CLICKHOUSE_SKIP_USER_SETUP=1 \
-            clickhouse/clickhouse-server:26.11.12.3
+            clickhouse/clickhouse-server:26.11.20.21
           docker run -d --name valkey --network benemetrics-test -p 6379:6379 \
             valkey/valkey:8.1.12-alpine3.24
           # The DAO and integration suites copy a migrated template into a
@@ -102,7 +102,7 @@ jobs:
           # defaults to this server.
           docker run -d --name postgres-test -p 5433:5432 \
             -e POSTGRES_PASSWORD=postgres \
-            postgres:18.7-alpine3.24 -c fsync=off -c synchronous_commit=off \
+            postgres:19.0-alpine3.24 -c fsync=off -c synchronous_commit=off \
             -c full_page_writes=off -c max_connections=200
 
       # e2e/preload.ts defaults the replay segment store here; the init

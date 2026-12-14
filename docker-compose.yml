@@ -39,7 +39,7 @@ x-app-environment: &app-environment
 
 services:
   postgres:
-    image: postgres:18.7-alpine3.24
+    image: postgres:19.0-alpine3.24
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: mysecretpassword
@@ -80,7 +80,7 @@ services:
           memory: 64M
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.11.12.3
+    image: clickhouse/clickhouse-server:26.11.20.21
     # The image restricts the passwordless `default` user to localhost when no
     # credentials are configured; skip that so the backend's defaults
     # (CLICKHOUSE_USER/PASSWORD unset) keep working in dev. Production

@@ -62,7 +62,7 @@ is materialized once per request. ClickHouse aggregate projections hold exact
 distinct event states and first/last timestamps per release, plus hourly event
 states for the trend; they add storage and ingest work. The results still need
 aggregation and sorting before pagination. Materialized CTEs require ClickHouse
-26.11.12.3, the version pinned in the bundled deployment configurations.
+26.11.20.21, the version pinned in the bundled deployment configurations.
 
 ## App crash-free sessions
 

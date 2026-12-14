@@ -39,7 +39,7 @@ x-app-environment: &app-environment
 
 services:
   postgres:
-    image: postgres:18.7-alpine3.24
+    image: postgres:19.0-alpine3.24
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: mysecretpassword
@@ -53,7 +53,7 @@ services:
   # and drops it after. Throwaway data, so it lives in memory, without
   # durability, which makes creating and filling databases fast.
   postgres-test:
-    image: postgres:18.7-alpine3.24
+    image: postgres:19.0-alpine3.24
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -84,7 +84,7 @@ services:
       retries: 5
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.11.12.3
+    image: clickhouse/clickhouse-server:26.11.20.21
     environment:
       CLICKHOUSE_SKIP_USER_SETUP: "1"
     ports:

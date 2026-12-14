@@ -259,7 +259,7 @@ dependencies:
     existingSecretKey: "password"
     image:
       repository: postgres
-      tag: "18.7-alpine3.24"
+      tag: "19.0-alpine3.24"
       pullPolicy: IfNotPresent
     persistence:
       enabled: true
@@ -287,7 +287,7 @@ dependencies:
     enabled: true
     image:
       repository: clickhouse/clickhouse-server
-      tag: "26.11.12.3"
+      tag: "26.11.20.21"
       pullPolicy: IfNotPresent
     persistence:
       enabled: true
@@ -308,7 +308,7 @@ dependencies:
     enabled: true
     image:
       repository: nats
-      tag: "2.10.29"
+      tag: "2.15.3"
       pullPolicy: IfNotPresent
     persistence:
       enabled: true

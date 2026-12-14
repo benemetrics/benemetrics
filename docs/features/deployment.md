@@ -8,7 +8,7 @@ default app image tag follows its `appVersion`. Release that app version
 before deploying it, or set `image.tag` to an image that has been published.
 Version tags can still be moved by a registry; use image digests when a
 deployment requires immutable image references. Every image takes one in its
-tag: `image.tag=1.0.0@sha256:<digest>`, `dependencies.postgres.image.tag=18.7-alpine3.24@sha256:<digest>`
+tag: `image.tag=1.0.0@sha256:<digest>`, `dependencies.postgres.image.tag=19.0-alpine3.24@sha256:<digest>`
 and so on (`images.sh` checks it). A release tag `vX.Y.Z` is accepted only when
 the chart's `appVersion` is `X.Y.Z` (`release-version.sh`, run by the image
 workflow), so the chart's default image is always the release it ships with.

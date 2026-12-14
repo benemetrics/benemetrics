@@ -42,6 +42,7 @@ await acquireTestLock();
 
 const { redis } = await import("bun");
 await redis.flushdb();
+await import("../backend/nats");
 
 // Purge NATS streams and (re)create the test consumers BEFORE any backend
 // module loads: backend/consumer.ts starts consuming on import, so stale

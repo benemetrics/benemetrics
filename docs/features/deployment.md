@@ -256,7 +256,7 @@ a post-install hook that runs only after the API is ready.
 them on every change to the chart (`helm.yml`). `kind-install.sh` installs and
 upgrades the chart on a throwaway kind cluster, with the application image
 built as `benemetrics:kind`. It is slow (the image build and the image pulls),
-so `helm-cluster.yml` runs it only on pushes to `release/**` branches and on
+so `helm-cluster.yml` runs it only on pushes of `v*` tags and on
 demand (`workflow_dispatch`); run it by hand after a large chart change. It
 checks what only a cluster shows: pods run as their non-root users, a pod outside the chart
 cannot reach Valkey while the chart's own pods can, Valkey refuses anonymous

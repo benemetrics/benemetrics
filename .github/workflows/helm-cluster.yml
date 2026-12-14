@@ -2,11 +2,11 @@ name: Helm chart on a cluster
 
 # Installs and upgrades the chart on a real (kind) cluster: what a render
 # cannot show (enforced network policies, non-root pods, probes, upgrade
-# lookups). It is slow, so it runs on release branches and on demand, and not
+# lookups). It is slow, so it runs on release tags and on demand, and not
 # on every chart change (helm.yml renders and lints those).
 on:
   push:
-    branches: ["release/**"]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:

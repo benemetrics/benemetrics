@@ -106,7 +106,10 @@ async function card(key: string): Promise<string> {
           `document.querySelector('article[aria-label="Flag ${key}"]')?.innerText ?? ""`,
         )) as string) ?? ""
       ).replace(/\s+/g, " "),
-    (text) => text.includes("Results") && text.includes("seen"),
+    (text) =>
+      text.includes("Results") &&
+      text.includes("seen") &&
+      !text.includes("seen --"),
     20000,
   );
 }

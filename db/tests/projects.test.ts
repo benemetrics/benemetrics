@@ -1,3 +1,4 @@
+import type { IssueStatus } from "shared/issues";
 import { describe, expect, it } from "bun:test";
 import { db } from "db";
 import type { Platform } from "shared/apps";
@@ -42,7 +43,7 @@ const queuedFor = (projectId: string) =>
 const appOf = async (projectId: string, platform: Platform = "service") =>
   (await appDAO.create({ projectId, name: "a", platform }))!;
 
-const openIssues = (appId: string, count: number, status = "unresolved") =>
+const openIssues = (appId: string, count: number, status: IssueStatus = "unresolved") =>
   db.insert(issues).values(
     Array.from({ length: count }, () => ({
       appId,

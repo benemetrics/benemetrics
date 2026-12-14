@@ -23,6 +23,7 @@ export const flagVariantSchema = arktype({
 });
 
 type FeatureFlagStatus = typeof flagStatusSchema.infer;
+type FeatureFlagType = typeof flagTypeSchema.infer;
 type FeatureFlagVariant = typeof flagVariantSchema.infer;
 type TargetingRule = typeof targetingRuleSchema.infer;
 
@@ -57,6 +58,7 @@ interface FlagResults {
 
 export type {
   FeatureFlagStatus,
+  FeatureFlagType,
   FeatureFlagVariant,
   TargetingRule,
   OfrepEvaluationSuccess,

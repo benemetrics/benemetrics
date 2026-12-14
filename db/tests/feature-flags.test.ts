@@ -1,5 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import type { TargetingRule } from "shared/feature-flags";
+import type { FeatureFlagType, TargetingRule } from "shared/feature-flags";
 import { projectDAO } from "db/dao/projects";
 import { featureFlagDAO, FlagInputError } from "db/dao/feature-flags";
 import { segmentDAO } from "db/dao/feature-flags/segments";
@@ -338,7 +338,7 @@ describe("segmentDAO", () => {
 describe("featureFlagDAO", () => {
   it("filters a project's flags by status, type, and key or description", async () => {
     const [project, other] = [await projectId(), await projectId()];
-    const flag = (projectId: string, key: string, type = "boolean") =>
+    const flag = (projectId: string, key: string, type: FeatureFlagType = "boolean") =>
       createFlag({ projectId, key, type });
     const match = await flag(project, "cov-a");
     await flag(project, "cov-b", "string");
@@ -678,7 +678,7 @@ describe("a deleted project's flags and segments", () => {
       Array.from({ length: 201 }, (_, i) => ({
         projectId: project,
         key: `f${i}`,
-        type: "boolean",
+        type: "boolean" as const,
       })),
     );
     await createSegment({ projectId: project, name: "s" });
@@ -735,7 +735,7 @@ describe("featureFlagDAO.servingConfig", () => {
                 Array.from({ length: size }, (_, index) => ({
                   projectId: project,
                   key: `flag-${index}`,
-                  type: "boolean",
+                  type: "boolean" as const,
                 })),
               )
               .returning({ id: featureFlags.id });
@@ -808,7 +808,7 @@ describe("featureFlagDAO.servingConfig", () => {
         Array.from({ length: 250 }, (_, index) => ({
           projectId: project,
           key: `flag-${index}`,
-          type: "boolean",
+          type: "boolean" as const,
         })),
       )
       .returning({ id: featureFlags.id });

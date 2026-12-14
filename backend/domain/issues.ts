@@ -3,14 +3,19 @@ import { MAX_LIMIT } from "db/dao/cursor";
 import { issueEventsDAO, type IssueListRow } from "clickhouse";
 import { status } from "elysia";
 import { type as arktype } from "arktype";
+import type { IssueStatus } from "shared/issues";
 import { stringArray } from "./route-schemas";
 
 export const PAGE_SIZE = 20;
 const BATCH_SIZE = 100;
 
+const statusArray = arktype(
+  "'unresolved' | 'resolved' | 'ignored' | ('unresolved' | 'resolved' | 'ignored')[]",
+).pipe((value) => (Array.isArray(value) ? value : [value]));
+
 export const issueFiltersSchema = arktype({
-  statuses: stringArray.optional(),
-  excludedStatuses: stringArray.optional(),
+  statuses: statusArray.optional(),
+  excludedStatuses: statusArray.optional(),
   levels: stringArray.optional(),
   excludedLevels: stringArray.optional(),
   environments: stringArray.optional(),
@@ -73,16 +78,36 @@ function encodeCursor(row: IssueListRow, sort: string): string {
   ).toString("base64");
 }
 
+interface IssueRecord {
+  id: string;
+  appId: string;
+  fingerprint: string;
+  title: string;
+  culprit: string | null;
+  level: string;
+  type: string;
+  firstRelease: string | null;
+  lastRelease: string | null;
+  tags: string;
+  status: IssueStatus;
+  resolvedAt: string | null;
+  eventCount: number;
+  userCount: number;
+  firstSeen: string;
+  lastSeen: string;
+  latestEventId: string | null;
+}
+
 function mergeIssue(
   row: IssueListRow,
   issue: {
     id: string;
     appId: string;
     fingerprint: string;
-    status: string;
+    status: IssueStatus;
     resolvedAt: string | null;
   },
-) {
+): IssueRecord {
   return {
     id: issue.id,
     appId: issue.appId,
@@ -115,10 +140,10 @@ export async function listIssues(
   const { sort, cursor, limit, ...filter } = query;
   const pageSize = Math.min(Math.max(limit ?? PAGE_SIZE, 1), 100);
   const sortValue = sort ?? "new";
-  const collected: ReturnType<typeof mergeIssue>[] = [];
+  const collected: IssueRecord[] = [];
   const includedStatuses = new Set(filter.statuses ?? []);
   const excludedStatuses = new Set(filter.excludedStatuses ?? []);
-  const statusAllowed = (status: string) =>
+  const statusAllowed = (status: IssueStatus) =>
     (includedStatuses.size === 0 || includedStatuses.has(status)) &&
     !excludedStatuses.has(status);
   // The status lives in Postgres, not ClickHouse: pre-resolve the
@@ -192,7 +217,10 @@ export async function listIssues(
   };
 }
 
-export async function findIssue(appId: string, id: string) {
+export async function findIssue(
+  appId: string,
+  id: string,
+): Promise<IssueRecord | undefined> {
   const issue = await issueDAO.findById(id, appId);
   if (!issue) return undefined;
   const [row] = await issueEventsDAO.list({

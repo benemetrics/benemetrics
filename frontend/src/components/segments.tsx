@@ -8,7 +8,7 @@ import {
   validateGroupCondition,
 } from "@/lib/flag-targeting";
 import { toBackendRules, toSegmentView, type BackendSegment } from "@/lib/flag-view";
-import { api } from "@/lib/api";
+import { abortable, call, client } from "@/lib/client";
 import { Btn } from "./ui-kit";
 import { ConfirmAction } from "./confirm-action";
 import { cn } from "@/lib/utils";
@@ -111,16 +111,17 @@ export function Segments({
         rules: toBackendRules(rules),
       };
       if (draft.id) {
-        const updated = await api.patch<BackendSegment>(
-          `/api/projects/${projectId}/feature-flags/segments/${draft.id}`,
-          body,
+        const updated = await call(
+          client.api
+            .projects({ projectId })
+            ["feature-flags"].segments({ id: draft.id })
+            .patch(body),
         );
         onSaved(updated);
         setDraft(toDraft(toSegmentView(updated)));
       } else {
-        const created = await api.post<BackendSegment>(
-          `/api/projects/${projectId}/feature-flags/segments`,
-          body,
+        const created = await call(
+          client.api.projects({ projectId })["feature-flags"].segments.post(body),
         );
         onChange();
         setSelected(created.id);
@@ -216,7 +217,12 @@ export function Segments({
         onConfirm={async () => {
           if (!removing) return;
           try {
-            await api.delete(`/api/projects/${projectId}/feature-flags/segments/${removing.id}`);
+            await call(
+              client.api
+                .projects({ projectId })
+                ["feature-flags"].segments({ id: removing.id })
+                .delete(),
+            );
             setRemoving(null);
             onChange();
             toast.success("User group deleted");
@@ -238,8 +244,15 @@ function UsedBy({
   projectId: string;
   segmentId: string;
 }) {
-  const flags = useCursorList<{ id: string; key: string }>(
-    `/api/projects/${projectId}/feature-flags/segments/${segmentId}/flags`,
+  const flags = useCursorList(
+    (page, signal) =>
+      call(
+        client.api
+          .projects({ projectId })
+          ["feature-flags"].segments({ id: segmentId })
+          .flags.get({ query: page, ...abortable(signal) }),
+      ),
+    [projectId, segmentId],
     (flag) => flag.id,
     20,
   );

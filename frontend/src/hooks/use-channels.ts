@@ -1,23 +1,17 @@
 import { useCallback } from "react";
-import { api } from "@/lib/api";
+import { abortable, call, client, type Data } from "@/lib/client";
 import { useResource } from "./use-resource";
 
-export interface ChannelRecord {
-  id: string;
-  name: string;
-  type: string;
-  config: Record<string, unknown>;
-  secretsConfigured: string[];
-  projectId: string | null;
-  updatedAt: string;
-}
+export type ChannelRecord = Data<ReturnType<typeof client.api.projects>["channels"]["get"]>[number];
 
 const PAGE_SIZE = 50;
 
 async function channelsPage(projectId: string, cursor: string, signal?: AbortSignal) {
-  const channels = await api.get<ChannelRecord[]>(
-    `/api/projects/${projectId}/channels?limit=${PAGE_SIZE}${cursor && `&cursor=${cursor}`}`,
-    signal,
+  const channels = await call(
+    client.api.projects({ projectId }).channels.get({
+      query: { limit: PAGE_SIZE, ...(cursor && { cursor }) },
+      ...abortable(signal),
+    }),
   );
   return { channels, more: channels.length === PAGE_SIZE };
 }

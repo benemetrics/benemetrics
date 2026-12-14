@@ -1,3 +1,4 @@
+import type { IssueStatus } from "shared/issues";
 import { describe, expect, it } from "bun:test";
 import { db } from "db";
 import { projectDAO } from "db/dao/projects";
@@ -202,7 +203,7 @@ describe("issueDAO", () => {
       resolved: 1,
       ignored: 2,
     });
-    const find = (options: { included?: string[]; excluded?: string[] }) =>
+    const find = (options: { included?: IssueStatus[]; excluded?: IssueStatus[] }) =>
       issueDAO
         .findFingerprintsByStatus(app.id, options)
         .then((list) => list.sort());

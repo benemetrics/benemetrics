@@ -1,10 +1,7 @@
+import type { client, Data } from "./client";
 import type { EventItem, Level } from "./data";
 
-export interface StoredEventRecord {
-  id: string;
-  receivedAt: string;
-  envelopeItems: string;
-}
+export type StoredEventRecord = Data<ReturnType<typeof client.api.apps>["events"]["get"]>["data"][number];
 
 export interface EventView extends EventItem {
   replayId?: string;

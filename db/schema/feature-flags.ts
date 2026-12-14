@@ -11,6 +11,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
+import type { FeatureFlagStatus, FeatureFlagType } from "shared/feature-flags";
 import { projects } from "./project";
 
 export const featureFlags = pgTable(
@@ -21,9 +22,9 @@ export const featureFlags = pgTable(
       .primaryKey(),
     key: text("key").notNull(),
     description: text("description").default(""),
-    type: text("type").notNull(),
+    type: text("type").$type<FeatureFlagType>().notNull(),
     value: text("value").notNull().default(""),
-    status: text("status").notNull().default("draft"),
+    status: text("status").$type<FeatureFlagStatus>().notNull().default("draft"),
     projectId: uuid("project_id").notNull().references(() => projects.id),
     primaryMetric: text("primary_metric").notNull().default("conversion"),
     measurementVersion: text("measurement_version").notNull().default(""),
@@ -63,7 +64,7 @@ export const segments = pgTable(
     projectId: uuid("project_id").notNull().references(() => projects.id),
     name: text("name").notNull(),
     description: text("description").default(""),
-    match: text("match").notNull().default("all"),
+    match: text("match").$type<"all" | "any">().notNull().default("all"),
   },
   (table) => [index().on(table.projectId)],
 );

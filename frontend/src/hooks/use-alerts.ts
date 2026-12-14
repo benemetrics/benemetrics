@@ -1,35 +1,19 @@
 import { useCallback } from "react";
-import { api } from "@/lib/api";
-import type { AlertMetric } from "@/lib/data";
+import { abortable, call, client, type Data } from "@/lib/client";
 import { useResource } from "./use-resource";
 
-export type BackendAlertOperator = "gt" | "lt";
-export type BackendAlertTrigger = "threshold" | "new_issue" | "regression";
-
-export interface BackendAlertRule {
-  id: string;
-  name: string;
-  trigger: BackendAlertTrigger;
-  metric: AlertMetric | null;
-  operator: BackendAlertOperator | null;
-  threshold: number | null;
-  windowSeconds: number | null;
-  measurement: string | null;
-  percentile: number | null;
-  appId: string;
-  /** Its target channels, named; none targets every project channel. */
-  channels: { id: string; name: string }[];
-  isEnabled: boolean;
-  lastTriggeredAt: string | null;
-  updatedAt: string;
-}
+export type BackendAlertRule = Data<ReturnType<typeof client.api.apps>["rules"]["get"]>[number];
+export type BackendAlertTrigger = BackendAlertRule["trigger"];
+export type BackendAlertOperator = NonNullable<BackendAlertRule["operator"]>;
 
 const PAGE_SIZE = 50;
 
 async function rulesPage(appId: string, cursor: string, signal?: AbortSignal) {
-  const rules = await api.get<BackendAlertRule[]>(
-    `/api/apps/${appId}/rules?limit=${PAGE_SIZE}${cursor && `&cursor=${cursor}`}`,
-    signal,
+  const rules = await call(
+    client.api.apps({ appId }).rules.get({
+      query: { limit: PAGE_SIZE, ...(cursor && { cursor }) },
+      ...abortable(signal),
+    }),
   );
   return { rules, more: rules.length === PAGE_SIZE };
 }
@@ -62,9 +46,11 @@ export function useAlertRules(appId: string) {
 export function useMeasurements(appId: string, prefix: string, enabled: boolean) {
   const { data } = useResource(
     (signal) =>
-      api.get<string[]>(
-        `/api/apps/${appId}/measurements?${new URLSearchParams({ q: prefix, limit: "50" })}`,
-        signal,
+      call(
+        client.api.apps({ appId }).measurements.get({
+          query: { q: prefix, limit: 50 },
+          ...abortable(signal),
+        }),
       ),
     [appId, prefix],
     { enabled },

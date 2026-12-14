@@ -3,6 +3,7 @@
  * their alerts), the issue routes, and the list that merges ClickHouse's
  * event projection with the issue state in Postgres.
  */
+import type { IssueStatus } from "shared/issues";
 import { describe, expect, it, spyOn } from "bun:test";
 import { db } from "db";
 import { issueDAO } from "db/dao/issues";
@@ -227,7 +228,7 @@ describe("applyIngestedEvent", () => {
   });
 });
 
-const issue = (fingerprint: string, status = "unresolved") => ({
+const issue = (fingerprint: string, status: IssueStatus = "unresolved") => ({
   id: `id-${fingerprint}`,
   appId,
   fingerprint,

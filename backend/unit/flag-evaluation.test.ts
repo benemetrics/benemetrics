@@ -139,7 +139,7 @@ describe("matchedSegmentIds", () => {
     const segment = (
       id: string,
       rules: ServingSegment["rules"],
-      match = "all",
+      match: "all" | "any" = "all",
     ): ServingSegment => ({ id, match, rules });
     const segments = [
       segment("pro", [

@@ -235,6 +235,13 @@ itself, so a closed connection never recovers and the pod must restart), and
 durable consumers. The chart's startup, readiness and liveness probes use them
 and are configurable under `consumer.probes`.
 
+## Stopping
+
+On `SIGTERM` or `SIGINT` the API stops accepting connections, gives the requests
+in flight up to 5 seconds, and exits 0. The cap exists because the live issue
+streams never end on their own; their clients reconnect to another replica. The
+consumer closes its subscriptions and the job queue first (see above).
+
 ## Starting together
 
 A release starts every store at the same time as the API and the consumer, so

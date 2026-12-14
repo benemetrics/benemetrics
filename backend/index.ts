@@ -98,6 +98,11 @@ if (import.meta.main) {
       }
     }).unref();
   });
+  for (const signal of ["SIGTERM", "SIGINT"] as const)
+    process.on(signal, async () => {
+      await Promise.race([app.stop(), Bun.sleep(5_000)]);
+      process.exit(0);
+    });
 }
 
 export type App = typeof app;

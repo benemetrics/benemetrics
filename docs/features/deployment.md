@@ -255,9 +255,10 @@ a post-install hook that runs only after the API is ready.
 `helm/benemetrics/tests/*.sh` render the chart and check its settings; CI runs
 them on every change to the chart (`helm.yml`). `kind-install.sh` installs and
 upgrades the chart on a throwaway kind cluster, with the application image
-built like the published one (`helm-cluster.yml` tags it from the git tag; by hand it is `benemetrics:kind`). It is slow (the image build and the image pulls),
-so `helm-cluster.yml` runs it only on pushes of `v*` tags and on
-demand (`workflow_dispatch`); run it by hand after a large chart change. It
+`IMAGE` (default `benemetrics:kind`, built by hand). It is slow (the image
+pulls), so the `cluster` job of `distroless-image.yml` runs it only on `v*`
+tags, after the build, with the image the build just published
+(`ghcr.io/<repository>:<version>`); run it by hand after a large chart change. It
 checks what only a cluster shows: pods run as their non-root users, a pod outside the chart
 cannot reach Valkey while the chart's own pods can, Valkey refuses anonymous
 clients, the consumer is ready, an upgrade keeps the Valkey password, a new

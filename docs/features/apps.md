@@ -93,20 +93,22 @@ No path, no trailing slash, no wildcard, and `http` or `https` only. The form
 turns an address you paste into its origin; the API refuses anything that is
 not one.
 
-A request whose `Origin` is on the list is answered with
-`Access-Control-Allow-Origin` set to that origin, `Vary: Origin` and
-`Access-Control-Expose-Headers: *`. Its `OPTIONS` preflight gets `204`, `GET,
-POST, OPTIONS`, the headers the browser asked for and a day's `Max-Age`. No
-credentials are allowed, since the key travels in the request. Every other
-case gets no CORS headers, so the browser blocks the call: an origin not on
-the list, an app with an empty list (every new app starts with one), an app of
+Every `OPTIONS` preflight on those routes is answered the same way, whatever
+its origin or key: `204`, `Access-Control-Allow-Origin: *`, `GET, POST,
+OPTIONS`, the headers the browser asked for and a day's `Max-Age`. It looks up
+no app. The list applies to the request itself: one whose `Origin` is on it is
+answered with `Access-Control-Allow-Origin` set to that origin, `Vary: Origin`
+and `Access-Control-Expose-Headers: *`, errors included. Every other answer
+carries no CORS headers, so the page cannot read it: an origin not on the
+list, an app with an empty list (every new app starts with one), an app of
 another platform (the database refuses origins on them), an unknown key, and
-the UI's API and CLI upload routes. A preflight carries no headers of its own
-(the browser never adds `X-Sentry-Auth` to it), so a browser must send its key
-as the `sentry_key` query parameter, which browser SDKs and `EventSource` do.
+the UI's API and CLI upload routes, which are not preflighted either. No
+credentials are allowed, since the key travels in the request.
 
-The list is a browser's permission, not authentication. The key is public, and
-a script outside a browser can still send events with it.
+The list is what a browser lets a page read, not authentication or a filter on
+what is stored. The preflight lets the page's request through, so a page on
+another origin can still send an event with a public key; it just cannot see
+the answer. A script outside a browser can send events with it anyway.
 
 Ingest waits for JetStream to acknowledge the event, live notification, and
 any extracted metric samples before returning success. Messages are batched

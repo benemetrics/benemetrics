@@ -1,7 +1,8 @@
 /**
  * Integration: the origins a frontend app allows reach the browser as CORS
- * headers, through the real cache: a saved list applies at once, a changed
- * one replaces the cached app, and the SSE stream carries them too.
+ * headers on the answers, through the real cache: a saved list applies at
+ * once, a changed one replaces the cached app, and the SSE stream carries
+ * them too. Every preflight is answered, whatever the origin.
  */
 
 import { beforeAll, expect, it } from "bun:test";
@@ -21,31 +22,46 @@ beforeAll(async () => {
   app = await startTestApp();
 });
 
-const preflight = (origin: string) =>
-  fetch(`${TEST_ORIGIN}/api/${app.appId}/envelope/?sentry_key=${app.publicKey}`, {
-    method: "OPTIONS",
-    headers: {
-      origin,
-      "access-control-request-method": "POST",
-      "access-control-request-headers": "content-type",
-    },
+const storeUrl = () => `${TEST_ORIGIN}/api/${app.appId}/store/?sentry_key=${app.publicKey}`;
+
+const post = (origin: string) =>
+  fetch(storeUrl(), {
+    method: "POST",
+    headers: { origin },
+    body: JSON.stringify({ message: "cors" }),
   });
 
 const setOrigins = (allowedOrigins: string[]) =>
   admin("PATCH", `/api/apps/${app.appId}`, { name: "E2E App", allowedOrigins });
 
-it("allows no browser until the app lists its origin, and follows the list", async () => {
-  expect((await preflight(shop)).headers.get("access-control-allow-origin")).toBeNull();
+it("answers every preflight, without a key and from any origin", async () => {
+  for (const url of [storeUrl(), `${TEST_ORIGIN}/api/${app.appId}/store/`]) {
+    const response = await fetch(url, {
+      method: "OPTIONS",
+      headers: {
+        origin: "https://anywhere.example",
+        "access-control-request-method": "POST",
+        "access-control-request-headers": "content-type",
+      },
+    });
+    expect(response.status).toBe(204);
+    expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    expect(response.headers.get("access-control-allow-headers")).toBe("content-type");
+  }
+});
+
+it("lets a browser read the answer only from an origin the app lists, and follows the list", async () => {
+  expect((await post(shop)).headers.get("access-control-allow-origin")).toBeNull();
 
   expect((await setOrigins([shop])).status).toBe(200);
-  const allowed = await preflight(shop);
-  expect(allowed.status).toBe(204);
+  const allowed = await post(shop);
+  expect(allowed.status).toBe(200);
   expect(allowed.headers.get("access-control-allow-origin")).toBe(shop);
-  expect((await preflight("https://evil.example")).headers.get("access-control-allow-origin")).toBeNull();
+  expect((await post("https://evil.example")).headers.get("access-control-allow-origin")).toBeNull();
 
   expect((await setOrigins(["https://other.example"])).status).toBe(200);
-  expect((await preflight(shop)).headers.get("access-control-allow-origin")).toBeNull();
-  expect((await preflight("https://other.example")).headers.get("access-control-allow-origin")).toBe(
+  expect((await post(shop)).headers.get("access-control-allow-origin")).toBeNull();
+  expect((await post("https://other.example")).headers.get("access-control-allow-origin")).toBe(
     "https://other.example",
   );
 });

@@ -50,35 +50,47 @@ const preflight = (
     }),
   );
 
-it("answers a preflight of an allowed origin on every public route, echoing the requested headers", async () => {
-  frontendApp([shop, "http://localhost:3000"]);
-  for (const path of publicPaths) {
-    const response = await preflight(path, shop, `?sentry_key=${key}`, "content-type, x-custom");
-    expect(response.status).toBe(204);
-    expect(response.headers.get("access-control-allow-origin")).toBe(shop);
-    expect(response.headers.get("vary")).toBe("origin");
-    expect(response.headers.get("access-control-allow-methods")).toBe("GET, POST, OPTIONS");
-    expect(response.headers.get("access-control-allow-headers")).toBe("content-type, x-custom");
-    expect(response.headers.get("access-control-max-age")).toBe("86400");
-    expect(response.headers.get("access-control-allow-credentials")).toBeNull();
-  }
-  const other = await preflight("/api/1/store/", "http://localhost:3000");
-  expect(other.headers.get("access-control-allow-origin")).toBe("http://localhost:3000");
+it("answers every preflight on a public route, whatever the origin or key, echoing the requested headers", async () => {
+  const lookup = frontendApp([shop]);
+  for (const path of publicPaths)
+    for (const [origin, query] of [
+      [shop, `?sentry_key=${key}`],
+      ["https://evil.example", `?sentry_key=${key}`],
+      [shop, ""],
+      [shop, "?sentry_key=nope"],
+    ] as const) {
+      const response = await preflight(path, origin, query, "content-type, x-custom");
+      expect(response.status).toBe(204);
+      expect(response.headers.get("access-control-allow-origin")).toBe("*");
+      expect(response.headers.get("access-control-allow-methods")).toBe("GET, POST, OPTIONS");
+      expect(response.headers.get("access-control-allow-headers")).toBe("content-type, x-custom");
+      expect(response.headers.get("access-control-max-age")).toBe("86400");
+      expect(response.headers.get("access-control-allow-credentials")).toBeNull();
+    }
+  expect(lookup).not.toHaveBeenCalled();
 });
 
-it("gives a browser nothing unless the app lists its origin", async () => {
+it("gives a browser the answer to a request only when the app lists its origin", async () => {
+  spyOn(events, "push").mockReturnValue(undefined as never);
+  spyOn(metrics, "push").mockReturnValue(undefined as never);
+  const post = (origin: string, query = `?sentry_key=${key}`) =>
+    api.handle(
+      new Request(`http://unit/api/1/store/${query}`, {
+        method: "POST",
+        body: '{"message":"hi"}',
+        headers: { origin },
+      }),
+    );
+
   frontendApp([shop]);
   for (const response of [
-    await preflight("/api/1/store/", "https://evil.example"),
-    await preflight("/api/1/store/", shop, ""),
-    await preflight("/api/1/store/", shop, "?sentry_key=nope"),
-  ]) {
+    await post("https://evil.example"),
+    await post(shop, "?sentry_key=nope"),
+  ])
     expect(response.headers.get("access-control-allow-origin")).toBeNull();
-    expect(response.headers.get("access-control-allow-methods")).toBeNull();
-  }
 
   frontendApp([]);
-  expect((await preflight("/api/1/store/")).headers.get("access-control-allow-origin")).toBeNull();
+  expect((await post(shop)).headers.get("access-control-allow-origin")).toBeNull();
 });
 
 it("lets an allowed origin read the answer to a request, an error included", async () => {

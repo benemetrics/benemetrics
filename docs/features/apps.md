@@ -82,6 +82,15 @@ evaluation:
 | `POST /api/:id/otlp/v1/traces` | OTLP/JSON traces, stored as transactions                                       |
 | `POST /api/:id/logs`           | Newline-separated log lines, run through the app's log setup                   |
 
+The routes a key authenticates are open to browsers from any origin: the
+ingest endpoints above, `POST /api/benemetrics/flags/track` and the OFREP
+routes (`/ofrep/v1/*`, the event stream included). They answer with
+`Access-Control-Allow-Origin: *` and `Access-Control-Expose-Headers: *`, and an
+`OPTIONS` preflight with `204`, `GET, POST, OPTIONS`, the headers the browser
+asked for, and a day's `Max-Age`. No credentials are allowed, since the key
+travels in the request. The UI's API and the CLI upload routes carry no CORS
+headers.
+
 Ingest waits for JetStream to acknowledge the event, live notification, and
 any extracted metric samples before returning success. Messages are batched
 for up to 100 ms and split at the broker's payload limit; a single row larger

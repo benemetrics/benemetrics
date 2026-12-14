@@ -212,6 +212,7 @@ describe("flag event stream", () => {
     const stream = await sdk("/ofrep/v1/events");
     expect(stream.status).toBe(200);
     expect(stream.headers.get("content-type")).toContain("text/event-stream");
+    expect(stream.headers.get("access-control-allow-origin")).toBe("*");
 
     const buffer = await readUntil(stream, '"type":"refetchEvaluation"', () =>
       admin(

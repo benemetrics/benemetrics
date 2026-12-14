@@ -1,5 +1,6 @@
 import { Elysia, ElysiaCustomStatusResponse } from "elysia";
 import { violatedConstraint } from "db/pg-errors";
+import { publicCors } from "./cors";
 import { publicRoutes } from "./routes/public";
 import { authenticatedRoutes } from "./routes/authenticated";
 import { adminRoutes } from "./routes/admin";
@@ -11,6 +12,7 @@ import { NatsPayloadTooLargeError, NatsPublishError } from "./nats-bucket";
 // `api.handle` and start nothing else. The error mapping is global, so it
 // also answers for the server's own routes.
 export const api = new Elysia({ name: "api" })
+  .use(publicCors)
   .onError({ as: "global" }, ({ code, error, set }) => {
     if (error instanceof NatsPayloadTooLargeError) {
       set.status = 413;

@@ -72,6 +72,31 @@ describe("appDAO", () => {
     await projectDAO.deleteInactiveIfEmpty(project);
     await expect(db.insert(apps).values({ projectId: project, name: "orphan", platform: "service" }).execute()).rejects.toThrow();
   });
+  it("keeps allowed origins to frontend apps", async () => {
+    const project = await projectId();
+    const web = await appOf(project, "frontend");
+    expect(web.allowedOrigins).toEqual([]);
+    const origins = ["https://shop.example", "http://localhost:3000"];
+    expect(
+      await appDAO.update(web.id, { name: "web", allowedOrigins: origins }),
+    ).toMatchObject({ allowedOrigins: origins });
+    expect(await appDAO.findById(web.id)).toMatchObject({ allowedOrigins: origins });
+    expect(await appDAO.findByPublicKey(web.publicKey)).toMatchObject({
+      allowedOrigins: origins,
+    });
+    expect(await appDAO.update(web.id, { name: "renamed" })).toMatchObject({
+      allowedOrigins: origins,
+    });
+
+    const server = await appOf(project, "backend");
+    await expect(
+      appDAO.update(server.id, { name: "b", allowedOrigins: origins }),
+    ).rejects.toThrow();
+    expect(
+      await appDAO.update(server.id, { name: "b", allowedOrigins: [] }),
+    ).toMatchObject({ allowedOrigins: [] });
+  });
+
   it("rejects an app whose project does not exist", async () => {
     await expect(db.insert(apps).values({ projectId: crypto.randomUUID(), name: "orphan", platform: "service" }).execute()).rejects.toThrow();
   });

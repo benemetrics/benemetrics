@@ -159,10 +159,15 @@ export default function AppLayout() {
           projectName={project.name}
           app={app}
           onCancel={() => setEditing(false)}
-          submit={(input) => call(client.api.apps({ appId: app.id }).patch({ name: input.name }))}
+          submit={({ name, allowedOrigins }) =>
+            call(client.api.apps({ appId: app.id }).patch({ name, allowedOrigins }))
+          }
           onDone={(saved) => {
             setEditing(false);
-            mutateApp((d) => ({ ...d, app: { ...d.app, name: saved.name } }));
+            mutateApp((d) => ({
+              ...d,
+              app: { ...d.app, name: saved.name, allowedOrigins: saved.allowedOrigins },
+            }));
             toast.success("App saved");
           }}
         />

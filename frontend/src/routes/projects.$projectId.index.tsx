@@ -154,7 +154,9 @@ export default function ProjectPage() {
             <AppForm
               projectName={p.name}
               onCancel={() => setForm(null)}
-              submit={(input) => call(client.api.projects({ projectId: p.id }).apps.post(input))}
+              submit={({ name, platform }) =>
+                call(client.api.projects({ projectId: p.id }).apps.post({ name, platform }))
+              }
               onDone={(a) =>
                 navigate({
                   to: "/projects/$projectId/apps/$appId",

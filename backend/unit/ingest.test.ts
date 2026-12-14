@@ -19,6 +19,7 @@ function sdkApp(platform: Platform = "service") {
     id: appId,
     projectId,
     platform,
+    allowedOrigins: [],
     publicKey,
     logConfig: null,
   });

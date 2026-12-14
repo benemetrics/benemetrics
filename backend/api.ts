@@ -54,6 +54,10 @@ export const api = new Elysia({ name: "api" })
         error: `A resource with the same unique key already exists (${constraint})`,
       };
     }
+    if (violatedConstraint(error, "23514") === "apps_allowed_origins_frontend") {
+      set.status = 400;
+      return { error: "Only frontend apps have allowed origins" };
+    }
     const foreignKey = violatedConstraint(error, "23503");
     if (foreignKey) {
       console.error(`[CONFLICT] foreign key violated: ${foreignKey}`);

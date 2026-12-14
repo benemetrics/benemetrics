@@ -3,15 +3,17 @@ import { MAX_LIMIT } from "db/dao/cursor";
 import { issueEventsDAO, type IssueListRow } from "clickhouse";
 import { status } from "elysia";
 import { type as arktype } from "arktype";
-import type { IssueStatus } from "shared/issues";
+import { ISSUE_STATUSES, type IssueStatus } from "shared/issues";
 import { stringArray } from "./route-schemas";
 
 export const PAGE_SIZE = 20;
 const BATCH_SIZE = 100;
 
-const statusArray = arktype(
-  "'unresolved' | 'resolved' | 'ignored' | ('unresolved' | 'resolved' | 'ignored')[]",
-).pipe((value) => (Array.isArray(value) ? value : [value]));
+const issueStatus = arktype.enumerated(...ISSUE_STATUSES);
+
+const statusArray = issueStatus
+  .or(issueStatus.array())
+  .pipe((value) => (Array.isArray(value) ? value : [value]));
 
 export const issueFiltersSchema = arktype({
   statuses: statusArray.optional(),

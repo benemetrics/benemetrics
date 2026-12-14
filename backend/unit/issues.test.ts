@@ -433,7 +433,13 @@ describe("issue routes", () => {
   it("rejects an unknown filter, a bad date, an unknown sort and an unknown status (400)", async () => {
     signIn();
     reach();
-    for (const query of ["bogus=true", "after=not-a-date", "sort=priority"])
+    for (const query of [
+      "bogus=true",
+      "after=not-a-date",
+      "sort=priority",
+      "statuses=archived",
+      "excludedStatuses=unresolved&excludedStatuses=archived",
+    ])
       expect((await call("GET", `${issuesPath}?${query}`)).status).toBe(400);
     expect(
       (await call("PATCH", `${issuesPath}/${issueId}`, { status: "closed" }))

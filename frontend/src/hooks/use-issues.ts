@@ -252,7 +252,7 @@ export function useIssueDetail(appId: string | undefined, issueId: string | unde
           ? call(
               client.api
                 .apps({ appId: record.appId })
-                .events({ eventId: record.latestEventId })
+                .events({ eventId: encodeURIComponent(record.latestEventId) })
                 .get(abortable(signal)),
             )
               .then(({ envelopeItems }) => mainPayload(envelopeItems))

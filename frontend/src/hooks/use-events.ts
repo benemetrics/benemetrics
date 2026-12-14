@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError } from "@/lib/api";
 import { abortable, call, client } from "@/lib/client";
+import type { Level } from "@/lib/data";
 import type { StoredEventRecord } from "@/lib/event-view";
 
 const EVENT_PAGE_SIZE = 20;
 
 export function useAppEvents(
   appId: string | undefined,
-  filter: { since?: string; until?: string; level?: "fatal" | "error" | "warning" | "info" },
+  filter: { since?: string; until?: string; level?: Level },
   enabled = true,
 ) {
   const [events, setEvents] = useState<StoredEventRecord[]>([]);

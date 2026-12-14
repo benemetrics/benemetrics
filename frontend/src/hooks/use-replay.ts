@@ -26,7 +26,7 @@ export function useReplay(appId: string | undefined, replayId: string | null, op
         let cursor: string | undefined;
         for (let page = 0; page < 200; page += 1) {
           const result = await call(
-            client.api.apps({ appId }).replays({ replayId }).get({
+            client.api.apps({ appId }).replays({ replayId: encodeURIComponent(replayId) }).get({
               query: { limit: 50, ...(cursor && { cursor }) },
             }),
           );

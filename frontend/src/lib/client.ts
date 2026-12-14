@@ -11,6 +11,7 @@ export const client = treaty<App>("", {
 type Answer<T> = {
   data: T;
   error: { status: unknown; value: unknown } | null;
+  response?: Response | undefined;
 };
 
 /** What a successful answer carries: the no-op `OK` of a delete outside the scope is not data. */
@@ -26,13 +27,14 @@ export const abortable = (signal?: AbortSignal) => (signal ? { fetch: { signal }
 
 /** The data of a request, or an `ApiError` for any status outside 2xx. */
 export async function call<T>(request: Promise<Answer<T>>): Promise<Payload<T>> {
-  const { data, error } = await request;
+  const { data, error, response } = await request;
   if (error) {
-    const message = (error.value as { error?: unknown } | null)?.error;
+    const { value } = error;
+    const message = value instanceof Error ? value.message : (value as { error?: unknown } | null)?.error;
     throw new ApiError(
       Number(error.status),
-      typeof message === "string" ? message : `${error.status}`,
-      error.value,
+      typeof message === "string" ? message : `${error.status} ${response?.statusText ?? ""}`.trim(),
+      value,
     );
   }
   return data as Payload<T>;

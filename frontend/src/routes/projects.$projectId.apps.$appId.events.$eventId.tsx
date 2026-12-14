@@ -25,7 +25,7 @@ export default function EventDetailPage() {
           await call(
             client.api
               .apps({ appId: params.appId! })
-              .events({ eventId: params["eventId"]! })
+              .events({ eventId: encodeURIComponent(params["eventId"]!) })
               .get(abortable(signal)),
           )
         ).envelopeItems,

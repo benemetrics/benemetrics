@@ -1,3 +1,4 @@
+import { ISSUE_STATUSES } from "shared/issues";
 import type { client } from "@/lib/client";
 
 export type NumberOperator = ">" | ">=" | "<" | "<=" | "=";
@@ -24,7 +25,7 @@ export type IssueQueryTerm =
 
 const RESERVED = new Set(["assigned", "bookmarked", "has", "url"]);
 
-const STATUSES = new Set(["unresolved", "resolved", "ignored"]);
+const STATUSES = new Set<string>(ISSUE_STATUSES);
 const LEVELS = new Set(["fatal", "error", "warning", "info", "debug"]);
 const EVENT_TYPES = new Set(["error", "message"]);
 

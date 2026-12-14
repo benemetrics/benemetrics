@@ -10,6 +10,7 @@ import {
   type Segment,
 } from "@/lib/data";
 import { platforms, type Platform } from "shared/apps";
+import type { client, Data } from "@/lib/client";
 import type { FlagView } from "@/lib/flag-view";
 import { remainder } from "@/lib/flag-view";
 import { SplitSlider, WeightInput, armColors } from "@/components/traffic-split";
@@ -73,11 +74,7 @@ export interface ProjectFormInput {
   description: string;
 }
 
-export interface ProjectFormResult {
-  id: string;
-  name: string;
-  description: string;
-}
+export type ProjectFormResult = Pick<Data<typeof client.api.projects.post>, "id" | "name" | "description">;
 
 export function ProjectForm({
   project,
@@ -159,11 +156,10 @@ export interface AppFormInput {
   platform: Platform;
 }
 
-export interface AppFormResult {
-  id: string;
-  name: string;
-  platform: string;
-}
+export type AppFormResult = Pick<
+  Data<ReturnType<typeof client.api.projects>["apps"]["post"]>,
+  "id" | "name" | "platform"
+>;
 
 export function AppForm({
   projectName,

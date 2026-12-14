@@ -38,8 +38,8 @@ function releaseSummary(
       (
         (await (
           await api("GET", `/api/apps/${testServer.appId}/releases`)
-        ).json()) as ReleaseSummary[]
-      ).find((row) => row.version === RELEASE),
+        ).json()) as { data: ReleaseSummary[] }
+      ).data.find((row) => row.version === RELEASE),
     (summary) => summary !== undefined && predicate(summary),
     15000,
   );

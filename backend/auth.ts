@@ -50,7 +50,9 @@ export const verifyWithIdP = async (token: string) => {
         .filter((group) => group.length > 0),
     );
     return { id: `${payload.iss}-${payload.sub}`, groups };
-  } catch {
+  } catch (error) {
+    if (!(error instanceof jose.errors.JOSEError) || error.code === "ERR_JWKS_TIMEOUT")
+      console.error("[auth] Cannot verify against the identity provider:", error instanceof Error ? error.name : "unknown error");
     return null;
   }
 };

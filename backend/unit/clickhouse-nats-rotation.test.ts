@@ -34,3 +34,14 @@ test("keeps matching sources attached", async () => {
   }, databaseUrl);
   expect(statements).toEqual([]);
 });
+
+test("refuses to fingerprint the credentials without a key", async () => {
+  const statements: string[] = [];
+  await expect(
+    reconcileNatsTables({
+      rows: async <T>() => [] as T[],
+      command: async (sql: string) => { statements.push(sql); },
+    }, ""),
+  ).rejects.toThrow("fingerprint key");
+  expect(statements).toEqual([]);
+});

@@ -84,11 +84,14 @@ export async function setBucketTtl(
 }
 
 export async function setBucketTtlWhenReady(
-  amount: number,
-  unit: "day" | "week" | "month" | "year",
+  retention: () => Promise<{
+    amount: number;
+    unit: "day" | "week" | "month" | "year";
+  }>,
   { attempts = 60, delayMs = 5_000 } = {},
 ) {
   for (let attempt = 1; ; attempt++) {
+    const { amount, unit } = await retention();
     const result = await setBucketTtl(amount, unit);
     if (!result.error || attempt >= attempts) return result;
     await Bun.sleep(delayMs);

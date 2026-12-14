@@ -64,7 +64,7 @@ async function runMigrations(): Promise<void> {
     }
     await recordMigration(migration.name);
   }
-  await reconcileNatsTables(db, process.env.CLICKHOUSE_NATS_FINGERPRINT_KEY ?? process.env.DATABASE_URL ?? "");
+  await reconcileNatsTables(db, process.env.CLICKHOUSE_NATS_FINGERPRINT_KEY ?? process.env.DATABASE_URL);
 }
 
 async function retryInit(run: () => Promise<void>): Promise<void> {

@@ -79,7 +79,11 @@ describe("setBucketTtlWhenReady", () => {
       .mockRejectedValueOnce(missing as never)
       .mockRejectedValueOnce(missing as never)
       .mockResolvedValue({} as never);
-    expect(await setBucketTtlWhenReady(1, "day", { delayMs: 1 })).toEqual({
+    expect(
+      await setBucketTtlWhenReady(async () => ({ amount: 1, unit: "day" }), {
+        delayMs: 1,
+      }),
+    ).toEqual({
       bucket,
       ttlDays: 1,
       error: null,
@@ -91,11 +95,36 @@ describe("setBucketTtlWhenReady", () => {
     const send = spyOn(S3Client.prototype, "send").mockRejectedValue(
       missing as never,
     );
-    const result = await setBucketTtlWhenReady(1, "day", {
-      attempts: 4,
-      delayMs: 1,
-    });
+    const result = await setBucketTtlWhenReady(
+      async () => ({ amount: 1, unit: "day" }),
+      { attempts: 4, delayMs: 1 },
+    );
     expect(result.error).toBe("The specified bucket does not exist");
     expect(send).toHaveBeenCalledTimes(4);
+  });
+
+  it("applies the retention as it is when the bucket appears, not as it was at boot", async () => {
+    const rules = (() => {
+      const send = spyOn(S3Client.prototype, "send")
+        .mockRejectedValueOnce(missing as never)
+        .mockResolvedValue({} as never);
+      return () =>
+        send.mock.calls.map(
+          ([command]) =>
+            (command as PutBucketLifecycleConfigurationCommand).input
+              .LifecycleConfiguration!.Rules!.at(-1)!.Expiration?.Days,
+        );
+    })();
+    const retention = [
+      { amount: 30, unit: "day" as const },
+      { amount: 7, unit: "day" as const },
+    ];
+    let reads = 0;
+    const result = await setBucketTtlWhenReady(
+      async () => retention[Math.min(reads++, 1)]!,
+      { delayMs: 1 },
+    );
+    expect(result.ttlDays).toBe(7);
+    expect(rules()).toEqual([30, 7]);
   });
 });

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
+import { readdirSync } from "node:fs";
 import { permissionRuleDAO } from "db/dao/permissions/rules";
 import { projectDAO } from "db/dao/projects";
 import { scopeDAO } from "db/dao/permissions/scope";
@@ -48,6 +49,21 @@ describe("server", () => {
     expect(js.headers.get("content-type")).toContain("javascript");
     const missing = await fetch(`${origin}/assets/missing.js`);
     expect(missing.status).toBe(404);
+  });
+
+  it("caches content-hashed assets for good and revalidates the fixed-name ones", async () => {
+    const hashed = readdirSync(new URL("../../dist/assets", import.meta.url).pathname).find((name) => /-[a-z0-9]{8,}\./.test(name));
+    expect(hashed).toBeDefined();
+    const immutable = await fetch(`${origin}/assets/${hashed}`);
+    expect(immutable.status).toBe(200);
+    expect(immutable.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+
+    const js = await fetch(`${origin}/assets/main.js`);
+    expect(js.headers.get("cache-control")).toBe("no-cache");
+    const etag = js.headers.get("etag");
+    expect(etag).toBeTruthy();
+    const revalidated = await fetch(`${origin}/assets/main.js`, { headers: { "if-none-match": etag! } });
+    expect(revalidated.status).toBe(304);
   });
 
   it("supports HEAD for page requests", async () => {

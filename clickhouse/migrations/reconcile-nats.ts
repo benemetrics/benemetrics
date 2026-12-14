@@ -7,7 +7,8 @@ import { natsFlagMetrics } from "../schema/flag-metrics";
 import { sqlString } from "../schema/table";
 import type { MigrationDb } from "./db";
 
-export async function reconcileNatsTables(db: MigrationDb, fingerprintKey: string): Promise<void> {
+export async function reconcileNatsTables(db: MigrationDb, fingerprintKey: string | undefined): Promise<void> {
+  if (!fingerprintKey) throw new Error("The NATS fingerprint key is missing: set CLICKHOUSE_NATS_FINGERPRINT_KEY or DATABASE_URL");
   const tables = [natsEvents, natsMetrics, natsFlagExposures, natsFlagMetrics];
   const fingerprint = createHmac("sha256", fingerprintKey)
     .update(natsEngineConfig.password)

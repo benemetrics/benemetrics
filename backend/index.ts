@@ -34,13 +34,16 @@ export const app = new Elysia()
       alwaysStatic: true,
     }),
   )
+  .onAfterHandle(({ request, set }) => {
+    if (/^\/assets\/.+-[a-z0-9]{8,}\.[a-z0-9]+$/.test(new URL(request.url).pathname))
+      set.headers["cache-control"] = "public, max-age=31536000, immutable";
+  })
   .use(await staticPlugin({
     assets: process.env.NODE_ENV === "production" ? join(import.meta.dir, "assets") : join(import.meta.dir, "../dist/assets"),
     prefix: "/assets",
     alwaysStatic: process.env.NODE_ENV === "production",
     maxAge: 0,
-    etag: false,
-    headers: { "cache-control": "no-cache" },
+    directive: "no-cache",
   }))
   .get("/", ({ request }) => renderPage(request.url))
   .get("/*", ({ request, status }) => {
@@ -64,11 +67,10 @@ if (import.meta.main) {
     // The bucket lifecycle follows the events TTL and always expires the
     // source map upload chunks; set at boot too, so a new bucket gets both.
     // Not awaited: it waits for a bucket the chart creates after this boot.
-    void retentionDAO
-      .read()
-      .then(({ interval }) =>
-        setBucketTtlWhenReady(interval?.amount ?? 0, interval?.unit ?? "day"),
-      )
+    void setBucketTtlWhenReady(async () => {
+      const { interval } = await retentionDAO.read();
+      return { amount: interval?.amount ?? 0, unit: interval?.unit ?? "day" };
+    })
       .catch((err: Error) => ({ error: err.message }))
       .then(({ error }) => {
         if (error)

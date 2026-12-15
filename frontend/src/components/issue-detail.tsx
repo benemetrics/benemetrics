@@ -11,6 +11,7 @@ export function IssueDetail({
   appId,
   histogram,
   events,
+  selectedEventId,
   issue,
   status,
   onStatus,
@@ -20,6 +21,7 @@ export function IssueDetail({
   appId: string | undefined;
   histogram: number[] | null;
   events: EventItem[];
+  selectedEventId?: string | undefined;
   issue: Issue;
   status: IssueStatus;
   onStatus: (s: IssueStatus) => void;
@@ -27,10 +29,10 @@ export function IssueDetail({
   onClose?: () => void;
 }) {
   const [replayEvent, setReplayEvent] = useState<EventItem | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(selectedEventId ?? null);
   useEffect(() => {
-    setSelectedId(null);
-  }, [issue.id]);
+    setSelectedId(selectedEventId ?? null);
+  }, [issue.id, selectedEventId]);
   const selected = events.find((e) => e.id === selectedId) ?? events[0];
 
   return (

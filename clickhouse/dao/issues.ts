@@ -254,6 +254,20 @@ export const issueEventsDAO = {
     );
   },
 
+  fingerprintOf: async (appId: string, eventId: string) =>
+    (
+      await chQuery<{ fingerprint: string }>(
+        raw(
+          `SELECT fingerprint
+             FROM ${issueEvents.qualifiedName} FINAL
+            WHERE appId = {appId:String} AND eventId = {eventId:String}
+            ORDER BY receivedAt DESC
+            LIMIT 1`,
+          { appId, eventId },
+        ),
+      )
+    )[0]?.fingerprint,
+
   histogram: (options: { appId: string; fingerprint: string }) =>
     chQuery<IssueHistogramRow>(
       raw(

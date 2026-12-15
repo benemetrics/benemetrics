@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Link, useParams } from "@/components/app-link";
+import { Navigate } from "react-router-dom";
+import { buildHref, Link, useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
 import { ReplayCard, ReplaySheet } from "@/components/session-replay";
 import { StackTrace } from "@/components/stack-trace";
@@ -7,6 +8,7 @@ import { LevelBadge, Pill } from "@/components/ui-kit";
 import { useKnown } from "@/hooks/use-known";
 import { useResource } from "@/hooks/use-resource";
 import { abortable, call, client } from "@/lib/client";
+import { useEvent } from "@/hooks/use-events";
 import { mainPayload, toEventView, type StoredEventRecord } from "@/lib/event-view";
 import { framesFromEventPayload } from "@/lib/issue-view";
 import { timeAgoReal } from "@/lib/time";
@@ -15,19 +17,33 @@ export default function EventDetailPage() {
   const params = useParams();
   const [watching, setWatching] = useState(false);
   const known = useKnown<StoredEventRecord>(params["eventId"]);
-  const { data: loaded, notFound, error, loading } = useResource<StoredEventRecord>(
-    async (signal) =>
+  const { data: loaded, notFound, error, loading } = useEvent(params.appId, params["eventId"]);
+  const issue = useResource<{ id: string }>(
+    (signal) =>
       call(
         client.api
           .apps({ appId: params.appId! })
           .events({ eventId: encodeURIComponent(params["eventId"]!) })
-          .get(abortable(signal)),
+          .issue.get(abortable(signal)),
       ),
     [params.appId, params["eventId"]],
-    { enabled: !!params.appId && !!params["eventId"], fallbackError: "Failed to load the event." },
+    { enabled: !!params.appId && !!params["eventId"] },
   );
 
   const record = loaded ?? known;
+  if (issue.data)
+    return (
+      <Navigate
+        replace
+        to={buildHref(
+          "/projects/$projectId/apps/$appId/issues/$issueId",
+          { ...params, issueId: issue.data.id },
+          { event: params["eventId"] },
+        )}
+      />
+    );
+  if (issue.loading)
+    return <div className="panel p-6 text-sm text-muted-foreground">Loading event…</div>;
   if (notFound) return <NotFoundPage />;
   if (loading && !record) {
     return <div className="panel p-6 text-sm text-muted-foreground">Loading event…</div>;

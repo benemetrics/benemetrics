@@ -496,10 +496,14 @@ after they were resolved. See [releases](releases.md).
   replay is watched from the event's replay badge or page. A session update is
   listed as "Session <status>" and reads as `info`, while the server stores it
   with the level `error`.
-- The event page follows the issue page: the exception type and message, the
-  stack trace (App only or Full), tags (environment, release, browser, OS,
-  user, when), a replay card with "Watch replay" for an event that carries a
-  replay id, and the stored event as JSON under "Raw event".
+- An event that belongs to an issue opens the issue page with that event
+  selected (`GET /api/apps/:appId/events/:eventId/issue` names the issue, 404
+  when there is none; the issue page reads `?event=`). Its stack trace, tags
+  and replay card are the selected event's, and the event is listed first in
+  "Recent events" when it is not among the latest 20. An event with no issue
+  (transaction, session, feedback) keeps its own page: type, stack trace, tags,
+  a replay card with "Watch replay" when it carries a replay id, and the stored
+  event as JSON under "Raw event".
 - An issue's details show a histogram of its events by hour over the last 24
   hours (`GET /api/apps/:appId/issues/:id/histogram`, always 24 rows, empty
   hours counted as 0). It loads on its own, with a skeleton. An occurrence

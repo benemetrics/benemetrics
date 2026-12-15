@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { Bug, LogOut, Settings } from "lucide-react";
 import { Toaster } from "@/components/ui/sonner";
@@ -17,9 +17,22 @@ export function RootLayout() {
     .map((part) => part[0]!.toUpperCase())
     .join("");
 
+  const [open, setOpen] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     window.scrollTo(0, 0);
+    setOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: PointerEvent) => {
+      if (!menu.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [open]);
 
   return (
     <>
@@ -40,16 +53,30 @@ export function RootLayout() {
               <Settings className="h-4 w-4" />
             </Link>
             <NotificationBell />
-            <button
-              type="button"
-              onClick={signOut}
-              title={label ? `Sign out ${label}` : "Sign out"}
-              aria-label="Sign out"
-              className="group flex h-7 w-7 items-center justify-center rounded-full bg-accent text-accent-foreground hover:bg-destructive hover:text-destructive-foreground focus-visible:bg-destructive focus-visible:text-destructive-foreground"
-            >
-              <span className="group-hover:hidden group-focus-visible:hidden">{initials}</span>
-              <LogOut className="hidden h-3.5 w-3.5 group-hover:block group-focus-visible:block" />
-            </button>
+            <div ref={menu} className="group relative">
+              <button
+                type="button"
+                onClick={() => setOpen((value) => !value)}
+                aria-label={label ?? "Account"}
+                aria-expanded={open}
+                className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-accent-foreground"
+              >
+                {initials}
+              </button>
+              <div
+                className={`absolute right-0 top-full pt-1 group-hover:block ${open ? "block" : "hidden"}`}
+              >
+                <button
+                  type="button"
+                  onClick={signOut}
+                  title={label ? `Sign out ${label}` : "Sign out"}
+                  aria-label="Sign out"
+                  className="flex h-7 w-7 items-center justify-center rounded-md border bg-background hover:bg-destructive hover:text-destructive-foreground"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </header>

@@ -4,12 +4,14 @@
  * The real streams are integration tested (backend/tests/50).
  */
 import { describe, expect, it, mock, spyOn } from "bun:test";
-import { manager, natsStream, STREAMS, TOPICS } from "../nats";
+import { JetStreamError } from "@nats-io/jetstream";
+import { manager, MAX_DELIVERIES, natsStream, STREAMS, TOPICS } from "../nats";
 import { call, signIn } from "./helpers";
 
 const admin = () => signIn({ groups: ["admin"] });
-const advisory = (seq: number) => ({
+const advisory = (seq: number, subject = MAX_DELIVERIES.notifications) => ({
   seq,
+  subject,
   time: "2026-12-09T10:00:00.000Z",
   json: () => ({ stream_seq: 100 + seq, deliveries: 5 }),
 });
@@ -18,8 +20,11 @@ const delivery = {
   channel: { id: "c", name: "ops", type: "webhook" },
 };
 
-/** The DLQ holds `seqs`; the queue still holds the originals of `kept`. */
-function streams(seqs: number[], kept: number[]) {
+/**
+ * The DLQ holds the notification advisories `seqs` and the events advisories
+ * `others`; the queue still holds the originals of `kept`.
+ */
+function streams(seqs: number[], kept: number[], others: number[] = []) {
   const deleted: [string, number][] = [];
   const stream = (name: string, messages: Map<number, unknown>) => ({
     getMessage: async ({ seq }: { seq: number }) =>
@@ -27,6 +32,10 @@ function streams(seqs: number[], kept: number[]) {
     deleteMessage: async (seq: number) => void deleted.push([name, seq]),
   });
   const dlq = stream(STREAMS.DLQ, new Map(seqs.map((s) => [s, advisory(s)])));
+  const all = [
+    ...seqs.map((s) => advisory(s)),
+    ...others.map((s) => advisory(s, MAX_DELIVERIES.events)),
+  ].sort((a, b) => a.seq - b.seq);
   const queue = stream(
     STREAMS.QUEUE,
     new Map(
@@ -44,17 +53,16 @@ function streams(seqs: number[], kept: number[]) {
     name === STREAMS.DLQ ? dlq : queue) as never);
   spyOn(natsStream.streams, "get").mockResolvedValue({
     info: async () => ({
-      state: { messages: seqs.length, last_seq: Math.max(0, ...seqs) },
+      state: { messages: all.length, last_seq: Math.max(0, ...all.map((m) => m.seq)) },
     }),
   } as never);
   const getBatch = spyOn(manager.direct, "getBatch").mockImplementation((async (
     _stream: string,
-    { seq, batch }: { seq: number; batch: number },
+    { seq, batch, next_by_subj }: { seq: number; batch: number; next_by_subj: string },
   ) =>
-    seqs
-      .filter((s) => s >= seq)
-      .slice(0, batch)
-      .map(advisory)) as never);
+    all
+      .filter((m) => m.seq >= seq && m.subject === next_by_subj)
+      .slice(0, batch)) as never);
   return { deleted, getBatch };
 }
 
@@ -68,7 +76,11 @@ describe("notification DLQ list", () => {
       "/api/notifications/dlq?limit=3&cursor=9",
     );
 
-    expect(getBatch).toHaveBeenCalledWith(STREAMS.DLQ, { seq: 6, batch: 3 });
+    expect(getBatch).toHaveBeenCalledWith(STREAMS.DLQ, {
+      seq: 1,
+      batch: 100,
+      next_by_subj: MAX_DELIVERIES.notifications,
+    });
     expect(await response.json()).toEqual([
       {
         seq: 8,
@@ -93,7 +105,33 @@ describe("notification DLQ list", () => {
     admin();
     const { getBatch } = streams([1, 2, 3], []);
     await call("GET", "/api/notifications/dlq");
-    expect(getBatch).toHaveBeenCalledWith(STREAMS.DLQ, { seq: 1, batch: 20 });
+    expect(getBatch).toHaveBeenCalledWith(STREAMS.DLQ, {
+      seq: 1,
+      batch: 100,
+      next_by_subj: MAX_DELIVERIES.notifications,
+    });
+  });
+
+  it("answers an empty page when no advisory of the consumer is stored (a window with none is a 404)", async () => {
+    admin();
+    const { getBatch } = streams([], [], [3, 4]);
+    getBatch.mockRejectedValue(
+      Object.assign(new JetStreamError("message not found"), { code: 404 }),
+    );
+
+    expect(await (await call("GET", "/api/notifications/dlq")).json()).toEqual([]);
+  });
+
+  it("lists only the notification advisories, scanning back past stretches of other entries", async () => {
+    admin();
+    const { getBatch } = streams([1, 250], [], [2, 120, 249]);
+
+    const entries = (await (
+      await call("GET", "/api/notifications/dlq?limit=2")
+    ).json()) as { seq: number }[];
+
+    expect(entries.map(({ seq }) => seq)).toEqual([250, 1]);
+    expect(getBatch).toHaveBeenCalledTimes(3);
   });
 
   it("answers an empty page for a missing or empty DLQ", async () => {

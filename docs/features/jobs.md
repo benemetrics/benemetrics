@@ -35,6 +35,16 @@ worker sees the job before its commit.
 Alert notifications stay on NATS: they come from ingestion, not a database
 write, and have their own retry schedule and dead letter queue.
 
+So does the events consumer (issues and their alerts). It retries a failing
+message until it succeeds or reaches 100 deliveries, so an outage of a few
+minutes loses nothing. A message with a line that can never parse is retried
+the same way: the consumer applies the lines that parse and leaves the message
+unacked. At 100 deliveries JetStream writes a max-deliveries advisory to the
+`DLQ` stream (the one the notifications use), and the original stays in the
+`CONSUMERS` stream, which keeps a year of messages. An admin lists these at
+`/api/dead-events` and in Settings → Dead events, and resends an event to its
+subject or dismisses it (which deletes the original too).
+
 ## How it works
 
 - `JobQueue` (`backend/jobs/index.ts`) queues and runs the jobs; every job's

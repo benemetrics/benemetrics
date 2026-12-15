@@ -12,10 +12,10 @@ import { natsEvents } from "clickhouse/schema/events";
 import { natsFlagExposures } from "clickhouse/schema/flag-exposures";
 import { natsFlagMetrics } from "clickhouse/schema/flag-metrics";
 import { natsMetrics } from "clickhouse/schema/metrics";
-import { STREAMS, TOPICS } from "./topics";
+import { MAX_DELIVERIES, STREAMS, TOPICS } from "./topics";
 import { Bucket } from "./nats-bucket";
 
-export { STREAMS, TOPICS } from "./topics";
+export { MAX_DELIVERIES, STREAMS, TOPICS } from "./topics";
 export { STREAM_CONSUMERS as CONSUMERS };
 
 // `waitOnFirstConnect` never gives up, so the attempts are counted here.
@@ -60,6 +60,8 @@ async function ensureStream(
   await manager.streams.update(config.name, config);
 }
 
+const YEAR_NS = 365 * 24 * 60 * 60 * 1_000_000_000;
+
 await ensureStream({
   name: "CONSUMERS",
   subjects: [
@@ -70,9 +72,8 @@ await ensureStream({
   ],
   allow_batched: true,
   retention: RetentionPolicy.Interest,
+  max_age: YEAR_NS,
 });
-
-const YEAR_NS = 365 * 24 * 60 * 60 * 1_000_000_000;
 
 // QUEUE. The duplicate window covers event redelivery: an issue alert
 // published before its ingestion transaction failed is republished with the
@@ -87,14 +88,12 @@ await ensureStream({
   duplicate_window: 70 * 60 * 1_000_000_000,
 });
 
-// DLQ: only the notification consumer's advisories. The DLQ routes resolve
-// every entry against the QUEUE stream.
+// DLQ: the max-deliveries advisories of the notification and events consumers.
+// The DLQ routes resolve each entry against the stream of its consumer.
 await ensureStream({
   name: "DLQ",
   allow_direct: true,
-  subjects: [
-    `$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.${STREAMS.QUEUE}.${STREAM_CONSUMERS.notifications}`,
-  ],
+  subjects: [MAX_DELIVERIES.notifications, MAX_DELIVERIES.events],
   retention: RetentionPolicy.Limits,
   max_age: YEAR_NS,
 });
@@ -154,6 +153,7 @@ const consumerConfigs: Array<{
     stream: STREAMS.CONSUMERS,
     name: STREAM_CONSUMERS.events,
     subject: `${TOPICS.EVENTS}.*.*`,
+    maxDeliver: 100,
   },
   {
     stream: STREAMS.QUEUE,

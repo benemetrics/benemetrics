@@ -1,6 +1,7 @@
 import { Elysia } from "elysia";
 import { type as arktype } from "arktype";
-import { manager, natsStream, STREAMS, TOPICS } from "../../nats";
+import { manager, MAX_DELIVERIES, natsStream, STREAMS, TOPICS } from "../../nats";
+import { advisories } from "../../domain/dead-letters";
 import { assertFound } from "../../domain/route-schemas";
 import type { NotificationDelivery } from "../../protocol/notifications";
 
@@ -32,24 +33,14 @@ export const notificationRoutes = new Elysia({
   .get(
     "/dlq",
     async ({ query: { limit = 20, cursor } }) => {
-      // An empty (or not-yet-created) DLQ is a normal empty page, not an
-      // error: `getBatch` rejects when the stream has no messages.
-      let info;
-      try {
-        info = await (await natsStream.streams.get(STREAMS.DLQ)).info();
-      } catch {
-        return [];
-      }
-      if (info.state.messages === 0) return [];
+      const dead = await advisories(MAX_DELIVERIES.notifications, {
+        limit,
+        cursor,
+      });
+      if (dead.length === 0) return [];
       const queue = await manager.streams.get(STREAMS.QUEUE);
-      // `cursor` is the lowest seq of the previous page. The next page is the
-      // `limit` entries below it; without a cursor, the newest `limit`.
       const entries = [];
-      for await (const message of await manager.direct.getBatch(STREAMS.DLQ, {
-        seq: Math.max(1, (cursor ?? info.state.last_seq + 1) - limit),
-        batch: limit,
-      })) {
-        if (cursor !== undefined && message.seq >= cursor) continue;
+      for (const message of dead) {
         const advisory = message.json<Advisory>();
         const delivery = (
           await readMessage(queue, advisory.stream_seq)
@@ -65,7 +56,7 @@ export const notificationRoutes = new Elysia({
           failedAt: new Date(message.time).toISOString(),
         });
       }
-      return entries.sort((a, b) => b.seq - a.seq);
+      return entries;
     },
     {
       query: arktype({

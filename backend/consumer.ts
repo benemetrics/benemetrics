@@ -18,23 +18,33 @@ const NOTIFICATION_RETRY_MS = [30_000, 60_000, 120_000, 300_000, 300_000];
 
 /** Ingested events: their issues and issue alerts. */
 export async function handleEvents(message: JsMsg): Promise<void> {
+  let unparsable = false;
   try {
     for (const line of message
       .string()
       .split("\n")
       .filter((line) => line.trim().length > 0)) {
-      const event = JSON.parse(line) as BenemetricsEventMessage;
+      let event: BenemetricsEventMessage;
+      let digests: IssueDigest[];
+      try {
+        event = JSON.parse(line) as BenemetricsEventMessage;
+        digests = event.issueEvents
+          ? (JSON.parse(event.issueEvents) as IssueDigest[])
+          : [];
+      } catch {
+        console.error("[consumer] Unparsable event, its message stays unacked");
+        unparsable = true;
+        continue;
+      }
       // Issues/alerts are one-shot and race-safe, so retries never duplicate them.
       await applyIngestedEvent(
         event.appId,
-        event.issueEvents
-          ? (JSON.parse(event.issueEvents) as IssueDigest[])
-          : [],
+        digests,
         event.receivedAt,
         event.projectId,
       );
     }
-    message.ack();
+    if (!unparsable) message.ack();
   } catch (err) {
     console.error(
       "[consumer] Failed to apply event side effects:",

@@ -35,5 +35,11 @@ page would wait for the page's own script until the router has rendered. The
 log setup page brings the regex engine (`rregex`, a 1.2 MB wasm file) with it,
 so no other page loads it.
 
+The two fonts (Space Grotesk and JetBrains Mono, variable, Latin and Latin
+Extended) are served from `/assets/fonts`, copied by the build from the
+`@fontsource-variable` packages and declared in `frontend/src/styles.css`.
+The page asks no other origin for its fonts, and no render-blocking request
+leaves the server.
+
 `bun run dev` rebuilds frontend assets when frontend files change. Refresh the
 browser to load the new assets. The backend continues to reload with Bun.

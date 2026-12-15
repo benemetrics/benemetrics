@@ -19,9 +19,6 @@ export async function renderPage(url: string, env: Record<string, string | undef
         <meta name="description" content="Error monitoring, stack traces, feature-flag experiments and alerts." />
         {Object.entries(config).map(([name, value]) => value && <meta key={name} data-oidc="" name={name} content={value} />)}
         <link rel="icon" href="/assets/favicon.ico" type="image/x-icon" />
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" />
         <link rel="stylesheet" href="/assets/main.css" />
       </head>
       <body>

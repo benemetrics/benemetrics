@@ -96,9 +96,6 @@ export function useAppIssues(appId: string | undefined, query: string, sort: Iss
   useEffect(() => {
     if (!appId) return;
     if (!filters) {
-      setIssues([]);
-      setHasMore(false);
-      setNextCursor(null);
       setLoading(false);
       setError("Invalid issue query.");
       return;

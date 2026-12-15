@@ -1,8 +1,9 @@
 import { Link, useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
+import { useKnown } from "@/hooks/use-known";
 import { useResource } from "@/hooks/use-resource";
 import { abortable, call, client } from "@/lib/client";
-import { eventLevel, mainPayload } from "@/lib/event-view";
+import { eventLevel, mainPayload, type StoredEventRecord } from "@/lib/event-view";
 
 function titleOf(payload: Record<string, unknown>): string {
   const exception = payload["exception"] as
@@ -18,7 +19,8 @@ function titleOf(payload: Record<string, unknown>): string {
 
 export default function EventDetailPage() {
   const params = useParams();
-  const { data, notFound, error, loading } = useResource<Record<string, unknown>>(
+  const known = useKnown<StoredEventRecord>(params["eventId"]);
+  const { data: loaded, notFound, error, loading } = useResource<Record<string, unknown>>(
     async (signal) =>
       mainPayload(
         (
@@ -34,8 +36,9 @@ export default function EventDetailPage() {
     { enabled: !!params.appId && !!params["eventId"], fallbackError: "Failed to load the event." },
   );
 
+  const data = loaded ?? (known && mainPayload(known.envelopeItems));
   if (notFound) return <NotFoundPage />;
-  if (loading) {
+  if (loading && !data) {
     return <div className="panel p-6 text-sm text-muted-foreground">Loading event…</div>;
   }
   if (error) {

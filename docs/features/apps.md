@@ -484,8 +484,16 @@ after they were resolved. See [releases](releases.md).
   fresh `Date.now()` on every render would change the query and refetch in a
   loop. A live event is newer than any closed range, so it is added only when
   the range is open-ended, and once (by id).
+- The Events tab shows no live indicator: new events join the top of the list
+  as they arrive. Each row links to the event's page, apart from its replay
+  badge.
 - The Issues tab adds a live batch's new issues only while the filter is a
   status alone (another filter could exclude them).
+- The Issues tab always shows its status tabs: unresolved, resolved, ignored
+  and all (the release pages link to it with `status=all`). Its filter
+  suggestions come from the list on screen. An unfinished term such as
+  `release:` is no valid query: the list stays as it was (with the error) so
+  that the values can still be offered.
 - The Performance tab reloads on live events, throttled to one reload in 2
   seconds: under steady traffic a debounce would never fire.
 - `useLive` reads a live stream with a reader loop: Safari does not iterate a

@@ -1,41 +1,27 @@
-import { useEffect, useState } from "react";
-import { api, getToken } from "@/lib/api";
-import { subscribeSubject } from "@/lib/live-events";
-import { useResource } from "./use-resource";
+import { useResource } from "@/hooks/use-resource";
+import { abortable, call, client, type Data } from "@/lib/client";
 
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 
-interface PerfBreakdownRow {
-  dimension: string;
-  count: number;
-  mean: number;
-  p50: number;
-  p75: number;
-  p95: number;
-  p99: number;
-}
+const metrics = (appId: string) => client.api.apps({ appId }).metrics;
 
-interface SeriesPoint {
-  dimension: string;
-  bucketStart: string;
-  count: number;
-  mean: number;
-  p50: number;
-  p95: number;
-  p99: number;
-}
+type PerfBreakdownRow = Data<ReturnType<typeof metrics>["breakdown"]["get"]>["data"][number];
 
-interface PerformanceTransaction {
+type SeriesPoint = Data<ReturnType<typeof metrics>["series"]["get"]>["points"][number];
+
+export interface PerformanceTransaction {
   name: string;
   throughput: number;
   p50: number;
   p95: number;
   p99: number;
   failureRate: number | null;
-  /** Hourly p95/p50 over the window; null where the hour had no samples. */
-  series: (number | null)[];
-  p50Series: (number | null)[];
+}
+
+export interface TransactionSeries {
+  p95: (number | null)[];
+  p50: (number | null)[];
 }
 
 async function fetchBreakdown(
@@ -45,76 +31,48 @@ async function fetchBreakdown(
   to: string,
   signal: AbortSignal,
 ): Promise<PerfBreakdownRow[]> {
-  const params = new URLSearchParams({
-    metric,
-    from,
-    to,
-    limit: "100",
-  });
-  const response = await api.get<{ data: PerfBreakdownRow[] }>(
-    `/api/apps/${appId}/metrics/breakdown?${params.toString()}`,
-    signal,
+  const response = await call(
+    metrics(appId).breakdown.get({
+      query: { metric, from, to, limit: 100 },
+      ...abortable(signal),
+    }),
   );
   return response.data;
 }
 
-// Hourly duration points for the top 100 transactions, ranked as the
-// duration breakdown ranks them.
 async function fetchTransactionSeries(
   appId: string,
   from: string,
   to: string,
   signal: AbortSignal,
 ): Promise<SeriesPoint[]> {
-  const params = new URLSearchParams({
-    metric: "duration",
-    from,
-    to,
-    stepSeconds: "3600",
-    top: "100",
-  });
-  const response = await api.get<{ points: SeriesPoint[] }>(
-    `/api/apps/${appId}/metrics/series?${params.toString()}`,
-    signal,
+  const response = await call(
+    metrics(appId).series.get({
+      query: { metric: "duration", from, to, stepSeconds: 3600, top: 100 },
+      ...abortable(signal),
+    }),
   );
   return response.points;
 }
 
-export function useAppPerformance(appId: string) {
+const windowOf = () => {
+  const to = new Date();
+  return {
+    at: to.getTime(),
+    from: new Date(to.getTime() - WINDOW_MS).toISOString(),
+    to: to.toISOString(),
+  };
+};
+
+export function useTransactions(appId: string, tick: number) {
   return useResource(
-    async (signal): Promise<PerformanceTransaction[]> => {
-      const to = new Date();
-      const fromIso = new Date(to.getTime() - WINDOW_MS).toISOString();
-      const toIso = to.toISOString();
-      // `failure_rate` has one sample per timed transaction, like
-      // `duration`, so both breakdowns rank the same transactions.
-      const [duration, failures, points] = await Promise.all([
-        fetchBreakdown(appId, "duration", fromIso, toIso, signal),
-        fetchBreakdown(appId, "failure_rate", fromIso, toIso, signal),
-        // The charts are secondary: a failed series read leaves them empty
-        // instead of failing the table.
-        fetchTransactionSeries(appId, fromIso, toIso, signal).catch((): SeriesPoint[] => []),
+    async (signal) => {
+      const { from, to } = windowOf();
+      const [duration, failures] = await Promise.all([
+        fetchBreakdown(appId, "duration", from, to, signal),
+        fetchBreakdown(appId, "failure_rate", from, to, signal),
       ]);
       const failureByDimension = new Map(failures.map((row) => [row.dimension, row.mean]));
-      // Every hour of the window gets a slot, so an hour without samples
-      // is a gap rather than a shift of the time axis.
-      const firstHour = Math.floor((to.getTime() - WINDOW_MS) / HOUR_MS);
-      const hours = Math.floor(to.getTime() / HOUR_MS) - firstHour + 1;
-      const seriesByDimension = new Map<string, SeriesPoint[]>();
-      for (const point of points) {
-        const list = seriesByDimension.get(point.dimension) ?? [];
-        list.push(point);
-        seriesByDimension.set(point.dimension, list);
-      }
-      const hourly = (dimension: string, pick: (point: SeriesPoint) => number) => {
-        const slots: (number | null)[] = Array(hours).fill(null);
-        for (const point of seriesByDimension.get(dimension) ?? []) {
-          const slot = Math.floor(Date.parse(point.bucketStart) / HOUR_MS) - firstHour;
-          if (slot >= 0 && slot < hours) slots[slot] = Math.round(pick(point));
-        }
-        return slots;
-      };
-
       return duration
         .filter((row) => row.dimension.length > 0)
         .map((row): PerformanceTransaction => {
@@ -126,43 +84,38 @@ export function useAppPerformance(appId: string) {
             p95: Math.round(row.p95),
             p99: Math.round(row.p99),
             failureRate: failureRate === undefined ? null : Math.round(failureRate * 10_000) / 100,
-            series: hourly(row.dimension, (point) => point.p95),
-            p50Series: hourly(row.dimension, (point) => point.p50),
           };
         })
         .sort((a, b) => b.throughput - a.throughput || b.p95 - a.p95);
     },
-    [appId],
+    [appId, tick],
     { fallbackError: "Failed to load performance metrics." },
   );
 }
 
-export function useLiveMetrics(projectId: string, appId: string, onRefetch: () => void): boolean {
-  const [connected, setConnected] = useState(false);
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const close = subscribeSubject(
-      `benemetrics.metrics.${projectId}.${appId}`,
-      {
-        onStatus: (status) => setConnected(status === "connected"),
-        // Throttled, not debounced: under steady traffic a debounce would
-        // keep postponing the refetch forever.
-        onMessage: () => {
-          if (timer) return;
-          timer = setTimeout(() => {
-            timer = null;
-            onRefetch();
-          }, 2000);
-        },
-      },
-      { getAuthToken: () => getToken() },
-    );
-    return () => {
-      if (timer) clearTimeout(timer);
-      close();
-    };
-  }, [projectId, appId, onRefetch]);
-
-  return connected;
+export function useTransactionSeries(appId: string, tick: number) {
+  return useResource(
+    async (signal) => {
+      const { at, from, to } = windowOf();
+      const points = await fetchTransactionSeries(appId, from, to, signal);
+      const firstHour = Math.floor((at - WINDOW_MS) / HOUR_MS);
+      const hours = Math.floor(at / HOUR_MS) - firstHour + 1;
+      const byName = new Map<string, TransactionSeries>();
+      for (const point of points) {
+        const series = byName.get(point.dimension) ?? {
+          p95: Array<number | null>(hours).fill(null),
+          p50: Array<number | null>(hours).fill(null),
+        };
+        const slot = Math.floor(Date.parse(point.bucketStart) / HOUR_MS) - firstHour;
+        if (slot >= 0 && slot < hours) {
+          series.p95[slot] = Math.round(point.p95);
+          series.p50[slot] = Math.round(point.p50);
+        }
+        byName.set(point.dimension, series);
+      }
+      return { byName, empty: { p95: Array<number | null>(hours).fill(null), p50: Array<number | null>(hours).fill(null) } };
+    },
+    [appId, tick],
+    { fallbackError: "Failed to load the response times." },
+  );
 }

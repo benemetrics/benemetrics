@@ -1,101 +1,185 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "@/lib/api";
-import { fetchAllPages } from "@/lib/pagination";
+import { abortable, call, client, type Data } from "@/lib/client";
+import { useResource } from "./use-resource";
 
-const PAGE_SIZE = 100;
+export type PermissionRuleRecord = Data<typeof client.api.permissions.rules.get>[number];
 
-export interface PermissionRuleRecord {
-  id: string;
-  name: string;
-  group: string;
-  projectIds: string[];
-  isEnabled: boolean;
-  canWrite: boolean;
-  updatedAt: string;
+export type PermissionGrantRecord = Data<typeof client.api.permissions.grants.get>[number];
+
+export type ProjectOption = PermissionRuleRecord["projects"][number];
+
+// 50 fills the picker's list a few times over.
+const PAGE_SIZE = 50;
+
+/**
+ * The fresher of a row and its reload: saves reload their row, and an older
+ * reload answering last must not undo a newer one.
+ */
+export const fresher = <T extends { id: string; updatedAt: string }>(row: T, fresh: T) =>
+  row.id === fresh.id && fresh.updatedAt >= row.updatedAt ? fresh : row;
+
+/** A search result; `linked` when the search names a rule or grant. */
+export type SearchedProject = Data<typeof client.api.projects.search.get>[number];
+
+async function searchPage(
+  query: string,
+  source: string | undefined,
+  last?: ProjectOption,
+  signal?: AbortSignal,
+) {
+  const projects = await call(
+    client.api.projects.search.get({
+      query: {
+        q: query,
+        limit: PAGE_SIZE,
+        ...(source && { source }),
+        ...(last && { cursor: last.id, cursorName: last.name }),
+      },
+      ...abortable(signal),
+    }),
+  );
+  return { projects, more: projects.length === PAGE_SIZE };
 }
 
-export interface PermissionGrantRecord {
-  id: string;
-  identityId: string;
-  label: string | null;
-  projectIds: string[];
-  isEnabled: boolean;
-  canWrite: boolean;
-  updatedAt: string;
+/**
+ * Every project whose name starts with `query` (all of them when it is
+ * empty), in name order, one page at a time: `loadMore` appends the next.
+ * With a `source` (a rule or grant id) each project says whether it links it.
+ */
+export function useProjectSearch(query: string, source?: string) {
+  const resource = useResource(
+    (signal) => searchPage(query, source, undefined, signal),
+    [query, source],
+    { fallbackError: "Failed to search projects." },
+  );
+  const { data, mutate } = resource;
+  const loadMore = useCallback(async () => {
+    const last = data?.more && data.projects.at(-1);
+    if (!last) return;
+    const next = await searchPage(query, source, last);
+    // Appended only to the page it continues: a repeated call, or a page of
+    // an older query, finds another last row and is dropped.
+    mutate((current) =>
+      current.projects.at(-1)?.id === last.id
+        ? { projects: [...current.projects, ...next.projects], more: next.more }
+        : current,
+    );
+  }, [data, mutate, query, source]);
+  return { ...resource, loadMore };
 }
 
-export interface ProjectOption {
-  id: string;
-  name: string;
-}
+export type ScopeKind = "rules" | "grants";
 
-export function usePermissions() {
-  const [projects, setProjects] = useState<ProjectOption[]>([]);
-  const [rules, setRules] = useState<PermissionRuleRecord[]>([]);
-  const [grants, setGrants] = useState<PermissionGrantRecord[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [reloadKey, setReloadKey] = useState(0);
-
-  const reload = useCallback(() => setReloadKey((key) => key + 1), []);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let alive = true;
-    setLoading(true);
-    setError(null);
-    void Promise.all([
-      fetchAllPages<ProjectOption>("/api/projects", controller.signal, (row) => row.id),
-      api.get<PermissionRuleRecord[]>(
-        `/api/permissions/rules?limit=${PAGE_SIZE}`,
-        controller.signal,
-      ),
-      api.get<PermissionGrantRecord[]>(
-        `/api/permissions/grants?limit=${PAGE_SIZE}`,
-        controller.signal,
-      ),
-    ])
-      .then(([projectRows, ruleRows, grantRows]) => {
-        if (!alive) return;
-        setProjects(projectRows);
-        setRules(ruleRows);
-        setGrants(grantRows);
-      })
-      .catch((cause: unknown) => {
-        if (!alive || controller.signal.aborted) return;
-        setError(cause instanceof Error ? cause.message : "Failed to load permissions.");
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-      controller.abort();
-    };
-  }, [reloadKey]);
-
-  return { projects, rules, grants, error, loading, reload };
-}
-
-export type TtlUnit = "day" | "week" | "month" | "year";
-
-export interface EventsTtl {
-  amount: number;
-  unit: TtlUnit;
-}
-
-interface EventsTtlResponse {
-  events: {
-    table: string;
-    expression: string;
-    interval: EventsTtl | null;
+async function linkedPage(
+  kind: ScopeKind,
+  id: string,
+  cursor: string,
+  signal?: AbortSignal,
+): Promise<{ projects: SearchedProject[]; more: boolean }> {
+  const projects = await call(
+    client.api.permissions[kind]({ id }).projects.get({
+      query: { limit: PAGE_SIZE, ...(cursor && { cursor }) },
+      ...abortable(signal),
+    }),
+  );
+  return {
+    projects: projects.map((project) => ({ ...project, linked: true })),
+    more: projects.length === PAGE_SIZE,
   };
 }
 
-export interface SaveTtlResult {
-  events: EventsTtlResponse["events"];
-  s3Error?: string;
+/**
+ * Every project a rule or grant links, in link order (project id), one page
+ * at a time.
+ */
+export function useLinkedProjects(kind: ScopeKind, id: string) {
+  const resource = useResource((signal) => linkedPage(kind, id, "", signal), [kind, id], {
+    fallbackError: "Failed to load the linked projects.",
+  });
+  const { data, mutate } = resource;
+  const loadMore = useCallback(async () => {
+    const cursor = data?.more && data.projects.at(-1)?.id;
+    if (!cursor) return;
+    const next = await linkedPage(kind, id, cursor);
+    mutate((current) =>
+      current.projects.at(-1)?.id === cursor
+        ? { projects: [...current.projects, ...next.projects], more: next.more }
+        : current,
+    );
+  }, [data, mutate, kind, id]);
+  return { ...resource, loadMore };
 }
+
+async function rulesPage(cursor: string, signal?: AbortSignal) {
+  const rules = await call(
+    client.api.permissions.rules.get({
+      query: { limit: PAGE_SIZE, ...(cursor && { cursor }) },
+      ...abortable(signal),
+    }),
+  );
+  return { rules, more: rules.length === PAGE_SIZE };
+}
+
+/** The group rules, newest first, one page at a time. */
+export function useRules() {
+  const resource = useResource((signal) => rulesPage("", signal), [], {
+    fallbackError: "Failed to load the groups.",
+  });
+  const { data, mutate } = resource;
+  const loadMore = useCallback(async () => {
+    const cursor = data?.more && data.rules.at(-1)?.id;
+    if (!cursor) return;
+    const next = await rulesPage(cursor);
+    mutate((current) =>
+      current.rules.at(-1)?.id === cursor
+        ? { rules: [...current.rules, ...next.rules], more: next.more }
+        : current,
+    );
+  }, [data, mutate]);
+  return { ...resource, loadMore };
+}
+
+async function grantsPage(query: string, last?: PermissionGrantRecord, signal?: AbortSignal) {
+  const grants = await call(
+    client.api.permissions.grants.get({
+      query: {
+        q: query,
+        limit: PAGE_SIZE,
+        ...(last && { cursor: last.id, cursorIdentity: last.identityId }),
+      },
+      ...abortable(signal),
+    }),
+  );
+  return { grants, more: grants.length === PAGE_SIZE };
+}
+
+/**
+ * Every grant whose identity starts with `query` (all of them when it is
+ * empty), in identity order, one page at a time.
+ */
+export function useGrantSearch(query: string) {
+  const resource = useResource((signal) => grantsPage(query, undefined, signal), [query], {
+    fallbackError: "Failed to search the users.",
+  });
+  const { data, mutate } = resource;
+  const loadMore = useCallback(async () => {
+    const last = data?.more && data.grants.at(-1);
+    if (!last) return;
+    const next = await grantsPage(query, last);
+    mutate((current) =>
+      current.grants.at(-1)?.id === last.id
+        ? { grants: [...current.grants, ...next.grants], more: next.more }
+        : current,
+    );
+  }, [data, mutate, query]);
+  return { ...resource, loadMore };
+}
+
+type EventsTtlResponse = Data<(typeof client.api.settings)["events-ttl"]["get"]>;
+
+type EventsTtl = NonNullable<EventsTtlResponse["events"]["interval"]>;
+
+export type TtlUnit = EventsTtl["unit"];
 
 export function useEventsRetention() {
   const [ttl, setTtl] = useState<EventsTtl | null>(null);
@@ -112,8 +196,7 @@ export function useEventsRetention() {
     setLoading(true);
     setError(null);
     setS3Error(null);
-    void api
-      .get<EventsTtlResponse>("/api/settings/events-ttl", controller.signal)
+    void call(client.api.settings["events-ttl"].get(abortable(controller.signal)))
       .then((response) => {
         if (!alive) return;
         setTtl(response.events.interval);
@@ -131,8 +214,8 @@ export function useEventsRetention() {
     };
   }, [reloadKey]);
 
-  const save = useCallback(async (next: EventsTtl): Promise<SaveTtlResult> => {
-    const result = await api.put<SaveTtlResult>("/api/settings/events-ttl", next);
+  const save = useCallback(async (next: EventsTtl) => {
+    const result = await call(client.api.settings["events-ttl"].put(next));
     setTtl(result.events.interval);
     setS3Error(result.s3Error ?? null);
     return result;

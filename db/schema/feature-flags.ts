@@ -11,6 +11,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
+import type { FeatureFlagStatus, FeatureFlagType } from "shared/feature-flags";
 import { projects } from "./project";
 
 export const featureFlags = pgTable(
@@ -21,13 +22,12 @@ export const featureFlags = pgTable(
       .primaryKey(),
     key: text("key").notNull(),
     description: text("description").default(""),
-    type: text("type").notNull(),
+    type: text("type").$type<FeatureFlagType>().notNull(),
     value: text("value").notNull().default(""),
-    status: text("status").notNull().default("draft"),
-    projectId: uuid("project_id")
-      .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
+    status: text("status").$type<FeatureFlagStatus>().notNull().default("draft"),
+    projectId: uuid("project_id").notNull().references(() => projects.id),
     primaryMetric: text("primary_metric").notNull().default("conversion"),
+    measurementVersion: text("measurement_version").notNull().default(""),
     // Every write sets it explicitly: it versions the OFREP ETag.
     updatedAt: isoTimestamp("updated_at")
       .notNull()
@@ -61,12 +61,10 @@ export const segments = pgTable(
     id: uuid("id")
       .default(sql`uuidv7()`)
       .primaryKey(),
-    projectId: uuid("project_id")
-      .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").notNull().references(() => projects.id),
     name: text("name").notNull(),
     description: text("description").default(""),
-    match: text("match").notNull().default("all"),
+    match: text("match").$type<"all" | "any">().notNull().default("all"),
   },
   (table) => [index().on(table.projectId)],
 );

@@ -1,4 +1,3 @@
-import type { ProjectRecord } from "@/hooks/use-projects";
 import { useState, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import {
@@ -10,7 +9,8 @@ import {
   type FlagValue,
   type Segment,
 } from "@/lib/data";
-import { platforms, type Platform } from "shared/apps";
+import { originOf, platforms, type Platform } from "shared/apps";
+import type { client, Data } from "@/lib/client";
 import type { FlagView } from "@/lib/flag-view";
 import { remainder } from "@/lib/flag-view";
 import { SplitSlider, WeightInput, armColors } from "@/components/traffic-split";
@@ -74,7 +74,7 @@ export interface ProjectFormInput {
   description: string;
 }
 
-export type ProjectFormResult = Pick<ProjectRecord, "id" | "name" | "description">;
+export type ProjectFormResult = Pick<Data<typeof client.api.projects.post>, "id" | "name" | "description">;
 
 export function ProjectForm({
   project,
@@ -131,6 +131,7 @@ export function ProjectForm({
       <Field label="Description">
         <input
           value={f.description}
+          maxLength={1000}
           onChange={(e) => setF({ ...f, description: e.target.value })}
           placeholder="What ships together"
           className={inputCls}
@@ -153,13 +154,13 @@ export function ProjectForm({
 export interface AppFormInput {
   name: string;
   platform: Platform;
+  allowedOrigins: string[];
 }
 
-export interface AppFormResult {
-  id: string;
-  name: string;
-  platform: string;
-}
+export type AppFormResult = Pick<
+  Data<ReturnType<typeof client.api.projects>["apps"]["post"]>,
+  "id" | "name" | "platform" | "allowedOrigins"
+>;
 
 export function AppForm({
   projectName,
@@ -169,7 +170,7 @@ export function AppForm({
   submit,
 }: {
   projectName: string;
-  app?: { name: string; platform: Platform };
+  app?: { name: string; platform: Platform; allowedOrigins: string[] };
   onDone: (a: AppFormResult) => void;
   onCancel: () => void;
   submit: (input: AppFormInput) => Promise<AppFormResult>;
@@ -178,13 +179,18 @@ export function AppForm({
     name: app?.name ?? "",
     platform: app?.platform ?? "frontend",
   });
+  const [origins, setOrigins] = useState(app?.allowedOrigins.join("\n") ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const save = async () => {
     setError("");
+    const lines = origins.split("\n").map((line) => line.trim()).filter(Boolean);
+    const parsed = lines.map(originOf);
+    const bad = lines.find((_, i) => !parsed[i]);
+    if (bad) return setError(`"${bad}" is not a web address such as https://example.com`);
     setSaving(true);
     try {
-      onDone(await submit(f));
+      onDone(await submit({ ...f, allowedOrigins: [...new Set(parsed as string[])] }));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save app.");
     } finally {
@@ -210,6 +216,22 @@ export function AppForm({
           className={inputCls}
         />
       </Field>
+      {app?.platform === "frontend" && (
+        <Field label="Allowed origins">
+          <textarea
+            aria-label="Allowed origins"
+            value={origins}
+            rows={3}
+            onChange={(e) => setOrigins(e.target.value)}
+            placeholder={"https://shop.example\nhttp://localhost:3000"}
+            className={inputCls}
+          />
+          <span className="text-xs text-muted-foreground">
+            One per line. Browsers on other sites cannot send events or evaluate flags with this
+            app's key.
+          </span>
+        </Field>
+      )}
       {!app && (
         <div className="space-y-1 text-xs text-muted-foreground">
           Platform

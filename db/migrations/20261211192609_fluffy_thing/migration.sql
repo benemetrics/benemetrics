@@ -1,0 +1,1 @@
+ALTER TABLE "apps" ADD CONSTRAINT "apps_project_id_projects_id_fkey" FOREIGN KEY ("project_id") REFERENCES "projects"("id");

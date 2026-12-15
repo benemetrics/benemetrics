@@ -1,0 +1,1 @@
+CREATE INDEX "projects_search_index" ON "projects" (lower("name") collate "C","id");

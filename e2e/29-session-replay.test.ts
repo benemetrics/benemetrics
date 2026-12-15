@@ -7,7 +7,7 @@
  * straight into rrweb.
  *
  * The suite runs against the compose RustFS (`docker compose up -d rustfs
- * rustfs-init`, bucket `benemetrics-replays`). The API is asserted for the
+ * rustfs-init`, bucket `benemetrics`). The API is asserted for the
  * link, ordering, pagination, empty replays and app isolation.
  */
 

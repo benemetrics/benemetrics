@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Segment } from "@/lib/data";
 import type { FlagView } from "@/lib/flag-view";
-import { api } from "@/lib/api";
+import { call, client } from "@/lib/client";
 import { Btn } from "@/components/ui-kit";
 import { useParams } from "@/components/app-link";
 import { audienceSentence, splitSentence, toBackendVariants } from "@/lib/flag-view";
@@ -45,16 +45,17 @@ export function FlagGroups({
     }
     setPending(true);
     try {
-      const dry = await api.post<{
-        variant: string;
-        reason: string;
-        value?: unknown;
-      }>(`/api/projects/${projectId}/feature-flags/${flag.flagId}/dry-run`, {
-        targetingKey,
-        context,
-        segments: flag.groups,
-        variants: toBackendVariants(flag.variants),
-      });
+      const dry = await call(
+        client.api
+          .projects({ projectId })
+          ["feature-flags"]({ id: flag.flagId })
+          ["dry-run"].post({
+            targetingKey,
+            context,
+            segments: flag.groups,
+            variants: toBackendVariants(flag.variants),
+          }),
+      );
       if (dry.reason === "DEFAULT") {
         setResult(`Not in an attached group · default ${JSON.stringify(flag.defaultValue)}`);
       } else if (dry.variant === "default") {

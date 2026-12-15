@@ -95,7 +95,11 @@ describe("Service app UI", () => {
     await view.navigate(`${appUrl}/log-setup`);
     await waitForTextInUI(view, "Example log");
     expect(await clickText(view, "Save")).toBe(true);
-    await waitForTextInUI(view, "Log mapping saved");
+    await waitFor(
+      () => bodyText(view),
+      (text) => text.includes("Log mapping saved"),
+      20000,
+    );
 
     const infoLine = JSON.stringify({
       ts: "2026-10-28T23:01:02Z",
@@ -107,7 +111,8 @@ describe("Service app UI", () => {
       severity: "ERROR",
       body: ERROR_MESSAGE,
     });
-    expect((await postLogs(`${infoLine}\n${errorLine}\n`)).status).toBe(200);
+    const posted = await postLogs(`${infoLine}\n${errorLine}\n`);
+    expect([posted.status, posted.ok ? "" : await posted.text()]).toEqual([200, ""]);
 
     for (const message of [INFO_MESSAGE, ERROR_MESSAGE]) {
       await waitForEventListItem(

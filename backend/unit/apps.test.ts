@@ -1,0 +1,578 @@
+import { describe, expect, it, mock, spyOn } from "bun:test";
+import { appDAO, appSdkDAO, appServiceDAO } from "db/dao/apps";
+import { scopeDAO } from "db/dao/permissions/scope";
+import * as cache from "../cache";
+import { alertRuleDAO } from "db/dao/alerts/rules";
+import { api } from "../api";
+import * as objectStoreModule from "../object-store";
+import { replayObjectPrefix } from "../domain/ingest";
+import { call, signIn } from "./helpers";
+
+const appId = "0190f5a0-0000-7000-8000-00000000000a";
+const projectId = "0190f5a0-0000-7000-8000-000000000001";
+const publicKey = "0".repeat(32);
+const app = {
+  id: appId,
+  projectId,
+  name: "web",
+  platform: "service" as const,
+  allowedOrigins: [] as string[],
+  publicKey,
+  updatedAt: "2026-12-09T00:00:00.000Z",
+};
+const logConfig = {
+  format: "json",
+  regex: "",
+  mappings: [],
+  unmapped: "drop",
+  version: 1,
+};
+const scrapeConfig = {
+  url: "https://metrics.example.com/metrics",
+  frequency: 60,
+  prefixes: [],
+};
+const reach = (writable = true) =>
+  spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable });
+const reachProject = () =>
+  spyOn(scopeDAO, "check").mockResolvedValue({ writable: true });
+const appPath = `/api/projects/${projectId}/apps/${appId}`;
+// A foreign key violation as Bun SQL reports it.
+const foreignKeyViolation = Object.assign(new Error("violates"), {
+  errno: "23503",
+  constraint: "app_services_app_id_platform_apps_id_platform_fkey",
+});
+
+describe("app routes", () => {
+  it("renames an app, refusing any other field (400)", async () => {
+    signIn();
+    reach();
+    const update = spyOn(appDAO, "update").mockResolvedValue(app);
+
+    expect(
+      (await call("PATCH", `/api/apps/${appId}`, { name: " web " })).status,
+    ).toBe(200);
+    expect(update).toHaveBeenCalledWith(appId, { name: "web" });
+    expect(
+      (
+        await call("PATCH", `/api/apps/${appId}`, {
+          name: "web",
+          platform: "frontend",
+        })
+      ).status,
+    ).toBe(400);
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves the allowed origins of an app and forgets its cached key", async () => {
+    signIn();
+    reach();
+    const origins = ["https://shop.example", "http://localhost:3000"];
+    const update = spyOn(appDAO, "update").mockResolvedValue({
+      ...app,
+      allowedOrigins: origins,
+    });
+    const forget = spyOn(cache, "forget");
+
+    const response = await call("PATCH", `/api/apps/${appId}`, {
+      name: "web",
+      allowedOrigins: origins,
+    });
+
+    expect(response.status).toBe(200);
+    expect(update).toHaveBeenCalledWith(appId, { name: "web", allowedOrigins: origins });
+    expect(forget).toHaveBeenCalledWith(cache.keys.apps.byPublicKey(publicKey));
+  });
+
+  it("accepts only an origin as written by a browser, 50 at most (400)", async () => {
+    signIn();
+    reach();
+    const update = spyOn(appDAO, "update").mockResolvedValue(app);
+
+    for (const origin of [
+      "*",
+      "shop.example",
+      "https://shop.example/",
+      "https://shop.example/path",
+      "https://SHOP.example",
+      "https://shop.example:443",
+      "ftp://shop.example",
+      "https://",
+    ])
+      expect(
+        (await call("PATCH", `/api/apps/${appId}`, { name: "web", allowedOrigins: [origin] }))
+          .status,
+      ).toBe(400);
+    expect(
+      (
+        await call("PATCH", `/api/apps/${appId}`, {
+          name: "web",
+          allowedOrigins: Array.from({ length: 51 }, (_, i) => `https://s${i}.example`),
+        })
+      ).status,
+    ).toBe(400);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("refuses allowed origins on an app that is not a frontend app (400)", async () => {
+    signIn();
+    reach();
+    spyOn(appDAO, "update").mockRejectedValue(
+      Object.assign(new Error("violates"), {
+        errno: "23514",
+        constraint: "apps_allowed_origins_frontend",
+      }),
+    );
+
+    const response = await call("PATCH", `/api/apps/${appId}`, {
+      name: "api",
+      allowedOrigins: ["https://shop.example"],
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Only frontend apps have allowed origins" });
+  });
+
+  it("trims app and rule names to 1-200 characters, and refuses a body that is not JSON (400)", async () => {
+    signIn();
+    reach();
+    const update = spyOn(appDAO, "update").mockResolvedValue(app);
+    const create = spyOn(alertRuleDAO, "create").mockResolvedValue({} as never);
+
+    for (const name of ["   ", "x".repeat(201)]) {
+      expect((await call("PATCH", `/api/apps/${appId}`, { name })).status).toBe(
+        400,
+      );
+      expect(
+        (
+          await call("POST", `/api/apps/${appId}/rules`, {
+            name,
+            trigger: "new_issue",
+          })
+        ).status,
+      ).toBe(400);
+    }
+    const notJson = await api.handle(
+      new Request(`http://unit/api/apps/${appId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: "not json",
+      }),
+    );
+    expect(notJson.status).toBe(400);
+    expect(update).not.toHaveBeenCalled();
+
+    await call("POST", `/api/apps/${appId}/rules`, {
+      name: "  On new issue ",
+      trigger: "new_issue",
+    });
+    expect(create.mock.calls[0]![0].name).toBe("On new issue");
+  });
+
+  it("rejects a malformed issue or rule cursor and non-ISO event bounds (400)", async () => {
+    signIn();
+    reach();
+    const cursor = (value: unknown) =>
+      encodeURIComponent(Buffer.from(JSON.stringify(value)).toString("base64"));
+
+    for (const path of [
+      ...(
+        [
+          [{}, "new"],
+          [5, "new"],
+          [{ value: "not-a-date", fingerprint: "x" }, "new"],
+          [{ value: "abc", fingerprint: "x" }, "frequent"],
+        ] as const
+      ).map(([value, sort]) => `issues?sort=${sort}&cursor=${cursor(value)}`),
+      "rules?cursor=x",
+      "events?since=garbage",
+      "events?until=garbage",
+    ])
+      expect((await call("GET", `/api/apps/${appId}/${path}`)).status).toBe(
+        400,
+      );
+  });
+
+  it("bounds a service setup to 100 log mappings or scrape prefixes (400)", async () => {
+    signIn();
+    reach();
+    spyOn(appServiceDAO, "set").mockResolvedValue({ publicKey } as never);
+    const mappings = (count: number) => ({
+      ...logConfig,
+      mappings: Array.from({ length: count }, () => ({
+        target: "message",
+        kind: "field",
+        source: "msg",
+      })),
+    });
+    const prefixes = (count: number) => ({
+      ...scrapeConfig,
+      prefixes: Array.from({ length: count }, (_, i) => `p${i}`),
+    });
+
+    for (const [path, body, status] of [
+      ["log-config", mappings(100), 200],
+      ["log-config", mappings(101), 400],
+      ["scrape-config", prefixes(100), 200],
+      ["scrape-config", prefixes(101), 400],
+    ] as const)
+      expect(
+        (await call("PUT", `/api/apps/${appId}/${path}`, body)).status,
+      ).toBe(status);
+  });
+
+  it("answers 404 when the app is gone after the access check", async () => {
+    signIn();
+    reach();
+    spyOn(appDAO, "update").mockResolvedValue(undefined);
+    spyOn(appDAO, "rotatePublicKey").mockResolvedValue(undefined);
+    spyOn(appDAO, "findById").mockResolvedValue(undefined);
+
+    for (const [method, path, body] of [
+      ["GET", "", undefined],
+      ["PATCH", "", { name: "renamed" }],
+      ["POST", "/rotate-key", undefined],
+    ] as const)
+      expect(
+        (await call(method, `/api/apps/${appId}${path}`, body)).status,
+      ).toBe(404);
+  });
+
+  it("forgets the old key's cached app on a key rotation", async () => {
+    signIn();
+    reach();
+    const rotated = { ...app, publicKey: "1".repeat(32) };
+    spyOn(appDAO, "rotatePublicKey").mockResolvedValue({
+      ...rotated,
+      oldPublicKey: publicKey,
+    });
+    const forget = spyOn(cache, "forget");
+
+    const response = await call("POST", `/api/apps/${appId}/rotate-key`);
+
+    expect(await response.json()).toEqual(rotated);
+    expect(forget).toHaveBeenCalledWith(cache.keys.apps.byPublicKey(publicKey));
+  });
+
+  it("saves a log setup and forgets the ingest app's cached value", async () => {
+    signIn();
+    reach();
+    const set = spyOn(appServiceDAO, "set").mockResolvedValue({
+      logConfig,
+      scrapeConfig: null,
+      publicKey,
+    } as never);
+    const forget = spyOn(cache, "forget");
+
+    const response = await call("PUT", `/api/apps/${appId}/log-config`, {
+      ...logConfig,
+      format: "regex",
+      regex: "^(?<ts>\\S+) (?<level>\\w+) (?<msg>.*)$",
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ logConfig, scrapeConfig: null });
+    expect(set.mock.calls[0]![1].logConfig!.regex).toContain("(?<msg>");
+    expect(forget).toHaveBeenCalledWith(cache.keys.apps.byPublicKey(publicKey));
+  });
+
+  it("rejects a malformed log setup or unsupported regex (400)", async () => {
+    signIn();
+    reach();
+    const set = spyOn(appServiceDAO, "set");
+
+    for (const body of [
+      { format: "xml" },
+      { mappings: [{ target: "message", kind: "magic" }] },
+      { version: 0 },
+      { format: "regex", regex: "(?<m>a(?=b))" },
+    ])
+      expect(
+        (
+          await call("PUT", `/api/apps/${appId}/log-config`, {
+            ...logConfig,
+            ...body,
+          })
+        ).status,
+      ).toBe(400);
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it("answers 409 for a setup on an app that is not a service app", async () => {
+    signIn();
+    reach();
+    spyOn(appServiceDAO, "set").mockRejectedValue(
+      new Error("Failed query", { cause: foreignKeyViolation }),
+    );
+
+    expect(
+      (await call("PUT", `/api/apps/${appId}/log-config`, logConfig)).status,
+    ).toBe(409);
+    expect(
+      (await call("PUT", `/api/apps/${appId}/scrape-config`, scrapeConfig))
+        .status,
+    ).toBe(409);
+  });
+
+  it("saves a scrape target as never scraped, and clears it", async () => {
+    signIn();
+    reach();
+    const set = spyOn(appServiceDAO, "set").mockResolvedValue({
+      logConfig: null,
+      scrapeConfig,
+      publicKey,
+    } as never);
+    const clear = spyOn(appServiceDAO, "clearScrapeConfig").mockResolvedValue(
+      [] as never,
+    );
+
+    const saved = await call(
+      "PUT",
+      `/api/apps/${appId}/scrape-config`,
+      scrapeConfig,
+    );
+    expect(await saved.json()).toEqual({ logConfig: null, scrapeConfig });
+    expect(set).toHaveBeenCalledWith(appId, { scrapeConfig, scrapedAt: null });
+    expect(
+      (await call("DELETE", `/api/apps/${appId}/scrape-config`)).status,
+    ).toBe(200);
+    expect(clear).toHaveBeenCalledWith(appId);
+  });
+
+  it("rejects a malformed or disallowed scrape target (400)", async () => {
+    signIn();
+    reach();
+    const set = spyOn(appServiceDAO, "set");
+
+    for (const body of [
+      { url: "http://" },
+      { url: "https:///metrics" },
+      { url: "http://169.254.169.254/latest/meta-data" },
+      { frequency: 30 },
+      { frequency: 7200 },
+      { frequency: 60.5 },
+    ])
+      expect(
+        (
+          await call("PUT", `/api/apps/${appId}/scrape-config`, {
+            ...scrapeConfig,
+            ...body,
+          })
+        ).status,
+      ).toBe(400);
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it("deletes an app, its purge due in an hour if asked, forgetting its keys", async () => {
+    signIn();
+    reachProject();
+    const remove = spyOn(appDAO, "delete").mockResolvedValue([
+      { id: appId, publicKey, tokenHash: "h" },
+    ]);
+    const forget = spyOn(cache, "forget");
+
+    expect((await call("DELETE", `${appPath}?purge=true`)).status).toBe(200);
+    expect(remove).toHaveBeenCalledWith(appId, projectId, 3_600_000);
+    expect(forget).toHaveBeenCalledWith(
+      cache.keys.scopes,
+      cache.keys.apps.byPublicKey(publicKey),
+      cache.keys.apps.byToken("h"),
+    );
+  });
+
+  it("answers 200 for an app already gone, forgetting nothing", async () => {
+    signIn();
+    reachProject();
+    const remove = spyOn(appDAO, "delete").mockResolvedValue([]);
+    const forget = spyOn(cache, "forget");
+
+    expect((await call("DELETE", appPath)).status).toBe(200);
+    expect(remove).toHaveBeenCalledWith(appId, projectId, undefined);
+    expect(forget).not.toHaveBeenCalled();
+  });
+
+  it("refuses an app delete without write access (403), or out of reach (200)", async () => {
+    signIn();
+    const check = spyOn(scopeDAO, "check").mockResolvedValue({
+      writable: false,
+    });
+    const remove = spyOn(appDAO, "delete");
+
+    expect((await call("DELETE", appPath)).status).toBe(403);
+    check.mockResolvedValue(undefined);
+    expect((await call("DELETE", appPath)).status).toBe(200);
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unknown purge value (400)", async () => {
+    signIn();
+    reachProject();
+    const remove = spyOn(appDAO, "delete");
+
+    expect((await call("DELETE", `${appPath}?purge=yes`)).status).toBe(400);
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("answers an app out of reach with 404", async () => {
+    signIn();
+    spyOn(scopeDAO, "app").mockResolvedValue(undefined);
+
+    expect((await call("GET", `/api/apps/${appId}`)).status).toBe(404);
+  });
+
+  it("refuses logs for an app without a log setup (400)", async () => {
+    spyOn(appDAO, "findByPublicKey").mockResolvedValue({
+      ...app,
+      platform: "backend",
+      logConfig: null,
+    });
+
+    const response = await call(
+      "POST",
+      `/api/${projectId}/logs?sentry_key=${publicKey}`,
+      { message: "x" },
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: "Logs need a service app with a saved log setup",
+    });
+  });
+});
+
+describe("admin source map token routes", () => {
+  it("returns the current token's prefix and last use, or 404 when none", async () => {
+    signIn({ groups: ["admin"] });
+    const token = { tokenPrefix: "smt_abcd", lastUsedAt: null };
+    const findToken = spyOn(appSdkDAO, "findToken").mockResolvedValue(token);
+    const get = () => call("GET", `/api/apps/${appId}/source-map-token`);
+
+    expect(await (await get()).json()).toEqual(token);
+    findToken.mockResolvedValue(undefined);
+    expect((await get()).status).toBe(404);
+  });
+
+  it("rotates an SDK app's token and forgets the old one", async () => {
+    signIn({ groups: ["admin"] });
+    spyOn(appSdkDAO, "rotateToken").mockResolvedValue({
+      token: "smt_new",
+      tokenPrefix: "smt_new",
+      lastUsedAt: null,
+      oldTokenHash: "old",
+    });
+    const forget = spyOn(cache, "forget");
+
+    const response = await call(
+      "POST",
+      `/api/apps/${appId}/source-map-token/rotate`,
+    );
+
+    expect(await response.json()).toEqual({
+      token: "smt_new",
+      tokenPrefix: "smt_new",
+      lastUsedAt: null,
+    });
+    expect(forget).toHaveBeenCalledWith(cache.keys.apps.byToken("old"));
+  });
+
+  it("gives a service app no token (400), and a missing app 404", async () => {
+    signIn({ groups: ["admin"] });
+    const rotateToken = spyOn(appSdkDAO, "rotateToken").mockResolvedValue(null);
+    const rotate = () =>
+      call("POST", `/api/apps/${appId}/source-map-token/rotate`);
+
+    expect((await rotate()).status).toBe(400);
+    rotateToken.mockResolvedValue(undefined);
+    expect((await rotate()).status).toBe(404);
+  });
+});
+
+describe("app replay route", () => {
+  const replayId = "r-1";
+  const prefix = replayObjectPrefix(projectId, appId, replayId);
+  const replay = (query = "") =>
+    call("GET", `/api/apps/${appId}/replays/${replayId}${query}`);
+
+  it("lists the app's own segments a page at a time, with presigned URLs", async () => {
+    signIn();
+    reach();
+    const list = mock(async () => ({
+      contents: [
+        { key: `${prefix}1.json`, size: 3 },
+        { key: `${prefix}2.json` },
+      ],
+      isTruncated: true,
+    }));
+    spyOn(objectStoreModule, "objectStore").mockReturnValue({
+      list,
+      presign: (key: string) => `https://s3/${key}`,
+    } as never);
+
+    const body = (await (
+      await replay(`?limit=500&cursor=${prefix}0.json`)
+    ).json()) as {
+      available: boolean;
+      expiresAt: string;
+      segments: unknown[];
+      nextCursor: string;
+      hasMore: boolean;
+    };
+
+    // The prefix comes from the scope-checked app, never the request.
+    expect(list).toHaveBeenCalledWith({
+      prefix,
+      maxKeys: 50,
+      startAfter: `${prefix}0.json`,
+    });
+    expect(body).toMatchObject({
+      available: true,
+      segments: [
+        { key: `${prefix}1.json`, url: `https://s3/${prefix}1.json`, bytes: 3 },
+        { key: `${prefix}2.json`, url: `https://s3/${prefix}2.json`, bytes: 0 },
+      ],
+      nextCursor: `${prefix}2.json`,
+      hasMore: true,
+    });
+    expect(Date.parse(body.expiresAt)).toBeGreaterThan(Date.now());
+  });
+
+  it("refuses a cursor outside the app's replay (400)", async () => {
+    signIn();
+    reach();
+    const other = replayObjectPrefix(projectId, crypto.randomUUID(), replayId);
+    expect((await replay(`?cursor=${other}1.json`)).status).toBe(400);
+  });
+
+  it("reports the replay unavailable when object storage fails", async () => {
+    signIn();
+    reach();
+    spyOn(console, "error").mockImplementation(() => {});
+    spyOn(objectStoreModule, "objectStore").mockReturnValue({
+      list: async () => Promise.reject(new Error("down")),
+    } as never);
+
+    expect(await (await replay()).json()).toEqual({
+      replayId,
+      available: false,
+      expiresAt: null,
+      segments: [],
+      nextCursor: null,
+      hasMore: false,
+    });
+  });
+});
+
+describe("app live routes", () => {
+  it("ask for a token (401) and for access to the app (404)", async () => {
+    for (const path of ["issues/live", "events/live"])
+      expect((await call("GET", `/api/apps/${appId}/${path}`)).status).toBe(
+        401,
+      );
+    signIn();
+    spyOn(scopeDAO, "app").mockResolvedValue(undefined);
+    for (const path of ["issues/live", "events/live"])
+      expect((await call("GET", `/api/apps/${appId}/${path}`)).status).toBe(
+        404,
+      );
+  });
+});

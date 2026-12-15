@@ -1,6 +1,8 @@
 export type Level = "fatal" | "error" | "warning" | "info";
 
-export type IssueStatus = "unresolved" | "resolved" | "ignored";
+import type { IssueStatus } from "shared/issues";
+
+export type { IssueStatus };
 
 export interface Frame {
   file: string;
@@ -23,6 +25,7 @@ export interface EventItem {
   browser: string;
   os: string;
   hasReplay: boolean;
+  replayId?: string | undefined;
   replayDuration?: number | undefined;
 }
 
@@ -101,6 +104,11 @@ export type ChannelType =
 
 export type AlertMetric =
   "event_count" | "error_count" | "fatal_count" | "new_issue_count" | "latency";
+
+/** An unresolved issue count: the server stops counting at 1000. */
+export function issueCount(n: number) {
+  return n >= 1000 ? "1,000+" : `${n}`;
+}
 
 export function compact(n: number) {
   return n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : `${n}`;
@@ -184,4 +192,12 @@ export function validateFlagVariants(type: FlagType, variants: FlagVariantInput[
   )
     errors.push(`Every variant value must be valid ${type}.`);
   return errors;
+}
+
+// The share of sessions without a crash, floored to two decimals; "—" with no
+// sessions.
+export function crashFree(sessions: number, crashed: number): string {
+  if (sessions === 0) return "—";
+  // Integers first: 1 - 4/5 lands just under 0.2 in floating point.
+  return `${Math.max(0, Math.floor(((sessions - crashed) * 10000) / sessions) / 100)}%`;
 }

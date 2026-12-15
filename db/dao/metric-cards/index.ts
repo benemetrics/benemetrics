@@ -2,6 +2,7 @@ import { db } from "db";
 import { apps } from "db/schema/apps";
 import { metricCards, metricCardPublicFields } from "db/schema/metric-cards";
 import { and, asc, eq, sql } from "drizzle-orm";
+import { MAX_LIMIT } from "../cursor";
 import {
   defaultMetricCards,
   type CardFormat,
@@ -15,10 +16,11 @@ export const metricCardDAO = {
       .select(metricCardPublicFields)
       .from(metricCards)
       .where(eq(metricCards.appId, appId))
-      .orderBy(asc(metricCards.position), asc(metricCards.id)),
+      .orderBy(asc(metricCards.position), asc(metricCards.id))
+      .limit(MAX_LIMIT),
 
-  // Appends the card; no row when the app already has 12. The count is read
-  // by the insert itself, so concurrent adds can at most overshoot by one.
+  // Appends the card; no row when the app already has 12. Concurrent adds
+  // each count the cards before any commits, so together they can pass 12.
   create: (appId: string, spec: MetricCardSpec) =>
     db
       .insert(metricCards)
@@ -93,7 +95,7 @@ export const metricCardDAO = {
           })
           .from(apps)
           .crossJoin(
-            sql`jsonb_array_elements(${JSON.stringify(defaultMetricCards)}::jsonb -> ${apps.platform}) with ordinality as defaults(card, ordinality)`,
+            sql`jsonb_array_elements(${JSON.stringify(defaultMetricCards)}::text::jsonb -> ${apps.platform}) with ordinality as defaults(card, ordinality)`,
           )
           .where(eq(apps.id, appId)),
       )

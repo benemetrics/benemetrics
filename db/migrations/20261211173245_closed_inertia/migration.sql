@@ -1,0 +1,1 @@
+ALTER TABLE "feature_flags" ADD COLUMN "measurement_version" text DEFAULT '' NOT NULL;

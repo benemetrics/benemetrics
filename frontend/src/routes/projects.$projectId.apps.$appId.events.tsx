@@ -2,14 +2,16 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { Level } from "@/lib/data";
 import { timeAgoReal } from "@/lib/time";
-import { Btn, LevelBadge, Pill, ReplayBadge } from "@/components/ui-kit";
+import { Btn, LevelBadge, ReplayBadge } from "@/components/ui-kit";
 import { ReplaySheet } from "@/components/session-replay";
 import { cn } from "@/lib/utils";
-import { useParams } from "@/components/app-link";
+import { useOutletContext } from "react-router-dom";
+import { Link, useParams } from "@/components/app-link";
+import type { AppOutlet } from "@/hooks/use-apps";
 import { NotFoundPage } from "@/components/not-found";
 import { useAppEvents } from "@/hooks/use-events";
-import { useAppLiveFeed } from "@/hooks/use-live-feed";
-import { toEventView, type EventView } from "@/lib/event-view";
+import { useLive } from "@/hooks/use-live";
+import { eventPayloads, toEventView, type EventView, type StoredEventRecord } from "@/lib/event-view";
 
 const LEVELS: Array<Level | "all"> = ["all", "fatal", "error", "warning", "info"];
 
@@ -19,6 +21,7 @@ interface OpenReplay {
 
 export default function EventsPage() {
   const params = useParams();
+  const { app } = useOutletContext<AppOutlet>();
   const [level, setLevel] = useState<Level | "all">("all");
   const [time, setTime] = useState("all");
   const [sinceInput, setSinceInput] = useState("");
@@ -38,11 +41,11 @@ export default function EventsPage() {
         ? sinceInput
         : presetSince;
   const until = !invalid && time === "range" ? untilInput : undefined;
-  const filter = new URLSearchParams({
+  const filter = {
     ...(since ? { since } : {}),
     ...(until ? { until } : {}),
     ...(level !== "all" ? { level } : {}),
-  }).toString();
+  };
 
   const {
     events,
@@ -54,13 +57,15 @@ export default function EventsPage() {
     loadMore,
     prepend,
   } = useAppEvents(params.appId, filter, !invalid);
-  const live = useAppLiveFeed({
-    projectId: params.projectId,
-    appId: params.appId,
-    onEvent: (item) => {
-      if (!until && (level === "all" || toEventView(item).level === level)) prepend(item);
+  // A live event is newer than any closed range: it is added only when the
+  // range is open-ended and the level matches.
+  useLive<StoredEventRecord>(
+    params.appId && `/api/apps/${params.appId}/events/live`,
+    (record) => {
+      if (until || eventPayloads(record.envelopeItems).replay) return;
+      if (level === "all" || toEventView(record).level === level) prepend(record);
     },
-  });
+  );
 
   const visible = useMemo(() => events.map(toEventView), [events]);
 
@@ -76,20 +81,20 @@ export default function EventsPage() {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap gap-1">
+      <title>{`${app.name} · Events — benemetrics`}</title>
+      <div className="grid w-full max-w-md grid-cols-5 gap-1 rounded-md bg-muted p-1">
         {LEVELS.map((l) => (
           <Btn
             key={l}
             onClick={() => setLevel(l)}
             className={cn(
-              "rounded-sm border px-2 py-1 font-mono text-xs",
-              level === l ? "border-primary text-primary" : "text-muted-foreground",
+              "justify-center border-0 px-1.5 py-1 text-xs capitalize sm:px-3",
+              level === l ? "bg-card text-foreground shadow-sm" : "text-muted-foreground",
             )}
           >
             {l}
           </Btn>
         ))}
-        {live && <Pill tone="primary">live</Pill>}
       </div>
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <label>
@@ -156,15 +161,20 @@ export default function EventsPage() {
         {!loading && visible.length === 0 && (
           <div className="p-6 text-center text-muted-foreground">No matching events.</div>
         )}
-        {visible.map((event) => (
+        {visible.map((event, index) => (
           <div
-            key={event.id}
+            key={`${event.id}:${events[index]?.receivedAt}`}
             className="flex flex-col gap-1 border-b px-3 py-2 last:border-0 hover:bg-muted/40 md:flex-row md:items-center md:gap-3"
           >
-            <span className="w-20 shrink-0 text-muted-foreground">
-              {timeAgoReal(event.timestamp)}
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col gap-1 md:flex-row md:items-center md:gap-3">
+            <Link
+              to="/projects/$projectId/apps/$appId/events/$eventId"
+              params={{ projectId: params.projectId, appId: params.appId, eventId: event.id }}
+              state={events[index]}
+              className="flex min-w-0 flex-1 flex-col gap-1 md:flex-row md:items-center md:gap-3"
+            >
+              <span className="w-20 shrink-0 text-muted-foreground">
+                {timeAgoReal(event.timestamp)}
+              </span>
               <span className="flex shrink-0 items-center gap-1.5">
                 <LevelBadge level={event.level} />
               </span>
@@ -172,7 +182,7 @@ export default function EventsPage() {
               <span className="min-w-0 truncate text-muted-foreground md:w-64 md:shrink-0">
                 {event.environment} · {event.release} · {event.browser}
               </span>
-            </span>
+            </Link>
             <span className="flex md:w-24 md:shrink-0 md:justify-end">
               {event.hasReplay && <ReplayBadge onClick={() => openReplay(event)} />}
             </span>

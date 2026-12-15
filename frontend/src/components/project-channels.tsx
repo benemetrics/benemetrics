@@ -7,7 +7,7 @@ import { ChannelIcon } from "@/components/channel-icon";
 import { Btn, Pill } from "@/components/ui-kit";
 import type { ChannelType } from "@/lib/data";
 import { channelTarget, channelTypes, channelVerified } from "@/lib/channels";
-import { api } from "@/lib/api";
+import { call, client } from "@/lib/client";
 import { useProjectChannels, type ChannelRecord } from "@/hooks/use-channels";
 
 function channelView(channel: ChannelRecord) {
@@ -23,7 +23,8 @@ function channelView(channel: ChannelRecord) {
 }
 
 export function ProjectChannels({ projectId, canWrite }: { projectId: string; canWrite: boolean }) {
-  const { channels, error: channelsError, reload: reloadChannels } = useProjectChannels(projectId);
+  const { data, error: channelsError, loadMore, mutate } = useProjectChannels(projectId);
+  const channels = data?.channels;
   const [adding, setAdding] = useState(false);
   const [editingChannel, setEditingChannel] = useState<ReturnType<typeof channelView> | null>(null);
   const [deletingChannel, setDeletingChannel] = useState<ChannelRecord | null>(null);
@@ -54,16 +55,28 @@ export function ProjectChannels({ projectId, canWrite }: { projectId: string; ca
                 setAdding(false);
                 setEditingChannel(null);
               }}
-              submit={(input) =>
-                editingChannel
-                  ? api.patch(`/api/projects/${projectId}/channels/${editingChannel.id}`, input)
-                  : api.post(`/api/projects/${projectId}/channels`, input)
-              }
+              // The answer is the saved channel: it replaces its row, or heads
+              // the list (newest first), without reloading every page.
+              submit={async (input) => {
+                if (editingChannel) {
+                  const saved = await call(
+                    client.api.projects({ projectId }).channels({ channelId: editingChannel.id }).patch(input),
+                  );
+                  mutate((current) => ({
+                    ...current,
+                    channels: current.channels.map((c) => (c.id === saved.id ? saved : c)),
+                  }));
+                } else {
+                  const created = await call(
+                    client.api.projects({ projectId }).channels.post(input),
+                  );
+                  mutate((current) => ({ ...current, channels: [created, ...current.channels] }));
+                }
+              }}
               onDone={() => {
                 const editing = editingChannel !== null;
                 setAdding(false);
                 setEditingChannel(null);
-                reloadChannels();
                 toast.success(editing ? "Channel updated" : "Channel added");
               }}
             />
@@ -108,11 +121,11 @@ export function ProjectChannels({ projectId, canWrite }: { projectId: string; ca
                     disabled={!canWrite}
                     onClick={async () => {
                       try {
-                        const result = await api.post<{
-                          result: { ok: boolean; error?: string };
-                        }>(`/api/projects/${projectId}/channels/${c.id}/test`);
-                        if (result.result.ok) toast.success(`${c.name} notified`);
-                        else toast.error(result.result.error ?? `${c.name} test failed`);
+                        const { result } = await call(
+                          client.api.projects({ projectId }).channels({ channelId: c.id }).test.post(),
+                        );
+                        if (result.ok) toast.success(`${c.name} notified`);
+                        else toast.error("error" in result ? result.error : `${c.name} test failed`);
                       } catch (cause) {
                         toast.error(
                           cause instanceof Error ? cause.message : "Test delivery failed",
@@ -147,6 +160,17 @@ export function ProjectChannels({ projectId, canWrite }: { projectId: string; ca
             );
           })}
         </div>
+        {data?.more && (
+          <div className="mt-3 flex justify-center">
+            <Btn
+              onClick={() =>
+                void loadMore().catch(() => toast.error("Failed to load more channels."))
+              }
+            >
+              Load more channels
+            </Btn>
+          </div>
+        )}
       </section>
 
       <ConfirmAction
@@ -159,10 +183,15 @@ export function ProjectChannels({ projectId, canWrite }: { projectId: string; ca
         onConfirm={async () => {
           if (!deletingChannel) return;
           try {
-            await api.delete(`/api/projects/${projectId}/channels/${deletingChannel.id}`);
+            await call(
+              client.api.projects({ projectId }).channels({ channelId: deletingChannel.id }).delete(),
+            );
             if (editingChannel?.id === deletingChannel.id) setEditingChannel(null);
+            mutate((current) => ({
+              ...current,
+              channels: current.channels.filter(({ id }) => id !== deletingChannel.id),
+            }));
             setDeletingChannel(null);
-            reloadChannels();
             toast.success("Channel deleted");
           } catch (cause) {
             toast.error(cause instanceof Error ? cause.message : "Could not delete channel");

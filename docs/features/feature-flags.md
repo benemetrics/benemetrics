@@ -1,5 +1,8 @@
 # Feature flags
 
+Flag tracking waits for its exposure and metric publications. Evaluation keeps
+exposure recording best effort, so a broker failure does not stop evaluation.
+
 A feature flag is a value an SDK reads at runtime: `boolean`, `string`,
 `number` or `json`. It belongs to one project and is served over
 [OFREP](https://openfeature.dev/specification/appendix-c) to any app of that
@@ -21,6 +24,30 @@ split, and the results page measures the arms against each other.
 Only drafts can be deleted; a served flag is retired by archiving, so SDKs
 never get `FLAG_NOT_FOUND` for a flag that was live.
 
+A flag or segment is created in one statement, from the project row under a
+share lock: a project being deleted (inactive) gets none (404). A flag's
+segments are checked against the project in that statement, and one outside
+it stores nothing (400). A PATCH is one statement too. The client sends the flag's `type` (fixed at
+creation, so the page has it): the route checks the value and variants
+against it, and the statement applies the patch only if the stored type
+matches (400 otherwise). A list of segments or variants replaces the flag's.
+It runs at repeatable read: under read committed, two PATCHes at once could
+each miss the links the other inserted and leave the union of both lists;
+here the second fails on the changed row and is retried on a fresh snapshot.
+A segment PATCH is one statement as well: a rule list replaces the
+segment's by position, and a change to the rules or match bumps every linked
+flag's `updatedAt` in the same statement. It runs at repeatable read with the
+same retry, for the same reason.
+A status change is one statement, with "archived is final" in its `WHERE`.
+Promote reads the flag and its results first, since results come from
+ClickHouse, then rechecks the flag under a row lock. If the flag changed in
+between, it returns 409 and the user can reload the results.
+
+Deleting the project stops its flags serving at once
+(the config requires an active project, and the route forgets its cache); its
+job then deletes the flags and segments 200 at a time (see
+[projects.md](projects.md)).
+
 A **segment** is a reusable audience: rules on the targeting key (`id`) or
 context attributes (`user.` / `context.` prefixes optional), matched `all` or
 `any`. No rules means everyone. Rule values are text from the UI, so `"42"`
@@ -34,10 +61,17 @@ authorized by the app's DSN key.
 - **Bucketing** is stateless: a hash of `flagKey:targetingKey` into 1000
   buckets, walked against the weights. The same user gets the same arm for
   the same config; nothing is stored per user.
-- **Config cache**: a project's flags, segments and ETag load in one query
-  into Redis (`flags:<projectId>`). Every OFREP route serves from it, so an
-  SDK request costs two Redis round trips and no Postgres query. Each write
-  `forget()`s the tree after its commit.
+- **Config cache**: a project's flags, segments and ETag load into Redis
+  (`flags:<projectId>`) on a miss. The load reads them 200 rows at a time
+  (`MAX_LIMIT`), by id, in one repeatable-read transaction, so the pages are one
+  snapshot and a flag never points at a segment the pages missed: a miss costs
+  one query for the project, then a query per page of flags and per page of
+  segments, so a project has no flag or segment limit. Every OFREP route serves
+  from it, so an SDK request costs two Redis round trips and no Postgres
+  query. The whole config still lives in one Redis value, so a very large
+  project makes that value large. Each write
+  `forget()`s the tree after its commit, segment creation included: no flag
+  serves a new segment yet, but dry-run reads its rules from the tree.
 - **ETag**: a digest of every flag's id, status and `updatedAt`. Segment
   edits bump the `updatedAt` of the flags that use them. A bulk evaluate with
   a matching `If-None-Match` (or `flagConfigEtag`) gets a 304.
@@ -48,7 +82,8 @@ authorized by the app's DSN key.
   that project wake up. Refetching clients hit the warm cache. Each stream
   also pings itself every 20s (`OFREP_PING_INTERVAL_MS`), which keeps
   proxies from closing it and re-checks the DSN key: a deleted app or
-  project ends the stream.
+  project ends the stream. If its NATS subscription closes or fails, the
+  stream closes so the client can reconnect.
 
 ## Admin page
 
@@ -66,7 +101,7 @@ The flags page never loads a whole project.
   complete when those groups are outside the loaded group page. Its results
   (`GET /feature-flags/:id/results`) refetch when it changes and every 30s
   while the tab is visible.
-- **Sidebar trophies** come from `GET /feature-flags/winners?ids=a|b`, at most
+- **Sidebar trophies** come from `GET /feature-flags/winners?ids=a&ids=b`, at most
   50 loaded flags per request, refreshed every 30s while the tab is visible.
 - **Header counts** come from `GET /feature-flags/counts`.
 - **Edits** apply the saved entity in place after the 200, without reloading
@@ -78,9 +113,10 @@ The flags page never loads a whole project.
 Results compare each arm's conversion rate against the baseline (the arm
 whose value equals the flag default) with a two-sided z-test at 95%.
 
-- **Participants** are distinct users with an exposure on the arm.
-- **Conversions** are distinct users tracked on the flag's primary metric,
-  so repeat `track` calls never push a rate above 100%.
+- **Participants** are distinct users with an exposure or conversion on the
+  arm. Including converters ensures a delayed exposure cannot make conversion
+  rates exceed 100%.
+- **Conversions** are distinct users tracked on the flag's primary metric.
 - **Attribution** is stateless: `track` recomputes the user's current arm
   and logs an exposure with the conversion, so a convert-without-evaluate
   still has a denominator.
@@ -91,8 +127,14 @@ Exposures and conversions never block a request: they are batched onto NATS
 (`benemetrics.flags.exposures`, `benemetrics.flags.metrics`) and ClickHouse
 loads them through NATS engine tables, like metrics. The results lag by a
 few seconds, and a ClickHouse outage does not affect serving. The stores
-keep one row per user per arm (no timestamp in the key), so repeat
-evaluations collapse on merge.
+keep one row per user per arm and measurement version, so repeat evaluations
+collapse on merge. A flag gets a new measurement version when its default,
+variant keys, values, weights or order, audience, or primary metric changes,
+or when an attached segment's rules change or it is deleted. Old measurements
+remain stored but are not mixed with the new configuration. A description or
+variant-name edit, a save with no measurement changes, and a pause or resume
+keep the version. Existing measurements stay under the empty version
+until the flag's next measurement-affecting edit.
 
 ## To think about
 

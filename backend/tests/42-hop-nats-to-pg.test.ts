@@ -25,6 +25,7 @@ import {
   waitForConsumerAck,
 } from "./test-helpers";
 import { STREAM_CONSUMERS } from "../stream-consumers";
+import { issueDAO } from "db/dao/issues";
 let nats: NatsConnection;
 let jetstream: JetStreamClient;
 const publishEventMessage = makeEventPublisher(() => jetstream);
@@ -308,5 +309,65 @@ describe("Hop 3: NATS -> Postgres", () => {
     expect(byFingerprint.get(userless)).toBe(0);
     // The most-users issue comes first.
     expect(page.data[0]!.fingerprint).toBe(fingerprintA);
+  });
+});
+
+describe("Hop 3 — regressions", () => {
+  it("records a regression under the release an envelope's events carry", async () => {
+    const app = await startTestApp();
+    const fingerprint = `regression ${crypto.randomUUID()}`;
+    const publish = async (releases: Array<string | null>) => {
+      const id = crypto.randomUUID();
+      await publishEventMessage(
+        {
+          id,
+          projectId: app.projectId,
+          appId: app.appId,
+          envelopeHeader: JSON.stringify({ event_id: id }),
+          envelopeItems: JSON.stringify([]),
+          issueEvents: JSON.stringify(
+            releases.map((release) => ({
+              eventId: crypto.randomUUID(),
+              fingerprint,
+              title: "Regression",
+              culprit: "app.js:1",
+              level: "error",
+              type: "error",
+              release,
+              environment: "test",
+              user: null,
+            })),
+          ),
+          receivedAt: new Date().toISOString(),
+          type: "store",
+        },
+        app.projectId,
+        app.appId,
+      );
+    };
+
+    await publish(["1.0.0"]);
+    const [issue] = await waitFor(
+      () => listIssues(app.appId),
+      (data) => data.length === 1,
+    );
+    const resolved = await fetch(
+      `${TEST_ORIGIN}/api/apps/${app.appId}/issues/${issue!.id}`,
+      {
+        method: "PATCH",
+        headers: { ...ADMIN_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "resolved" }),
+      },
+    );
+    expect(resolved.status).toBe(200);
+
+    // The envelope's first event for the issue carries no release.
+    await publish([null, "2.0.0"]);
+    await waitFor(
+      () => listIssues(app.appId),
+      (data) => data[0]?.status === "unresolved",
+    );
+    const [state] = await issueDAO.findReleaseStates(app.appId, [fingerprint]);
+    expect(state?.regressedReleases).toEqual(["2.0.0"]);
   });
 });

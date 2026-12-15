@@ -44,7 +44,7 @@ describe("Performance UI", () => {
     const text = await bodyText(view);
     for (const label of ["LCP", "INP", "CLS"]) expect(text).toContain(label);
     expect(text).toContain("—");
-    expect(text).not.toContain("No transaction metrics");
+    expect(text).toContain("No transaction metrics in the last 24 hours.");
   }, 30000);
 
   it("lists an ingested transaction", async () => {
@@ -66,6 +66,7 @@ describe("Performance UI", () => {
       30000,
     );
     expect(body).toContain("LCP");
+    expect(body).not.toContain("No transaction metrics");
   }, 60000);
 
   it("shows a card added through the API", async () => {

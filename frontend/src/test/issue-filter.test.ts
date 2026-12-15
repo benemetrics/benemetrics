@@ -16,6 +16,15 @@ describe("Guided issue filters", () => {
   });
 
   it("offers tag values actually present in issues", () => {
-    expect(issueFilterValues("environment", [issue])).toEqual([issue.tags.environment]);
+    expect(issueFilterValues("release", [issue])).toEqual([issue.tags.release]);
+  });
+
+  it("does not offer environment, is or assignee as filter keys", () => {
+    const labels = issueFilterSuggestions("", [issue]).map((s) => s.label);
+    expect(labels).not.toContain("environment:");
+    expect(labels).not.toContain("is:");
+    expect(labels).not.toContain("assignee:");
+    expect(issueFilterSuggestions("env", [issue])).toEqual([]);
+    expect(issueFilterSuggestions("assign", [issue])).toEqual([]);
   });
 });

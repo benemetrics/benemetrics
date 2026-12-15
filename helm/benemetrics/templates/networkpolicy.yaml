@@ -1,0 +1,50 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- /*
+Each bundled store accepts only the pods that use it. Egress is not
+restricted: the API and the consumer call the identity provider and alert
+webhooks.
+*/ -}}
+{{- $stores := dict
+  "postgres" (dict "enabled" .Values.dependencies.postgres.enabled "allowFrom" .Values.networkPolicy.allowFrom.postgres "ports" (list 5432) "from" (list "backend" "consumer"))
+  "clickhouse" (dict "enabled" .Values.dependencies.clickhouse.enabled "allowFrom" .Values.networkPolicy.allowFrom.clickhouse "ports" (list (.Values.clickhouse.port | int) 9000) "from" (list "backend" "consumer"))
+  "nats" (dict "enabled" .Values.dependencies.nats.enabled "allowFrom" .Values.networkPolicy.allowFrom.nats "ports" (list 4222) "from" (list "backend" "consumer" "clickhouse"))
+  "valkey" (dict "enabled" .Values.dependencies.valkey.enabled "allowFrom" .Values.networkPolicy.allowFrom.valkey "ports" (list (.Values.valkey.port | int)) "from" (list "backend" "consumer"))
+  "objectstorage" (dict "enabled" .Values.dependencies.objectStorage.enabled "allowFrom" .Values.networkPolicy.allowFrom.objectStorage "ports" (list 9000 9001) "from" (list "backend" "consumer" "objectstorage"))
+-}}
+{{- range $component := (keys $stores | sortAlpha) }}
+{{- $store := get $stores $component }}
+{{- if $store.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "benemetrics.fullname" $ }}-{{ $component }}
+  labels:
+    {{- include "benemetrics.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $component }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "benemetrics.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $component }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- range $client := $store.from }}
+        - podSelector:
+            matchLabels:
+              {{- include "benemetrics.selectorLabels" $ | nindent 14 }}
+              app.kubernetes.io/component: {{ $client }}
+        {{- end }}
+        {{- with $store.allowFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        {{- range $port := $store.ports }}
+        - protocol: TCP
+          port: {{ $port }}
+        {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

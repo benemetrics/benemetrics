@@ -1,0 +1,126 @@
+import { afterEach, expect, it } from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+
+GlobalRegistrator.register({ url: "http://localhost/" });
+const { act, cleanup, render, screen, waitFor } = await import("@testing-library/react");
+const { createMemoryRouter, Outlet, RouterProvider } = await import("react-router-dom");
+const { default: PerformancePage } = await import(
+  "@/routes/projects.$projectId.apps.$appId.performance"
+);
+const { setSessionTokens } = await import("@/lib/api");
+
+const stat = { count: 1440, p50: 40, p75: 60, p95: 120, p99: 200, mean: 0.01 };
+const card = (id: string, label: string, metric: string, format: string, position: number) => ({
+  id,
+  label,
+  metric,
+  dimension: null,
+  summary: "p75",
+  format,
+  suffix: "",
+  position,
+});
+const cards = [
+  card("c1", "LCP", "lcp", "duration", 1),
+  card("c2", "INP", "inp", "duration", 2),
+  card("c3", "CLS", "cls", "number", 3),
+];
+let failSummary = false;
+let finishDuration = () => {};
+let finishSeries = () => {};
+globalThis.fetch = (async (path: string) => {
+  const url = new URL(path, "http://localhost");
+  const metric = url.searchParams.get("metric");
+  if (url.pathname.endsWith("/events/live"))
+    return new Response(
+      new ReadableStream({
+        start: (controller) => controller.enqueue(new TextEncoder().encode("{}\n")),
+      }),
+    );
+  if (url.pathname.endsWith("/series"))
+    return new Promise<Response>((resolve) => {
+      finishSeries = () =>
+        resolve(
+          Response.json({
+            points: [{ dimension: "GET /cart", bucketStart: new Date().toISOString(), p50: 40, p95: 120 }],
+          }),
+        );
+    });
+  if (metric === "duration")
+    return new Promise<Response>((resolve) => {
+      finishDuration = () => resolve(Response.json({ data: [{ dimension: "GET /cart", ...stat }] }));
+    });
+  if (metric === "failure_rate") return Response.json({ data: [{ dimension: "GET /cart", ...stat }] });
+  if (url.pathname.endsWith("/metric-cards")) return Response.json(cards);
+  if (url.pathname.endsWith("/metrics/summary"))
+    return failSummary
+      ? Response.json({ error: "boom" }, { status: 500 })
+      : Response.json({
+          data: [
+            { metric: "lcp", dimension: null, latest: 0, increase: 0, ...stat, p75: 2100 },
+            { metric: "inp", dimension: null, latest: 0, increase: 0, ...stat, p75: 80 },
+          ],
+        });
+  return Response.json({ error: "unexpected" }, { status: 500 });
+}) as unknown as typeof fetch;
+
+afterEach(() => {
+  cleanup();
+  failSummary = false;
+});
+
+function show() {
+  setSessionTokens({ idToken: `h.${btoa(JSON.stringify({ groups: [] }))}.s` });
+  const router = createMemoryRouter(
+    [
+      {
+        path: "/projects/:projectId/apps/:appId",
+        element: <Outlet context={{ app: { id: "a1", name: "Checkout" } }} />,
+        children: [{ path: "performance", element: <PerformancePage /> }],
+      },
+    ],
+    { initialEntries: ["/projects/p/apps/a1/performance"] },
+  );
+  render(<RouterProvider router={router} />);
+}
+
+it("shows the cards as their values arrive, while the transactions still load", async () => {
+  show();
+  expect(await screen.findByText("2.10 s")).toBeTruthy();
+  expect(screen.getByText("80 ms")).toBeTruthy();
+  expect(screen.getByText("—")).toBeTruthy();
+  expect(screen.getByRole("status", { name: "Loading transactions" })).toBeTruthy();
+});
+
+it("fills the table when its request answers, and the chart when the series does", async () => {
+  show();
+  await screen.findByText("2.10 s");
+  await act(async () => finishDuration());
+  expect(await screen.findByRole("cell", { name: "GET /cart" })).toBeTruthy();
+  expect(screen.queryByRole("status", { name: "Loading transactions" })).toBeNull();
+  expect(screen.getByRole("status", { name: "Loading chart" })).toBeTruthy();
+  await act(async () => finishSeries());
+  await waitFor(() => expect(screen.queryByRole("status", { name: "Loading chart" })).toBeNull());
+});
+
+it("offers a retry when the card values fail, and shows them once they load", async () => {
+  failSummary = true;
+  show();
+  expect(await screen.findByText("boom")).toBeTruthy();
+  failSummary = false;
+  await act(async () => screen.getByRole("button", { name: "Retry" }).click());
+  expect(await screen.findByText("2.10 s")).toBeTruthy();
+});
+
+it("hides the card editor from a reader", async () => {
+  show();
+  await screen.findByText("2.10 s");
+  expect(screen.queryByRole("button", { name: "Edit cards" })).toBeNull();
+});
+
+it("does not mark the page as live", async () => {
+  show();
+  await screen.findByText("2.10 s");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.queryByText("live")).toBeNull();
+});

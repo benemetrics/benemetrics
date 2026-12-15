@@ -1,4 +1,5 @@
-import { events, metrics, nats, TOPICS } from "../nats";
+import { events, metrics, TOPICS } from "../nats";
+import { createHash } from "node:crypto";
 import { extractMetricSamples } from "./metrics-samples";
 import type { BenemetricsEventMessage } from "../protocol/events";
 import type { ItemHeader } from "../protocol/item-header";
@@ -6,12 +7,13 @@ import {
   extractEventId,
   extractRelease,
   parseStoredEnvelope,
+  usableEventId,
   type ParsedEnvelope,
   type ParsedItem,
 } from "./envelope";
 import { extractIssueDigests } from "./issue-digest";
 import { symbolicateFrames } from "../source-maps";
-import { S3Client } from "bun";
+import { deleteObjects, objectStore } from "../object-store";
 
 interface SpanV2 {
   span_id?: string;
@@ -113,7 +115,6 @@ export async function dispatchIngestedEvent(
   app: { projectId: string; id: string },
   message: BenemetricsEventMessage,
 ): Promise<void> {
-  events.push(`${TOPICS.EVENTS}.${app.projectId}.${app.id}`, message);
   const samples = extractMetricSamples({
     projectId: app.projectId,
     appId: app.id,
@@ -121,22 +122,15 @@ export async function dispatchIngestedEvent(
     items: parseStoredEnvelope(message)?.items ?? [],
     receivedAt: message.receivedAt,
   });
-  metrics.push(TOPICS.METRICS, samples);
-  // The performance page refetches on this. Its cards can show any metric,
-  // so every sample wakes it; the page throttles the refetches.
-  if (samples.length > 0) {
-    void nats.publish(`${TOPICS.METRICS}.${app.projectId}.${app.id}`);
-  }
-}
-
-export function objectStore(): S3Client {
-  return new S3Client({
-    bucket: process.env.S3_BUCKET ?? "benemetrics-replays",
-    endpoint: process.env.S3_ENDPOINT ?? "http://localhost:9100",
-    accessKeyId: process.env.S3_ACCESS_KEY_ID ?? "rustfsadmin",
-    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? "rustfsadmin",
-    region: process.env.S3_REGION ?? "us-east-1",
-  });
+  await Promise.all([
+    events.push(`${TOPICS.EVENTS}.${app.projectId}.${app.id}`, message),
+    events.push(`${TOPICS.LIVE}.events.${app.id}`, {
+      id: message.id,
+      receivedAt: message.receivedAt,
+      envelopeItems: message.envelopeItems,
+    }),
+    ...(samples.length ? [metrics.push(TOPICS.METRICS, samples)] : []),
+  ]);
 }
 
 const UPLOAD_TIMEOUT_MS = 5000;
@@ -156,19 +150,13 @@ export function replayObjectPrefix(
   return `${appReplayPrefix(projectId, appId)}${sanitizeKeyPart(replayId)}/`;
 }
 
-export async function purgeAppReplays(
-  projectId: string,
-  appId: string,
-): Promise<void> {
-  const store = objectStore();
-  const prefix = appReplayPrefix(projectId, appId);
-  for (;;) {
-    const page = await store.list({ prefix, maxKeys: 1000 });
-    const keys = (page.contents ?? []).map((entry) => entry.key);
-    if (keys.length === 0) return;
-    await Promise.all(keys.map((key) => store.delete(key)));
-  }
-}
+/** Deletes the stored replays of an app, or of the whole project. */
+export const purgeReplays = (projectId: string, appId?: string) =>
+  deleteObjects(
+    appId
+      ? appReplayPrefix(projectId, appId)
+      : `replays/${sanitizeKeyPart(projectId)}/`,
+  );
 
 function replayIdOf(payload: unknown): string | null {
   const replayId = (payload as Record<string, unknown> | null)?.replay_id;
@@ -297,22 +285,51 @@ export async function ingest(
       : item,
   );
   const eventId = extractEventId({ header: parsed.header, items });
-  await dispatchIngestedEvent(app, {
-    id: eventId,
-    projectId: app.projectId,
-    appId: app.id,
-    envelopeHeader: JSON.stringify(parsed.header),
-    envelopeItems: JSON.stringify(items),
-    issueEvents: JSON.stringify(
-      extractIssueDigests(items).filter(
-        (digest) =>
-          type !== "log" ||
-          ["warning", "error", "fatal"].includes(digest.level),
+  const eventsInEnvelope = items.filter(
+    (item) => item.header.type === "event" || item.header.type === "transaction",
+  );
+  const later = eventsInEnvelope.slice(1);
+  const groups = later.length
+    ? [
+        items.filter((item) => !later.includes(item)),
+        ...later.map((item) => [item]),
+      ]
+    : [items];
+  const messages: BenemetricsEventMessage[] = [];
+  for (const [index, original] of groups.entries()) {
+    const itemId = (original[0]?.payload as Record<string, unknown> | null)?.event_id;
+    const id = index === 0
+      ? eventId
+      : usableEventId(itemId)
+        ? itemId
+        : createHash("sha256").update(JSON.stringify(["envelope-event", eventId, index])).digest("hex");
+    const group = original.map((item) => {
+      if (
+        (item.header.type !== "event" && item.header.type !== "transaction") ||
+        !item.payload || typeof item.payload !== "object" || Array.isArray(item.payload)
+      ) return item;
+      const payload = item.payload as Record<string, unknown>;
+      return usableEventId(payload.event_id)
+        ? item
+        : { ...item, payload: { ...payload, event_id: id } };
+    });
+    const header = index === 0 ? parsed.header : { ...parsed.header, event_id: id };
+    messages.push({
+      id,
+      projectId: app.projectId,
+      appId: app.id,
+      envelopeHeader: JSON.stringify(header),
+      envelopeItems: JSON.stringify(group),
+      issueEvents: JSON.stringify(
+        extractIssueDigests(group).filter(
+          (digest) => type !== "log" || ["warning", "error", "fatal"].includes(digest.level),
+        ),
       ),
-    ),
-    release: extractRelease({ items }) ?? "",
-    receivedAt: new Date().toISOString(),
-    type,
-  });
+      release: extractRelease({ items: group }) ?? "",
+      receivedAt: new Date().toISOString(),
+      type,
+    });
+  }
+  await Promise.all(messages.map((message) => dispatchIngestedEvent(app, message)));
   return { id: eventId };
 }

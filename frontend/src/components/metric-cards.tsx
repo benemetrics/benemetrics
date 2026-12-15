@@ -7,7 +7,7 @@ import {
   type MetricCard,
   type MetricSummary,
 } from "shared/metric-cards";
-import { api } from "@/lib/api";
+import { call, client } from "@/lib/client";
 import { cardValue, findSummary, formatCardValue, positionBetween } from "@/lib/metric-cards";
 import { useMeasurements } from "@/hooks/use-alerts";
 import { Btn, Stat } from "@/components/ui-kit";
@@ -61,7 +61,7 @@ function CardForm({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const measurements = useMeasurements(appId);
+  const cards = client.api.apps({ appId })["metric-cards"];
   const [draft, setDraft] = useState({
     label: card?.label ?? "",
     metric: card?.metric ?? "",
@@ -70,6 +70,7 @@ function CardForm({
     format: card?.format ?? ("number" as CardFormat),
     suffix: card?.suffix ?? "",
   });
+  const measurements = useMeasurements(appId, draft.metric, true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -78,8 +79,7 @@ function CardForm({
     setError(null);
     const body = { ...draft, dimension: draft.dimension.trim() || null };
     try {
-      if (card) await api.patch(`/api/apps/${appId}/metric-cards/${card.id}`, body);
-      else await api.post(`/api/apps/${appId}/metric-cards`, body);
+      await call(card ? cards({ cardId: card.id }).patch(body) : cards.post(body));
       onSaved();
       onClose();
     } catch (cause) {
@@ -216,6 +216,7 @@ export function MetricCardsRow({
   const [confirmReset, setConfirmReset] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const cardsApi = client.api.apps({ appId })["metric-cards"];
   const run = async (write: () => Promise<unknown>) => {
     setError(null);
     try {
@@ -227,9 +228,11 @@ export function MetricCardsRow({
   };
   const move = (card: MetricCard, before?: MetricCard, after?: MetricCard) =>
     run(() =>
-      api.patch(`/api/apps/${appId}/metric-cards/${card.id}`, {
-        position: positionBetween(before?.position, after?.position),
-      }),
+      call(
+        cardsApi({ cardId: card.id }).patch({
+          position: positionBetween(before?.position, after?.position),
+        }),
+      ),
     );
 
   return (
@@ -289,9 +292,7 @@ export function MetricCardsRow({
                   <Btn onClick={() => setForm({ card })}>Edit</Btn>
                   <Btn
                     variant="danger"
-                    onClick={() =>
-                      void run(() => api.delete(`/api/apps/${appId}/metric-cards/${card.id}`))
-                    }
+                    onClick={() => void run(() => call(cardsApi({ cardId: card.id }).delete()))}
                   >
                     Remove
                   </Btn>
@@ -323,7 +324,7 @@ export function MetricCardsRow({
         onClose={() => setConfirmReset(false)}
         onConfirm={() => {
           setConfirmReset(false);
-          void run(() => api.post(`/api/apps/${appId}/metric-cards/reset`));
+          void run(() => call(cardsApi.reset.post()));
         }}
         title="Reset the cards?"
         description="This replaces every card of this app with its platform's defaults."

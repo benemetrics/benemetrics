@@ -1,8 +1,30 @@
 import { useEffect, useRef, useState } from "react";
 import { MonitorPlay, X } from "lucide-react";
-import rrwebPlayer from "rrweb-player";
 import "rrweb-player/dist/style.css";
 import { useReplay, type RrwebEvent } from "@/hooks/use-replay";
+import { Btn } from "@/components/ui-kit";
+
+export function ReplayCard({ detail, onWatch }: { detail: string; onWatch: () => void }) {
+  return (
+    <section>
+      <h3 className="mb-2 font-mono text-xs uppercase tracking-wider text-muted-foreground">
+        Session replay
+      </h3>
+      <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-code p-3">
+        <div className="flex h-12 w-16 shrink-0 items-center justify-center rounded-sm border border-primary/40 bg-primary/10 text-primary">
+          <MonitorPlay className="h-5 w-5" aria-hidden />
+        </div>
+        <div className="min-w-0 flex-1 font-mono text-xs">
+          <div className="text-muted-foreground">{detail}</div>
+        </div>
+        <Btn variant="primary" onClick={onWatch}>
+          <MonitorPlay className="h-4 w-4" />
+          Watch replay
+        </Btn>
+      </div>
+    </section>
+  );
+}
 
 export function ReplaySheet({
   open,
@@ -83,24 +105,46 @@ export function ReplaySheet({
   );
 }
 
-function ReplayPlayer({ events }: { events: RrwebEvent[] }) {
+type RunningPlayer = { $destroy: () => void; addEvent: (event: RrwebEvent) => void };
+
+export function ReplayPlayer({ events }: { events: RrwebEvent[] }) {
   const ref = useRef<HTMLDivElement>(null);
+  const player = useRef<RunningPlayer>(undefined);
+  const given = useRef(0);
+  const latest = useRef(events);
+  latest.current = events;
+  const ready = events.length >= 2;
+
+  const addNewEvents = () => {
+    for (const event of latest.current.slice(given.current)) player.current?.addEvent(event);
+    given.current = latest.current.length;
+  };
+
   useEffect(() => {
-    if (!ref.current) return;
-    const player = new rrwebPlayer({
-      target: ref.current,
-      props: {
-        events: events as never,
-        autoPlay: false,
-        showController: true,
-        speed: 1,
-      },
+    if (!ready || !ref.current) return;
+    let disposed = false;
+    void import("rrweb-player").then(({ default: Player }) => {
+      if (disposed || !ref.current) return;
+      const width = ref.current.clientWidth;
+      const height = Math.max(160, Math.min(Math.round((width * 9) / 16), window.innerHeight - 260));
+      const initial = latest.current.slice();
+      player.current = new Player({
+        target: ref.current,
+        props: { events: initial as never, width, height, autoPlay: false, showController: true, speed: 1 },
+      }) as unknown as RunningPlayer;
+      given.current = initial.length;
+      addNewEvents();
     });
     return () => {
-      (player as unknown as { $destroy: () => void }).$destroy();
+      disposed = true;
+      player.current?.$destroy();
+      player.current = undefined;
+      given.current = 0;
     };
-  }, [events]);
-  return <div ref={ref} />;
+  }, [ready]);
+
+  useEffect(addNewEvents, [events]);
+  return <div ref={ref} className="w-full max-w-full overflow-hidden" />;
 }
 
 function RealSessionReplay({ appId, replayId }: { appId: string; replayId: string }) {

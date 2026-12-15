@@ -4,10 +4,10 @@ description: Benemetrics — a lightweight Sentry alternative (errors, performan
 type: application
 
 # The chart version. Bump it on every template change.
-version: 0.1.0
+version: 0.2.1-rc1
 
 # The app version. Defaults to the image tag when the tag is empty.
-appVersion: "0.1.0"
+appVersion: "1.0.0-rc1"
 
 keywords:
   - sentry
@@ -17,9 +17,14 @@ keywords:
   - feature-flags
   - alerting
 
-home: https://github.com/acme/benemetrics
+home: https://github.com/benemetrics/benemetrics
 sources:
-  - https://github.com/acme/benemetrics
+  - https://github.com/benemetrics/benemetrics
 
 annotations:
   category: Monitoring
+  artifacthub.io/changes: |
+    - kind: changed
+      description: values.schema.json now refuses unknown keys. Remove config.logLevel (it was never read) and any misspelled key from your values before upgrading.
+    - kind: changed
+      description: Existing Secrets for the bundled Postgres, Valkey and the NATS password must be immutable and hold a URL-safe password.

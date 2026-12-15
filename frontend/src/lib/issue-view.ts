@@ -1,23 +1,7 @@
+import type { client, Data } from "@/lib/client";
 import type { EventItem, Frame, Issue, IssueStatus, Level } from "@/lib/data";
 
-export interface BackendIssue {
-  id: string;
-  appId: string;
-  fingerprint: string;
-  title: string;
-  culprit: string | null;
-  level: string;
-  type: "error" | "message";
-  firstRelease: string | null;
-  lastRelease: string | null;
-  status: IssueStatus;
-  eventCount: number;
-  userCount: number;
-  tags: string;
-  firstSeen: string;
-  lastSeen: string;
-  latestEventId: string | null;
-}
+export type BackendIssue = Data<ReturnType<typeof client.api.apps>["issues"]["get"]>["data"][number];
 
 function issueLevel(level: string): Level {
   return ["fatal", "error", "warning", "info"].includes(level) ? (level as Level) : "error";
@@ -114,16 +98,9 @@ export function toIssueView(record: BackendIssue, statusOverride?: IssueStatus):
   };
 }
 
-export interface IssueOccurrenceRecord {
-  messageId: string;
-  eventId: string;
-  receivedAt: string;
-  title: string;
-  level: string;
-  release: string | null;
-  environment: string | null;
-  user: string | null;
-}
+export type IssueOccurrenceRecord = Data<
+  ReturnType<ReturnType<typeof client.api.apps>["issues"]>["events"]["get"]
+>["data"][number];
 
 export function occurrencesToEvents(issueId: string, rows: IssueOccurrenceRecord[]): EventItem[] {
   return rows.map((row) => ({
@@ -137,6 +114,7 @@ export function occurrencesToEvents(issueId: string, rows: IssueOccurrenceRecord
     user: row.user ?? "anonymous",
     browser: "unknown",
     os: "unknown",
-    hasReplay: false,
+    hasReplay: Boolean(row.replayId),
+    ...(row.replayId ? { replayId: row.replayId } : {}),
   }));
 }

@@ -14,9 +14,15 @@ export interface IssueListRow {
   latest_culprit: string;
   latest_level: string;
   latest_type: string;
+  first_release: string;
   last_release: string;
   latest_tags: Record<string, string>;
   latest_event_id: string;
+}
+
+export interface IssueHistogramRow {
+  bucket: string;
+  count: number;
 }
 
 export interface IssueTimelineRow {
@@ -28,6 +34,7 @@ export interface IssueTimelineRow {
   release: string;
   environment: string;
   user: string;
+  replayId: string;
 }
 
 const SORT_ALIASES = {
@@ -219,6 +226,7 @@ export const issueEventsDAO = {
                     argMax(culprit, receivedAt) AS latest_culprit,
                     argMax(level, receivedAt) AS latest_level,
                     argMax(type, receivedAt) AS latest_type,
+                    argMin(release, tuple(receivedAt, eventId)) AS first_release,
                     argMax(release, receivedAt) AS last_release,
                     argMax(tags, receivedAt) AS latest_tags,
                     argMax(eventId, receivedAt) AS latest_event_id
@@ -245,6 +253,38 @@ export const issueEventsDAO = {
       ),
     );
   },
+
+  fingerprintOf: async (appId: string, eventId: string) =>
+    (
+      await chQuery<{ fingerprint: string }>(
+        raw(
+          `SELECT fingerprint
+             FROM ${issueEvents.qualifiedName} FINAL
+            WHERE appId = {appId:String} AND eventId = {eventId:String}
+            ORDER BY receivedAt DESC
+            LIMIT 1`,
+          { appId, eventId },
+        ),
+      )
+    )[0]?.fingerprint,
+
+  histogram: (options: { appId: string; fingerprint: string }) =>
+    chQuery<IssueHistogramRow>(
+      raw(
+        `SELECT toStartOfHour(receivedAt) AS bucket,
+                toUInt32(uniqExact(eventId)) AS count
+           FROM ${issueEvents.qualifiedName} FINAL
+          WHERE appId = {appId:String}
+            AND fingerprint = {fingerprint:String}
+            AND receivedAt >= toStartOfHour(now64(3) - INTERVAL 23 HOUR)
+          GROUP BY bucket
+          ORDER BY bucket
+            WITH FILL FROM toStartOfHour(now() - INTERVAL 23 HOUR)
+                        TO toStartOfHour(now()) + INTERVAL 1 HOUR
+                      STEP INTERVAL 1 HOUR`,
+        { appId: options.appId, fingerprint: options.fingerprint },
+      ),
+    ),
 
   async timeline(options: {
     appId: string;
@@ -277,7 +317,7 @@ export const issueEventsDAO = {
     return chQuery<IssueTimelineRow>(
       raw(
         `SELECT eventId, messageId, receivedAt, title, level, release,
-                environment, user
+                environment, user, replayId
            FROM ${issueEvents.qualifiedName} FINAL
            ${
              where([

@@ -1,4 +1,20 @@
 {{/*
+A generated credential, drawn once per render: the Secret and the checksums of
+the pods that read it must see the same value, or the first upgrade, which
+reads the stored one back, restarts them.
+*/}}
+{{- define "benemetrics.generated" -}}
+{{- $values := .context.Values -}}
+{{- if not (hasKey $values "_generated") -}}
+{{- $_ := set $values "_generated" (dict) -}}
+{{- end -}}
+{{- if not (hasKey $values._generated .name) -}}
+{{- $_ := set $values._generated .name (randAlphaNum (int .length)) -}}
+{{- end -}}
+{{- get $values._generated .name -}}
+{{- end -}}
+
+{{/*
 The chart name, overridable.
 */}}
 {{- define "benemetrics.name" -}}
@@ -26,7 +42,7 @@ The fully qualified release name.
 {{- end -}}
 
 {{/*
-The NATS auth-callout password. Generated once and read back from the
+The NATS password. Generated once and read back from the
 secret, like the Postgres password.
 */}}
 {{- define "benemetrics.natsAuthPassword" -}}
@@ -35,8 +51,97 @@ secret, like the Postgres password.
 {{- else -}}
 {{- $existing := (lookup "v1" "Secret" .Release.Namespace (include "benemetrics.secretName" .)) -}}
 {{- $stored := get (default (dict) $existing.data) "nats-auth-password" | b64dec -}}
-{{- default (randAlphaNum 24) $stored -}}
+{{- if $stored -}}
+{{- $stored -}}
+{{- else if .Release.IsUpgrade -}}
+{{- fail "Cannot recover the existing NATS password; set nats.auth.password for this upgrade" -}}
+{{- else -}}
+{{- include "benemetrics.generated" (dict "context" . "name" "nats-auth" "length" 24) -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "benemetrics.clickhouseNatsDeployed" -}}
+{{- $deployment := lookup "apps/v1" "Deployment" .Release.Namespace (printf "%s-backend" (include "benemetrics.fullname" .)) | default dict -}}
+{{- $ref := "" -}}
+{{- $value := "" -}}
+{{- range (dig "spec" "template" "spec" "containers" (list) $deployment) -}}
+{{- if eq .name "backend" -}}
+{{- range .env -}}
+{{- if eq .name "CLICKHOUSE_NATS_PASSWORD" -}}
+{{- if .value -}}
+{{- $ref = "value" -}}
+{{- $value = .value -}}
+{{- else if dig "valueFrom" "secretKeyRef" "name" "" . -}}
+{{- $ref = printf "%s/%s" (dig "valueFrom" "secretKeyRef" "name" "" .) (dig "valueFrom" "secretKeyRef" "key" "" .) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- toJson (dict "ref" $ref "value" $value) -}}
+{{- end -}}
+
+{{- define "benemetrics.clickhouseNatsPassword" -}}
+{{- if .Values.clickhouse.natsPassword -}}
+{{- .Values.clickhouse.natsPassword -}}
+{{- else -}}
+{{- $secret := lookup "v1" "Secret" .Release.Namespace (include "benemetrics.secretName" .) | default dict -}}
+{{- $password := get (default dict $secret.data) "clickhouse-nats-password" | default "" | b64dec -}}
+{{- if and (not $password) .Release.IsUpgrade -}}
+{{- $password = (include "benemetrics.clickhouseNatsDeployed" . | fromJson).value -}}
+{{- if not $password -}}
+{{- fail "Cannot recover the existing ClickHouse NATS password; set clickhouse.natsPassword for this upgrade" -}}
+{{- end -}}
+{{- end -}}
+{{- if $password -}}
+{{- $password -}}
+{{- else if .Values.dependencies.nats.enabled -}}
+{{- include "benemetrics.generated" (dict "context" . "name" "clickhouse-nats" "length" 32) -}}
+{{- else -}}
+{{- fail "clickhouse.natsPassword is required when using external NATS" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "benemetrics.clickhousePassword" -}}
+{{- if .Values.clickhouse.password -}}
+{{- .Values.clickhouse.password -}}
+{{- else -}}
+{{- $secret := lookup "v1" "Secret" .Release.Namespace (include "benemetrics.secretName" .) | default dict -}}
+{{- $data := default dict $secret.data -}}
+{{- $password := get $data "clickhouse-password" | default "" | b64dec -}}
+{{- if $password -}}
+{{- $password -}}
+{{- else if and .Values.dependencies.clickhouse.enabled (not .Values.dependencies.clickhouse.skipUserSetup) -}}
+{{- if and .Release.IsUpgrade (not (hasKey $data "clickhouse-password")) -}}
+{{- fail "Cannot recover the existing ClickHouse password; set clickhouse.password for this upgrade" -}}
+{{- end -}}
+{{- include "benemetrics.generated" (dict "context" . "name" "clickhouse" "length" 40) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Where the ClickHouse NATS user's password is read from: an existing Secret
+when one is configured, the chart's Secret otherwise.
+*/}}
+{{- define "benemetrics.clickhouseNatsSecretName" -}}
+{{- default (include "benemetrics.secretName" .) .Values.clickhouse.natsExistingSecret -}}
+{{- end -}}
+
+{{- define "benemetrics.clickhouseNatsSecretKey" -}}
+{{- ternary .Values.clickhouse.natsExistingSecretKey "clickhouse-nats-password" (not (empty .Values.clickhouse.natsExistingSecret)) -}}
+{{- end -}}
+
+{{/*
+What every container drops: it cannot gain privileges or keep any capability.
+*/}}
+{{- define "benemetrics.containerSecurityContext" -}}
+allowPrivilegeEscalation: false
+capabilities:
+  drop:
+    - ALL
 {{- end -}}
 
 {{- define "benemetrics.labels" -}}
@@ -71,13 +176,22 @@ The Postgres password of the bundled instance. A generated password survives
 an upgrade: it is read back from the secret, so the database never sees a
 rotated credential under a running instance.
 */}}
+{{- define "benemetrics.postgresSecretName" -}}
+{{- default (include "benemetrics.secretName" .) .Values.dependencies.postgres.existingSecret -}}
+{{- end -}}
+
+{{- define "benemetrics.postgresSecretKey" -}}
+{{- ternary .Values.dependencies.postgres.existingSecretKey "postgres-password" (not (empty .Values.dependencies.postgres.existingSecret)) -}}
+{{- end -}}
+
 {{- define "benemetrics.postgresPassword" -}}
-{{- if .Values.database.password -}}
+{{- if .Values.dependencies.postgres.existingSecret -}}
+{{- else if .Values.database.password -}}
 {{- .Values.database.password -}}
 {{- else -}}
 {{- $existing := (lookup "v1" "Secret" .Release.Namespace (include "benemetrics.secretName" .)) -}}
 {{- $stored := get (default (dict) $existing.data) "postgres-password" | b64dec -}}
-{{- default (randAlphaNum 24) $stored -}}
+{{- default (include "benemetrics.generated" (dict "context" . "name" "postgres" "length" 24)) $stored -}}
 {{- end -}}
 {{- end -}}
 
@@ -90,7 +204,15 @@ The object store credentials of the bundled instance.
 {{- else -}}
 {{- $existing := (lookup "v1" "Secret" .Release.Namespace (include "benemetrics.secretName" .)) -}}
 {{- $stored := get (default (dict) $existing.data) "object-storage-access-key-id" | b64dec -}}
-{{- default "rustfsadmin" $stored -}}
+{{- if $stored -}}
+{{- $stored -}}
+{{- else if .Release.IsUpgrade -}}
+{{- fail "Cannot recover the existing object storage access key; set objectStorage.accessKeyId for this upgrade" -}}
+{{- else if .Values.dependencies.objectStorage.enabled -}}
+{{- include "benemetrics.generated" (dict "context" . "name" "s3-access-key" "length" 20) -}}
+{{- else -}}
+{{- fail "objectStorage.accessKeyId is required for external object storage" -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -100,7 +222,15 @@ The object store credentials of the bundled instance.
 {{- else -}}
 {{- $existing := (lookup "v1" "Secret" .Release.Namespace (include "benemetrics.secretName" .)) -}}
 {{- $stored := get (default (dict) $existing.data) "object-storage-secret-access-key" | b64dec -}}
-{{- default "rustfsadmin" $stored -}}
+{{- if $stored -}}
+{{- $stored -}}
+{{- else if .Release.IsUpgrade -}}
+{{- fail "Cannot recover the existing object storage secret key; set objectStorage.secretAccessKey for this upgrade" -}}
+{{- else if .Values.dependencies.objectStorage.enabled -}}
+{{- include "benemetrics.generated" (dict "context" . "name" "s3-secret-key" "length" 40) -}}
+{{- else -}}
+{{- fail "objectStorage.secretAccessKey is required for external object storage" -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -173,25 +303,76 @@ The Redis URL the API and the consumer connect to.
 {{- if .Values.valkey.url -}}
 {{- .Values.valkey.url -}}
 {{- else if .Values.dependencies.valkey.enabled -}}
-{{- printf "redis://%s-valkey:%v" (include "benemetrics.fullname" .) .Values.valkey.port -}}
+{{- printf "redis://:$(VALKEY_PASSWORD)@%s-valkey:%v" (include "benemetrics.fullname" .) .Values.valkey.port -}}
 {{- else -}}
-{{- required "valkey.url is required when dependencies.valkey.enabled is false" "" -}}
+{{- required "valkey.url or valkey.existingSecret is required when dependencies.valkey.enabled is false" "" -}}
 {{- end -}}
+{{- end -}}
+
+{{/*
+"true" when the API and the consumer use the bundled Valkey, and so need its
+password in their environment.
+*/}}
+{{- define "benemetrics.valkeyBundled" -}}
+{{- if and (not .Values.valkey.url) (not .Values.valkey.existingSecret) .Values.dependencies.valkey.enabled -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{- define "benemetrics.valkeySecretName" -}}
+{{- default (include "benemetrics.secretName" .) .Values.dependencies.valkey.existingSecret -}}
+{{- end -}}
+
+{{- define "benemetrics.valkeySecretKey" -}}
+{{- ternary .Values.dependencies.valkey.existingSecretKey "valkey-password" (not (empty .Values.dependencies.valkey.existingSecret)) -}}
+{{- end -}}
+
+{{/*
+The bundled Valkey's password: generated once and kept in the chart Secret.
+It only guards a cache, so an upgrade from a chart that had none generates it.
+*/}}
+{{- define "benemetrics.valkeyPassword" -}}
+{{- $existing := (lookup "v1" "Secret" .Release.Namespace (include "benemetrics.secretName" .)) -}}
+{{- $stored := get (default (dict) $existing.data) "valkey-password" | b64dec -}}
+{{- default (include "benemetrics.generated" (dict "context" . "name" "valkey" "length" 32)) $stored -}}
 {{- end -}}
 
 {{/*
 The Postgres URL of the API. The password is passed in: it is generated once
 per render and shared by the secret and the bundled instance.
 */}}
+{{/*
+The DATABASE_URL of the API and the consumer. With a managed password of the
+bundled Postgres the URL is built from it at runtime; Kubernetes expands
+$(VAR) only for variables defined before it.
+*/}}
+{{- define "benemetrics.databaseEnv" -}}
+{{- if .Values.dependencies.postgres.existingSecret }}
+- name: DATABASE_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "benemetrics.postgresSecretName" . | quote }}
+      key: {{ include "benemetrics.postgresSecretKey" . | quote }}
+- name: DATABASE_URL
+  value: {{ include "benemetrics.databaseUrl" (dict "context" . "password" "$(DATABASE_PASSWORD)" "verbatim" true) | quote }}
+{{- else }}
+- name: DATABASE_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ default (include "benemetrics.secretName" .) .Values.database.existingSecret | quote }}
+      key: {{ ternary .Values.database.existingSecretKey "database-url" (not (empty .Values.database.existingSecret)) | quote }}
+{{- end }}
+{{- end -}}
+
 {{- define "benemetrics.databaseUrl" -}}
 {{- $ctx := .context -}}
-{{- $password := .password -}}
+{{- $password := ternary .password (.password | urlquery | replace "+" "%20") (default false .verbatim) -}}
 {{- if $ctx.Values.database.url -}}
 {{- $ctx.Values.database.url -}}
 {{- else -}}
 {{- $host := include "benemetrics.postgresHost" $ctx -}}
-{{- $user := $ctx.Values.database.user -}}
-{{- $db := $ctx.Values.database.database -}}
+{{- $user := $ctx.Values.database.user | urlquery | replace "+" "%20" -}}
+{{- $db := $ctx.Values.database.database | urlquery | replace "+" "%20" -}}
 {{- $port := $ctx.Values.database.port -}}
 {{- if $ctx.Values.database.sslMode -}}
 {{- printf "postgres://%s:%s@%s:%v/%s?sslmode=%s" $user $password $host $port $db $ctx.Values.database.sslMode -}}

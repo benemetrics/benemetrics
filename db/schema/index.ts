@@ -1,6 +1,6 @@
-export { projects } from "./project";
-export { apps, appSdks, appServices } from "./apps";
-export { issues, issuePublicFields } from "./issues";
+export { projects, activeProjects } from "./project";
+export { apps, activeApps, appSdks, appServices } from "./apps";
+export { issues, issueRegressions, issuePublicFields } from "./issues";
 export {
   featureFlags,
   flagSegments,
@@ -24,5 +24,8 @@ export {
   permissionRulePublicFields,
   permissionGrantPublicFields,
 } from "./permissions";
-export { sourceMapChunks, sourceMaps } from "./source-maps";
+export { sourceMaps } from "./source-maps";
+export { jobs } from "./jobs";
 export { metricCards } from "./metric-cards";
+
+export * from "./alert-channel-types";

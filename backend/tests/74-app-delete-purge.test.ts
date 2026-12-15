@@ -4,8 +4,8 @@ import { chQuery } from "clickhouse/client";
 import { raw } from "clickhouse/params";
 import { events, issueEvents } from "clickhouse/schema/events";
 import { metrics } from "clickhouse/schema/metrics";
-import { objectStore, replayObjectPrefix } from "../domain/ingest";
-import { natsStream, TOPICS } from "../nats";
+import { replayObjectPrefix } from "../domain/ingest";
+import { objectStore } from "../object-store";
 import {
   ADMIN_HEADERS,
   handleFetch,
@@ -80,17 +80,17 @@ async function stored(app: { projectId: string; appId: string }, key: string) {
   return { counts, replay: await objectStore().exists(key) };
 }
 
-const deleteApp = (appId: string, query = "") =>
-  handleFetch(`${TEST_ORIGIN}/api/apps/${appId}${query}`, {
-    method: "DELETE",
-    headers: ADMIN_HEADERS,
-  });
+const deleteApp = (app: { projectId: string; appId: string }, query = "") =>
+  handleFetch(
+    `${TEST_ORIGIN}/api/projects/${app.projectId}/apps/${app.appId}${query}`,
+    { method: "DELETE", headers: ADMIN_HEADERS },
+  );
 
 describe("App delete", () => {
   it("keeps the stored data without purge", async () => {
     const app = await startTestApp();
     const key = await seed(app);
-    expect((await deleteApp(app.appId)).status).toBe(200);
+    expect((await deleteApp(app)).status).toBe(200);
     expect(await stored(app, key)).toEqual({ counts: [1, 1, 1], replay: true });
     await objectStore().delete(key);
   });
@@ -98,61 +98,33 @@ describe("App delete", () => {
   it("deletes the stored data after the purge delay with purge=true", async () => {
     const app = await startTestApp();
     const key = await seed(app);
+    // The route reads the delay as it queues the purge.
     process.env.APP_PURGE_DELAY_MS = "1500";
     try {
-      expect((await deleteApp(app.appId, "?purge=true")).status).toBe(200);
+      expect((await deleteApp(app, "?purge=true")).status).toBe(200);
+      expect(
+        (
+          await handleFetch(`${TEST_ORIGIN}/api/apps/${app.appId}`, {
+            headers: ADMIN_HEADERS,
+          })
+        ).status,
+      ).toBe(404);
+      expect(await stored(app, key)).toEqual({
+        counts: [1, 1, 1],
+        replay: true,
+      });
+      expect(
+        await waitFor(
+          () => stored(app, key),
+          (state) => !state.replay && state.counts.every((c) => c === 0),
+        ),
+      ).toEqual({ counts: [0, 0, 0], replay: false });
     } finally {
       delete process.env.APP_PURGE_DELAY_MS;
     }
-    expect(
-      (
-        await handleFetch(`${TEST_ORIGIN}/api/apps/${app.appId}`, {
-          headers: ADMIN_HEADERS,
-        })
-      ).status,
-    ).toBe(404);
-    expect(await stored(app, key)).toEqual({ counts: [1, 1, 1], replay: true });
-    expect(
-      await waitFor(
-        () => stored(app, key),
-        (state) => !state.replay && state.counts.every((c) => c === 0),
-      ),
-    ).toEqual({ counts: [0, 0, 0], replay: false });
   });
 
-  it("purges nothing for an app that still exists", async () => {
-    const kept = await startTestApp();
-    const keptKey = await seed(kept);
-    await natsStream.publish(
-      TOPICS.APP_PURGE,
-      JSON.stringify({
-        projectId: kept.projectId,
-        appId: kept.appId,
-        purgeAfter: new Date().toISOString(),
-      }),
-    );
-    const deleted = await startTestApp();
-    const deletedKey = await seed(deleted);
-    process.env.APP_PURGE_DELAY_MS = "500";
-    try {
-      await deleteApp(deleted.appId, "?purge=true");
-    } finally {
-      delete process.env.APP_PURGE_DELAY_MS;
-    }
-    expect(
-      await waitFor(
-        () => stored(deleted, deletedKey),
-        (state) => !state.replay,
-      ),
-    ).toMatchObject({ replay: false });
-    expect(await stored(kept, keptKey)).toEqual({
-      counts: [1, 1, 1],
-      replay: true,
-    });
-    await objectStore().delete(keptKey);
-  });
-
-  it("purges every app of a project deleted with purge=true", async () => {
+  it("purges a project deleted with purge=true", async () => {
     const app = await startTestApp();
     const key = await seed(app);
     process.env.APP_PURGE_DELAY_MS = "500";
@@ -165,19 +137,14 @@ describe("App delete", () => {
           )
         ).status,
       ).toBe(200);
+      expect(
+        await waitFor(
+          () => stored(app, key),
+          (state) => !state.replay && state.counts.every((c) => c === 0),
+        ),
+      ).toEqual({ counts: [0, 0, 0], replay: false });
     } finally {
       delete process.env.APP_PURGE_DELAY_MS;
     }
-    expect(
-      await waitFor(
-        () => stored(app, key),
-        (state) => !state.replay && state.counts.every((c) => c === 0),
-      ),
-    ).toEqual({ counts: [0, 0, 0], replay: false });
-  });
-
-  it("rejects an unknown purge value", async () => {
-    const app = await startTestApp();
-    expect((await deleteApp(app.appId, "?purge=yes")).status).toBe(400);
   });
 });

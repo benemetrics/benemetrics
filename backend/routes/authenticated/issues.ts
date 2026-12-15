@@ -9,7 +9,9 @@ import {
   listIssues,
   PAGE_SIZE,
 } from "../../domain/issues";
+import { ISSUE_STATUSES } from "shared/issues";
 import type { AppScoped } from "./apps";
+import { live, TOPICS } from "../../nats";
 
 // "+": "ignore" keeps the parent's appId: ArkType cannot delete keys from
 // Bun's non-configurable router params.
@@ -22,6 +24,16 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
     query: issueFiltersSchema,
   })
   .get("/counts", ({ app }) => issueDAO.countByStatus(app.id))
+  // The app's live issues: the issue tracker's batches (see `live`).
+  .get(
+    "/live",
+    async function* ({ app, query: { since }, request, server, set }) {
+      set.headers["content-type"] = "application/x-ndjson";
+      server?.timeout(request, 0);
+      yield* live(`${TOPICS.LIVE}.issues.${app.id}`, since);
+    },
+    { query: arktype({ "since?": "string.date.iso" }) },
+  )
   .get(
     "/:id",
     async ({ app, params: { id } }) =>
@@ -44,6 +56,20 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
     },
     { params: issueParams, query: cursorQuery },
   )
+  .get(
+    "/:id/histogram",
+    async ({ app, params: { id } }) => {
+      const issue = await issueDAO.findById(id, app.id);
+      if (!issue) return status(404, "");
+      return {
+        data: await issueEventsDAO.histogram({
+          appId: app.id,
+          fingerprint: issue.fingerprint,
+        }),
+      };
+    },
+    { params: issueParams },
+  )
   .patch(
     "/:id",
     async ({ app, params: { id }, body }) =>
@@ -54,6 +80,6 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
       })) ?? status(404, ""),
     {
       params: issueParams,
-      body: arktype({ status: "'unresolved' | 'resolved' | 'ignored'" }),
+      body: arktype({ status: arktype.enumerated(...ISSUE_STATUSES) }),
     },
   );

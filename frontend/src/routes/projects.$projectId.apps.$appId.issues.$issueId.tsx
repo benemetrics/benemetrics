@@ -1,14 +1,16 @@
 import { useState } from "react";
-import { useOutletContext } from "react-router-dom";
+import { useOutletContext, useSearchParams } from "react-router-dom";
 import type { AppOutlet } from "@/hooks/use-apps";
 import { toast } from "sonner";
 import { Link, useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
 import { IssueDetail } from "@/components/issue-detail";
-import { api } from "@/lib/api";
+import { call, client } from "@/lib/client";
 import { framesFromEventPayload, occurrencesToEvents, toIssueView } from "@/lib/issue-view";
+import { mainPayload, toEventView } from "@/lib/event-view";
+import { useEvent } from "@/hooks/use-events";
 import type { IssueStatus } from "@/lib/data";
-import { useIssueDetail } from "@/hooks/use-issues";
+import { useIssueDetail, useIssueHistogram } from "@/hooks/use-issues";
 
 export default function IssuePage() {
   const params = useParams();
@@ -21,6 +23,10 @@ export default function IssuePage() {
     error: issueError,
     loading: issueLoading,
   } = useIssueDetail(params.appId, params.issueId);
+  const [search] = useSearchParams();
+  const eventId = search.get("event") ?? undefined;
+  const asked = useEvent(params.appId, eventId);
+  const histogram = useIssueHistogram(params.appId, params.issueId);
   const [override, setOverride] = useState<IssueStatus | undefined>(undefined);
 
   if (issueNotFound) return <NotFoundPage />;
@@ -31,19 +37,26 @@ export default function IssuePage() {
       </div>
     );
   }
-  if (issueLoading || !issue) {
+  if (issueLoading || !issue || (eventId && asked.loading)) {
     return <div className="panel p-6 text-sm text-muted-foreground">Loading issue…</div>;
   }
   if (issue.appId !== params.appId) return <NotFoundPage />;
 
   const view = toIssueView(issue, override);
   const frames = framesFromEventPayload(event);
-  if (frames) view.frames = frames;
+  const askedPayload = asked.data && mainPayload(asked.data.envelopeItems);
+  const shown = framesFromEventPayload(askedPayload ?? null) ?? frames;
+  if (shown) view.frames = shown;
+  const occurred = occurrencesToEvents(view.id, occurrences);
+  const picked = asked.data && { ...toEventView(asked.data), issueId: view.id };
+  const events = picked
+    ? [picked, ...occurred.filter((entry) => entry.id !== picked.id)]
+    : occurred;
 
   const updateStatus = async (status: IssueStatus) => {
     setOverride(status);
     try {
-      await api.patch(`/api/apps/${params.appId}/issues/${view.id}`, { status });
+      await call(client.api.apps({ appId: params.appId }).issues({ id: view.id }).patch({ status }));
     } catch (cause) {
       setOverride(undefined);
       toast.error(cause instanceof Error ? cause.message : "Could not update the issue");
@@ -52,6 +65,7 @@ export default function IssuePage() {
 
   return (
     <div className="space-y-3">
+      <title>{`${issue.title} — benemetrics`}</title>
       <Link
         to="/projects/$projectId/apps/$appId"
         params={{ projectId: params.projectId, appId: params.appId }}
@@ -61,7 +75,10 @@ export default function IssuePage() {
       </Link>
       <div className="panel min-w-0 w-full p-5">
         <IssueDetail
-          events={occurrencesToEvents(view.id, occurrences)}
+          appId={params.appId}
+          histogram={histogram}
+          events={events}
+          selectedEventId={picked?.id}
           issue={view}
           status={view.status}
           onStatus={(status) => void updateStatus(status)}

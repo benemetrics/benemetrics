@@ -1,18 +1,17 @@
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
-import type { ProjectRecord } from "@/hooks/use-projects";
+import { abortable, call, client } from "@/lib/client";
 import { useResource } from "@/hooks/use-resource";
-import type { FeatureFlagStatus, FlagResults } from "shared/feature-flags";
 
 // Flags and segments load page by page separately from the header.
 export function useProjectFlags(projectId: string | undefined) {
   return useResource(
     async (signal) => {
       const [project, counts] = await Promise.all([
-        api.get<ProjectRecord>(`/api/projects/${projectId}`, signal),
-        api.get<Array<{ status: FeatureFlagStatus; count: number }>>(
-          `/api/projects/${projectId}/feature-flags/counts`,
-          signal,
+        call(client.api.projects({ projectId: projectId! }).get(abortable(signal))),
+        call(
+          client.api.projects({ projectId: projectId! })["feature-flags"].counts.get(
+            abortable(signal),
+          ),
         ),
       ]);
       return { project, counts };
@@ -26,7 +25,12 @@ export function useProjectFlags(projectId: string | undefined) {
 export function useFlagResults(projectId: string, flagId: string, updatedAt: string) {
   const { data, reload } = useResource(
     (signal) =>
-      api.get<FlagResults>(`/api/projects/${projectId}/feature-flags/${flagId}/results`, signal),
+      call(
+        client.api
+          .projects({ projectId })
+          ["feature-flags"]({ id: flagId })
+          .results.get(abortable(signal)),
+      ),
     [projectId, flagId, updatedAt],
   );
   // A background tab does not poll ClickHouse.
@@ -53,12 +57,11 @@ export function useFlagWinners(projectId: string, flags: Array<{ id: string; upd
       try {
         const pages = await Promise.all(
           Array.from({ length: Math.ceil(ids.length / 50) }, (_, index) => {
-            const query = new URLSearchParams({
-              ids: ids.slice(index * 50, (index + 1) * 50).join("|"),
-            });
-            return api.get<Record<string, string>>(
-              `/api/projects/${projectId}/feature-flags/winners?${query}`,
-              controller.signal,
+            return call(
+              client.api.projects({ projectId })["feature-flags"].winners.get({
+                query: { ids: ids.slice(index * 50, (index + 1) * 50) },
+                ...abortable(controller.signal),
+              }),
             );
           }),
         );

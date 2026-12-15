@@ -1,5 +1,5 @@
 import { appServiceDAO } from "db/dao/apps";
-import { metrics, nats, TOPICS } from "../nats";
+import { metrics, TOPICS } from "../nats";
 import type { MetricSample } from "clickhouse";
 import type { ScrapeConfig } from "shared/apps";
 import { fetchEgress } from "./egress";
@@ -63,16 +63,24 @@ export async function parsePrometheusText(
   return samples;
 }
 
-async function* linesOf(body: ReadableStream<Uint8Array>) {
+export async function* linesOf(body: ReadableStream<Uint8Array>) {
   const decoder = new TextDecoder();
   let pending = "";
+  let bytes = 0;
   for await (const chunk of body) {
-    const lines = (pending + decoder.decode(chunk, { stream: true })).split(
-      "\n",
-    );
-    pending = lines.pop()!;
-    if (pending.length > 64 * 1024) throw new Error("scrape line too long");
-    yield* lines;
+    let start = 0;
+    for (let i = 0; i <= chunk.length; i++) {
+      if (i < chunk.length && chunk[i] !== 10) continue;
+      bytes += i - start;
+      if (bytes > 64 * 1024) throw new Error("scrape line too long");
+      pending += decoder.decode(chunk.subarray(start, i), { stream: true });
+      if (i < chunk.length) {
+        yield pending + decoder.decode();
+        pending = "";
+        bytes = 0;
+      }
+      start = i + 1;
+    }
   }
   yield pending + decoder.decode();
 }
@@ -98,7 +106,7 @@ async function scrapeTarget(target: {
   if (samples.length === 0) return;
   const receivedAt = new Date().toISOString();
   const eventId = crypto.randomUUID();
-  metrics.push(
+  await metrics.push(
     TOPICS.METRICS,
     samples.map((sample): MetricSample => ({
       projectId: target.projectId,
@@ -111,25 +119,28 @@ async function scrapeTarget(target: {
       receivedAt,
     })),
   );
-  // The performance page's cards can show scraped metrics.
-  void nats.publish(`${TOPICS.METRICS}.${target.projectId}.${target.id}`);
 }
 
 export async function scrapeDueTargets(): Promise<void> {
   try {
-    const queue = (await appServiceDAO.claimDueScrapes()).values();
-    await Promise.all(
-      Array.from({ length: 10 }, async () => {
-        for (const target of queue) {
-          await scrapeTarget(target).catch((err) => {
-            console.error(
-              `[metrics] scrape failed for ${target.id}:`,
-              err instanceof Error ? err.message : err,
-            );
-          });
-        }
-      }),
-    );
+    // A claim of up to 200 at a time, until one comes back short.
+    for (let claimed = 200; claimed === 200; ) {
+      const targets = await appServiceDAO.claimDueScrapes();
+      claimed = targets.length;
+      const queue = targets.values();
+      await Promise.all(
+        Array.from({ length: 10 }, async () => {
+          for (const target of queue) {
+            await scrapeTarget(target).catch((err) => {
+              console.error(
+                `[metrics] scrape failed for ${target.id}:`,
+                err instanceof Error ? err.message : err,
+              );
+            });
+          }
+        }),
+      );
+    }
   } catch (err) {
     console.error(
       "[metrics] scrape sweep failed:",

@@ -10,7 +10,8 @@ export const ruleFields = {
   windowSeconds: "0 < number.integer <= 86400?",
   measurement: "string?",
   percentile: "0 <= number <= 100?",
-  channelIds: "string.uuid[]?",
+  // A rule targets a few channels; the cap bounds its named list.
+  channelIds: "string.uuid[] <= 100?",
 } as const;
 
 interface RuleShape {

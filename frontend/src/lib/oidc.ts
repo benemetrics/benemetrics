@@ -1,4 +1,5 @@
 import * as client from "openid-client";
+import { useSyncExternalStore } from "react";
 import authEnv from "./auth-env";
 import {
   clearSession,
@@ -213,11 +214,20 @@ setUnauthorizedHandler(async () => {
   return false;
 });
 
+// The provider's own session ends too: starting a login while it lives would
+// sign the user straight back in.
 export function signOut(): void {
+  const idToken = getToken();
   clearSession();
   void getConfiguration().then((configuration) => {
-    if (configuration) void startLogin(configuration);
-    else window.location.reload();
+    if (!configuration) return window.location.reload();
+    if (!configuration.serverMetadata().end_session_endpoint) return void startLogin(configuration);
+    window.location.assign(
+      client.buildEndSessionUrl(configuration, {
+        ...(idToken && { id_token_hint: idToken }),
+        post_logout_redirect_uri: `${window.location.origin}${LOGIN_PATH}`,
+      }).href,
+    );
   });
 }
 
@@ -228,4 +238,9 @@ export function currentUser(): {
   isAdmin: boolean;
 } {
   return { isAuthenticated: Boolean(getToken()), ...readIdTokenClaims() };
+}
+
+export function useCurrentUser() {
+  const token = useSyncExternalStore(() => () => {}, getToken, () => null);
+  return token ? currentUser() : { isAuthenticated: false, isAdmin: false, name: undefined, email: undefined };
 }

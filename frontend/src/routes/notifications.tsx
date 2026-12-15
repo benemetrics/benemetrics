@@ -34,6 +34,7 @@ export default function NotificationsPage() {
 
   return (
     <div className="space-y-6">
+      <title>Notifications — benemetrics</title>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <Crumbs items={[{ label: "settings" }, { label: "notifications" }]} />

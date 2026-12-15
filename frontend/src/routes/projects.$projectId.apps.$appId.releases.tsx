@@ -1,15 +1,19 @@
 import { Archive, Radio } from "lucide-react";
+import { useOutletContext } from "react-router-dom";
 import type { ReactNode } from "react";
-import { compact } from "@/lib/data";
+import { compact, crashFree } from "@/lib/data";
 import { hoursSinceReal, timeAgoReal } from "@/lib/time";
 import { Pill, Stat } from "@/components/ui-kit";
 import { Link, useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
-import { useReleases, type ReleaseSummary } from "@/hooks/use-releases";
+import { useReleases, useReleaseTotals, type ReleaseSummary } from "@/hooks/use-releases";
+import type { AppOutlet } from "@/hooks/use-apps";
 
 export default function ReleasesPage() {
   const params = useParams();
-  const { data: releases, notFound, error, loading } = useReleases(params.appId);
+  const { data: releases, notFound, error, loading, nextCursor, loadMore, loadingMore, moreError } = useReleases(params.appId);
+  const totals = useReleaseTotals(params.appId);
+  const { app, crashFree: sessions } = useOutletContext<AppOutlet>();
   if (notFound) return <NotFoundPage />;
   if (error) {
     return (
@@ -22,25 +26,22 @@ export default function ReleasesPage() {
     return <div className="panel p-6 text-sm text-muted-foreground">Loading releases…</div>;
   }
 
-  const totalEvents = releases.reduce((sum, release) => sum + release.eventCount, 0) || 1;
-  const appCrashFree = crashFree(
-    releases.reduce((sum, release) => sum + release.sessionCount, 0),
-    releases.reduce((sum, release) => sum + release.crashedSessionCount, 0),
-  );
+  const totalEvents = totals.data?.eventCount;
   const active = releases.filter((release) => hoursSinceReal(release.lastSeen) <= 72);
   const dead = releases.filter((release) => hoursSinceReal(release.lastSeen) > 72);
 
   return (
     <div className="min-w-0 space-y-6">
+      <title>{`${app.name} · Releases — benemetrics`}</title>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat
           label="Active"
-          value={<span className="text-success">{active.length}</span>}
+          value={<span className="text-success">{totals.data?.active ?? "—"}</span>}
           hint="seen in the last 3 days"
         />
         <Stat
           label="Dead"
-          value={<span className="text-muted-foreground">{dead.length}</span>}
+          value={<span className="text-muted-foreground">{totals.data?.dead ?? "—"}</span>}
           hint="quiet for 3+ days"
         />
         <Stat
@@ -48,19 +49,24 @@ export default function ReleasesPage() {
           value={<span className="font-mono text-lg">{releases[0]?.version ?? "—"}</span>}
           hint="newest release"
         />
-        <Stat label="Crash-free" value={appCrashFree} hint="sessions without a crash" />
+        <Stat
+          label="Crash-free"
+          value={sessions ? crashFree(sessions.sessionCount, sessions.crashedSessionCount) : "—"}
+          hint="sessions without a crash, active releases"
+        />
       </div>
 
+      {totals.error && <p role="alert" className="text-sm text-destructive">Could not load release totals. <button type="button" className="underline" onClick={totals.reload}>Retry</button></p>}
       <section className="min-w-0 space-y-3">
         <SectionHead
           tone="active"
           title="Active releases"
-          note="still reporting events or sessions"
+          note="loaded releases still reporting events or sessions"
           count={active.length}
         />
         {active.length === 0 ? (
           <p className="panel p-6 text-center font-mono text-sm text-muted-foreground">
-            No release has reported in the last 3 days.
+            {nextCursor ? "No active releases loaded yet." : "No release has reported in the last 3 days."}
           </p>
         ) : (
           <div className="min-w-0 space-y-3">
@@ -68,7 +74,7 @@ export default function ReleasesPage() {
               <ActiveRow
                 key={release.version}
                 release={release}
-                share={release.eventCount / totalEvents}
+                share={totalEvents === undefined ? undefined : release.eventCount / (totalEvents || 1)}
                 params={params}
               />
             ))}
@@ -80,12 +86,12 @@ export default function ReleasesPage() {
         <SectionHead
           tone="dead"
           title="Dead releases"
-          note="quiet for 3+ days — safe to retire"
+          note="loaded releases quiet for 3+ days"
           count={dead.length}
         />
         {dead.length === 0 ? (
           <p className="panel p-6 text-center font-mono text-sm text-muted-foreground">
-            Every release is still reporting.
+            {nextCursor ? "No dead releases loaded yet." : "Every release is still reporting."}
           </p>
         ) : (
           <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -95,13 +101,10 @@ export default function ReleasesPage() {
           </div>
         )}
       </section>
+      {moreError && <p role="alert" className="text-sm text-destructive">{moreError}</p>}
+      {nextCursor && <button type="button" className="btn" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more releases"}</button>}
     </div>
   );
-}
-
-function crashFree(sessions: number, crashed: number): string {
-  if (sessions === 0) return "—";
-  return `${Math.max(0, Math.floor((1 - crashed / sessions) * 10000) / 100)}%`;
 }
 
 function SectionHead({
@@ -137,7 +140,7 @@ function ActiveRow({
   params,
 }: {
   release: ReleaseSummary;
-  share: number;
+  share: number | undefined;
   params: { projectId: string; appId: string };
 }) {
   return (
@@ -151,6 +154,9 @@ function ActiveRow({
           last seen {timeAgoReal(release.lastSeen)}
         </div>
         <div className="mt-2 flex min-w-0 flex-wrap gap-1">
+          {release.environments.map((environment) => (
+            <Pill key={environment}>{environment}</Pill>
+          ))}
           {release.fatalCount > 0 && <Pill tone="destructive">{release.fatalCount} fatal</Pill>}
           {release.unresolvedIssueCount > 0 && (
             <Pill tone="warning">{release.unresolvedIssueCount} unresolved</Pill>
@@ -164,11 +170,11 @@ function ActiveRow({
           <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
             <div
               className="h-full rounded-full bg-primary/70"
-              style={{ width: `${Math.max(2, share * 100)}%` }}
+              style={{ width: `${Math.max(2, (share ?? 0) * 100)}%` }}
             />
           </div>
           <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-            {Math.round(share * 100)}% of events
+            {share === undefined ? "—" : `${Math.round(share * 100)}%`} of events
           </span>
         </div>
       </div>
@@ -178,12 +184,14 @@ function ActiveRow({
         <Metric label="issues" value={release.issueCount} />
         <Metric label="new issues" value={release.newIssueCount} />
         <Metric label="regressed" value={release.regressedIssueCount} />
-        <Metric label="users" value={compact(release.userCount)} />
+        <Metric label="affected users" value={compact(release.userCount)} />
         <Metric label="replays" value={release.replayCount} />
-        <Metric
-          label="crash-free"
-          value={crashFree(release.sessionCount, release.crashedSessionCount)}
-        />
+        {release.sessionCount > 0 && (
+          <Metric
+            label="crash-free"
+            value={crashFree(release.sessionCount, release.crashedSessionCount)}
+          />
+        )}
       </div>
 
       <Link
@@ -216,9 +224,10 @@ function DeadCard({
         </span>
       </div>
       <div className="min-w-0 font-mono text-[11px] text-muted-foreground">
-        quiet for {Math.max(1, Math.round(hoursSinceReal(release.lastSeen) / 24))}d ·{" "}
-        {release.issueCount} issues · {release.replayCount} replays ·{" "}
-        {crashFree(release.sessionCount, release.crashedSessionCount)} crash-free
+        quiet for {Math.round(hoursSinceReal(release.lastSeen) / 24)}d ·{" "}
+        {release.issueCount} issues · {release.replayCount} replays
+        {release.sessionCount > 0 &&
+          ` · ${crashFree(release.sessionCount, release.crashedSessionCount)} crash-free`}
         <div>
           {release.newIssueCount} new issues · {release.regressedIssueCount} regressed issues
         </div>

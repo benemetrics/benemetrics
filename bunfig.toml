@@ -1,11 +1,16 @@
 [serve.static]
-plugins = ["bun-plugin-tailwind", "./frontend/auth-env-plugin.ts"]
+plugins = ["bun-plugin-tailwind"]
 
+# Each suite names its own preload (package.json scripts).
 [test]
-preload = ["./e2e/preload.ts"]
 coveragePathIgnorePatterns = [
   "backend/tests/**",
   "e2e/**",
   "frontend/**",
   "db/schema/**",
 ]
+
+[install]
+# bun-plugin-tailwind names `bun` as a peer: auto-installed, it put an
+# older Bun first on the PATH of every `bun run` script.
+peer = false

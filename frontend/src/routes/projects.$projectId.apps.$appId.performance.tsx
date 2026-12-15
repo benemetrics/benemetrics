@@ -1,11 +1,12 @@
-import { useCallback, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import type { AppOutlet } from "@/hooks/use-apps";
-import { Btn, Pill } from "@/components/ui-kit";
+import { Btn, Skeleton } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
-import { useAppPerformance, useLiveMetrics } from "@/hooks/use-performance";
+import { useTransactions, useTransactionSeries } from "@/hooks/use-performance";
 import { useCardSummaries, useMetricCards } from "@/hooks/use-metric-cards";
 import { MetricCardsRow } from "@/components/metric-cards";
+import { useLive } from "@/hooks/use-live";
 
 function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | null)[] }) {
   const [hover, setHover] = useState<number | null>(null);
@@ -20,7 +21,6 @@ function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | nul
   const first = p95.findIndex((v) => v !== null);
   const last = p95.length - 1 - [...p95].reverse().findIndex((v) => v !== null);
   const ms = (v: number | null | undefined) => (v == null ? "—" : `${v}ms`);
-  // A small scale rounds several quarters to one label: keep each once.
   const ticks = [...new Set([0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(max * f)))];
   const hourLabel = (i: number) => (i === n - 1 ? "now" : `-${n - 1 - i}h`);
   return (
@@ -127,53 +127,47 @@ function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | nul
 
 export default function PerformancePage() {
   const { app, canWrite } = useOutletContext<AppOutlet>();
-  const performance = useAppPerformance(app.id);
+  const [tick, setTick] = useState(0);
   const cards = useMetricCards(app.id);
-  const summaries = useCardSummaries(app.id, cards.data);
-  const { reload: reloadPerformance } = performance;
-  const { reload: reloadSummaries } = summaries;
-  // Stable, or the live subscription would reconnect on every render.
-  const refetch = useCallback(() => {
-    reloadPerformance();
-    reloadSummaries();
-  }, [reloadPerformance, reloadSummaries]);
-  const live = useLiveMetrics(app.projectId, app.id, refetch);
+  const summaries = useCardSummaries(app.id, cards.data, tick);
+  const transactions = useTransactions(app.id, tick);
+  const series = useTransactionSeries(app.id, tick);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  useLive(`/api/apps/${app.id}/events/live`, () => {
+    timer.current ??= setTimeout(() => {
+      timer.current = undefined;
+      setTick((current) => current + 1);
+    }, 2000);
+  });
   const [selected, setSelected] = useState<string | null>(null);
 
-  // A live refetch keeps the current numbers on screen until it lands.
-  if (!cards.data && !performance.data && (cards.loading || performance.loading)) {
-    return (
-      <div className="panel p-6 text-sm text-muted-foreground">Loading performance metrics…</div>
-    );
-  }
-
-  const transactions = performance.data ?? [];
-  const tx = transactions.find((t) => t.name === selected) ?? transactions[0];
-  const errors = [cards.error, summaries.error, performance.error].filter(Boolean);
+  const rows = transactions.data ?? [];
+  const tx = rows.find((t) => t.name === selected) ?? rows[0];
+  const waiting = transactions.loading && !transactions.data;
 
   return (
     <div className="space-y-6">
-      {live && (
-        <div className="flex items-center justify-end">
-          <Pill tone="primary">live</Pill>
-        </div>
-      )}
-      {errors.length > 0 && (
+      <title>{`${app.name} · Performance — benemetrics`}</title>
+      {cards.error || summaries.error ? (
         <div role="alert" className="panel space-y-3 p-4 text-sm text-destructive">
-          {errors.map((error) => (
-            <p key={error}>{error}</p>
-          ))}
+          <p>{cards.error ?? summaries.error}</p>
           <Btn
             onClick={() => {
               cards.reload();
-              refetch();
+              summaries.reload();
             }}
           >
             Retry
           </Btn>
         </div>
-      )}
-      {cards.data && (
+      ) : cards.data === null ? (
+        <div role="status" aria-label="Loading cards" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {Array.from({ length: 3 }, (_, index) => (
+            <Skeleton key={index} className="h-20 w-full" />
+          ))}
+        </div>
+      ) : (
         <MetricCardsRow
           appId={app.id}
           cards={cards.data}
@@ -183,9 +177,24 @@ export default function PerformancePage() {
         />
       )}
 
-      {tx && (
-        <section className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-          <div className="panel overflow-x-auto">
+      <section className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+        <div className="panel overflow-x-auto">
+          {transactions.error ? (
+            <div role="alert" className="space-y-3 p-4 text-sm text-destructive">
+              <p>{transactions.error}</p>
+              <Btn onClick={transactions.reload}>Retry</Btn>
+            </div>
+          ) : waiting ? (
+            <div role="status" aria-label="Loading transactions" className="space-y-3 p-3">
+              {Array.from({ length: 5 }, (_, index) => (
+                <Skeleton key={index} className="h-5 w-full" />
+              ))}
+            </div>
+          ) : rows.length === 0 ? (
+            <p className="p-6 text-center text-sm text-muted-foreground">
+              No transaction metrics in the last 24 hours.
+            </p>
+          ) : (
             <table className="w-full min-w-[520px] text-sm">
               <thead className="border-b text-left font-mono text-[11px] uppercase text-muted-foreground">
                 <tr>
@@ -197,7 +206,7 @@ export default function PerformancePage() {
                 </tr>
               </thead>
               <tbody className="font-mono text-xs">
-                {transactions.map((t) => (
+                {rows.map((t) => (
                   <tr
                     key={t.name}
                     onClick={() => setSelected(t.name)}
@@ -221,24 +230,46 @@ export default function PerformancePage() {
                 ))}
               </tbody>
             </table>
+          )}
+        </div>
+        <div className="panel p-4">
+          <div className="font-mono text-[11px] uppercase text-muted-foreground">
+            Response time · last 24h, hourly
           </div>
-          <div className="panel p-4">
-            <div className="font-mono text-[11px] uppercase text-muted-foreground">
-              Response time · last 24h, hourly
-            </div>
-            <div className="mt-1 font-semibold">{tx.name}</div>
-            <p className="text-xs text-muted-foreground">
-              How long requests took. p50 = typical user, p95 = slowest 5%. Pick a row to compare.
-            </p>
-            <LatencyChart p95={tx.series} p50={tx.p50Series} />
-            <div className="flex justify-between font-mono text-[11px] text-muted-foreground">
-              <span>p50 {tx.p50}ms</span>
-              <span>p95 {tx.p95}ms</span>
-              <span>p99 {tx.p99}ms</span>
-            </div>
-          </div>
-        </section>
-      )}
+          {waiting ? (
+            <Skeleton className="mt-2 h-5 w-40" />
+          ) : tx ? (
+            <>
+              <div className="mt-1 font-semibold">{tx.name}</div>
+              <p className="text-xs text-muted-foreground">
+                How long requests took. p50 = typical user, p95 = slowest 5%. Pick a row to
+                compare.
+              </p>
+              {series.data ? (
+                <LatencyChart
+                  p95={(series.data.byName.get(tx.name) ?? series.data.empty).p95}
+                  p50={(series.data.byName.get(tx.name) ?? series.data.empty).p50}
+                />
+              ) : series.error ? (
+                <p role="alert" className="mt-3 text-xs text-destructive">
+                  {series.error}
+                </p>
+              ) : (
+                <div role="status" aria-label="Loading chart" className="mt-3">
+                  <Skeleton className="h-40 w-full" />
+                </div>
+              )}
+              <div className="flex justify-between font-mono text-[11px] text-muted-foreground">
+                <span>p50 {tx.p50}ms</span>
+                <span>p95 {tx.p95}ms</span>
+                <span>p99 {tx.p99}ms</span>
+              </div>
+            </>
+          ) : (
+            <p className="mt-2 text-xs text-muted-foreground">Nothing to chart yet.</p>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

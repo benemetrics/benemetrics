@@ -152,10 +152,16 @@ card's `position` to the midpoint of its new neighbours, so it rewrites only
 that card. The card form offers the app's measurement names.
 
 **Values.** `GET /api/apps/:appId/metrics/summary?cards=<JSON>&from&to` reads
-every card's summaries in one ClickHouse query: `cards` is a JSON array of
-1–12 `{ metric, dimension? }`, and each pair with samples gets a row with
-`count`, `mean`, `p50`–`p99`, `latest` and `increase`. A card without samples
-shows `—`.
+every card's summaries in one ClickHouse query: `cards` is 1–12
+`{ metric, dimension? }`, as one JSON array or one JSON value per `cards`
+parameter (as Eden sends an array), and each distinct pair with samples gets a
+row with `count`, `mean`, `p50`–`p99`, `latest` and `increase`. Two cards on
+one pair share its row. A card without samples shows `—`. The cards load on
+their own, with their own loader and retry, beside the transaction table and
+the chart.
+
+**Copies.** A duplicated project's apps get their platform's default cards
+as each page of apps is copied, not the source apps' cards.
 
 ### Transactions
 
@@ -163,17 +169,16 @@ shows `—`.
   table: throughput (samples per minute), p50, p95 and failure rate. Both have
   one sample per timed transaction, so they rank the same transactions.
 - an hourly `duration` series for the top 100 transactions, for the selected
-  row's latency chart. A failed series read leaves the charts empty instead of
-  failing the page.
+  row's latency chart. A failed series read shows its error in the chart
+  panel instead of failing the page.
 
 ### Live refresh
 
-Every ingest that yields samples, and every scrape, publishes
-`benemetrics.metrics.<projectId>.<appId>` on core NATS: the page's cards can
-show any metric. The page subscribes over the live-feed connection (the auth
-callout allows `benemetrics.metrics.<projectId>.*` for the user's projects)
-and refetches, throttled to once per 2 seconds. A refetch keeps the current
-numbers on screen until it lands.
+The page reads the app's live events stream (`GET /api/apps/:appId/events/live`)
+and, on each line, refetches the card values, the transactions and the series,
+throttled to once per 2 seconds. A refetch keeps the current numbers on screen
+until it lands. A scrape writes no event, so a card on scraped metrics only
+moves when the app also ingests events, or on a reload.
 
 ## Alerts
 

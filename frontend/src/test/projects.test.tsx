@@ -9,6 +9,7 @@ const { createMemoryRouter, RouterProvider } = await import("react-router-dom");
 const { readIdTokenClaims, setSessionTokens } = await import("../lib/api");
 const { default: IndexPage } = await import("../routes/index");
 const { default: ProjectPage } = await import("../routes/projects.$projectId.index");
+const { default: AppLayout } = await import("../routes/projects.$projectId.apps.$appId");
 const { default: SettingsPermissionsPage } = await import("../routes/settings.permissions");
 const { default: SettingsJobsPage } = await import("../routes/settings.jobs");
 const { AlertRules } = await import("../components/alert-rules");
@@ -535,4 +536,54 @@ it("names the browser tab after the page", async () => {
 
   show("/", "/", <SettingsPermissionsPage />);
   await waitFor(() => expect(document.title).toBe("Permissions — benemetrics"));
+});
+
+it("opens a project from its card with what the list already holds, while its own request runs", async () => {
+  signIn(["dev"]);
+  routes = {
+    "GET /api/projects?limit=24": [
+      { id: "k", name: "Kept", description: "Known", updatedAt: "", ...stats, appCount: 4, openIssues: 3 },
+    ],
+    "GET /api/projects/k": new Promise(() => {}),
+    "GET /api/projects/k/events/count?since=SINCE": { count: 0 },
+  };
+  const router = createMemoryRouter(
+    [
+      { path: "/", element: <IndexPage /> },
+      { path: "/projects/:projectId", element: <ProjectPage /> },
+    ],
+    { initialEntries: ["/"] },
+  );
+  render(<RouterProvider router={router} />);
+  fireEvent.click(await screen.findByText("Kept"));
+  expect(await screen.findByRole("heading", { level: 1, name: "Kept" })).toBeTruthy();
+  expect(screen.getByText("Known")).toBeTruthy();
+  expect(screen.getByText("3")).toBeTruthy();
+  expect(screen.queryByText("Loading project…")).toBeNull();
+});
+
+it("opens an app from its card with its name, platform and tabs, while its own request runs", async () => {
+  signIn(["dev"]);
+  routes = {
+    ...projectRoutes(false),
+    "GET /api/projects/p/apps?limit=48": [
+      { id: "a1", name: "Kept app", platform: "frontend", openIssues: 2 },
+    ],
+    "GET /api/apps/a1": new Promise(() => {}),
+  };
+  const router = createMemoryRouter(
+    [
+      { path: "/projects/:projectId", element: <ProjectPage /> },
+      { path: "/projects/:projectId/apps/:appId", element: <AppLayout /> },
+    ],
+    { initialEntries: ["/projects/p"] },
+  );
+  render(<RouterProvider router={router} />);
+  fireEvent.click(await screen.findByText("Kept app"));
+  expect(await screen.findByRole("heading", { level: 1, name: "Kept app" })).toBeTruthy();
+  expect(screen.getByText("frontend")).toBeTruthy();
+  expect(screen.getByText("Proj")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Releases" })).toBeTruthy();
+  expect(screen.getByLabelText("Loading")).toBeTruthy();
+  expect(screen.queryByText("Loading app…")).toBeNull();
 });

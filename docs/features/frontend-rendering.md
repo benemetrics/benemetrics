@@ -11,6 +11,15 @@ Browser session tokens stay in session storage; the server renders the initial
 page without user-specific permissions and the browser applies them after
 hydration and OIDC startup.
 
+A list that links to a page passes the row it already holds in the link's
+navigation state (the project cards to the project page, a project's app cards
+to the app page). The page reads it with `useKnown`, shows the name, the counts
+and the tabs at once, and puts an inline loader where the rest is still loading.
+The row is used only while the page's own request is running and only when its
+id is the URL's; a page opened by its URL has no row and shows its loader until
+the request answers. The list rows carry no `canWrite`, so the write controls
+appear when the request answers.
+
 The HTML contains only these public runtime settings: `OIDC_ISSUER`,
 `OIDC_CLIENT_ID`, `OIDC_SCOPES`, `OIDC_GROUPS_CLAIM`, `OIDC_ADMIN_GROUP`, and
 `OIDC_ALLOW_INSECURE_HTTP`. React escapes their values in meta tags. Never add

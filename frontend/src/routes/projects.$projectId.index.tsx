@@ -11,20 +11,25 @@ import { compact, crashFree, issueCount } from "@/lib/data";
 import { call, client } from "@/lib/client";
 import { lastDayByHour } from "@/lib/time";
 import { useCurrentUser } from "@/lib/oidc";
+import { useKnown } from "@/hooks/use-known";
 import {
   useAppReleases,
   useDuplication,
   useProjectApps,
   useProjectDetail,
   useProjectEvents,
+  type KnownApp,
   type ProjectApp,
+  type ProjectCounts,
 } from "@/hooks/use-projects";
 
 export default function ProjectPage() {
   const user = useCurrentUser();
   const { projectId } = useParams();
   const navigate = useNavigate();
-  const { data: p, notFound, error, reload } = useProjectDetail(projectId);
+  const { data, notFound, error, reload } = useProjectDetail(projectId);
+  const known = useKnown<ProjectCounts>(projectId);
+  const p = data?.id === projectId ? data : known;
   const { progress, done } = useDuplication(projectId);
   // Bumped once a copy finishes, so its apps list loads again from the top.
   const [appsKey, setAppsKey] = useState(0);
@@ -47,7 +52,7 @@ export default function ProjectPage() {
       </div>
     );
   }
-  if (!p || p.id !== projectId) {
+  if (!p) {
     return <div className="panel p-6 text-sm text-muted-foreground">Loading project…</div>;
   }
 
@@ -174,7 +179,7 @@ export default function ProjectPage() {
             No apps yet{p.canWrite && " — create one to get a DSN"}.
           </div>
         )}
-        <ProjectApps key={appsKey} projectId={p.id} />
+        <ProjectApps key={appsKey} projectId={p.id} projectName={p.name} />
       </section>
 
       <ProjectChannels projectId={p.id} canWrite={!!p.canWrite} />
@@ -215,7 +220,7 @@ export default function ProjectPage() {
  * The project's apps, oldest first, a page at a time: the next page loads
  * when the end of the list scrolls into view. A project holds any number.
  */
-function ProjectApps({ projectId }: { projectId: string }) {
+function ProjectApps({ projectId, projectName }: { projectId: string; projectName: string }) {
   const { data, error, reload, loadMore } = useProjectApps(projectId);
   const end = useRef<HTMLDivElement>(null);
   const next = () => loadMore().catch(() => toast.error("Failed to load more apps."));
@@ -244,7 +249,12 @@ function ProjectApps({ projectId }: { projectId: string }) {
     <>
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
         {data?.pages.map((apps) => (
-          <AppsPage key={apps[0]?.id ?? "empty"} projectId={projectId} apps={apps} />
+          <AppsPage
+            key={apps[0]?.id ?? "empty"}
+            projectId={projectId}
+            projectName={projectName}
+            apps={apps}
+          />
         ))}
       </div>
       {data?.more && (
@@ -268,7 +278,15 @@ function ProjectEvents({ projectId }: { projectId: string }) {
 }
 
 /** A page of the project's apps: their releases load after the page, inline. */
-function AppsPage({ projectId, apps }: { projectId: string; apps: ProjectApp[] }) {
+function AppsPage({
+  projectId,
+  projectName,
+  apps,
+}: {
+  projectId: string;
+  projectName: string;
+  apps: ProjectApp[];
+}) {
   const releases = useAppReleases(projectId, apps);
   return apps.map((a) => {
     const stats = releases.data?.get(a.id);
@@ -276,6 +294,7 @@ function AppsPage({ projectId, apps }: { projectId: string; apps: ProjectApp[] }
       key={a.id}
       to="/projects/$projectId/apps/$appId"
       params={{ projectId, appId: a.id }}
+      state={{ ...a, projectName } satisfies KnownApp}
       className="panel panel-hover block p-4"
     >
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">

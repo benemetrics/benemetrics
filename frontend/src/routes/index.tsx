@@ -117,6 +117,7 @@ function ProjectCard({ p }: { p: ProjectCounts }) {
     <Link
       to="/projects/$projectId"
       params={{ projectId: p.id }}
+      state={p}
       className="panel panel-hover group block p-5"
     >
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">

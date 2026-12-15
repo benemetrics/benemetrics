@@ -43,7 +43,8 @@ unacked. At 100 deliveries JetStream writes a max-deliveries advisory to the
 `DLQ` stream (the one the notifications use), and the original stays in the
 `CONSUMERS` stream, which keeps a year of messages. An admin lists these at
 `/api/dead-events` and on the Notifications page (Events tab), and resends an event to its
-subject or dismisses it (which deletes the original too).
+subject or dismisses it (which deletes the original too). The bell in the header counts
+them with the undelivered notifications, and links to the Events tab.
 
 ## How it works
 

@@ -27,7 +27,12 @@ const record = {
   latestEventId: "e1",
 };
 globalThis.fetch = (async (path: string) => {
-  if (path.includes("/issues/live")) return new Response(null, { status: 404 });
+  if (path.includes("/issues/live"))
+    return new Response(
+      new ReadableStream({
+        start: (controller) => controller.enqueue(new TextEncoder().encode("{}\n")),
+      }),
+    );
   if (path.includes("/issues/counts"))
     return Response.json({ unresolved: 1, resolved: 0, ignored: 3 });
   return Response.json({ data: [record], meta: { nextCursor: null } });
@@ -63,4 +68,11 @@ it("keeps the status tabs and selects All when opened from a release", async () 
   for (const name of ["unresolved", "resolved", "ignored", "all"])
     expect(screen.getByRole("button", { name: new RegExp(`^${name}`) })).toBeTruthy();
   expect(screen.queryByText("all statuses")).toBeNull();
+});
+
+it("does not mark the list as live", async () => {
+  show();
+  await screen.findByText("TypeError");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.queryByText("live")).toBeNull();
 });

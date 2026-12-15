@@ -4,7 +4,7 @@ import { Search, User, X } from "lucide-react";
 import { toast } from "sonner";
 import { compact, type IssueStatus } from "@/lib/data";
 import { timeAgoReal } from "@/lib/time";
-import { Btn, LevelBadge, Pill } from "@/components/ui-kit";
+import { Btn, LevelBadge } from "@/components/ui-kit";
 import { issueFilterSuggestions } from "@/lib/issue-filter";
 import { IssueDetail } from "@/components/issue-detail";
 import { cn } from "@/lib/utils";
@@ -60,7 +60,7 @@ export default function IssuesPage() {
     useAppIssues(params.appId, query, SORT_MAP[sort]);
   const { counts, reload: reloadCounts } = useIssueCounts(params.appId);
   const detail = useIssueDetail(params.appId, selectedId ?? undefined);
-  const live = useLive<LiveIssueBatch>(
+  useLive<LiveIssueBatch>(
     params.appId && `/api/apps/${params.appId}/issues/live`,
     (batch) => {
       applyLiveBatch(batch);
@@ -131,7 +131,6 @@ export default function IssuesPage() {
               </Btn>
             ))}
           </div>
-          {live && <Pill tone="primary">live</Pill>}
           <div className="relative min-w-0 xl:w-96">
             <label className="flex min-w-0 items-center gap-2 rounded-md border bg-card px-2 py-1.5">
               <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />

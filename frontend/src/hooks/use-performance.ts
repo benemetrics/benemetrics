@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useResource } from "@/hooks/use-resource";
 import { abortable, call, client, type Data } from "@/lib/client";
 
 const WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -17,16 +17,18 @@ export interface PerformanceTransaction {
   p95: number;
   p99: number;
   failureRate: number | null;
-  /** Hourly p95/p50 over the window; null where the hour had no samples. */
-  series: (number | null)[];
-  p50Series: (number | null)[];
 }
 
-export interface PerformanceVitals {
-  lcp: number | null;
-  inp: number | null;
-  cls: number | null;
+export interface TransactionSeries {
+  p95: (number | null)[];
+  p50: (number | null)[];
 }
+
+const vitalValue = {
+  lcp: (value: number) => Math.round((value / 1000) * 100) / 100,
+  inp: (value: number) => Math.round(value),
+  cls: (value: number) => Math.round(value * 100) / 100,
+};
 
 async function fetchBreakdown(
   appId: string,
@@ -45,8 +47,6 @@ async function fetchBreakdown(
   return response.data;
 }
 
-// Hourly duration points for the top 100 transactions, ranked as the
-// duration breakdown ranks them.
 async function fetchTransactionSeries(
   appId: string,
   from: string,
@@ -73,66 +73,39 @@ async function fetchVitalP75(
   return row && row.count > 0 ? row.p75 : null;
 }
 
-export function useAppPerformance(appId: string) {
-  const [transactions, setTransactions] = useState<PerformanceTransaction[]>([]);
-  const [vitals, setVitals] = useState<PerformanceVitals>({
-    lcp: null,
-    inp: null,
-    cls: null,
-  });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
+const windowOf = () => {
+  const to = new Date();
+  return {
+    at: to.getTime(),
+    from: new Date(to.getTime() - WINDOW_MS).toISOString(),
+    to: to.toISOString(),
+  };
+};
 
-  const reload = useCallback(() => setReloadKey((key) => key + 1), []);
+export function useVital(appId: string, metric: keyof typeof vitalValue, tick: number) {
+  return useResource(
+    async (signal) => {
+      const { from, to } = windowOf();
+      const value = await fetchVitalP75(appId, metric, from, to, signal);
+      return value === null ? null : vitalValue[metric](value);
+    },
+    [appId, metric, tick],
+    { fallbackError: "Failed to load the vital." },
+  );
+}
 
-  useEffect(() => {
-    const controller = new AbortController();
-    let alive = true;
-    setError(null);
-    const to = new Date();
-    const fromIso = new Date(to.getTime() - WINDOW_MS).toISOString();
-    const toIso = to.toISOString();
-
-    void (async () => {
-      try {
-        // `failure_rate` has one sample per timed transaction, like
-        // `duration`, so both breakdowns rank the same transactions.
-        const [duration, failures, points, lcp, inp, cls] = await Promise.all([
-          fetchBreakdown(appId, "duration", fromIso, toIso, controller.signal),
-          fetchBreakdown(appId, "failure_rate", fromIso, toIso, controller.signal),
-          // The charts are secondary: a failed series read leaves them empty
-          // instead of failing the table and the vitals.
-          fetchTransactionSeries(appId, fromIso, toIso, controller.signal).catch(
-            (): SeriesPoint[] => [],
-          ),
-          fetchVitalP75(appId, "lcp", fromIso, toIso, controller.signal),
-          fetchVitalP75(appId, "inp", fromIso, toIso, controller.signal),
-          fetchVitalP75(appId, "cls", fromIso, toIso, controller.signal),
-        ]);
-        const rows = duration.filter((row) => row.dimension.length > 0);
-        const failureByDimension = new Map(failures.map((row) => [row.dimension, row.mean]));
-        // Every hour of the window gets a slot, so an hour without samples
-        // is a gap rather than a shift of the time axis.
-        const firstHour = Math.floor((to.getTime() - WINDOW_MS) / HOUR_MS);
-        const hours = Math.floor(to.getTime() / HOUR_MS) - firstHour + 1;
-        const seriesByDimension = new Map<string, SeriesPoint[]>();
-        for (const point of points) {
-          const list = seriesByDimension.get(point.dimension) ?? [];
-          list.push(point);
-          seriesByDimension.set(point.dimension, list);
-        }
-        const hourly = (dimension: string, pick: (point: SeriesPoint) => number) => {
-          const slots: (number | null)[] = Array(hours).fill(null);
-          for (const point of seriesByDimension.get(dimension) ?? []) {
-            const slot = Math.floor(Date.parse(point.bucketStart) / HOUR_MS) - firstHour;
-            if (slot >= 0 && slot < hours) slots[slot] = Math.round(pick(point));
-          }
-          return slots;
-        };
-        if (!alive) return;
-
-        const mapped: PerformanceTransaction[] = rows.map((row) => {
+export function useTransactions(appId: string, tick: number) {
+  return useResource(
+    async (signal) => {
+      const { from, to } = windowOf();
+      const [duration, failures] = await Promise.all([
+        fetchBreakdown(appId, "duration", from, to, signal),
+        fetchBreakdown(appId, "failure_rate", from, to, signal),
+      ]);
+      const failureByDimension = new Map(failures.map((row) => [row.dimension, row.mean]));
+      return duration
+        .filter((row) => row.dimension.length > 0)
+        .map((row): PerformanceTransaction => {
           const failureRate = failureByDimension.get(row.dimension);
           return {
             name: row.dimension,
@@ -141,31 +114,38 @@ export function useAppPerformance(appId: string) {
             p95: Math.round(row.p95),
             p99: Math.round(row.p99),
             failureRate: failureRate === undefined ? null : Math.round(failureRate * 10_000) / 100,
-            series: hourly(row.dimension, (point) => point.p95),
-            p50Series: hourly(row.dimension, (point) => point.p50),
           };
-        });
-        mapped.sort((a, b) => b.throughput - a.throughput || b.p95 - a.p95);
-        setTransactions(mapped);
-        setVitals({
-          lcp: lcp === null ? null : Math.round((lcp / 1000) * 100) / 100,
-          inp: inp === null ? null : Math.round(inp),
-          cls: cls === null ? null : Math.round(cls * 100) / 100,
-        });
-      } catch (cause) {
-        if (!alive || controller.signal.aborted) return;
-        setTransactions([]);
-        setError(cause instanceof Error ? cause.message : "Failed to load performance metrics.");
-      } finally {
-        if (alive) setLoading(false);
+        })
+        .sort((a, b) => b.throughput - a.throughput || b.p95 - a.p95);
+    },
+    [appId, tick],
+    { fallbackError: "Failed to load performance metrics." },
+  );
+}
+
+export function useTransactionSeries(appId: string, tick: number) {
+  return useResource(
+    async (signal) => {
+      const { at, from, to } = windowOf();
+      const points = await fetchTransactionSeries(appId, from, to, signal);
+      const firstHour = Math.floor((at - WINDOW_MS) / HOUR_MS);
+      const hours = Math.floor(at / HOUR_MS) - firstHour + 1;
+      const byName = new Map<string, TransactionSeries>();
+      for (const point of points) {
+        const series = byName.get(point.dimension) ?? {
+          p95: Array<number | null>(hours).fill(null),
+          p50: Array<number | null>(hours).fill(null),
+        };
+        const slot = Math.floor(Date.parse(point.bucketStart) / HOUR_MS) - firstHour;
+        if (slot >= 0 && slot < hours) {
+          series.p95[slot] = Math.round(point.p95);
+          series.p50[slot] = Math.round(point.p50);
+        }
+        byName.set(point.dimension, series);
       }
-    })();
-
-    return () => {
-      alive = false;
-      controller.abort();
-    };
-  }, [appId, reloadKey]);
-
-  return { transactions, vitals, loading, error, reload };
+      return { byName, empty: { p95: Array<number | null>(hours).fill(null), p50: Array<number | null>(hours).fill(null) } };
+    },
+    [appId, tick],
+    { fallbackError: "Failed to load the response times." },
+  );
 }

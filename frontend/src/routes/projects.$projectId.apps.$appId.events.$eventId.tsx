@@ -1,44 +1,35 @@
+import { useState } from "react";
 import { Link, useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
+import { ReplayCard, ReplaySheet } from "@/components/session-replay";
+import { StackTrace } from "@/components/stack-trace";
+import { LevelBadge, Pill } from "@/components/ui-kit";
 import { useKnown } from "@/hooks/use-known";
 import { useResource } from "@/hooks/use-resource";
 import { abortable, call, client } from "@/lib/client";
-import { eventLevel, mainPayload, type StoredEventRecord } from "@/lib/event-view";
-
-function titleOf(payload: Record<string, unknown>): string {
-  const exception = payload["exception"] as
-    { values?: Array<{ type?: string; value?: string }> } | undefined;
-  const first = exception?.values?.[0];
-  if (first?.type && first.value) return `${first.type}: ${first.value}`;
-  if (first?.value) return first.value;
-  if (typeof payload["message"] === "string") return payload["message"];
-  const transaction = payload["transaction"];
-  if (typeof transaction === "string") return transaction;
-  return "Event";
-}
+import { mainPayload, toEventView, type StoredEventRecord } from "@/lib/event-view";
+import { framesFromEventPayload } from "@/lib/issue-view";
+import { timeAgoReal } from "@/lib/time";
 
 export default function EventDetailPage() {
   const params = useParams();
+  const [watching, setWatching] = useState(false);
   const known = useKnown<StoredEventRecord>(params["eventId"]);
-  const { data: loaded, notFound, error, loading } = useResource<Record<string, unknown>>(
+  const { data: loaded, notFound, error, loading } = useResource<StoredEventRecord>(
     async (signal) =>
-      mainPayload(
-        (
-          await call(
-            client.api
-              .apps({ appId: params.appId! })
-              .events({ eventId: encodeURIComponent(params["eventId"]!) })
-              .get(abortable(signal)),
-          )
-        ).envelopeItems,
+      call(
+        client.api
+          .apps({ appId: params.appId! })
+          .events({ eventId: encodeURIComponent(params["eventId"]!) })
+          .get(abortable(signal)),
       ),
     [params.appId, params["eventId"]],
     { enabled: !!params.appId && !!params["eventId"], fallbackError: "Failed to load the event." },
   );
 
-  const data = loaded ?? (known && mainPayload(known.envelopeItems));
+  const record = loaded ?? known;
   if (notFound) return <NotFoundPage />;
-  if (loading && !data) {
+  if (loading && !record) {
     return <div className="panel p-6 text-sm text-muted-foreground">Loading event…</div>;
   }
   if (error) {
@@ -48,11 +39,18 @@ export default function EventDetailPage() {
       </div>
     );
   }
-  if (!data) return <NotFoundPage />;
+  if (!record) return <NotFoundPage />;
+
+  const view = toEventView(record);
+  const payload = mainPayload(record.envelopeItems);
+  const exception = (
+    payload["exception"] as { values?: Array<{ type?: string; value?: string }> } | undefined
+  )?.values?.[0];
+  const frames = framesFromEventPayload(payload);
 
   return (
     <div className="min-w-0 space-y-3">
-      <title>{`${titleOf(data)} — benemetrics`}</title>
+      <title>{`${view.title} — benemetrics`}</title>
       <Link
         to="/projects/$projectId/apps/$appId/events"
         params={{ projectId: params.projectId, appId: params.appId }}
@@ -60,20 +58,66 @@ export default function EventDetailPage() {
       >
         ← Back to events
       </Link>
-      <div className="panel min-w-0 space-y-3 p-5">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-sm border bg-muted px-1.5 py-0.5 font-mono text-[10px] uppercase text-muted-foreground">
-            {eventLevel(data, data["type"] === "transaction" || "start_timestamp" in data)}
-          </span>
-          <span className="break-all font-mono text-xs text-muted-foreground">
-            {params["eventId"]}
-          </span>
+      <div className="panel min-w-0 space-y-4 p-5">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <LevelBadge level={view.level} />
+            <span className="break-all font-mono text-xs text-primary">{view.id}</span>
+          </div>
+          {exception ? (
+            <>
+              <h2 className="mt-2 text-lg font-bold">{exception.type ?? "Error"}</h2>
+              <p className="break-words text-sm text-muted-foreground">{exception.value}</p>
+            </>
+          ) : (
+            <h2 className="mt-2 break-words text-lg font-bold">{view.title}</h2>
+          )}
         </div>
-        <h1 className="break-words text-xl font-bold">{titleOf(data)}</h1>
-        <pre className="max-h-[70vh] overflow-auto rounded-lg border bg-code p-4 font-mono text-[11px]">
-          {JSON.stringify(data, null, 2)}
-        </pre>
+
+        {exception && (
+          <StackTrace
+            type={exception.type ?? "Error"}
+            message={exception.value ?? ""}
+            frames={frames ?? []}
+          />
+        )}
+
+        <div className="flex flex-wrap gap-1">
+          {Object.entries({
+            environment: view.environment,
+            release: view.release,
+            browser: view.browser,
+            os: view.os,
+            user: view.user,
+            seen: timeAgoReal(view.timestamp),
+          }).map(([k, v]) => (
+            <Pill key={k}>
+              {k}: <span className="text-foreground">{v}</span>
+            </Pill>
+          ))}
+        </div>
+
+        {view.replayId && (
+          <ReplayCard detail={view.user} onWatch={() => setWatching(true)} />
+        )}
+
+        <details>
+          <summary className="cursor-pointer font-mono text-xs uppercase tracking-wider text-muted-foreground">
+            Raw event
+          </summary>
+          <pre className="mt-2 max-h-[70vh] overflow-auto rounded-lg border bg-code p-4 font-mono text-[11px]">
+            {JSON.stringify(payload, null, 2)}
+          </pre>
+        </details>
       </div>
+      <ReplaySheet
+        open={watching}
+        onClose={() => setWatching(false)}
+        title={view.title}
+        appId={params.appId}
+        replayId={view.replayId ?? null}
+        meta={`${view.user} · ${view.browser} · ${view.environment} · ${view.release}`}
+      />
     </div>
   );
 }

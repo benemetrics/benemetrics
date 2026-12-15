@@ -484,9 +484,20 @@ after they were resolved. See [releases](releases.md).
   fresh `Date.now()` on every render would change the query and refetch in a
   loop. A live event is newer than any closed range, so it is added only when
   the range is open-ended, and once (by id).
-- The Events tab shows no live indicator: new events join the top of the list
-  as they arrive. Each row links to the event's page, apart from its replay
-  badge.
+- The Events and Issues tabs show no live indicator: new events and issues
+  join the top of the list as they arrive. Each Events row links to the
+  event's page, apart from its replay badge.
+- The Events tab filters by level with the same segmented tabs as the Issues
+  tab's statuses.
+- A replay segment (`replay_event`) is listed as "Session replay · segment N"
+  with a replay badge, and a session update as "Session <status>"; both read
+  as `info`. The server still stores them with the level `error` (the level of
+  anything that is not a transaction), so the `error` level filter returns
+  them too.
+- The event page follows the issue page: the exception type and message, the
+  stack trace (App only or Full), tags (environment, release, browser, OS,
+  user, when), a replay card with "Watch replay" for an event that carries a
+  replay id, and the stored event as JSON under "Raw event".
 - The Issues tab adds a live batch's new issues only while the filter is a
   status alone (another filter could exclude them).
 - The Issues tab always shows its status tabs: unresolved, resolved, ignored
@@ -495,7 +506,10 @@ after they were resolved. See [releases](releases.md).
   `release:` is no valid query: the list stays as it was (with the error) so
   that the values can still be offered.
 - The Performance tab reloads on live events, throttled to one reload in 2
-  seconds: under steady traffic a debounce would never fire.
+  seconds: under steady traffic a debounce would never fire. Each vital
+  (LCP, INP, CLS), the transactions table and the chart load from their own
+  request and show their own skeleton, with a retry on failure; a reload keeps
+  what is on screen.
 - `useLive` reads a live stream with a reader loop: Safari does not iterate a
   `ReadableStream`.
 - The event routes return stored rows as they are (`id`, `receivedAt`,

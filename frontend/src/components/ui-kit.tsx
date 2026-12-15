@@ -87,6 +87,10 @@ export function Pending({ loading, error }: { loading: boolean; error: string | 
   );
 }
 
+export function Skeleton({ className }: { className?: string }) {
+  return <div aria-hidden className={cn("animate-pulse rounded-md bg-muted", className)} />;
+}
+
 export function Pill({
   children,
   tone = "muted",

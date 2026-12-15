@@ -81,14 +81,14 @@ export default function EventsPage() {
   return (
     <div className="space-y-3">
       <title>{`${app.name} · Events — benemetrics`}</title>
-      <div className="flex flex-wrap gap-1">
+      <div className="grid w-full max-w-md grid-cols-5 gap-1 rounded-md bg-muted p-1">
         {LEVELS.map((l) => (
           <Btn
             key={l}
             onClick={() => setLevel(l)}
             className={cn(
-              "rounded-sm border px-2 py-1 font-mono text-xs",
-              level === l ? "border-primary text-primary" : "text-muted-foreground",
+              "justify-center border-0 px-1.5 py-1 text-xs capitalize sm:px-3",
+              level === l ? "bg-card text-foreground shadow-sm" : "text-muted-foreground",
             )}
           >
             {l}

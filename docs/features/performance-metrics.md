@@ -170,8 +170,9 @@ looks the card up). Every card has its own loader and its own Retry, so a slow
 or failing card holds back neither the others nor the transaction table and the
 chart. A card without samples shows `—`.
 
-**Copies.** A duplicated project's apps get their platform's default cards
-as each page of apps is copied, not the source apps' cards.
+**Copies.** A duplicated project's apps get copies of their source app's
+cards (same labels, metrics, positions), made in the statement that copies the
+app. A source app with no cards copies none, not the defaults.
 
 ### Transactions
 

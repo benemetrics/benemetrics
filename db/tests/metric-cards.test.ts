@@ -98,13 +98,32 @@ describe("metricCardDAO", () => {
     expect(await labels(service.id)).toEqual([]);
   });
 
-  it("gives a duplicated project's apps their platform's default cards", async () => {
+  it("gives a duplicated project's apps copies of their cards", async () => {
     const source = await projectDAO.create({ name: "s" });
-    await appDAO.create({
+    const web = (await appDAO.create({
       projectId: source.id,
       name: "web",
       platform: "frontend",
-    });
+    }))!;
+    const api = (await appDAO.create({
+      projectId: source.id,
+      name: "api",
+      platform: "backend",
+    }))!;
+    const [lcp] = await metricCardDAO.list(web.id);
+    await metricCardDAO.delete(web.id, lcp!.id);
+    await metricCardDAO.update(
+      web.id,
+      (await metricCardDAO.list(web.id))[0]!.id,
+      {
+        label: "Interaction",
+        dimension: "/checkout",
+      },
+    );
+    await metricCardDAO.create(web.id, spec);
+    for (const card of await metricCardDAO.list(api.id))
+      await metricCardDAO.delete(api.id, card.id);
+
     const copy = (await projectDAO.duplicate(source.id, {}))!;
     const job = await db
       .select({
@@ -116,10 +135,30 @@ describe("metricCardDAO", () => {
       .where(sql`${jobRows.payload}->>'projectId' = ${copy.id}`)
       .then(([row]) => row!);
     await projectDAO.copyApps(source.id, copy.id, job);
-    const [copied] = await db
-      .select({ id: apps.id })
+    const copied = await db
+      .select({ id: apps.id, name: apps.name })
       .from(apps)
       .where(eq(apps.projectId, copy.id));
-    expect(await labels(copied!.id)).toEqual(["LCP", "INP", "CLS"]);
+    const cardsOf = async (name: string) =>
+      (
+        await metricCardDAO.list(copied.find((app) => app.name === name)!.id)
+      ).map(({ id: _, ...card }) => card);
+
+    expect(await cardsOf("web")).toEqual(
+      (await metricCardDAO.list(web.id)).map(({ id: _, ...card }) => card),
+    );
+    expect((await cardsOf("web")).map(({ label }) => label)).toEqual([
+      "Interaction",
+      "CLS",
+      "Queue",
+    ]);
+    expect(await cardsOf("api")).toEqual([]);
+    const ids = new Set(
+      (
+        await metricCardDAO.list(copied.find((app) => app.name === "web")!.id)
+      ).map(({ id }) => id),
+    );
+    for (const { id } of await metricCardDAO.list(web.id))
+      expect(ids.has(id)).toBe(false);
   });
 });

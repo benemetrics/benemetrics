@@ -45,8 +45,8 @@ An id outside the caller's scope is a 404, a write without write access a
 - **Edit:** `PATCH` changes `name` and `description`; an empty body is a 400.
 - **Apps:** a project holds any number of apps. Its page lists them a page
   at a time, oldest first, and loads the next page as the list scrolls.
-- **Duplicate:** copies the description and the apps' names and platforms;
-  each copied app gets its platform's default metric cards.
+- **Duplicate:** copies the description and the apps' names, platforms and
+  metric cards.
   The copy is named `<name> (copy)`, with the source name cut to 193
   characters so the result stays within 200; a `name` in the body replaces
   it. The copy is created at once; a queued job then copies every app, a

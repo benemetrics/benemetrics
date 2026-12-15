@@ -15,11 +15,6 @@ import type { Scope } from "../permissions/scope";
 import type { JobClaim } from "backend/jobs";
 import { jobs } from "db/schema/jobs";
 import { metricCards } from "db/schema/metric-cards";
-import {
-  defaultMetricCards,
-  type CardFormat,
-  type CardSummary,
-} from "shared/metric-cards";
 
 export const projectDAO = {
   create: (data: ProjectInsert) => {
@@ -155,44 +150,54 @@ export const projectDAO = {
         )
         .returning({ cursor: jobs.cursor }),
     );
+    const fresh = db.$with("fresh").as(
+      db
+        .select({
+          sourceId: sql<string>`${page.sourceId}`.as("fresh_source_id"),
+          id: sql<string>`uuidv7()`.as("id"),
+          projectId: sql<string>`${target.targetId}`.as("project_id"),
+          name: page.name,
+          platform: page.platform,
+        })
+        .from(page)
+        .crossJoin(target)
+        .crossJoin(moved)
+        .orderBy(page.sourceId),
+    );
     const copies = db.$with("copies").as(
-      db.insert(apps).select(
-        db
-          .select({
-            projectId: sql<string>`${target.targetId}`.as("project_id"),
-            name: page.name,
-            platform: page.platform,
-          })
-          .from(page)
-          .crossJoin(target)
-          .crossJoin(moved)
-          .orderBy(page.sourceId),
-      )
-      .returning({ id: apps.id, platform: apps.platform }),
+      db
+        .insert(apps)
+        .select(
+          db
+            .select({
+              id: fresh.id,
+              projectId: fresh.projectId,
+              name: fresh.name,
+              platform: fresh.platform,
+            })
+            .from(fresh),
+        )
+        .returning({ id: apps.id }),
     );
     const cards = db.$with("cards").as(
       db.insert(metricCards).select(
         db
           .select({
-            appId: copies.id,
-            position: sql<number>`defaults.ordinality`.as("position"),
-            label: sql<string>`defaults.card->>'label'`.as("label"),
-            metric: sql<string>`defaults.card->>'metric'`.as("metric"),
-            dimension: sql<string | null>`defaults.card->>'dimension'`.as(
-              "dimension",
-            ),
-            summary: sql<CardSummary>`defaults.card->>'summary'`.as("summary"),
-            format: sql<CardFormat>`defaults.card->>'format'`.as("format"),
-            suffix: sql<string>`defaults.card->>'suffix'`.as("suffix"),
+            appId: fresh.id,
+            position: metricCards.position,
+            label: metricCards.label,
+            metric: metricCards.metric,
+            dimension: metricCards.dimension,
+            summary: metricCards.summary,
+            format: metricCards.format,
+            suffix: metricCards.suffix,
           })
-          .from(copies)
-          .crossJoin(
-            sql`jsonb_array_elements(${JSON.stringify(defaultMetricCards)}::text::jsonb -> ${copies.platform}) with ordinality as defaults(card, ordinality)`,
-          ),
+          .from(fresh)
+          .innerJoin(metricCards, eq(metricCards.appId, fresh.sourceId)),
       ),
     );
     return db
-      .with(page, target, moved, copies, cards)
+      .with(page, target, moved, fresh, copies, cards)
       .select({ cursor: moved.cursor })
       .from(moved)
       .then(([row]) => row?.cursor ?? undefined);

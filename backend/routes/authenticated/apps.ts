@@ -2,7 +2,6 @@ import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
 import { appDAO, appServiceDAO } from "db/dao/apps";
 import { alertRuleDAO } from "db/dao/alerts/rules";
-import { alertChannelDAO } from "db/dao/alerts/channels";
 import {
   NO_THRESHOLD,
   normalizeRule,
@@ -34,23 +33,6 @@ import { metricCardRoutes } from "./metric-cards";
 const URL_TTL_SECONDS = 900;
 
 const ruleParams = arktype({ appId: "string.uuid", ruleId: "string.uuid" });
-
-async function assertChannelsInProject(
-  channelIds: string[],
-  projectId: string,
-): Promise<void> {
-  if (channelIds.length === 0) return;
-  const requested = new Set(channelIds);
-  const found = await alertChannelDAO.findExistingIds(projectId, [
-    ...requested,
-  ]);
-  const unknown = requested.difference(new Set(found.map(({ id }) => id)));
-  if (unknown.size > 0) {
-    throw status(400, {
-      error: `unknown alert channel ids for this project: ${[...unknown].join(", ")}`,
-    });
-  }
-}
 
 /** The context the app's child route modules receive. */
 export type AppScoped = Authenticated<{
@@ -104,7 +86,6 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
     "/rules",
     async ({ app, body }) => {
       const { channelIds = [], ...rule } = body;
-      await assertChannelsInProject(channelIds, app.projectId);
       return alertRuleDAO.create(
         {
           ...rule,
@@ -124,7 +105,6 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
     "/rules/:ruleId",
     async ({ app, params: { ruleId }, body }) => {
       const { channelIds, ...patch } = body;
-      if (channelIds) await assertChannelsInProject(channelIds, app.projectId);
       return assertFound(
         alertRuleDAO.updateMerged(
           app.id,
@@ -328,7 +308,6 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
           : null;
         return {
           replayId,
-          available: true,
           expiresAt: new Date(
             Date.now() + URL_TTL_SECONDS * 1000,
           ).toISOString(),
@@ -342,14 +321,7 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
         };
       } catch (e) {
         console.error("[replays] object store list failed:", e);
-        return {
-          replayId,
-          available: false,
-          expiresAt: null,
-          segments: [],
-          nextCursor: null,
-          hasMore: false,
-        };
+        return status(503, { error: "Replay storage temporarily unavailable" });
       }
     },
     {

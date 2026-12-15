@@ -30,7 +30,7 @@ segments are checked against the project in that statement, and one outside
 it stores nothing (400). A PATCH is one statement too. The client sends the flag's `type` (fixed at
 creation, so the page has it): the route checks the value and variants
 against it, and the statement applies the patch only if the stored type
-matches (400 otherwise). A list of segments or variants replaces the flag's.
+matches (400 otherwise). A list of segments or variants replaces the flag's; a flag has at most 200 segments (400 otherwise).
 It runs at repeatable read: under read committed, two PATCHes at once could
 each miss the links the other inserted and leave the union of both lists;
 here the second fails on the changed row and is retried on a fresh snapshot.

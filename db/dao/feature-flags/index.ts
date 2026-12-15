@@ -170,7 +170,7 @@ export const featureFlagDAO = {
   findByIds: (ids: string[], projectId: string) =>
     selectFlags(
       and(inArray(featureFlags.id, ids), eq(featureFlags.projectId, projectId)),
-    ),
+    ).limit(MAX_LIMIT),
 
   countByStatus: (projectId: string) =>
     db

@@ -33,7 +33,22 @@ statement that makes the change, so both commit or neither does, and no
 worker sees the job before its commit.
 
 Alert notifications stay on NATS: they come from ingestion, not a database
-write, and have their own retry schedule and dead letter queue.
+write, and have their own retry schedule and dead letter queue. A notification
+that cannot be parsed is retried like a failed delivery, not acked, so it
+reaches the dead letter queue; the Notifications page (Deliveries tab) shows its
+raw text and offers Dismiss only. A delivery for a deleted channel is acked and
+dropped.
+
+So does the events consumer (issues and their alerts). It retries a failing
+message until it succeeds or reaches 100 deliveries, so an outage of a few
+minutes loses nothing. A message with a line that can never parse is retried
+the same way: the consumer applies the lines that parse and leaves the message
+unacked. At 100 deliveries JetStream writes a max-deliveries advisory to the
+`DLQ` stream (the one the notifications use), and the original stays in the
+`CONSUMERS` stream, which keeps a year of messages. An admin lists these at
+`/api/dead-events` and on the Notifications page (Events tab), and resends an event to its
+subject or dismisses it (which deletes the original too). The bell in the header counts
+them with the undelivered notifications, and links to the Events tab.
 
 ## How it works
 

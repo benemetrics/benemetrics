@@ -33,10 +33,6 @@ export function useReplay(appId: string | undefined, replayId: string | null, op
             }),
           );
           if (!alive) return;
-          if (!result.available) {
-            setState("missing");
-            return;
-          }
           for (const { url } of result.segments) {
             const response = await fetch(url);
             if (!response.ok) {

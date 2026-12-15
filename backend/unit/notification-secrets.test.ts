@@ -22,15 +22,19 @@ it("retries a failed delivery without logging credentials from the error", async
   expect(JSON.stringify(log.mock.calls)).not.toContain("private-token");
 });
 
-it("drops malformed notifications without logging their contents", async () => {
+it("retries malformed notifications instead of acking them, without logging their contents", async () => {
   const log = spyOn(console, "error").mockReturnValue();
   const ack = mock(() => {});
+  const nak = mock(() => {});
   const message = {
     data: new Uint8Array([1]),
+    info: { deliveryCount: 1 },
     json: () => { throw new Error("invalid payload containing private-token"); },
     ack,
+    nak,
   } as unknown as JsMsg;
   await handleNotification(message);
-  expect(ack).toHaveBeenCalled();
+  expect(ack).not.toHaveBeenCalled();
+  expect(nak).toHaveBeenCalled();
   expect(JSON.stringify(log.mock.calls)).not.toContain("private-token");
 });

@@ -14,7 +14,7 @@ it("keeps a replay id from leaving the replays route", async () => {
   const urls: string[] = [];
   globalThis.fetch = (async (input: string | URL | Request) => {
     urls.push(String(input));
-    return Response.json({ available: false, segments: [], nextCursor: null, hasMore: false });
+    return Response.json({ segments: [], nextCursor: null, hasMore: false });
   }) as typeof fetch;
   const appId = crypto.randomUUID();
   const { result } = renderHook(() => useReplay(appId, "../../projects?x=#", true));
@@ -29,7 +29,6 @@ it("is ready with the first segment while the others are still being fetched", a
     const url = String(input);
     if (url.includes("/replays/"))
       return Response.json({
-        available: true,
         segments: [{ url: "http://store/1" }, { url: "http://store/2" }],
         nextCursor: null,
         hasMore: false,
@@ -53,7 +52,6 @@ it("keeps what it has when a later segment fails", async () => {
     const url = String(input);
     if (url.includes("/replays/"))
       return Response.json({
-        available: true,
         segments: [{ url: "http://store/1" }, { url: "http://store/2" }],
         nextCursor: null,
         hasMore: false,
@@ -66,4 +64,11 @@ it("keeps what it has when a later segment fails", async () => {
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(result.current.state).toBe("ready");
   expect(result.current.events).toHaveLength(2);
+});
+
+it("is an error, not a missing replay, when the replay storage is down", async () => {
+  globalThis.fetch = (async (_input: string | URL | Request) =>
+    Response.json({ error: "Replay storage temporarily unavailable" }, { status: 503 })) as typeof fetch;
+  const { result } = renderHook(() => useReplay("app-1", "r1", true));
+  await waitFor(() => expect(result.current.state).toBe("error"));
 });

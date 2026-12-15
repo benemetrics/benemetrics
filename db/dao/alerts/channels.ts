@@ -52,17 +52,6 @@ export const alertChannelDAO = {
       .limit(1)
       .then(([row]) => row),
 
-  findExistingIds: (projectId: string, ids: string[]) =>
-    db
-      .select({ id: alertChannels.id })
-      .from(alertChannels)
-      .where(
-        and(
-          eq(alertChannels.projectId, projectId),
-          inArray(alertChannels.id, ids),
-        ),
-      ),
-
   // Same type: merge, so omitted keys keep their stored values and a client
   // that never saw the secrets cannot wipe them ("" clears). A type change
   // replaces the config: the old type's secrets would not be redacted under

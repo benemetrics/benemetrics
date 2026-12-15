@@ -4,6 +4,8 @@ import { toast } from "sonner";
 import { timeAgoReal } from "@/lib/time";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Btn } from "@/components/ui-kit";
+import { Link } from "@/components/app-link";
+import { useDeadEvents } from "@/hooks/use-dead-events";
 import { useDeadLetters } from "@/hooks/use-notifications";
 
 export function NotificationBell() {
@@ -19,6 +21,7 @@ export function NotificationBell() {
     resend,
     dismiss,
   } = useDeadLetters();
+  const dead = useDeadEvents();
   const [busy, setBusy] = useState<number | null>(null);
 
   const act = async (seq: number, resendDelivery: boolean) => {
@@ -38,10 +41,18 @@ export function NotificationBell() {
     }
   };
 
-  const count = items.length;
+  const deadEvents = dead.data?.events.length ?? 0;
+  const count = items.length + deadEvents;
+  const more = hasMore || dead.data?.more;
 
   return (
-    <Popover onOpenChange={(open) => open && reload()}>
+    <Popover
+      onOpenChange={(open) => {
+        if (!open) return;
+        reload();
+        dead.reload();
+      }}
+    >
       <PopoverTrigger asChild>
         <button
           aria-label={`Notifications, ${count} undelivered`}
@@ -51,7 +62,7 @@ export function NotificationBell() {
           {count > 0 && (
             <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-semibold text-destructive-foreground ring-2 ring-background">
               {count}
-              {hasMore ? "+" : ""}
+              {more ? "+" : ""}
             </span>
           )}
         </button>
@@ -72,7 +83,7 @@ export function NotificationBell() {
           {count > 0 && (
             <span className="rounded-full border border-destructive/30 bg-destructive/10 px-2 py-0.5 font-mono text-[10px] text-destructive">
               {count}
-              {hasMore ? "+" : ""}
+              {more ? "+" : ""}
             </span>
           )}
         </div>
@@ -143,6 +154,14 @@ export function NotificationBell() {
                 </li>
               );
             })}
+            {deadEvents > 0 && (
+              <li className="p-3 text-center text-xs">
+                <Link to="/notifications" className="text-primary hover:underline">
+                  {deadEvents}
+                  {dead.data?.more ? "+" : ""} dead-lettered events
+                </Link>
+              </li>
+            )}
             {hasMore && (
               <li className="p-2 text-center">
                 <Btn onClick={() => void loadMore()} disabled={loadingMore}>

@@ -165,6 +165,7 @@ describe("flag create", () => {
       { ...valid, rolloutPercentage: 25 },
       { ...valid, name: "Nope" },
       { ...valid, targetingRules: [rule] },
+      { ...valid, segments: Array.from({ length: 201 }, () => segmentId) },
     ])
       expect((await call("POST", flagsPath, body)).status).toBe(400);
     expect(create).not.toHaveBeenCalled();
@@ -259,6 +260,7 @@ describe("flag patch", () => {
       { type: "boolean", name: "Nope" },
       { type: "boolean", targetingRules: [rule] },
       { type: "boolean", rolloutPercentage: 25 },
+      { type: "boolean", segments: Array.from({ length: 201 }, () => segmentId) },
     ])
       expect((await call("PATCH", flagPath, body)).status).toBe(400);
     expect(update).not.toHaveBeenCalled();

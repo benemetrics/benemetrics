@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { alertChannelDAO } from "db/dao/alerts/channels";
-import { alertRuleDAO } from "db/dao/alerts/rules";
+import { alertRuleDAO, ChannelInputError } from "db/dao/alerts/rules";
 import { issueDAO } from "db/dao/issues";
 import { scopeDAO } from "db/dao/permissions/scope";
 import { metricsDAO } from "clickhouse";
@@ -265,36 +265,22 @@ describe("rule routes", () => {
     });
   });
 
-  it("refuses a channel outside the project (400)", async () => {
+  it("answers a channel outside the project with 400, on create and on patch", async () => {
     appWriter();
     const other = crypto.randomUUID();
-    const existing = spyOn(
-      alertChannelDAO,
-      "findExistingIds",
-    ).mockResolvedValue([{ id: channelId }]);
-    const create = spyOn(alertRuleDAO, "create").mockResolvedValue(rule);
+    const refusal = new ChannelInputError(
+      `unknown alert channel ids for this project: ${other}`,
+    );
+    spyOn(alertRuleDAO, "create").mockRejectedValue(refusal);
+    spyOn(alertRuleDAO, "updateMerged").mockRejectedValue(refusal);
 
-    const response = await call("POST", rulesPath, {
-      ...threshold,
-      channelIds: [channelId, other, channelId],
-    });
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({
-      error: `unknown alert channel ids for this project: ${other}`,
-    });
-    expect(existing).toHaveBeenCalledWith(projectId, [channelId, other]);
-    expect(create).not.toHaveBeenCalled();
-
-    existing.mockResolvedValue([{ id: channelId }, { id: other }]);
-    expect(
-      (
-        await call("POST", rulesPath, {
-          ...threshold,
-          channelIds: [channelId, other],
-        })
-      ).status,
-    ).toBe(200);
-    expect(create).toHaveBeenCalledWith(expect.anything(), [channelId, other]);
+    for (const response of [
+      await call("POST", rulesPath, { ...threshold, channelIds: [other] }),
+      await call("PATCH", rulePath, { channelIds: [other] }),
+    ]) {
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: refusal.message });
+    }
   });
 
   it("merges a patch onto the stored rule, clearing what the new shape drops", async () => {

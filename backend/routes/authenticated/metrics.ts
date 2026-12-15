@@ -37,6 +37,7 @@ const MAX_STEP_SECONDS = 24 * 60 * 60;
 // `top` dimensions) is capped instead, which also bounds ClickHouse's memory.
 const MAX_SERIES_BUCKETS = 10_000;
 const MAX_BREAKDOWN_LIMIT = 100;
+const MAX_STATS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function autoStepSeconds(windowMs: number): number {
   if (windowMs <= 6 * 60 * 60 * 1000) return 60;
@@ -120,6 +121,8 @@ export const metricsRoutes = new Elysia<"/metrics", AppScoped>({
     async ({ query, app }) => {
       const range = resolveRange(query);
       if (range instanceof ElysiaCustomStatusResponse) return range;
+      if (range.windowMs > MAX_STATS_WINDOW_MS)
+        return status(400, { error: "The window must not exceed 7 days" });
       return {
         data:
           (await metricsDAO.stats({

@@ -7,6 +7,33 @@ import { issueDAO } from "db/dao/issues";
 import { issues } from "db/schema/issues";
 import { eq } from "drizzle-orm";
 
+describe("issueDAO.findReleaseStates", () => {
+  it("reads every requested fingerprint, 200 at a time", async () => {
+    const { id: projectId } = await projectDAO.create({ name: "p" });
+    const app = (await appDAO.create({
+      projectId,
+      name: "a",
+      platform: "service",
+    }))!;
+    const fingerprints = Array.from({ length: 201 }, (_, i) => `fp${i}`);
+    await db
+      .insert(issues)
+      .values(
+        fingerprints.map((fingerprint) => ({
+          appId: app.id,
+          fingerprint,
+          lastSeen: new Date().toISOString(),
+        })),
+      );
+
+    const states = await issueDAO.findReleaseStates(app.id, fingerprints);
+
+    expect(states.map(({ fingerprint }) => fingerprint).sort()).toEqual(
+      [...fingerprints].sort(),
+    );
+  });
+});
+
 describe("issueDAO.deleteStale", () => {
   it("deletes the issues last seen before the cutoff, 1000 at a time", async () => {
     const { id: projectId } = await projectDAO.create({ name: "p" });

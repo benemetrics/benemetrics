@@ -38,7 +38,6 @@ interface ReplaySegment {
 
 interface ReplayPage {
   replayId: string;
-  available: boolean;
   expiresAt: string | null;
   segments: ReplaySegment[];
   nextCursor: string | null;
@@ -300,7 +299,6 @@ describe("Session replay on the issue details page", () => {
     const replay = await readReplay(REPLAY_ID);
 
     expect(replay.replayId).toBe(REPLAY_ID);
-    expect(replay.available).toBe(true);
     expect(replay.hasMore).toBe(false);
     expect(replay.nextCursor).toBeNull();
     expect(replay.expiresAt).toBeTruthy();
@@ -352,7 +350,6 @@ describe("Session replay on the issue details page", () => {
   it("returns an empty page for a replay with no stored segments", async () => {
     const replay = await readReplay("empty-replay-0000");
     expect(replay.replayId).toBe("empty-replay-0000");
-    expect(replay.available).toBe(true);
     expect(replay.segments).toEqual([]);
     expect(replay.hasMore).toBe(false);
   }, 60000);

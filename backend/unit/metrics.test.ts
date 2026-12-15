@@ -171,7 +171,7 @@ describe("metric stats route", () => {
     });
   });
 
-  it("rejects no metric, a long metric or dimension, and an inverted range (400)", async () => {
+  it("rejects no metric, a long metric or dimension, an inverted range and a window over 7 days (400)", async () => {
     reach();
     const stats = spyOn(metricsDAO, "stats");
     for (const query of [
@@ -180,9 +180,18 @@ describe("metric stats route", () => {
       `metric=${"m".repeat(201)}`,
       `metric=x&dimension=${"d".repeat(201)}`,
       `metric=x&from=${at(HOUR)}&to=${from}`,
+      `metric=x&from=${from}&to=${at(7 * 24 * HOUR + 1)}`,
     ])
       expect((await read(`stats?${query}`)).status).toBe(400);
     expect(stats).not.toHaveBeenCalled();
+  });
+
+  it("reads a window of up to 7 days", async () => {
+    reach();
+    const stats = spyOn(metricsDAO, "stats").mockResolvedValue(undefined);
+    const response = await read(`stats?metric=x&from=${from}&to=${at(7 * 24 * HOUR)}`);
+    expect(response.status).toBe(200);
+    expect(stats).toHaveBeenCalledTimes(1);
   });
 });
 

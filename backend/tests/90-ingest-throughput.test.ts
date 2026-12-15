@@ -1,7 +1,7 @@
 /**
  * Ingestion throughput: 10,000 events go through the real path (HTTP ingest,
  * NATS, ClickHouse and the issue tracker) and every one must be stored,
- * indexed and grouped within ten seconds.
+ * indexed and grouped within three seconds.
  */
 
 import { describe, it, expect } from "bun:test";
@@ -17,8 +17,8 @@ import {
 
 const EVENTS = 10_000;
 const ISSUES = 20;
-const IN_FLIGHT = 200;
-const BUDGET_MS = 10_000;
+const IN_FLIGHT = 1000;
+const BUDGET_MS = 3000;
 
 async function count(sql: string, params: Record<string, string>): Promise<number> {
   const [row] = await chQuery<{ count: string }>(raw(sql, params));

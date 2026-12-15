@@ -22,7 +22,7 @@ import type { KnownApp } from "@/hooks/use-projects";
 import { useCrashFree } from "@/hooks/use-releases";
 import { crashFree } from "@/lib/data";
 
-function AppTabs({ tabs }: { tabs: ReturnType<typeof visibleAppTabs> }) {
+function AppTabs({ tabs, state }: { tabs: ReturnType<typeof visibleAppTabs>; state?: KnownApp }) {
   const params = useParams();
   return (
     <nav className="-mx-4 flex gap-1 overflow-x-auto border-b px-4">
@@ -31,6 +31,7 @@ function AppTabs({ tabs }: { tabs: ReturnType<typeof visibleAppTabs> }) {
           key={tab.to}
           to={tab.to}
           params={params}
+          state={state}
           activeOptions={{ exact: "exact" in tab }}
           className="whitespace-nowrap border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground hover:text-foreground"
           activeProps={{ className: "!border-primary !text-foreground" }}
@@ -95,7 +96,7 @@ export default function AppLayout() {
             <Pill>{known.platform}</Pill>
           </div>
         </div>
-        <AppTabs tabs={visibleAppTabs(known)} />
+        <AppTabs tabs={visibleAppTabs(known)} state={known} />
         <Pending loading error={null} />
       </div>
     );

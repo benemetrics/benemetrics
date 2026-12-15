@@ -574,7 +574,11 @@ it("opens an app from its card with its name, platform and tabs, while its own r
   const router = createMemoryRouter(
     [
       { path: "/projects/:projectId", element: <ProjectPage /> },
-      { path: "/projects/:projectId/apps/:appId", element: <AppLayout /> },
+      {
+        path: "/projects/:projectId/apps/:appId",
+        element: <AppLayout />,
+        children: [{ path: "releases", element: <p>releases page</p> }],
+      },
     ],
     { initialEntries: ["/projects/p"] },
   );
@@ -585,5 +589,9 @@ it("opens an app from its card with its name, platform and tabs, while its own r
   expect(screen.getByText("Proj")).toBeTruthy();
   expect(screen.getByRole("link", { name: "Releases" })).toBeTruthy();
   expect(screen.getByLabelText("Loading")).toBeTruthy();
+  expect(screen.queryByText("Loading app…")).toBeNull();
+  fireEvent.click(screen.getByRole("link", { name: "Releases" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/projects/p/apps/a1/releases"));
+  expect(screen.getByRole("heading", { level: 1, name: "Kept app" })).toBeTruthy();
   expect(screen.queryByText("Loading app…")).toBeNull();
 });

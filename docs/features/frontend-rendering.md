@@ -13,7 +13,9 @@ hydration and OIDC startup.
 
 A list that links to a page passes the row it already holds in the link's
 navigation state (the project cards to the project page, a project's app cards
-to the app page, an event row to the event page). The page reads it with `useKnown`, shows the name, the counts
+to the app page, an event row to the event page). The project crumb of the app
+and flags pages passes the project they loaded, so going back up the
+breadcrumbs shows the project page at once. The page reads it with `useKnown`, shows the name, the counts
 and the tabs at once, and puts an inline loader where the rest is still loading.
 The row is used only while the page's own request is running and only when its
 id is the URL's; a page opened by its URL has no row and shows its loader until

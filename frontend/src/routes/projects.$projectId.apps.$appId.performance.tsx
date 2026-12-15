@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import type { AppOutlet } from "@/hooks/use-apps";
-import { Btn, Pill, Skeleton, Stat } from "@/components/ui-kit";
+import { Btn, Skeleton, Stat } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
 import { useTransactions, useTransactionSeries, useVital } from "@/hooks/use-performance";
 import { useLive } from "@/hooks/use-live";
@@ -133,7 +133,7 @@ export default function PerformancePage() {
   const series = useTransactionSeries(app.id, tick);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const live = useLive(`/api/apps/${app.id}/events/live`, () => {
+  useLive(`/api/apps/${app.id}/events/live`, () => {
     timer.current ??= setTimeout(() => {
       timer.current = undefined;
       setTick((current) => current + 1);
@@ -163,11 +163,6 @@ export default function PerformancePage() {
   return (
     <div className="space-y-6">
       <title>{`${app.name} · Performance — benemetrics`}</title>
-      {live && (
-        <div className="flex items-center justify-end">
-          <Pill tone="primary">live</Pill>
-        </div>
-      )}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {vitals.map(({ label, hint, resource, good, poor, unit }) => (
           <Stat

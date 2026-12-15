@@ -13,9 +13,6 @@ for (const [name, content] of [
   document.head.append(meta);
 }
 
-const { getToken, setSessionTokens } = await import("@/lib/api");
-const { signOut } = await import("@/lib/oidc");
-
 const metadata = {
   issuer: "https://idp.test/realms/r",
   authorization_endpoint: "https://idp.test/realms/r/auth",
@@ -23,7 +20,18 @@ const metadata = {
   end_session_endpoint: "https://idp.test/realms/r/logout",
   jwks_uri: "https://idp.test/realms/r/certs",
 };
-globalThis.fetch = (async () => Response.json(metadata)) as unknown as typeof fetch;
+let discoveries = 0;
+globalThis.fetch = (async () => {
+  discoveries += 1;
+  return Response.json(metadata);
+}) as unknown as typeof fetch;
+
+const { getToken, setSessionTokens } = await import("@/lib/api");
+const { signOut } = await import("@/lib/oidc");
+
+it("discovers the provider once, when the module loads", () => {
+  expect(discoveries).toBe(1);
+});
 
 it("ends the provider's session so the sign out sticks", async () => {
   setSessionTokens({ idToken: "h.eyJncm91cHMiOltdfQ.s" });
@@ -38,4 +46,5 @@ it("ends the provider's session so the sign out sticks", async () => {
   expect(url.searchParams.get("post_logout_redirect_uri")).toBe("https://app.test/");
   expect(url.searchParams.get("client_id")).toBe("benemetrics");
   expect(getToken()).toBeNull();
+  expect(discoveries).toBe(1);
 });

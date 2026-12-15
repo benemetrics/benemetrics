@@ -45,9 +45,11 @@ log setup page brings the regex engine (`rregex`, a 1.2 MB wasm file) with it,
 so no other page loads it.
 
 The two fonts (Space Grotesk and JetBrains Mono, variable, Latin and Latin
-Extended) are served from `/assets/fonts`, copied by the build from the
-`@fontsource-variable` packages and declared in `frontend/src/styles.css`.
-The page asks no other origin for its fonts, and no render-blocking request
+Extended) are served from `/assets`, copied by the build from the
+`@fontsource-variable` packages with a content hash in each name, so they are
+cached for good like the other hashed assets. `frontend/src/styles.css`
+declares them under `/assets/fonts/`, and the build rewrites those URLs to the
+hashed names. The page asks no other origin for its fonts, and no render-blocking request
 leaves the server.
 
 `bun run dev` rebuilds frontend assets when frontend files change. Refresh the

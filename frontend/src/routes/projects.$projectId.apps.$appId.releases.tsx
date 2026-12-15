@@ -129,7 +129,7 @@ function SectionHead({
       <span className="rounded-sm border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
         {count}
       </span>
-      <span className="min-w-0 flex-1 font-mono text-[11px] text-muted-foreground">{note}</span>
+      <span className="w-full font-mono text-[11px] text-muted-foreground sm:w-auto sm:min-w-0 sm:flex-1">{note}</span>
     </div>
   );
 }

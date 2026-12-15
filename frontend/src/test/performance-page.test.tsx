@@ -10,6 +10,24 @@ const { default: PerformancePage } = await import(
 const { setSessionTokens } = await import("@/lib/api");
 
 const stat = { count: 1440, p50: 40, p75: 60, p95: 120, p99: 200, mean: 0.01 };
+const card = (id: string, label: string, metric: string, format: string, position: number) => ({
+  id,
+  label,
+  metric,
+  dimension: null,
+  summary: "p75",
+  format,
+  suffix: "",
+  position,
+});
+const cards = [
+  card("c1", "LCP", "lcp", "duration", 1),
+  card("c2", "INP", "inp", "duration", 2),
+  card("c3", "CLS", "cls", "number", 3),
+];
+const failing = new Set<string>();
+let lcpReads = 0;
+let cardListReads = 0;
 let finishDuration = () => {};
 let finishSeries = () => {};
 globalThis.fetch = (async (path: string) => {
@@ -35,19 +53,39 @@ globalThis.fetch = (async (path: string) => {
       finishDuration = () => resolve(Response.json({ data: [{ dimension: "GET /cart", ...stat }] }));
     });
   if (metric === "failure_rate") return Response.json({ data: [{ dimension: "GET /cart", ...stat }] });
-  if (metric === "cls") return Response.json({ error: "boom" }, { status: 500 });
-  return Response.json({ data: [{ dimension: "", ...stat, p75: metric === "lcp" ? 2100 : 80 }] });
+  if (url.pathname.endsWith("/metric-cards/reset"))
+    return Response.json([card("d1", "Defaults", "lcp", "duration", 1)]);
+  if (url.pathname.endsWith("/metric-cards")) {
+    cardListReads += 1;
+    return Response.json(cards);
+  }
+  if (url.pathname.endsWith("/metrics/stats")) {
+    if (metric === "lcp") lcpReads += 1;
+    if (failing.has(metric!)) return Response.json({ error: "boom" }, { status: 500 });
+    return Response.json({
+      data:
+        metric === "lcp"
+          ? { latest: 0, increase: 0, ...stat, p75: 2100 }
+          : metric === "inp"
+            ? { latest: 0, increase: 0, ...stat, p75: 80 }
+            : null,
+    });
+  }
+  return Response.json({ error: "unexpected" }, { status: 500 });
 }) as unknown as typeof fetch;
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  failing.clear();
+});
 
-function show() {
+function show(canWrite = false) {
   setSessionTokens({ idToken: `h.${btoa(JSON.stringify({ groups: [] }))}.s` });
   const router = createMemoryRouter(
     [
       {
         path: "/projects/:projectId/apps/:appId",
-        element: <Outlet context={{ app: { id: "a1", name: "Checkout" } }} />,
+        element: <Outlet context={{ app: { id: "a1", name: "Checkout" }, canWrite }} />,
         children: [{ path: "performance", element: <PerformancePage /> }],
       },
     ],
@@ -56,16 +94,17 @@ function show() {
   render(<RouterProvider router={router} />);
 }
 
-it("shows each vital as it arrives, while the transactions still load", async () => {
+it("shows the cards as their values arrive, while the transactions still load", async () => {
   show();
-  expect(await screen.findByText("2.1s")).toBeTruthy();
-  expect(screen.queryByText("Loading performance metrics…")).toBeNull();
+  expect(await screen.findByText("2.10 s")).toBeTruthy();
+  expect(screen.getByText("80 ms")).toBeTruthy();
+  expect(screen.getByText("—")).toBeTruthy();
   expect(screen.getByRole("status", { name: "Loading transactions" })).toBeTruthy();
 });
 
 it("fills the table when its request answers, and the chart when the series does", async () => {
   show();
-  await screen.findByText("2.1s");
+  await screen.findByText("2.10 s");
   await act(async () => finishDuration());
   expect(await screen.findByRole("cell", { name: "GET /cart" })).toBeTruthy();
   expect(screen.queryByRole("status", { name: "Loading transactions" })).toBeNull();
@@ -74,16 +113,61 @@ it("fills the table when its request answers, and the chart when the series does
   await waitFor(() => expect(screen.queryByRole("status", { name: "Loading chart" })).toBeNull());
 });
 
-it("tells a failed vital from one without samples, and offers a retry", async () => {
+it("fails one card on its own, and retries just that card", async () => {
+  failing.add("cls");
   show();
-  await screen.findByText("2.1s");
-  expect(await screen.findByRole("button", { name: "Retry CLS" })).toBeTruthy();
+  expect(await screen.findByText("2.10 s")).toBeTruthy();
+  expect(screen.getByText("80 ms")).toBeTruthy();
+  const retry = await screen.findByRole("button", { name: "Retry CLS" });
   expect(screen.queryByRole("button", { name: "Retry LCP" })).toBeNull();
+  failing.clear();
+  await act(async () => retry.click());
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Retry CLS" })).toBeNull());
+  expect(screen.getAllByText("—")).toHaveLength(1);
+});
+
+it("refetches the cards every minute, for the metrics a scrape writes without an event", async () => {
+  const everyMinute: (() => void)[] = [];
+  const setIntervalOf = globalThis.setInterval;
+  globalThis.setInterval = ((handler: () => void, delay?: number, ...args: unknown[]) =>
+    delay === 60_000
+      ? (everyMinute.push(handler), 0)
+      : setIntervalOf(handler, delay, ...args)) as typeof setInterval;
+  try {
+    lcpReads = 0;
+    show();
+    await screen.findByText("2.10 s");
+    expect(lcpReads).toBe(1);
+    expect(everyMinute).toHaveLength(1);
+    await act(async () => everyMinute[0]!());
+    await waitFor(() => expect(lcpReads).toBe(2));
+  } finally {
+    globalThis.setInterval = setIntervalOf;
+  }
+});
+
+it("shows the cards a reset returns, without reading the list again", async () => {
+  cardListReads = 0;
+  show(true);
+  await screen.findByText("2.10 s");
+  expect(cardListReads).toBe(1);
+  await act(async () => screen.getByRole("button", { name: "Edit cards" }).click());
+  await act(async () => screen.getByRole("button", { name: "Reset to defaults" }).click());
+  await act(async () => (await screen.findByRole("button", { name: "Reset" })).click());
+  expect(await screen.findByText("Defaults")).toBeTruthy();
+  expect(screen.queryByText("INP")).toBeNull();
+  expect(cardListReads).toBe(1);
+});
+
+it("hides the card editor from a reader", async () => {
+  show();
+  await screen.findByText("2.10 s");
+  expect(screen.queryByRole("button", { name: "Edit cards" })).toBeNull();
 });
 
 it("does not mark the page as live", async () => {
   show();
-  await screen.findByText("2.1s");
+  await screen.findByText("2.10 s");
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(screen.queryByText("live")).toBeNull();
 });

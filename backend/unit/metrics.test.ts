@@ -95,13 +95,9 @@ describe("metric breakdown route", () => {
       projectId,
       appIds: [appId],
       limit: 10,
-      total: false,
     });
-    await read("breakdown?metric=duration&limit=100&total=true");
-    expect(breakdown.mock.calls[1]![0]).toMatchObject({
-      limit: 100,
-      total: true,
-    });
+    await read("breakdown?metric=duration&limit=100");
+    expect(breakdown.mock.calls[1]![0]).toMatchObject({ limit: 100 });
   });
 
   it("rejects a limit out of 1..100 (400)", async () => {
@@ -113,13 +109,90 @@ describe("metric breakdown route", () => {
   });
 });
 
+describe("metric stats route", () => {
+  it("reads one metric's stats, or one of its dimensions", async () => {
+    reach();
+    const stats = spyOn(metricsDAO, "stats").mockResolvedValue(undefined);
+    const response = await read(`stats?metric=lcp&from=${from}&to=${at(HOUR)}`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ data: null });
+    expect(stats.mock.calls[0]![0]).toEqual({
+      metric: "lcp",
+      projectId,
+      appIds: [appId],
+      from,
+      to: at(HOUR),
+    });
+    await read(
+      `stats?metric=jobs&dimension=${encodeURIComponent('queue="a"')}`,
+    );
+    expect(stats.mock.calls[1]![0]).toMatchObject({
+      metric: "jobs",
+      dimension: 'queue="a"',
+    });
+  });
+
+  it("reads a dimension with commas whole, as a label set has", async () => {
+    reach();
+    const stats = spyOn(metricsDAO, "stats").mockResolvedValue(undefined);
+    for (const dimension of ['code="500",route="/pay"', "a,,b,", 'queue="a"'])
+      await read(
+        `stats?metric=jobs&dimension=${encodeURIComponent(dimension)}`,
+      );
+    expect(stats.mock.calls.map(([options]) => options.dimension)).toEqual([
+      'code="500",route="/pay"',
+      "a,,b,",
+      'queue="a"',
+    ]);
+    expect(
+      (
+        await read(
+          `stats?metric=jobs&dimension=${encodeURIComponent(`${"d,".repeat(101)}`)}`,
+        )
+      ).status,
+    ).toBe(400);
+  });
+
+  it("answers the stats the read finds", async () => {
+    reach();
+    const found = {
+      count: 4,
+      mean: 4.5,
+      p50: 4,
+      p75: 5,
+      p95: 6,
+      p99: 6,
+      latest: 6,
+      increase: 0,
+    };
+    spyOn(metricsDAO, "stats").mockResolvedValue(found);
+    expect(await (await read("stats?metric=queue_depth")).json()).toEqual({
+      data: found,
+    });
+  });
+
+  it("rejects no metric, a long metric or dimension, and an inverted range (400)", async () => {
+    reach();
+    const stats = spyOn(metricsDAO, "stats");
+    for (const query of [
+      "",
+      "metric=",
+      `metric=${"m".repeat(201)}`,
+      `metric=x&dimension=${"d".repeat(201)}`,
+      `metric=x&from=${at(HOUR)}&to=${from}`,
+    ])
+      expect((await read(`stats?${query}`)).status).toBe(400);
+    expect(stats).not.toHaveBeenCalled();
+  });
+});
+
 describe("metric route access", () => {
   it("asks for a token (401) and access to the app (404)", async () => {
-    for (const path of ["series", "breakdown"])
+    for (const path of ["series", "breakdown", "stats"])
       expect((await read(`${path}?metric=duration`)).status).toBe(401);
     signIn();
     spyOn(scopeDAO, "app").mockResolvedValue(undefined);
-    for (const path of ["series", "breakdown"])
+    for (const path of ["series", "breakdown", "stats"])
       expect((await read(`${path}?metric=duration`)).status).toBe(404);
   });
 });

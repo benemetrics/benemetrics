@@ -14,6 +14,7 @@ import { requiredRow, whereNotNull } from "db/utils";
 import type { Scope } from "../permissions/scope";
 import type { JobClaim } from "backend/jobs";
 import { jobs } from "db/schema/jobs";
+import { metricCards } from "db/schema/metric-cards";
 
 export const projectDAO = {
   create: (data: ProjectInsert) => {
@@ -149,22 +150,54 @@ export const projectDAO = {
         )
         .returning({ cursor: jobs.cursor }),
     );
+    const fresh = db.$with("fresh").as(
+      db
+        .select({
+          sourceId: sql<string>`${page.sourceId}`.as("fresh_source_id"),
+          id: sql<string>`uuidv7()`.as("id"),
+          projectId: sql<string>`${target.targetId}`.as("project_id"),
+          name: page.name,
+          platform: page.platform,
+        })
+        .from(page)
+        .crossJoin(target)
+        .crossJoin(moved)
+        .orderBy(page.sourceId),
+    );
     const copies = db.$with("copies").as(
-      db.insert(apps).select(
+      db
+        .insert(apps)
+        .select(
+          db
+            .select({
+              id: fresh.id,
+              projectId: fresh.projectId,
+              name: fresh.name,
+              platform: fresh.platform,
+            })
+            .from(fresh),
+        )
+        .returning({ id: apps.id }),
+    );
+    const cards = db.$with("cards").as(
+      db.insert(metricCards).select(
         db
           .select({
-            projectId: sql<string>`${target.targetId}`.as("project_id"),
-            name: page.name,
-            platform: page.platform,
+            appId: fresh.id,
+            position: metricCards.position,
+            label: metricCards.label,
+            metric: metricCards.metric,
+            dimension: metricCards.dimension,
+            summary: metricCards.summary,
+            format: metricCards.format,
+            suffix: metricCards.suffix,
           })
-          .from(page)
-          .crossJoin(target)
-          .crossJoin(moved)
-          .orderBy(page.sourceId),
+          .from(fresh)
+          .innerJoin(metricCards, eq(metricCards.appId, fresh.sourceId)),
       ),
     );
     return db
-      .with(page, target, moved, copies)
+      .with(page, target, moved, fresh, copies, cards)
       .select({ cursor: moved.cursor })
       .from(moved)
       .then(([row]) => row?.cursor ?? undefined);

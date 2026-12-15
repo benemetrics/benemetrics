@@ -24,23 +24,16 @@ export interface TransactionSeries {
   p50: (number | null)[];
 }
 
-const vitalValue = {
-  lcp: (value: number) => Math.round((value / 1000) * 100) / 100,
-  inp: (value: number) => Math.round(value),
-  cls: (value: number) => Math.round(value * 100) / 100,
-};
-
 async function fetchBreakdown(
   appId: string,
   metric: string,
   from: string,
   to: string,
   signal: AbortSignal,
-  total = false,
 ): Promise<PerfBreakdownRow[]> {
   const response = await call(
     metrics(appId).breakdown.get({
-      query: { metric, from, to, limit: 100, total: total ? "true" : "false" },
+      query: { metric, from, to, limit: 100 },
       ...abortable(signal),
     }),
   );
@@ -62,17 +55,6 @@ async function fetchTransactionSeries(
   return response.points;
 }
 
-async function fetchVitalP75(
-  appId: string,
-  metric: string,
-  from: string,
-  to: string,
-  signal: AbortSignal,
-): Promise<number | null> {
-  const [row] = await fetchBreakdown(appId, metric, from, to, signal, true);
-  return row && row.count > 0 ? row.p75 : null;
-}
-
 const windowOf = () => {
   const to = new Date();
   return {
@@ -81,18 +63,6 @@ const windowOf = () => {
     to: to.toISOString(),
   };
 };
-
-export function useVital(appId: string, metric: keyof typeof vitalValue, tick: number) {
-  return useResource(
-    async (signal) => {
-      const { from, to } = windowOf();
-      const value = await fetchVitalP75(appId, metric, from, to, signal);
-      return value === null ? null : vitalValue[metric](value);
-    },
-    [appId, metric, tick],
-    { fallbackError: "Failed to load the vital." },
-  );
-}
 
 export function useTransactions(appId: string, tick: number) {
   return useResource(

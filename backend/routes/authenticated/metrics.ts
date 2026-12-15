@@ -116,6 +116,38 @@ export const metricsRoutes = new Elysia<"/metrics", AppScoped>({
     },
   )
   .get(
+    "/stats",
+    async ({ query, app }) => {
+      const range = resolveRange(query);
+      if (range instanceof ElysiaCustomStatusResponse) return range;
+      return {
+        data:
+          (await metricsDAO.stats({
+            metric: query.metric,
+            projectId: app.projectId,
+            appIds: [app.id],
+            ...(query.dimension !== undefined && {
+              dimension: query.dimension,
+            }),
+            from: range.from,
+            to: range.to,
+          })) ?? null,
+      };
+    },
+    {
+      query: arktype({
+        metric: "0 < string <= 200",
+        "dimension?": arktype("string | string[]")
+          .pipe((dimension) =>
+            typeof dimension === "string" ? dimension : dimension.join(","),
+          )
+          .to("string <= 200"),
+        from: "string.date.iso?",
+        to: "string.date.iso?",
+      }),
+    },
+  )
+  .get(
     "/breakdown",
     async ({ query, app }) => {
       const range = resolveRange(query);
@@ -134,7 +166,6 @@ export const metricsRoutes = new Elysia<"/metrics", AppScoped>({
         from,
         to,
         limit,
-        total: query.total === "true",
       });
       return { data };
     },
@@ -142,7 +173,6 @@ export const metricsRoutes = new Elysia<"/metrics", AppScoped>({
       query: arktype({
         ...readQuery,
         limit: "string.integer.parse?",
-        total: "'true' | 'false'?",
       }),
     },
   );

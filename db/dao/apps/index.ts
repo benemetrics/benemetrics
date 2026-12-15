@@ -13,7 +13,13 @@ import {
 } from "db/schema/apps";
 import { activeProjects } from "db/schema/project";
 import { issues } from "db/schema/issues";
-import type { ScrapeConfig } from "shared/apps";
+import { metricCards } from "db/schema/metric-cards";
+import type { Platform, ScrapeConfig } from "shared/apps";
+import {
+  defaultMetricCards,
+  type CardFormat,
+  type CardSummary,
+} from "shared/metric-cards";
 import { eq, and, asc, gt, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { requiredRow, whereNotNull } from "db/utils";
@@ -31,22 +37,53 @@ const activeAppPublicFields = {
 };
 
 export const appDAO = {
-  create: (data: Pick<AppInsert, "projectId" | "name" | "platform">) =>
-    db
-      .insert(apps)
-      .select(
+  create: (data: Pick<AppInsert, "projectId" | "name" | "platform">) => {
+    const app = db.$with("app").as(
+      db
+        .insert(apps)
+        .select(
+          db
+            .select({
+              projectId: activeProjects.id,
+              name: sql<string>`${data.name}`.as("name"),
+              platform: sql<string>`${data.platform}`.as("platform"),
+            })
+            .from(activeProjects)
+            .where(eq(activeProjects.id, data.projectId))
+            .for("share"),
+        )
+        .returning({
+          ...appPublicFields,
+          publicKey: hexKey(apps.publicKey).as("publicKey"),
+        }),
+    );
+    const cards = db.$with("cards").as(
+      db.insert(metricCards).select(
         db
           .select({
-            projectId: activeProjects.id,
-            name: sql<string>`${data.name}`.as("name"),
-            platform: sql<string>`${data.platform}`.as("platform"),
+            appId: app.id,
+            position: sql<number>`defaults.ordinality`.as("position"),
+            label: sql<string>`defaults.card->>'label'`.as("label"),
+            metric: sql<string>`defaults.card->>'metric'`.as("metric"),
+            dimension: sql<string | null>`defaults.card->>'dimension'`.as(
+              "dimension",
+            ),
+            summary: sql<CardSummary>`defaults.card->>'summary'`.as("summary"),
+            format: sql<CardFormat>`defaults.card->>'format'`.as("format"),
+            suffix: sql<string>`defaults.card->>'suffix'`.as("suffix"),
           })
-          .from(activeProjects)
-          .where(eq(activeProjects.id, data.projectId))
-          .for("share"),
-      )
-      .returning(appPublicFields)
-      .then(([row]) => row),
+          .from(app)
+          .crossJoin(
+            sql`jsonb_array_elements(${JSON.stringify(defaultMetricCards[data.platform as Platform])}::text::jsonb) with ordinality as defaults(card, ordinality)`,
+          ),
+      ),
+    );
+    return db
+      .with(app, cards)
+      .select()
+      .from(app)
+      .then(([row]) => row);
+  },
 
   findById: (id: string) =>
     db

@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import type { AppOutlet } from "@/hooks/use-apps";
-import { Btn, Skeleton, Stat } from "@/components/ui-kit";
+import { Btn, Skeleton } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
-import { useTransactions, useTransactionSeries, useVital } from "@/hooks/use-performance";
+import { useTransactions, useTransactionSeries } from "@/hooks/use-performance";
+import { useMetricCards } from "@/hooks/use-metric-cards";
+import { MetricCardsRow } from "@/components/metric-cards";
 import { useLive } from "@/hooks/use-live";
 
 function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | null)[] }) {
@@ -19,7 +21,7 @@ function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | nul
   const first = p95.findIndex((v) => v !== null);
   const last = p95.length - 1 - [...p95].reverse().findIndex((v) => v !== null);
   const ms = (v: number | null | undefined) => (v == null ? "—" : `${v}ms`);
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(max * f));
+  const ticks = [...new Set([0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(max * f)))];
   const hourLabel = (i: number) => (i === n - 1 ? "now" : `-${n - 1 - i}h`);
   return (
     <div className="mt-3">
@@ -124,15 +126,17 @@ function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | nul
 }
 
 export default function PerformancePage() {
-  const { app } = useOutletContext<AppOutlet>();
+  const { app, canWrite } = useOutletContext<AppOutlet>();
   const [tick, setTick] = useState(0);
-  const lcp = useVital(app.id, "lcp", tick);
-  const inp = useVital(app.id, "inp", tick);
-  const cls = useVital(app.id, "cls", tick);
+  const cards = useMetricCards(app.id);
   const transactions = useTransactions(app.id, tick);
   const series = useTransactionSeries(app.id, tick);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    const everyMinute = setInterval(() => setTick((current) => current + 1), 60_000);
+    return () => clearInterval(everyMinute);
+  }, []);
   useLive(`/api/apps/${app.id}/events/live`, () => {
     timer.current ??= setTimeout(() => {
       timer.current = undefined;
@@ -145,48 +149,29 @@ export default function PerformancePage() {
   const tx = rows.find((t) => t.name === selected) ?? rows[0];
   const waiting = transactions.loading && !transactions.data;
 
-  const vital = (v: number | null | undefined, good: number, poor: number) =>
-    v == null
-      ? "text-muted-foreground"
-      : v <= good
-        ? "text-success"
-        : v <= poor
-          ? "text-warning"
-          : "text-destructive";
-
-  const vitals = [
-    { label: "LCP", hint: "Largest paint", resource: lcp, good: 2.5, poor: 4, unit: "s" },
-    { label: "INP", hint: "Interaction delay", resource: inp, good: 200, poor: 500, unit: "ms" },
-    { label: "CLS", hint: "Layout shift", resource: cls, good: 0.1, poor: 0.25, unit: "" },
-  ];
-
   return (
     <div className="space-y-6">
       <title>{`${app.name} · Performance — benemetrics`}</title>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {vitals.map(({ label, hint, resource, good, poor, unit }) => (
-          <Stat
-            key={label}
-            label={label}
-            value={
-              resource.loading && resource.data === null ? (
-                <span role="status" aria-label={`Loading ${label}`}>
-                  <Skeleton className="my-1 h-6 w-16" />
-                </span>
-              ) : resource.error ? (
-                <Btn aria-label={`Retry ${label}`} onClick={resource.reload}>
-                  Retry
-                </Btn>
-              ) : (
-                <span className={vital(resource.data, good, poor)}>
-                  {resource.data == null ? "—" : `${resource.data}${unit}`}
-                </span>
-              )
-            }
-            hint={hint}
-          />
-        ))}
-      </div>
+      {cards.error ? (
+        <div role="alert" className="panel space-y-3 p-4 text-sm text-destructive">
+          <p>{cards.error}</p>
+          <Btn onClick={cards.reload}>Retry</Btn>
+        </div>
+      ) : cards.data === null ? (
+        <div role="status" aria-label="Loading cards" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {Array.from({ length: 3 }, (_, index) => (
+            <Skeleton key={index} className="h-20 w-full" />
+          ))}
+        </div>
+      ) : (
+        <MetricCardsRow
+          appId={app.id}
+          cards={cards.data}
+          tick={tick}
+          canWrite={canWrite}
+          onChange={(next) => (next ? cards.mutate(() => next) : cards.reload())}
+        />
+      )}
 
       <section className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
         <div className="panel overflow-x-auto">

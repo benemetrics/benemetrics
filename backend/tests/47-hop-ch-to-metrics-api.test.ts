@@ -10,6 +10,7 @@
 
 import { describe, it, expect } from "bun:test";
 import { metricsDAO } from "clickhouse";
+import type { MetricStats } from "shared/metric-cards";
 import {
   ADMIN_HEADERS,
   handleFetch as fetch,
@@ -268,10 +269,10 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
 
     const from = new Date(base - 10 * 60_000).toISOString();
     const to = new Date(base + 60_000).toISOString();
-    const breakdown = async (appId: string, limit?: number, total = false) =>
+    const breakdown = async (appId: string, limit?: number) =>
       (await (
         await fetch(
-          `${TEST_ORIGIN}/api/apps/${appId}/metrics/breakdown?metric=duration&from=${from}&to=${to}&total=${total}${limit ? `&limit=${limit}` : ""}`,
+          `${TEST_ORIGIN}/api/apps/${appId}/metrics/breakdown?metric=duration&from=${from}&to=${to}${limit ? `&limit=${limit}` : ""}`,
           { headers: ADMIN_HEADERS },
         )
       ).json()) as BreakdownBody;
@@ -306,22 +307,83 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
       },
     ]);
 
-    // `total` folds every dimension of the scope into one row.
-    const total = await breakdown(app.appId, undefined, true);
-    expect(total.data).toHaveLength(1);
-    expect(total.data[0]).toMatchObject({
-      dimension: "",
-      count: 4,
-      mean: 27.5,
-    });
-    expect(total.data[0]!.p75).toBeCloseTo(35);
     // No samples: no row (not a row of NaN quantiles).
     const empty = (await (
       await fetch(
-        `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/breakdown?metric=no_such_metric&total=true`,
+        `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/breakdown?metric=no_such_metric`,
         { headers: ADMIN_HEADERS },
       )
     ).json()) as BreakdownBody;
     expect(empty.data).toEqual([]);
+  }, 20000);
+
+  it("reads one metric's stats, whole or of one dimension", async () => {
+    const app = await startTestApp("service");
+    const base = Math.floor(Date.now() / 60_000) * 60_000 - 10 * 60_000;
+    // Four scrapes a minute apart, each with its own eventId and receivedAt.
+    const scrapes: Array<Array<[string, string, number]>> = [
+      [
+        ["jobs_total", 'queue="a"', 10],
+        ["jobs_total", 'queue="b"', 1],
+      ],
+      [
+        ["jobs_total", 'queue="a"', 15],
+        ["jobs_total", 'queue="b"', 4],
+      ],
+      [
+        ["jobs_total", 'queue="a"', 3],
+        ["queue_depth", 'code="500",route="/pay"', 5],
+        ["queue_depth", 'queue="b"', 7],
+      ],
+      [
+        ["jobs_total", 'queue="a"', 8],
+        ["queue_depth", 'code="500",route="/pay"', 2],
+        ["queue_depth", 'queue="b"', 4],
+      ],
+    ];
+    await metricsDAO.insert(
+      scrapes.flatMap((samples, index) => {
+        const eventId = crypto.randomUUID();
+        const receivedAt = new Date(base + index * 60_000).toISOString();
+        return samples.map(([metric, dimension, value]) => ({
+          projectId: app.projectId,
+          appId: app.appId,
+          eventId,
+          metric,
+          value,
+          dimension,
+          tags: {},
+          receivedAt,
+        }));
+      }),
+    );
+    const stats = async (metric: string, dimension?: string) => {
+      const response = await fetch(
+        `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/stats?metric=${metric}${
+          dimension === undefined
+            ? ""
+            : `&dimension=${encodeURIComponent(dimension)}`
+        }&from=${new Date(base - 60_000).toISOString()}&to=${new Date().toISOString()}`,
+        { headers: ADMIN_HEADERS },
+      );
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { data: MetricStats | null }).data;
+    };
+
+    // A drop (15 -> 3) is a counter reset: 5 + 3 + 5 on "a", 3 on "b".
+    expect((await stats("jobs_total"))?.increase).toBe(16);
+    expect((await stats("jobs_total", 'queue="a"'))?.increase).toBe(13);
+    // Every dimension: the last scrape's values sum, and so do the others.
+    expect(await stats("queue_depth")).toMatchObject({
+      count: 4,
+      mean: 4.5,
+      latest: 6,
+    });
+    expect(
+      (await stats("queue_depth", 'code="500",route="/pay"'))?.latest,
+    ).toBe(2);
+    // No samples: null, not a row of NaN.
+    expect(await stats("lcp")).toBeNull();
+    expect(await stats("queue_depth", 'queue="none"')).toBeNull();
   }, 20000);
 });

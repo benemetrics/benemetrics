@@ -396,16 +396,30 @@ describe("parsePrometheusText", () => {
       "# HELP checkout_orders_total Total orders.",
       "# TYPE checkout_orders_total counter",
       'checkout_orders_total{route="/pay",code="200"} 42 1395066363000',
+      'checkout_orders_total{code="500",route="/pay"} 3',
       "checkout_temp_celsius 23.5",
       "",
     ]);
+    // Each label set is its own dimension, in label-name order.
     expect(samples).toEqual([
       {
         metric: "checkout_orders_total",
         value: 42,
+        dimension: 'code="200",route="/pay"',
         tags: { route: "/pay", code: "200" },
       },
-      { metric: "checkout_temp_celsius", value: 23.5, tags: {} },
+      {
+        metric: "checkout_orders_total",
+        value: 3,
+        dimension: 'code="500",route="/pay"',
+        tags: { route: "/pay", code: "500" },
+      },
+      {
+        metric: "checkout_temp_celsius",
+        value: 23.5,
+        dimension: "",
+        tags: {},
+      },
     ]);
   });
 

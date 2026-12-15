@@ -232,7 +232,8 @@ export function MetricCardsRow({
   cards: MetricCard[];
   tick: number;
   canWrite: boolean;
-  onChange: () => void;
+  /** The cards a write returned (a reset), else none: read the list again. */
+  onChange: (cards?: MetricCard[]) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<{ card?: MetricCard } | null>(null);
@@ -243,11 +244,12 @@ export function MetricCardsRow({
   const run = async (write: () => Promise<unknown>) => {
     setError(null);
     try {
-      await write();
+      const result = await write();
+      onChange(Array.isArray(result) ? result : undefined);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Failed to change the cards.");
+      onChange();
     }
-    onChange();
   };
   const move = (card: MetricCard, before?: MetricCard, after?: MetricCard) =>
     run(() =>

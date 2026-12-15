@@ -28,7 +28,9 @@ export function formatCardValue(
   if (value === null) return "—";
   switch (card.format) {
     case "duration":
-      return value < 1000 ? `${Math.round(value)} ms` : `${(value / 1000).toFixed(2)} s`;
+      return Math.round(value) < 1000
+        ? `${Math.round(value)} ms`
+        : `${(value / 1000).toFixed(2)} s`;
     case "percent":
       return `${Math.round(value * 10_000) / 100}%`;
     case "number":

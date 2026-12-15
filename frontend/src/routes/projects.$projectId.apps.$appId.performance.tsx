@@ -169,7 +169,7 @@ export default function PerformancePage() {
           cards={cards.data}
           tick={tick}
           canWrite={canWrite}
-          onChange={cards.reload}
+          onChange={(next) => (next ? cards.mutate(() => next) : cards.reload())}
         />
       )}
 

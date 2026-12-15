@@ -27,6 +27,7 @@ const cards = [
 ];
 const failing = new Set<string>();
 let lcpReads = 0;
+let cardListReads = 0;
 let finishDuration = () => {};
 let finishSeries = () => {};
 globalThis.fetch = (async (path: string) => {
@@ -52,7 +53,12 @@ globalThis.fetch = (async (path: string) => {
       finishDuration = () => resolve(Response.json({ data: [{ dimension: "GET /cart", ...stat }] }));
     });
   if (metric === "failure_rate") return Response.json({ data: [{ dimension: "GET /cart", ...stat }] });
-  if (url.pathname.endsWith("/metric-cards")) return Response.json(cards);
+  if (url.pathname.endsWith("/metric-cards/reset"))
+    return Response.json([card("d1", "Defaults", "lcp", "duration", 1)]);
+  if (url.pathname.endsWith("/metric-cards")) {
+    cardListReads += 1;
+    return Response.json(cards);
+  }
   if (url.pathname.endsWith("/metrics/stats")) {
     if (metric === "lcp") lcpReads += 1;
     if (failing.has(metric!)) return Response.json({ error: "boom" }, { status: 500 });
@@ -73,13 +79,13 @@ afterEach(() => {
   failing.clear();
 });
 
-function show() {
+function show(canWrite = false) {
   setSessionTokens({ idToken: `h.${btoa(JSON.stringify({ groups: [] }))}.s` });
   const router = createMemoryRouter(
     [
       {
         path: "/projects/:projectId/apps/:appId",
-        element: <Outlet context={{ app: { id: "a1", name: "Checkout" } }} />,
+        element: <Outlet context={{ app: { id: "a1", name: "Checkout" }, canWrite }} />,
         children: [{ path: "performance", element: <PerformancePage /> }],
       },
     ],
@@ -138,6 +144,19 @@ it("refetches the cards every minute, for the metrics a scrape writes without an
   } finally {
     globalThis.setInterval = setIntervalOf;
   }
+});
+
+it("shows the cards a reset returns, without reading the list again", async () => {
+  cardListReads = 0;
+  show(true);
+  await screen.findByText("2.10 s");
+  expect(cardListReads).toBe(1);
+  await act(async () => screen.getByRole("button", { name: "Edit cards" }).click());
+  await act(async () => screen.getByRole("button", { name: "Reset to defaults" }).click());
+  await act(async () => (await screen.findByRole("button", { name: "Reset" })).click());
+  expect(await screen.findByText("Defaults")).toBeTruthy();
+  expect(screen.queryByText("INP")).toBeNull();
+  expect(cardListReads).toBe(1);
 });
 
 it("hides the card editor from a reader", async () => {

@@ -30,6 +30,8 @@ describe("formatCardValue", () => {
   it("formats durations, ratios and numbers", () => {
     expect(formatCardValue({ format: "duration", suffix: "" }, 380.4)).toBe("380 ms");
     expect(formatCardValue({ format: "duration", suffix: "" }, 2512)).toBe("2.51 s");
+    expect(formatCardValue({ format: "duration", suffix: "" }, 999.4)).toBe("999 ms");
+    expect(formatCardValue({ format: "duration", suffix: "" }, 999.6)).toBe("1.00 s");
     expect(formatCardValue({ format: "percent", suffix: "" }, 0.01234)).toBe("1.23%");
     expect(formatCardValue({ format: "number", suffix: "req" }, 1234)).toBe("1.23K req");
     expect(formatCardValue({ format: "number", suffix: "" }, 0.05)).toBe("0.05");

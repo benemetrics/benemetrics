@@ -2,6 +2,30 @@ import { useEffect, useRef, useState } from "react";
 import { MonitorPlay, X } from "lucide-react";
 import "rrweb-player/dist/style.css";
 import { useReplay, type RrwebEvent } from "@/hooks/use-replay";
+import { Btn } from "@/components/ui-kit";
+
+export function ReplayCard({ detail, onWatch }: { detail: string; onWatch: () => void }) {
+  return (
+    <section>
+      <h3 className="mb-2 font-mono text-xs uppercase tracking-wider text-muted-foreground">
+        Session replay
+      </h3>
+      <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-code p-3">
+        <div className="flex h-12 w-16 shrink-0 items-center justify-center rounded-sm border border-primary/40 bg-primary/10 text-primary">
+          <MonitorPlay className="h-5 w-5" aria-hidden />
+        </div>
+        <div className="min-w-0 flex-1 font-mono text-xs">
+          <div className="font-semibold">rrweb recording</div>
+          <div className="text-muted-foreground">{detail}</div>
+        </div>
+        <Btn variant="primary" onClick={onWatch}>
+          <MonitorPlay className="h-4 w-4" />
+          Watch replay
+        </Btn>
+      </div>
+    </section>
+  );
+}
 
 export function ReplaySheet({
   open,

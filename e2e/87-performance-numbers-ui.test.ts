@@ -145,8 +145,8 @@ describe("Performance page numbers", () => {
 
   it("shows the web vitals' p75", async () => {
     const text = (await bodyText(view)).replace(/\s+/g, " ");
-    expect(text).toContain("LCP 3s");
-    expect(text).toContain("INP 150ms");
+    expect(text).toContain("LCP 3.00 s");
+    expect(text).toContain("INP 150 ms");
     expect(text).toContain("CLS 0.05");
   }, 30000);
 });

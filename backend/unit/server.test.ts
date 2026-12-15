@@ -66,6 +66,16 @@ describe("server", () => {
     expect(revalidated.status).toBe(304);
   });
 
+  it("caches the fonts for good", async () => {
+    const fonts = readdirSync(new URL("../../dist/assets", import.meta.url).pathname, { recursive: true }).map(String).filter((name) => name.endsWith(".woff2"));
+    expect(fonts.length).toBeGreaterThan(0);
+    for (const font of fonts) {
+      const response = await fetch(`${origin}/assets/${font}`);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    }
+  });
+
   it("supports HEAD for page requests", async () => {
     const response = await fetch(`${origin}/overview`, { method: "HEAD" });
     expect(response.status).toBe(200);

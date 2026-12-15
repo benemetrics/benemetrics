@@ -1,5 +1,5 @@
 import tailwind from "bun-plugin-tailwind";
-import { cp, mkdir, watch } from "node:fs/promises";
+import { cp, mkdir, readdir, watch } from "node:fs/promises";
 
 async function build() {
   await mkdir("dist/assets", { recursive: true });
@@ -19,11 +19,18 @@ async function build() {
     if (!process.argv.includes("--watch")) process.exit(1);
     return;
   }
-  for (const family of ["space-grotesk", "jetbrains-mono"])
-    await cp(`frontend/node_modules/@fontsource-variable/${family}/files`, "dist/assets/fonts", {
-      recursive: true,
-      filter: (path) => !/\.woff2?$/.test(path) || /-latin(-ext)?-wght-normal\.woff2$/.test(path),
-    });
+  let css = await Bun.file("dist/assets/main.css").text();
+  for (const family of ["space-grotesk", "jetbrains-mono"]) {
+    const dir = `frontend/node_modules/@fontsource-variable/${family}/files`;
+    for (const name of await readdir(dir)) {
+      if (!/-latin(-ext)?-wght-normal\.woff2$/.test(name)) continue;
+      const bytes = await Bun.file(`${dir}/${name}`).bytes();
+      const hashed = name.replace(".woff2", `-${Bun.hash(bytes).toString(36).padStart(8, "0")}.woff2`);
+      await Bun.write(`dist/assets/${hashed}`, bytes);
+      css = css.replaceAll(`/assets/fonts/${name}`, `/assets/${hashed}`);
+    }
+  }
+  await Bun.write("dist/assets/main.css", css);
   await cp("frontend/public", "dist/public", { recursive: true });
   await cp("frontend/public/favicon.ico", "dist/assets/favicon.ico");
 }

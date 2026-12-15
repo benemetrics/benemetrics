@@ -53,27 +53,28 @@ export function RootLayout() {
               <Settings className="h-4 w-4" />
             </Link>
             <NotificationBell />
-            <div ref={menu} className="group flex items-center gap-1">
+            <div
+              ref={menu}
+              className="group flex h-7 items-center overflow-hidden rounded-full bg-accent text-accent-foreground"
+            >
               <button
                 type="button"
                 onClick={() => setOpen((value) => !value)}
                 aria-label={label ?? "Account"}
                 aria-expanded={open}
-                className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-accent-foreground"
+                className="flex h-7 w-7 shrink-0 items-center justify-center"
               >
                 {initials}
               </button>
-              <div className={`group-hover:block ${open ? "block" : "hidden"}`}>
-                <button
-                  type="button"
-                  onClick={signOut}
-                  title={label ? `Sign out ${label}` : "Sign out"}
-                  aria-label="Sign out"
-                  className="flex h-7 w-7 items-center justify-center rounded-md border bg-background hover:bg-destructive hover:text-destructive-foreground"
-                >
-                  <LogOut className="h-4 w-4" />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={signOut}
+                title={label ? `Sign out ${label}` : "Sign out"}
+                aria-label="Sign out"
+                className={`flex h-7 shrink-0 items-center justify-center overflow-hidden transition-[width] duration-200 hover:bg-destructive hover:text-destructive-foreground focus-visible:w-7 group-hover:w-7 ${open ? "w-7" : "w-0"}`}
+              >
+                <LogOut className="h-4 w-4 shrink-0" />
+              </button>
             </div>
           </div>
         </div>

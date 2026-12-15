@@ -22,19 +22,19 @@ const open = () => {
 
 it("shows the sign out icon on hover, and a tap on the avatar toggles it", () => {
   const avatar = open();
-  const signOutBox = screen.getByRole("button", { name: "Sign out" }).parentElement!;
+  const signOut = screen.getByRole("button", { name: "Sign out" });
   expect(avatar.textContent).toBe("AL");
   expect(avatar.getAttribute("aria-expanded")).toBe("false");
-  expect(signOutBox.className).toContain("group-hover:block");
-  expect(signOutBox.className).toContain("hidden");
+  expect(signOut.className).toContain("group-hover:w-7");
+  expect(signOut.className).toContain("w-0");
 
   fireEvent.click(avatar);
   expect(avatar.getAttribute("aria-expanded")).toBe("true");
-  expect(signOutBox.className).not.toContain("hidden");
+  expect(signOut.className).not.toContain("w-0");
 
   fireEvent.click(avatar);
   expect(avatar.getAttribute("aria-expanded")).toBe("false");
-  expect(signOutBox.className).toContain("hidden");
+  expect(signOut.className).toContain("w-0");
 });
 
 it("closes the sign out icon on a tap elsewhere", () => {

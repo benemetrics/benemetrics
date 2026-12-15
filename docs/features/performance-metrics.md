@@ -187,8 +187,9 @@ as each page of apps is copied, not the source apps' cards.
 The page reads the app's live events stream (`GET /api/apps/:appId/events/live`)
 and, on each line, refetches every card, the transactions and the series,
 throttled to once per 2 seconds. A refetch keeps the current numbers on screen
-until it lands. A scrape writes no event, so a card on scraped metrics only
-moves when the app also ingests events, or on a reload.
+until it lands. A scrape writes no event, so the page also refetches the same
+three every minute (the default scrape interval): a card on scraped metrics is
+at most about a minute behind.
 
 ## Alerts
 

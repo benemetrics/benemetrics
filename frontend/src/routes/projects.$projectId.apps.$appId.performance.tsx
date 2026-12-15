@@ -133,6 +133,10 @@ export default function PerformancePage() {
   const series = useTransactionSeries(app.id, tick);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    const everyMinute = setInterval(() => setTick((current) => current + 1), 60_000);
+    return () => clearInterval(everyMinute);
+  }, []);
   useLive(`/api/apps/${app.id}/events/live`, () => {
     timer.current ??= setTimeout(() => {
       timer.current = undefined;

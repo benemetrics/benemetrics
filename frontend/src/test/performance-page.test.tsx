@@ -26,6 +26,7 @@ const cards = [
   card("c3", "CLS", "cls", "number", 3),
 ];
 const failing = new Set<string>();
+let lcpReads = 0;
 let finishDuration = () => {};
 let finishSeries = () => {};
 globalThis.fetch = (async (path: string) => {
@@ -53,6 +54,7 @@ globalThis.fetch = (async (path: string) => {
   if (metric === "failure_rate") return Response.json({ data: [{ dimension: "GET /cart", ...stat }] });
   if (url.pathname.endsWith("/metric-cards")) return Response.json(cards);
   if (url.pathname.endsWith("/metrics/stats")) {
+    if (metric === "lcp") lcpReads += 1;
     if (failing.has(metric!)) return Response.json({ error: "boom" }, { status: 500 });
     return Response.json({
       data:
@@ -116,6 +118,26 @@ it("fails one card on its own, and retries just that card", async () => {
   await act(async () => retry.click());
   await waitFor(() => expect(screen.queryByRole("button", { name: "Retry CLS" })).toBeNull());
   expect(screen.getAllByText("—")).toHaveLength(1);
+});
+
+it("refetches the cards every minute, for the metrics a scrape writes without an event", async () => {
+  const everyMinute: (() => void)[] = [];
+  const setIntervalOf = globalThis.setInterval;
+  globalThis.setInterval = ((handler: () => void, delay?: number, ...args: unknown[]) =>
+    delay === 60_000
+      ? (everyMinute.push(handler), 0)
+      : setIntervalOf(handler, delay, ...args)) as typeof setInterval;
+  try {
+    lcpReads = 0;
+    show();
+    await screen.findByText("2.10 s");
+    expect(lcpReads).toBe(1);
+    expect(everyMinute).toHaveLength(1);
+    await act(async () => everyMinute[0]!());
+    await waitFor(() => expect(lcpReads).toBe(2));
+  } finally {
+    globalThis.setInterval = setIntervalOf;
+  }
 });
 
 it("hides the card editor from a reader", async () => {

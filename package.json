@@ -12,6 +12,8 @@
     "test:e2e": "NODE_ENV=production bun run build:frontend && bun test --parallel=1 --timeout=30000 --preload ./e2e/preload.ts e2e/",
     "dev": "bun frontend/build.ts && (bun frontend/build.ts --watch & frontend_watcher=$!; trap \"kill $frontend_watcher\" EXIT; bun --hot backend/index.ts)",
     "start": "bun run build:frontend && bun backend/index.ts",
+    "demo:seed": "bun scripts/demo/seed.ts",
+    "demo:publish": "bun scripts/demo/publish.ts",
     "postinstall": "bun install --cwd frontend --silent",
     "build": "bun -e 'import { rm } from \"node:fs/promises\"; await rm(\"dist\", { recursive: true, force: true });' && NODE_ENV=production bun run build:frontend && NODE_ENV=production bun -e 'const r = await Bun.build({ entrypoints: [\"./backend/index.ts\", \"./backend/consumer-entry.ts\"], outdir: \"dist\", target: \"bun\", minify: true, external: [\"crypto\"] }); if (!r.success) { for (const l of r.logs) console.error(l); process.exit(1); }'",
     "docker:stress": "docker compose -f docker-compose.yml -f docker-compose.stress.yml up -d",

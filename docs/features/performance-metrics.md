@@ -38,7 +38,10 @@ backend's cron (`METRICS_SCRAPER_CRON`, every minute by default) when due. The
 text exposition format is parsed line by line from the stream: comments,
 `_bucket` series, non-finite values and names outside the configured prefixes
 are skipped, a line over 64 KiB aborts the scrape, and at most 1000 samples are
-kept per scrape. A scrape's samples share one `eventId` and `receivedAt`.
+kept per scrape. A scrape's samples share one `eventId` and `receivedAt`. A
+scrape that fails (a refused address, a timeout, a non-2xx status, an aborted
+body) is logged as `[metrics] scrape failed for <appId>: <reason>`, without the
+URL, which may carry a token; the app is tried again at its next due time.
 
 Each sample's `dimension` is its label set, sorted by label name
 (`code="500",route="/pay"`). The store collapses rows that share a sort key,

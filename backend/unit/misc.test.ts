@@ -4,7 +4,7 @@
  * parsing, channel redaction, the egress guard, the log regex gate, the
  * scrape schedule and ClickHouse parameter composition.
  */
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect, spyOn } from "bun:test";
 import {
   assertTargetingRules,
   assertValue,
@@ -21,7 +21,13 @@ import {
   isDisallowedLiteral,
 } from "../domain/egress";
 import { checkLogRegex, parseInput } from "shared/log-pipeline";
-import { linesOf, parsePrometheusText } from "../domain/prometheus";
+import { appServiceDAO } from "db/dao/apps";
+import * as egress from "../domain/egress";
+import {
+  linesOf,
+  parsePrometheusText,
+  scrapeDueTargets,
+} from "../domain/prometheus";
 import { mergeParams, raw, where } from "clickhouse/params";
 
 describe("flag validation", () => {
@@ -467,6 +473,35 @@ describe("parsePrometheusText", () => {
     }
     expect(await parsePrometheusText(endless())).toHaveLength(1000);
     expect(read).toBe(1000);
+  });
+});
+
+describe("scrapeDueTargets", () => {
+  it("logs why a scrape failed, without the target's URL", async () => {
+    const url = "http://exporter.internal/metrics?token=secret";
+    const target = (id: string) => ({
+      id,
+      projectId: "p",
+      config: { url, frequency: 60, prefixes: [] },
+    });
+    spyOn(appServiceDAO, "claimDueScrapes")
+      .mockResolvedValueOnce([target("a"), target("b"), target("c")])
+      .mockResolvedValue([]);
+    spyOn(egress, "fetchEgress")
+      .mockResolvedValueOnce(new Response("down", { status: 500 }))
+      .mockRejectedValueOnce(new Error("egress denied: invalid URL"))
+      .mockResolvedValueOnce(
+        new Response("x".repeat(70_000), { status: 200 }),
+      );
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+
+    await scrapeDueTargets();
+
+    expect(logged.mock.calls.map((call) => call.join(" "))).toEqual([
+      "[metrics] scrape failed for a: HTTP 500",
+      "[metrics] scrape failed for b: egress denied: invalid URL",
+      "[metrics] scrape failed for c: scrape line too long",
+    ]);
   });
 });
 

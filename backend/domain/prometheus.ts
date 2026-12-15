@@ -90,19 +90,15 @@ async function scrapeTarget(target: {
   id: string;
   config: ScrapeConfig;
 }): Promise<void> {
-  let samples: ScrapedSample[];
-  try {
-    const response = await fetchEgress(target.config.url, {
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!response.ok || !response.body) return;
-    samples = await parsePrometheusText(
-      linesOf(response.body),
-      target.config.prefixes,
-    );
-  } catch {
-    return;
-  }
+  const response = await fetchEgress(target.config.url, {
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok || !response.body)
+    throw new Error(`HTTP ${response.status}`);
+  const samples = await parsePrometheusText(
+    linesOf(response.body),
+    target.config.prefixes,
+  );
   if (samples.length === 0) return;
   const receivedAt = new Date().toISOString();
   const eventId = crypto.randomUUID();

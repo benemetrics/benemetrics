@@ -9,7 +9,7 @@ before deploying it, or set `image.tag` to an image that has been published.
 Version tags can still be moved by a registry; use image digests when a
 deployment requires immutable image references. Every image takes one in its
 tag: `image.tag=1.0.0@sha256:<digest>`, `dependencies.postgres.image.tag=19.0-alpine3.24@sha256:<digest>`
-and so on (`images.sh` checks it). A release tag `vX.Y.Z` is accepted only when
+and so on (`images.sh` checks it). A release tag `X.Y.Z` is accepted only when
 the chart's `appVersion` is `X.Y.Z` (`release-version.sh`, run by the image
 workflow), so the chart's default image is always the release it ships with.
 
@@ -279,7 +279,7 @@ passwords) in the environment before using them anywhere reachable.
 
 ## Releasing
 
-Push a tag `vX.Y.Z` (the chart's `appVersion` must be `X.Y.Z`). The image
+Push a tag `X.Y.Z`, without a `v` (the chart's `appVersion` must be `X.Y.Z`). The image
 workflow then runs, in order: the test suite, the multi-arch image build and
 push (`ghcr.io/<owner>/<name>:X.Y.Z` and `:X.Y`), the chart install and
 upgrade on kind with that image, and the chart push
@@ -303,7 +303,7 @@ helm install benemetrics oci://ghcr.io/<owner>/charts/benemetrics --version <cha
 them on every change to the chart (`helm.yml`). `kind-install.sh` installs and
 upgrades the chart on a throwaway kind cluster, with the application image
 `IMAGE` (default `benemetrics:kind`, built by hand). It is slow (the image
-pulls), so the `cluster` job of `distroless-image.yml` runs it only on `v*`
+pulls), so the `cluster` job of `distroless-image.yml` runs it only on release
 tags, after the build, with the image the build just published
 (`ghcr.io/<repository>:<version>`); run it by hand after a large chart change. It
 checks what only a cluster shows: pods run as their non-root users, a pod outside the chart

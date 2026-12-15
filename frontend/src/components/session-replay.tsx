@@ -105,26 +105,45 @@ export function ReplaySheet({
   );
 }
 
+type RunningPlayer = { $destroy: () => void; addEvent: (event: RrwebEvent) => void };
+
 export function ReplayPlayer({ events }: { events: RrwebEvent[] }) {
   const ref = useRef<HTMLDivElement>(null);
+  const player = useRef<RunningPlayer>(undefined);
+  const given = useRef(0);
+  const latest = useRef(events);
+  latest.current = events;
+  const ready = events.length >= 2;
+
+  const addNewEvents = () => {
+    for (const event of latest.current.slice(given.current)) player.current?.addEvent(event);
+    given.current = latest.current.length;
+  };
+
   useEffect(() => {
-    if (!ref.current) return;
-    let player: { $destroy: () => void } | undefined;
+    if (!ready || !ref.current) return;
     let disposed = false;
     void import("rrweb-player").then(({ default: Player }) => {
       if (disposed || !ref.current) return;
       const width = ref.current.clientWidth;
       const height = Math.max(160, Math.min(Math.round((width * 9) / 16), window.innerHeight - 260));
-      player = new Player({
+      const initial = latest.current.slice();
+      player.current = new Player({
         target: ref.current,
-        props: { events: events as never, width, height, autoPlay: false, showController: true, speed: 1 },
-      }) as unknown as { $destroy: () => void };
+        props: { events: initial as never, width, height, autoPlay: false, showController: true, speed: 1 },
+      }) as unknown as RunningPlayer;
+      given.current = initial.length;
+      addNewEvents();
     });
     return () => {
       disposed = true;
-      player?.$destroy();
+      player.current?.$destroy();
+      player.current = undefined;
+      given.current = 0;
     };
-  }, [events]);
+  }, [ready]);
+
+  useEffect(addNewEvents, [events]);
   return <div ref={ref} className="w-full max-w-full overflow-hidden" />;
 }
 

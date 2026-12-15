@@ -9,9 +9,10 @@ before deploying it, or set `image.tag` to an image that has been published.
 Version tags can still be moved by a registry; use image digests when a
 deployment requires immutable image references. Every image takes one in its
 tag: `image.tag=1.0.0@sha256:<digest>`, `dependencies.postgres.image.tag=19.0-alpine3.24@sha256:<digest>`
-and so on (`images.sh` checks it). A release tag `X.Y.Z` is accepted only when
-the chart's `appVersion` is `X.Y.Z` (`release-version.sh`, run by the image
-workflow), so the chart's default image is always the release it ships with.
+and so on (`images.sh` checks it). A release tag is accepted only when
+the chart's `appVersion` is that tag, release candidates included
+(`release-version.sh`, run by the image workflow), so the chart's default
+image is always the release it ships with.
 
 The bundled RustFS deployment is one server with one persistent volume. It
 does not provide host-level high availability. Back up its bucket and test
@@ -279,9 +280,13 @@ passwords) in the environment before using them anywhere reachable.
 
 ## Releasing
 
-Push a tag `X.Y.Z`, without a `v` (the chart's `appVersion` must be `X.Y.Z`). The image
-workflow then runs, in order: the test suite, the multi-arch image build and
-push (`ghcr.io/<owner>/<name>:X.Y.Z` and `:X.Y`), the chart install and
+Push a tag `X.Y.Z`, or `X.Y.Z-rcN` for a release candidate, without a `v`;
+the chart's `appVersion` must be the tag. Give a release candidate's chart a
+pre-release `version` too (`0.2.1-rc1`): Helm installs a pre-release chart
+only when asked for it (`--version`, or `--devel`), so a plain install never
+picks up a candidate. The image workflow then runs, in order: the test suite,
+the multi-arch image build and push (`ghcr.io/<owner>/<name>:<tag>`, and
+`:X.Y` for a final release), the chart install and
 upgrade on kind with that image, and the chart push
 (`oci://ghcr.io/<owner>/charts/benemetrics`, at the chart's own `version`:
 bump it on every template change, or the push replaces that version). A

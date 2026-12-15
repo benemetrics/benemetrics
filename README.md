@@ -28,9 +28,9 @@ helm install benemetrics oci://ghcr.io/benemetrics/charts/benemetrics \
   --set oidc.clientId=benemetrics
 ```
 
-The chart runs the image of its `appVersion`. To run another one, such as a
-release candidate, set it: `--set image.tag=1.0.0-rc.1`. Helm installs only
-stable chart versions unless you pass `--version` (or `--devel`).
+The chart runs the image of its `appVersion`; set `image.tag` to run another
+one. Release candidates ship as pre-release charts, which Helm installs only
+when asked: pass `--version 0.2.1-rc1` (or `--devel` for the latest).
 
 See [docs/features/deployment.md](docs/features/deployment.md) for values,
 secrets, upgrades, network policies and how a release is published.

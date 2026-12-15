@@ -8,7 +8,6 @@ app_version() {
 }
 
 if [ $# -gt 0 ]; then
-  case "$1" in *-*) exit 0 ;; esac
   version="$(app_version "$chart")"
   if [ "$version" != "$1" ]; then
     echo "The chart's appVersion is \"$version\", but the release is $1: set appVersion to $1 in Chart.yaml" >&2
@@ -30,6 +29,8 @@ for line in 'appVersion: "1.2.3"' 'appVersion: 1.2.3' 'appVersion: "1.2.3" '; do
   bash "$tmp_dir/chart/tests/release-version.sh" 1.2.3 || fail "a matching release must pass: $line"
   if bash "$tmp_dir/chart/tests/release-version.sh" 1.2.4 2>/dev/null; then fail "a different release must fail: $line"; fi
   if bash "$tmp_dir/chart/tests/release-version.sh" 1.2 2>/dev/null; then fail "a prefix of the version must fail: $line"; fi
-  bash "$tmp_dir/chart/tests/release-version.sh" 1.3.0-rc.1 || fail "a pre-release must not need a chart change: $line"
+  if bash "$tmp_dir/chart/tests/release-version.sh" 1.2.3-rc1 2>/dev/null; then fail "a pre-release must match the appVersion too: $line"; fi
 done
+printf 'name: x\nappVersion: "1.3.0-rc1"\nversion: 9\n' > "$tmp_dir/chart/Chart.yaml"
+bash "$tmp_dir/chart/tests/release-version.sh" 1.3.0-rc1 || fail "a matching pre-release must pass"
 test -n "$(app_version "$chart")" || fail 'the chart must declare an appVersion'

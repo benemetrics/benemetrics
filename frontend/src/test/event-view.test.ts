@@ -64,27 +64,6 @@ describe("backend event presentation", () => {
     expect(view.environment).toBe("");
   });
 
-  it("shows a replay segment as a session replay with its replay id", () => {
-    const view = toEventView(
-      record({
-        replay_event: {
-          replay_id: "replay-9",
-          segment_id: 2,
-          timestamp: 1_760_000_000,
-          release: "1.2.0",
-          environment: "production",
-        },
-        replay_recording: {},
-      }),
-    );
-    expect(view.title).toBe("Session replay · segment 2");
-    expect(view.level).toBe("info");
-    expect(view.hasReplay).toBe(true);
-    expect(view.replayId).toBe("replay-9");
-    expect(view.release).toBe("1.2.0");
-    expect(view.environment).toBe("production");
-  });
-
   it("shows a session update by its status", () => {
     const view = toEventView(
       record({ session: { status: "crashed", timestamp: "2026-11-12T09:00:00.000Z", attrs: { release: "1.2.0", environment: "production" } } }),

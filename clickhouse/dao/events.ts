@@ -22,6 +22,7 @@ export const eventsDAO = {
     const after = options.cursor && descKeyset("receivedAt", "id", options.cursor);
 
     const filters = where([
+      raw(`position(envelopeItems, '"type":"replay_event"') = 0`),
       options.projectId
         ? raw(`projectId = {projectId:String}`, {
             projectId: options.projectId,

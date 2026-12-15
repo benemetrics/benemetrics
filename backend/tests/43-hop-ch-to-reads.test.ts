@@ -233,4 +233,44 @@ describe("Hop 4: ClickHouse -> reads", () => {
       ).status,
     ).toBe(400);
   });
+
+  it("leaves replay segments out of the list, since each belongs to another event", async () => {
+    const app = await startTestApp();
+    const now = Date.now();
+    const [eventId, replayId] = [crypto.randomUUID(), crypto.randomUUID()];
+    await eventsDAO.insert(
+      [
+        [eventId, [{ header: { type: "event" }, payload: { level: "error" } }]],
+        [
+          replayId,
+          [
+            { header: { type: "replay_event" }, payload: { replay_id: "rp1" } },
+            { header: { type: "replay_recording" }, payload: { key: "k" } },
+          ],
+        ],
+      ].map(([id, items], index) => ({
+        id: id as string,
+        projectId: app.projectId,
+        appId: app.appId,
+        envelopeHeader: "{}",
+        envelopeItems: JSON.stringify(items),
+        release: "",
+        receivedAt: new Date(now - index * 1000).toISOString(),
+      })),
+    );
+
+    const list = (await (
+      await fetch(`${TEST_ORIGIN}/api/apps/${app.appId}/events?limit=10`, {
+        headers: ADMIN_HEADERS,
+      })
+    ).json()) as ListBody;
+    expect(list.data.map((item) => item.id)).toEqual([eventId]);
+    expect(
+      (
+        await fetch(`${TEST_ORIGIN}/api/apps/${app.appId}/events/${replayId}`, {
+          headers: ADMIN_HEADERS,
+        })
+      ).status,
+    ).toBe(200);
+  });
 });

@@ -3,14 +3,6 @@ import { BrowserRouter, Navigate, Outlet, StaticRouter, useParams, useRoutes } f
 import { RootLayout } from "./components/root-layout";
 import { NotFoundPage } from "./components/not-found";
 import { Skeleton } from "./components/ui-kit";
-import IndexPage from "./routes/index";
-import ProjectPage from "./routes/projects.$projectId.index";
-import AppLayout from "./routes/projects.$projectId.apps.$appId";
-import AppIssuesPage from "./routes/projects.$projectId.apps.$appId.index";
-import AppEventsPage from "./routes/projects.$projectId.apps.$appId.events";
-import EventDetailPage from "./routes/projects.$projectId.apps.$appId.events.$eventId";
-import IssueDetailPage from "./routes/projects.$projectId.apps.$appId.issues.$issueId";
-import AppPerformancePage from "./routes/projects.$projectId.apps.$appId.performance";
 
 function lazyPage(load: () => Promise<{ default: ComponentType }>) {
   const Page = lazy(load);
@@ -38,8 +30,8 @@ const routes = [
   {
     element: <RootLayout />,
     children: [
-      { path: "/", element: <IndexPage /> },
-      { path: "/overview", element: <IndexPage /> },
+      { path: "/", element: lazyPage(() => import("./routes/index")) },
+      { path: "/overview", element: lazyPage(() => import("./routes/index")) },
       { path: "/no-permissions", element: lazyPage(() => import("./routes/no-permissions")) },
       { path: "/notifications", element: lazyPage(() => import("./routes/notifications")) },
       { path: "/redirecting", element: lazyPage(() => import("./routes/redirecting")) },
@@ -63,20 +55,20 @@ const routes = [
         path: "/projects/:projectId",
         element: <UuidParams />,
         children: [
-          { index: true, element: <ProjectPage /> },
+          { index: true, element: lazyPage(() => import("./routes/projects.$projectId.index")) },
           { path: "flags", element: lazyPage(() => import("./routes/projects.$projectId.flags")) },
           {
             path: "apps/:appId",
-            element: <AppLayout />,
+            element: lazyPage(() => import("./routes/projects.$projectId.apps.$appId")),
             children: [
-              { index: true, element: <AppIssuesPage /> },
+              { index: true, element: lazyPage(() => import("./routes/projects.$projectId.apps.$appId.index")) },
               { path: "alerts", element: lazyPage(() => import("./routes/projects.$projectId.apps.$appId.alerts")) },
-              { path: "events", element: <AppEventsPage /> },
-              { path: "events/:eventId", element: <EventDetailPage /> },
-              { path: "issues/:issueId", element: <IssueDetailPage /> },
+              { path: "events", element: lazyPage(() => import("./routes/projects.$projectId.apps.$appId.events")) },
+              { path: "events/:eventId", element: lazyPage(() => import("./routes/projects.$projectId.apps.$appId.events.$eventId")) },
+              { path: "issues/:issueId", element: lazyPage(() => import("./routes/projects.$projectId.apps.$appId.issues.$issueId")) },
               { path: "log-setup", element: lazyPage(() => import("./routes/projects.$projectId.apps.$appId.log-setup")) },
               { path: "metrics-setup", element: lazyPage(() => import("./routes/projects.$projectId.apps.$appId.metrics-setup")) },
-              { path: "performance", element: <AppPerformancePage /> },
+              { path: "performance", element: lazyPage(() => import("./routes/projects.$projectId.apps.$appId.performance")) },
               { path: "releases", element: lazyPage(() => import("./routes/projects.$projectId.apps.$appId.releases")) },
             ],
           },

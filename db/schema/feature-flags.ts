@@ -36,8 +36,6 @@ export const featureFlags = pgTable(
   (table) => [uniqueIndex().on(table.projectId, table.key)],
 );
 
-export type FeatureFlag = typeof featureFlags.$inferSelect;
-
 export const flagVariants = pgTable(
   "flag_variants",
   {

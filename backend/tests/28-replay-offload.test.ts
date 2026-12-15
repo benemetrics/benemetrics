@@ -50,7 +50,6 @@ interface ReplaySegment {
 
 interface ReplayPage {
   replayId: string;
-  available: boolean;
   expiresAt: string | null;
   segments: ReplaySegment[];
   nextCursor: string | null;
@@ -214,7 +213,6 @@ describe("Replay segment offload to the S3-compatible object store", () => {
     // playback order, and the bytes come straight from the object store.
     const page = await readReplay(replayId);
     expect(page.replayId).toBe(replayId);
-    expect(page.available).toBe(true);
     expect(page.hasMore).toBe(false);
     expect(page.nextCursor).toBeNull();
     expect(page.segments).toHaveLength(1);

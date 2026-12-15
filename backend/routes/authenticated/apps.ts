@@ -308,7 +308,6 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
           : null;
         return {
           replayId,
-          available: true,
           expiresAt: new Date(
             Date.now() + URL_TTL_SECONDS * 1000,
           ).toISOString(),
@@ -322,14 +321,7 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
         };
       } catch (e) {
         console.error("[replays] object store list failed:", e);
-        return {
-          replayId,
-          available: false,
-          expiresAt: null,
-          segments: [],
-          nextCursor: null,
-          hasMore: false,
-        };
+        return status(503, { error: "Replay storage temporarily unavailable" });
       }
     },
     {

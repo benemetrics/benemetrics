@@ -511,7 +511,6 @@ describe("app replay route", () => {
     const body = (await (
       await replay(`?limit=500&cursor=${prefix}0.json`)
     ).json()) as {
-      available: boolean;
       expiresAt: string;
       segments: unknown[];
       nextCursor: string;
@@ -524,8 +523,8 @@ describe("app replay route", () => {
       maxKeys: 50,
       startAfter: `${prefix}0.json`,
     });
+    expect(body).not.toHaveProperty("available");
     expect(body).toMatchObject({
-      available: true,
       segments: [
         { key: `${prefix}1.json`, url: `https://s3/${prefix}1.json`, bytes: 3 },
         { key: `${prefix}2.json`, url: `https://s3/${prefix}2.json`, bytes: 0 },
@@ -543,7 +542,7 @@ describe("app replay route", () => {
     expect((await replay(`?cursor=${other}1.json`)).status).toBe(400);
   });
 
-  it("reports the replay unavailable when object storage fails", async () => {
+  it("answers 503 when object storage fails", async () => {
     signIn();
     reach();
     spyOn(console, "error").mockImplementation(() => {});
@@ -551,13 +550,10 @@ describe("app replay route", () => {
       list: async () => Promise.reject(new Error("down")),
     } as never);
 
-    expect(await (await replay()).json()).toEqual({
-      replayId,
-      available: false,
-      expiresAt: null,
-      segments: [],
-      nextCursor: null,
-      hasMore: false,
+    const response = await replay();
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: "Replay storage temporarily unavailable",
     });
   });
 });

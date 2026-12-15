@@ -517,7 +517,8 @@ after they were resolved. See [releases](releases.md).
   the player starts once it holds two events and each later segment is added
   to the running player (`addEvent`), which also lengthens its timeline. A
   segment that fails after the first ends the load and keeps what has arrived;
-  one that fails before any event shows "Replay unavailable".
+  one that fails before any event shows "Replay unavailable". The replays
+  route answers 503 when the object store is down, which is the same failure.
 - The replay player takes the width of the replay panel and a height that keeps
   it inside the window; it never overflows the screen.
 - The issue search offers no `is:` or `environment:` keys; a typed `is:` still

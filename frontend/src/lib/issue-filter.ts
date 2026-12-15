@@ -8,7 +8,6 @@ export const issueFilterKeys = [
   "device",
   "flag",
   "handled",
-  "assignee",
 ] as const;
 export type IssueFilterKey = (typeof issueFilterKeys)[number];
 
@@ -20,19 +19,12 @@ export const issueFilterHints: Record<IssueFilterKey, string> = {
   device: "Device type or model",
   flag: "Feature flag state (key=variant)",
   handled: "Caught by your code",
-  assignee: "Who owns it",
 };
 
 export function issueFilterValues(key: IssueFilterKey, issues: Issue[]): string[] {
   if (key === "level") return ["fatal", "error", "warning", "info"];
   if (key === "handled") return ["yes", "no"];
-  return [
-    ...new Set(
-      issues.map((i) => (key === "assignee" ? (i.assignee ?? "unassigned") : i.tags[key]) ?? ""),
-    ),
-  ]
-    .filter(Boolean)
-    .sort();
+  return [...new Set(issues.map((i) => i.tags[key] ?? ""))].filter(Boolean).sort();
 }
 
 export function formatToken(key: string, value: string) {

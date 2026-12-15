@@ -53,7 +53,7 @@ export function RootLayout() {
               <Settings className="h-4 w-4" />
             </Link>
             <NotificationBell />
-            <div ref={menu} className="group relative">
+            <div ref={menu} className="group flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => setOpen((value) => !value)}
@@ -63,9 +63,7 @@ export function RootLayout() {
               >
                 {initials}
               </button>
-              <div
-                className={`absolute right-0 top-full pt-1 group-hover:block ${open ? "block" : "hidden"}`}
-              >
+              <div className={`group-hover:block ${open ? "block" : "hidden"}`}>
                 <button
                   type="button"
                   onClick={signOut}

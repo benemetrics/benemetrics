@@ -4,6 +4,7 @@
  * Each page is opened from a blank tab and timed until it has settled: its
  * content is on screen and no skeleton or loading text is left. The replay
  * is timed from the click on "Watch replay" until the player is on screen.
+ * A replay segment, as the object store serves it, answers within 20 ms too.
  * A page must settle within half a second, and each API request it makes,
  * when the same request is sent again, within 20 ms (the browser's own timings include its busy main thread).
  */
@@ -253,5 +254,30 @@ describe("Load times", () => {
     timings["replay"] = took;
     expect(took).toBeLessThan(PAGE_BUDGET_MS);
     expect(await slowApiCalls()).toEqual([]);
+  }, 60000);
+
+  it("serves each replay segment", async () => {
+    const replay = (await (
+      await fetch(
+        `${testServer.baseUrl}/api/apps/${testServer.appId}/replays/${REPLAY_ID}?limit=50`,
+        { headers: ADMIN_HEADERS },
+      )
+    ).json()) as { segments: Array<{ url: string }> };
+    expect(replay.segments).toHaveLength(2);
+    const slow: string[] = [];
+    for (const [index, { url }] of replay.segments.entries()) {
+      const took: number[] = [];
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const start = performance.now();
+        const response = await fetch(url);
+        await response.arrayBuffer();
+        expect(response.status).toBe(200);
+        took.push(performance.now() - start);
+      }
+      const median = took.sort((a, b) => a - b)[2]!;
+      apiCalls.push(`replay segment ${index} ${median.toFixed(1)}ms`);
+      if (median >= API_BUDGET_MS) slow.push(`segment ${index} ${median.toFixed(1)}ms`);
+    }
+    expect(slow).toEqual([]);
   }, 60000);
 });

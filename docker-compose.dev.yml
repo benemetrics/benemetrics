@@ -162,7 +162,7 @@ services:
   # Local identity provider (Keycloak). Realm clients/groups/users are
   # imported from the config below; it speaks plain HTTP for local dev.
   keycloak:
-    image: quay.io/keycloak/keycloak:26.4.7
+    image: ghcr.io/benemetrics/demo-keycloak:latest
     command: ["start", "--import-realm"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin

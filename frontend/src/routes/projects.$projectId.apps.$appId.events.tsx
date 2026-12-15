@@ -2,11 +2,11 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { Level } from "@/lib/data";
 import { timeAgoReal } from "@/lib/time";
-import { Btn, LevelBadge, Pill, ReplayBadge } from "@/components/ui-kit";
+import { Btn, LevelBadge, ReplayBadge } from "@/components/ui-kit";
 import { ReplaySheet } from "@/components/session-replay";
 import { cn } from "@/lib/utils";
 import { useOutletContext } from "react-router-dom";
-import { useParams } from "@/components/app-link";
+import { Link, useParams } from "@/components/app-link";
 import type { AppOutlet } from "@/hooks/use-apps";
 import { NotFoundPage } from "@/components/not-found";
 import { useAppEvents } from "@/hooks/use-events";
@@ -59,7 +59,7 @@ export default function EventsPage() {
   } = useAppEvents(params.appId, filter, !invalid);
   // A live event is newer than any closed range: it is added only when the
   // range is open-ended and the level matches.
-  const live = useLive<StoredEventRecord>(
+  useLive<StoredEventRecord>(
     params.appId && `/api/apps/${params.appId}/events/live`,
     (record) => {
       if (!until && (level === "all" || toEventView(record).level === level)) prepend(record);
@@ -94,7 +94,6 @@ export default function EventsPage() {
             {l}
           </Btn>
         ))}
-        {live && <Pill tone="primary">live</Pill>}
       </div>
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <label>
@@ -166,10 +165,15 @@ export default function EventsPage() {
             key={`${event.id}:${events[index]?.receivedAt}`}
             className="flex flex-col gap-1 border-b px-3 py-2 last:border-0 hover:bg-muted/40 md:flex-row md:items-center md:gap-3"
           >
-            <span className="w-20 shrink-0 text-muted-foreground">
-              {timeAgoReal(event.timestamp)}
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col gap-1 md:flex-row md:items-center md:gap-3">
+            <Link
+              to="/projects/$projectId/apps/$appId/events/$eventId"
+              params={{ projectId: params.projectId, appId: params.appId, eventId: event.id }}
+              state={events[index]}
+              className="flex min-w-0 flex-1 flex-col gap-1 md:flex-row md:items-center md:gap-3"
+            >
+              <span className="w-20 shrink-0 text-muted-foreground">
+                {timeAgoReal(event.timestamp)}
+              </span>
               <span className="flex shrink-0 items-center gap-1.5">
                 <LevelBadge level={event.level} />
               </span>
@@ -177,7 +181,7 @@ export default function EventsPage() {
               <span className="min-w-0 truncate text-muted-foreground md:w-64 md:shrink-0">
                 {event.environment} · {event.release} · {event.browser}
               </span>
-            </span>
+            </Link>
             <span className="flex md:w-24 md:shrink-0 md:justify-end">
               {event.hasReplay && <ReplayBadge onClick={() => openReplay(event)} />}
             </span>

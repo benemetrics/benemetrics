@@ -1,14 +1,9 @@
 import { type as arktype } from "arktype";
+import { originOf, platforms } from "./origin";
 
-export const platforms = ["frontend", "backend", "mobile", "service"] as const;
-export type Platform = (typeof platforms)[number];
+export type { Platform } from "./origin";
+
 export const appPlatform = arktype.enumerated(...platforms);
-
-export const originOf = (value: string) => {
-  if (!URL.canParse(value)) return null;
-  const { protocol, origin } = new URL(value);
-  return protocol === "http:" || protocol === "https:" ? origin : null;
-};
 
 export const allowedOriginsSchema = arktype("string")
   .narrow(

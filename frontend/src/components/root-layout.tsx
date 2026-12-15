@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
-import { Bug, LogOut, Settings } from "lucide-react";
+import { Bug, LogOut, Moon, Settings, Sun } from "lucide-react";
 import { Toaster } from "@/components/ui/sonner";
 import { NotificationBell } from "@/components/notifications";
 import { Link } from "@/components/app-link";
 import { useCurrentUser, signOut } from "@/lib/oidc";
+
+function toggleTheme() {
+  const dark = document.documentElement.classList.toggle("dark");
+  localStorage.setItem("theme", dark ? "dark" : "light");
+}
 
 export function RootLayout() {
   const { pathname } = useLocation();
@@ -52,6 +57,16 @@ export function RootLayout() {
             >
               <Settings className="h-4 w-4" />
             </Link>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="Toggle dark mode"
+              title="Toggle dark mode"
+              className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-muted hover:text-foreground"
+            >
+              <Moon className="h-4 w-4 dark:hidden" />
+              <Sun className="hidden h-4 w-4 dark:block" />
+            </button>
             <NotificationBell />
             <div
               ref={menu}

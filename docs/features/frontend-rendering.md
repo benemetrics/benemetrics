@@ -44,6 +44,16 @@ page would wait for the page's own script until the router has rendered. The
 log setup page brings the regex engine (`rregex`, a 1.2 MB wasm file) with it,
 so no other page loads it.
 
+The header has a sun/moon button that switches between the light and dark
+themes. The dark theme is the `.dark` class on `<html>`, which swaps the colour
+variables in `frontend/src/styles.css`. The choice is kept in `localStorage`
+(`theme`: `light` or `dark`); with none saved, the browser's
+`prefers-color-scheme` decides, read once per page load. A small inline script
+in the `<head>` (`frontend/server.tsx`) sets the class before the first paint,
+so the server-rendered page, which knows nothing of the user, does not flash the
+wrong theme. The button shows both icons and lets the `dark:` variant pick one,
+so it hydrates the same in either theme.
+
 The two fonts (Space Grotesk and JetBrains Mono, variable, Latin and Latin
 Extended) are served from `/assets`, copied by the build from the
 `@fontsource-variable` packages with a content hash in each name, so they are

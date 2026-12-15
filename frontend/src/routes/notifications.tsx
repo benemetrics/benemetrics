@@ -1,10 +1,13 @@
+import { useState } from "react";
 import { BellRing, RotateCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Btn, Crumbs } from "@/components/ui-kit";
+import { DeadEvents } from "@/components/dead-events";
 import { useDeadLetters } from "@/hooks/use-notifications";
+import { cn } from "@/lib/utils";
 import { timeAgoReal } from "@/lib/time";
 
-export default function NotificationsPage() {
+function Deliveries() {
   const {
     items,
     loading,
@@ -34,16 +37,7 @@ export default function NotificationsPage() {
 
   return (
     <div className="space-y-6">
-      <title>Notifications — benemetrics</title>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <Crumbs items={[{ label: "settings" }, { label: "notifications" }]} />
-          <h1 className="mt-3 text-3xl font-bold tracking-tight">Notifications</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Dead-lettered deliveries — notifications that could not be delivered after retries and
-            now wait in JetStream.
-          </p>
-        </div>
+      <div className="flex justify-end">
         <Btn onClick={reload} disabled={loading}>
           <BellRing className="h-4 w-4" />
           Refresh
@@ -112,6 +106,43 @@ export default function NotificationsPage() {
           </Btn>
         </div>
       )}
+    </div>
+  );
+}
+
+const groups = [
+  { id: "deliveries", label: "Deliveries", about: "Dead-lettered deliveries — notifications that could not be delivered after retries and now wait in JetStream." },
+  { id: "events", label: "Events", about: "Dead-lettered events — ingested events whose issues and alerts could not be processed after retries." },
+] as const;
+
+export default function NotificationsPage() {
+  const [group, setGroup] = useState<(typeof groups)[number]["id"]>("deliveries");
+  return (
+    <div className="space-y-6">
+      <title>Notifications — benemetrics</title>
+      <div>
+        <Crumbs items={[{ label: "settings" }, { label: "notifications" }]} />
+        <h1 className="mt-3 text-3xl font-bold tracking-tight">Notifications</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {groups.find(({ id }) => id === group)!.about}
+        </p>
+      </div>
+      <nav className="flex gap-1 border-b font-mono text-sm">
+        {groups.map(({ id, label }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setGroup(id)}
+            className={cn(
+              "-mb-px border-b-2 px-3 py-2 hover:text-foreground",
+              group === id ? "border-primary text-foreground" : "border-transparent text-muted-foreground",
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+      {group === "deliveries" ? <Deliveries /> : <DeadEvents />}
     </div>
   );
 }

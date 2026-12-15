@@ -15,7 +15,12 @@ let finishSeries = () => {};
 globalThis.fetch = (async (path: string) => {
   const url = new URL(path, "http://localhost");
   const metric = url.searchParams.get("metric");
-  if (url.pathname.endsWith("/events/live")) return new Response(null, { status: 404 });
+  if (url.pathname.endsWith("/events/live"))
+    return new Response(
+      new ReadableStream({
+        start: (controller) => controller.enqueue(new TextEncoder().encode("{}\n")),
+      }),
+    );
   if (url.pathname.endsWith("/series"))
     return new Promise<Response>((resolve) => {
       finishSeries = () =>
@@ -74,4 +79,11 @@ it("tells a failed vital from one without samples, and offers a retry", async ()
   await screen.findByText("2.1s");
   expect(await screen.findByRole("button", { name: "Retry CLS" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Retry LCP" })).toBeNull();
+});
+
+it("does not mark the page as live", async () => {
+  show();
+  await screen.findByText("2.1s");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.queryByText("live")).toBeNull();
 });

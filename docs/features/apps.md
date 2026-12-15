@@ -484,8 +484,9 @@ after they were resolved. See [releases](releases.md).
   fresh `Date.now()` on every render would change the query and refetch in a
   loop. A live event is newer than any closed range, so it is added only when
   the range is open-ended, and once (by id).
-- The Events and Issues tabs show no live indicator: new events and issues
-  join the top of the list as they arrive. Each Events row links to the
+- The Events, Issues and Performance tabs show no live indicator: new events and
+  issues join the top of the list, and the performance page reads again, as they
+  arrive. Each Events row links to the
   event's page, apart from its replay badge.
 - The Events tab filters by level with the same segmented tabs as the Issues
   tab's statuses.

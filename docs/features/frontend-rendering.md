@@ -11,6 +11,13 @@ Browser session tokens stay in session storage; the server renders the initial
 page without user-specific permissions and the browser applies them after
 hydration and OIDC startup.
 
+Signing out clears those tokens and sends the browser to the provider's
+`end_session_endpoint` with the ID token as `id_token_hint` and the app's root
+as `post_logout_redirect_uri`, so the provider's own session ends too; the OIDC
+client must allow that redirect URI. Starting a login while the provider's
+session lives would sign the user straight back in. A provider without an end
+session endpoint gets the plain login redirect.
+
 A list that links to a page passes the row it already holds in the link's
 navigation state (the project cards to the project page, a project's app cards
 to the app page, an event row to the event page). The project crumb of the app

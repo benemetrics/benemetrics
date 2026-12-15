@@ -56,6 +56,20 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
     },
     { params: issueParams, query: cursorQuery },
   )
+  .get(
+    "/:id/histogram",
+    async ({ app, params: { id } }) => {
+      const issue = await issueDAO.findById(id, app.id);
+      if (!issue) return status(404, "");
+      return {
+        data: await issueEventsDAO.histogram({
+          appId: app.id,
+          fingerprint: issue.fingerprint,
+        }),
+      };
+    },
+    { params: issueParams },
+  )
   .patch(
     "/:id",
     async ({ app, params: { id }, body }) =>

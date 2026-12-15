@@ -18,6 +18,7 @@ import {
   useAppIssues,
   useIssueCounts,
   useIssueDetail,
+  useIssueHistogram,
   type LiveIssueBatch,
 } from "@/hooks/use-issues";
 
@@ -60,6 +61,7 @@ export default function IssuesPage() {
     useAppIssues(params.appId, query, SORT_MAP[sort]);
   const { counts, reload: reloadCounts } = useIssueCounts(params.appId);
   const detail = useIssueDetail(params.appId, selectedId ?? undefined);
+  const histogram = useIssueHistogram(params.appId, selectedId ?? undefined);
   useLive<LiveIssueBatch>(
     params.appId && `/api/apps/${params.appId}/issues/live`,
     (batch) => {
@@ -294,6 +296,8 @@ export default function IssuesPage() {
         <div className="panel sticky top-16 max-h-[calc(100vh-5rem)] overflow-y-auto p-5">
           {selected ? (
             <IssueDetail
+              appId={params.appId}
+              histogram={histogram}
               events={selectedEvents}
               issue={selectedView ?? selected}
               status={selected.status}
@@ -317,6 +321,8 @@ export default function IssuesPage() {
             onClick={(e) => e.stopPropagation()}
           >
             <IssueDetail
+              appId={params.appId}
+              histogram={histogram}
               events={selectedEvents}
               issue={selectedView ?? selected}
               status={selected.status}

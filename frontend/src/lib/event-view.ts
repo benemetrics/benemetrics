@@ -3,9 +3,7 @@ import type { EventItem, Level } from "./data";
 
 export type StoredEventRecord = Data<ReturnType<typeof client.api.apps>["events"]["get"]>["data"][number];
 
-export interface EventView extends EventItem {
-  replayId?: string;
-}
+export type EventView = EventItem;
 
 function asObject(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)

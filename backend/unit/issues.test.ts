@@ -455,6 +455,25 @@ describe("issue routes", () => {
     expect((await call("GET", `${issuesPath}/${issueId}/events`)).status).toBe(
       404,
     );
+    expect(
+      (await call("GET", `${issuesPath}/${issueId}/histogram`)).status,
+    ).toBe(404);
+  });
+
+  it("serves an issue's hourly counts from its fingerprint", async () => {
+    signIn();
+    reach();
+    spyOn(issueDAO, "findById").mockResolvedValue(issue("a"));
+    const histogram = spyOn(issueEventsDAO, "histogram").mockResolvedValue([
+      { bucket: "2026-12-15 10:00:00", count: 3 },
+    ]);
+
+    const response = await call("GET", `${issuesPath}/${issueId}/histogram`);
+
+    expect(await response.json()).toEqual({
+      data: [{ bucket: "2026-12-15 10:00:00", count: 3 }],
+    });
+    expect(histogram).toHaveBeenCalledWith({ appId, fingerprint: "a" });
   });
 
   it("serves an issue's events from its fingerprint", async () => {

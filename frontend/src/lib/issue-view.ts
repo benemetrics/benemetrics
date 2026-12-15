@@ -114,6 +114,7 @@ export function occurrencesToEvents(issueId: string, rows: IssueOccurrenceRecord
     user: row.user ?? "anonymous",
     browser: "unknown",
     os: "unknown",
-    hasReplay: false,
+    hasReplay: Boolean(row.replayId),
+    ...(row.replayId ? { replayId: row.replayId } : {}),
   }));
 }

@@ -25,6 +25,7 @@ export interface EventItem {
   browser: string;
   os: string;
   hasReplay: boolean;
+  replayId?: string | undefined;
   replayDuration?: number | undefined;
 }
 

@@ -275,6 +275,22 @@ export function useIssueDetail(appId: string | undefined, issueId: string | unde
   };
 }
 
+export function useIssueHistogram(appId: string | undefined, issueId: string | undefined) {
+  const resource = useResource(
+    async (signal) => ({
+      issueId,
+      counts: (
+        await call(
+          client.api.apps({ appId: appId! }).issues({ id: issueId! }).histogram.get(abortable(signal)),
+        )
+      ).data.map(({ count }) => count),
+    }),
+    [appId, issueId],
+    { enabled: !!appId && !!issueId },
+  );
+  return resource.data && resource.data.issueId === issueId ? resource.data.counts : null;
+}
+
 export function useIssueCounts(appId: string | undefined) {
   const resource = useResource(
     (signal) => call(client.api.apps({ appId: appId! }).issues.counts.get(abortable(signal))),

@@ -219,7 +219,7 @@ export function Btn({
   );
 }
 
-export function Sparkline({ data, label }: { data: number[]; label: string }) {
+export function Sparkline({ data, label, className }: { data: number[]; label: string; className?: string }) {
   const max = Math.max(...data, 1);
   const width = 96;
   const height = 24;
@@ -227,7 +227,7 @@ export function Sparkline({ data, label }: { data: number[]; label: string }) {
   return (
     <svg
       viewBox={`0 0 ${width} ${height}`}
-      className="h-6 w-24 shrink-0"
+      className={cn("h-6 w-24 shrink-0", className)}
       preserveAspectRatio="none"
       role="img"
       aria-label={label}

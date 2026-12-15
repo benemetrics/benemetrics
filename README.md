@@ -8,20 +8,62 @@ safely, all on servers you control.
 It speaks the Sentry protocol, so if you already use a Sentry SDK you only
 change one line: the address it reports to.
 
-## What you get
+## What's included
 
-- **Errors, grouped.** Repeated crashes become one issue, with the stack trace
-  pointing at your real source code, not minified bundles.
-- **Performance.** See how long pages and requests take, and which releases got
-  slower. Services can also be scraped for Prometheus metrics.
-- **Session replay.** Watch what a user did before the error happened.
-- **Logs.** Search the logs of your backend services next to their errors.
-- **Alerts.** Get told by email, Slack, Microsoft Teams, PagerDuty, Opsgenie,
-  VictorOps, Rocket.Chat or any webhook when something crosses a threshold.
-- **Feature flags and experiments.** Turn features on for some users, split
-  traffic between variants and see which one wins.
-- **Teams and access.** Group apps into projects and decide who can read or
-  change each one, using the groups from your company login.
+### Errors
+
+Repeated crashes are grouped into one **issue**, with the stack trace mapped
+back to your real source code through uploaded source maps. Mark an issue
+resolved and it reopens if it happens again. New issues appear live.
+
+### Performance
+
+Transaction timings, failure rates, web vitals and your own measurements,
+shown as metric cards you can edit per app. Backend services can also be
+scraped for Prometheus metrics, and OpenTelemetry (OTLP) traces are accepted.
+
+### Session replay and logs
+
+Watch a recording of what a user did in the browser. Service apps send logs
+that you read next to their errors.
+
+### Releases
+
+Every version your apps report appears on a Releases tab, with its crash-free
+sessions and the issues it introduced or brought back.
+
+### Alerts
+
+Rules belong to an app and say when to speak up:
+
+- **A new issue** appears.
+- **An issue comes back** after being resolved.
+- **A number crosses a threshold** within a time window: events, errors, fatal
+  errors, new issues, or a latency percentile such as the 95th.
+
+Each rule has a severity (info, warning or critical) and notifies the channels
+you choose, or every channel of the project if you choose none. A threshold
+rule is silent for an hour after it fires, so a bad spell does not flood you.
+Channels are set up once per project: email, Slack, Microsoft Teams,
+PagerDuty, Opsgenie, VictorOps, Rocket.Chat or a webhook.
+
+### Feature flags and experiments
+
+Boolean, text, number or JSON flags, served to your apps through the open
+[OpenFeature](https://openfeature.dev) protocol. Define an audience with
+reusable segments, split traffic between variants by weight, and read the
+results page to see which variant performs better. A winning variant can be
+promoted.
+
+### Teams and access
+
+Projects group your apps. Grant people, or whole groups from your company
+login, read or write access to each one. Administrators see everything.
+
+### Running it
+
+Data retention settings, a log of background jobs, notifications for events
+that could not be processed, and a Helm chart for Kubernetes.
 
 ## Try it
 

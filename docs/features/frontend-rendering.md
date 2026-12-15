@@ -26,5 +26,14 @@ The HTML contains only these public runtime settings: `OIDC_ISSUER`,
 client secrets or other private settings to this list. The HTML is not cached;
 the JavaScript and CSS are built once and do not contain deployment settings.
 
+The production build is split (`splitting` in `frontend/build.ts`): the entry
+and the code it shares load first, and the rarely opened pages (settings,
+notifications, flags, alerts, releases, log and metrics setup) and the replay
+player (`rrweb-player`) load when they are opened. The pages of the main
+flow (projects, apps, issues, events, performance) stay in the entry: a lazy
+page would wait for the page's own script until the router has rendered. The
+log setup page brings the regex engine (`rregex`, a 1.2 MB wasm file) with it,
+so no other page loads it.
+
 `bun run dev` rebuilds frontend assets when frontend files change. Refresh the
 browser to load the new assets. The backend continues to reload with Bun.

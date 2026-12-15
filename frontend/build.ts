@@ -8,8 +8,9 @@ async function build() {
     outdir: "dist/assets",
     target: "browser",
     publicPath: "/assets/",
+    splitting: true,
     minify: process.env.NODE_ENV === "production",
-    naming: { entry: "[name].[ext]", asset: "[name]-[hash].[ext]" },
+    naming: { entry: "[name].[ext]", chunk: "[name]-[hash].[ext]", asset: "[name]-[hash].[ext]" },
     plugins: [tailwind],
   });
   if (!result.success) {

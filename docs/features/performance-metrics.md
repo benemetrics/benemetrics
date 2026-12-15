@@ -105,9 +105,10 @@ One metric's numbers over the window: `count`, `mean`, `p50`–`p99`, `latest`
 and `increase`, as `{ data }`; `data` is `null` when there are no samples.
 `metric` is required (at most 200 characters). With no `dimension` it covers
 every dimension of the metric; with one, only that dimension. `from` and `to`
-are as in the series. Elysia splits a query value on commas, so the route
-joins the pieces of a `dimension` back: a Prometheus label set such as
-`code="500",route="/pay"` arrives whole.
+are as in the series, except that the window is at most 7 days (a longer one is
+a 400): the read scans every sample of the window. Elysia splits a query value
+on commas, so the route joins the pieces of a `dimension` back: a Prometheus
+label set such as `code="500",route="/pay"` arrives whole.
 
 `latest` sums the values at the last `receivedAt` (one scrape of every
 series). `increase` sums, per series (dimension), the rises between

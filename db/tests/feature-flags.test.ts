@@ -5,7 +5,7 @@ import { featureFlagDAO, FlagInputError } from "db/dao/feature-flags";
 import { segmentDAO } from "db/dao/feature-flags/segments";
 import { requiredRow } from "db/utils";
 import { db } from "db";
-import { featureFlags, segments } from "db/schema/feature-flags";
+import { featureFlags, flagSegments, segments } from "db/schema/feature-flags";
 import { eq } from "drizzle-orm";
 
 // Creates in an existing project, which always return the row.
@@ -698,6 +698,53 @@ describe("a deleted project's flags and segments", () => {
     expect(
       await db.$count(featureFlags, eq(featureFlags.projectId, project)),
     ).toBe(0);
+  });
+});
+
+describe("reads capped at 200 rows", () => {
+  it("returns at most 200 flags, segments and a flag's linked segments", async () => {
+    const project = await projectId();
+    const flagRows = await db
+      .insert(featureFlags)
+      .values(
+        Array.from({ length: 201 }, (_, i) => ({
+          projectId: project,
+          key: `f${i}`,
+          type: "boolean" as const,
+        })),
+      )
+      .returning({ id: featureFlags.id });
+    const flagId = requiredRow(flagRows[0]).id;
+    const segmentRows = await db
+      .insert(segments)
+      .values(
+        Array.from({ length: 201 }, (_, i) => ({
+          projectId: project,
+          name: `s${i}`,
+        })),
+      )
+      .returning({ id: segments.id });
+    await db.insert(flagSegments).values(
+      segmentRows.map(({ id }, position) => ({
+        flagId,
+        segmentId: id,
+        position,
+      })),
+    );
+
+    expect(
+      await featureFlagDAO.findByIds(
+        flagRows.map(({ id }) => id),
+        project,
+      ),
+    ).toHaveLength(200);
+    expect(
+      await segmentDAO.idsInProject(
+        segmentRows.map(({ id }) => id),
+        project,
+      ),
+    ).toHaveLength(200);
+    expect(await segmentDAO.listForFlag(flagId, project)).toHaveLength(200);
   });
 });
 

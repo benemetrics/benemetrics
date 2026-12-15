@@ -97,10 +97,11 @@ export const issueDAO = {
           )
           .limit(MAX_LIMIT),
 
-  findReleaseStates: (appId: string, fingerprints: string[]) =>
-    fingerprints.length === 0
-      ? Promise.resolve([])
-      : db
+  findReleaseStates: async (appId: string, fingerprints: string[]) => {
+    const states = [];
+    for (let at = 0; at < fingerprints.length; at += MAX_LIMIT) {
+      states.push(
+        ...(await db
           .select({
             fingerprint: issues.fingerprint,
             status: issues.status,
@@ -114,10 +115,15 @@ export const issueDAO = {
               eq(issues.appId, appId),
               inArray(
                 issues.fingerprint,
-                sql`(SELECT jsonb_array_elements_text(${JSON.stringify(fingerprints)}::text::jsonb))`,
+                sql`(SELECT jsonb_array_elements_text(${JSON.stringify(fingerprints.slice(at, at + MAX_LIMIT))}::text::jsonb))`,
               ),
             ),
-          ),
+          )
+          .limit(MAX_LIMIT)),
+      );
+    }
+    return states;
+  },
 
   findFingerprintsByStatus: (
     appId: string,

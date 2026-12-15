@@ -81,7 +81,8 @@ export const segmentDAO = {
           eq(segments.projectId, projectId),
         ),
       )
-      .orderBy(flagSegments.position),
+      .orderBy(flagSegments.position)
+      .limit(MAX_LIMIT),
 
   create: async (
     data: Omit<SegmentInsert, "id"> & {
@@ -118,6 +119,7 @@ export const segmentDAO = {
         .where(
           and(inArray(segments.id, ids), eq(segments.projectId, projectId)),
         )
+        .limit(MAX_LIMIT)
     ).map((row) => row.id),
 
   update: async (id: string, projectId: string, patch: SegmentPatch) => {

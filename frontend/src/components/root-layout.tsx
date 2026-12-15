@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Outlet, useLocation } from "react-router-dom";
-import { Bug, Settings } from "lucide-react";
+import { Bug, LogOut, Settings } from "lucide-react";
 import { Toaster } from "@/components/ui/sonner";
 import { NotificationBell } from "@/components/notifications";
 import { Link } from "@/components/app-link";
@@ -45,9 +45,10 @@ export function RootLayout() {
               onClick={signOut}
               title={label ? `Sign out ${label}` : "Sign out"}
               aria-label="Sign out"
-              className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-accent-foreground hover:opacity-80"
+              className="group flex h-7 w-7 items-center justify-center rounded-full bg-accent text-accent-foreground hover:bg-destructive hover:text-destructive-foreground focus-visible:bg-destructive focus-visible:text-destructive-foreground"
             >
-              {initials}
+              <span className="group-hover:hidden group-focus-visible:hidden">{initials}</span>
+              <LogOut className="hidden h-3.5 w-3.5 group-hover:block group-focus-visible:block" />
             </button>
           </div>
         </div>

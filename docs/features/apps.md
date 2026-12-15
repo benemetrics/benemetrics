@@ -509,6 +509,11 @@ after they were resolved. See [releases](releases.md).
   hours counted as 0). It loads on its own, with a skeleton. An occurrence
   that carries a replay (the issue index keeps each event's `replayId`) has its
   replay badge and "Watch replay" in the details.
+- A replay loads segment by segment, in order, and plays from the first one:
+  the player starts once it holds two events and each later segment is added
+  to the running player (`addEvent`), which also lengthens its timeline. A
+  segment that fails after the first ends the load and keeps what has arrived;
+  one that fails before any event shows "Replay unavailable".
 - The replay player takes the width of the replay panel and a height that keeps
   it inside the window; it never overflows the screen.
 - The issue search offers no `is:` or `environment:` keys; a typed `is:` still

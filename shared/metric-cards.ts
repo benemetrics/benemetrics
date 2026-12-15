@@ -31,9 +31,7 @@ export interface MetricCard extends MetricCardSpec {
 }
 
 /** Every summary of one metric (and dimension) over a window. */
-export interface MetricSummary {
-  metric: string;
-  dimension: string | null;
+export interface MetricStats {
   count: number;
   mean: number;
   p50: number;

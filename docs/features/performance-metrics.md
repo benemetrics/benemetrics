@@ -2,7 +2,7 @@
 
 Numeric samples (transaction durations, failure rates, web vitals, SDK
 measurements, scraped Prometheus series) stored per app in ClickHouse and read
-back as time series, breakdowns and summaries. The **Performance** tab shows
+back as time series, breakdowns and stats. The **Performance** tab shows
 each app's own editable metric cards and its transactions for the last 24
 hours; threshold alerts read the same store.
 
@@ -94,8 +94,21 @@ last bucket can be partial. The response also carries the metric's `unit`
 
 One row per dimension: `count`, `mean`, `p50`, `p75`, `p95`, `p99`, ordered by
 count (then name), at most `limit` rows (1–100, default 10). With no samples
-there are no rows. Same `metric`, `dimension`, `from` and `to` as the series;
-the summary read (below) folds every dimension into one row instead.
+there are no rows. Same `metric`, `dimension`, `from` and `to` as the series.
+
+### `GET /metrics/stats`
+
+One metric's numbers over the window: `count`, `mean`, `p50`–`p99`, `latest`
+and `increase`, as `{ data }`; `data` is `null` when there are no samples.
+`metric` is required (at most 200 characters). With no `dimension` it covers
+every dimension of the metric; with one, only that dimension. `from` and `to`
+are as in the series. Elysia splits a query value on commas, so the route
+joins the pieces of a `dimension` back: a Prometheus label set such as
+`code="500",route="/pay"` arrives whole.
+
+`latest` sums the values at the last `receivedAt` (one scrape of every
+series). `increase` sums, per series (dimension), the rises between
+consecutive samples; a drop is a counter reset and counts the new value.
 
 ### `GET /measurements`
 
@@ -151,14 +164,11 @@ removes cards (`POST`, `PATCH`, `DELETE /api/apps/:appId/metric-cards[/:id]`,
 card's `position` to the midpoint of its new neighbours, so it rewrites only
 that card. The card form offers the app's measurement names.
 
-**Values.** `GET /api/apps/:appId/metrics/summary?cards=<JSON>&from&to` reads
-every card's summaries in one ClickHouse query: `cards` is 1–12
-`{ metric, dimension? }`, as one JSON array or one JSON value per `cards`
-parameter (as Eden sends an array), and each distinct pair with samples gets a
-row with `count`, `mean`, `p50`–`p99`, `latest` and `increase`. Two cards on
-one pair share its row. A card without samples shows `—`. The cards load on
-their own, with their own loader and retry, beside the transaction table and
-the chart.
+**Values.** Each card reads its own value: one `GET /metrics/stats` with the
+card's `metric` and `dimension` (the page sends them, so the backend never
+looks the card up). Every card has its own loader and its own Retry, so a slow
+or failing card holds back neither the others nor the transaction table and the
+chart. A card without samples shows `—`.
 
 **Copies.** A duplicated project's apps get their platform's default cards
 as each page of apps is copied, not the source apps' cards.
@@ -175,7 +185,7 @@ as each page of apps is copied, not the source apps' cards.
 ### Live refresh
 
 The page reads the app's live events stream (`GET /api/apps/:appId/events/live`)
-and, on each line, refetches the card values, the transactions and the series,
+and, on each line, refetches every card, the transactions and the series,
 throttled to once per 2 seconds. A refetch keeps the current numbers on screen
 until it lands. A scrape writes no event, so a card on scraped metrics only
 moves when the app also ingests events, or on a reload.

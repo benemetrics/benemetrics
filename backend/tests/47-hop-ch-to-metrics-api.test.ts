@@ -10,7 +10,7 @@
 
 import { describe, it, expect } from "bun:test";
 import { metricsDAO } from "clickhouse";
-import type { MetricSummary } from "shared/metric-cards";
+import type { MetricStats } from "shared/metric-cards";
 import {
   ADMIN_HEADERS,
   handleFetch as fetch,
@@ -317,7 +317,7 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
     expect(empty.data).toEqual([]);
   }, 20000);
 
-  it("summarises several metrics in one read", async () => {
+  it("reads one metric's stats, whole or of one dimension", async () => {
     const app = await startTestApp("service");
     const base = Math.floor(Date.now() / 60_000) * 60_000 - 10 * 60_000;
     // Four scrapes a minute apart, each with its own eventId and receivedAt.
@@ -357,43 +357,33 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
         }));
       }),
     );
-    const summary = (cards: unknown) =>
-      fetch(
-        `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/summary?cards=${encodeURIComponent(
-          JSON.stringify(cards),
-        )}&from=${new Date(base - 60_000).toISOString()}&to=${new Date().toISOString()}`,
+    const stats = async (metric: string, dimension?: string) => {
+      const response = await fetch(
+        `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/stats?metric=${metric}${
+          dimension === undefined
+            ? ""
+            : `&dimension=${encodeURIComponent(dimension)}`
+        }&from=${new Date(base - 60_000).toISOString()}&to=${new Date().toISOString()}`,
         { headers: ADMIN_HEADERS },
       );
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { data: MetricStats | null }).data;
+    };
 
-    const response = await summary([
-      { metric: "jobs_total" },
-      { metric: "jobs_total", dimension: 'queue="a"' },
-      { metric: "queue_depth" },
-      { metric: "queue_depth", dimension: 'code="500",route="/pay"' },
-      { metric: "lcp" },
-    ]);
-    expect(response.status).toBe(200);
-    const rows = ((await response.json()) as { data: MetricSummary[] }).data;
-    const row = (metric: string, dimension: string | null) =>
-      rows.find((r) => r.metric === metric && r.dimension === dimension);
     // A drop (15 -> 3) is a counter reset: 5 + 3 + 5 on "a", 3 on "b".
-    expect(row("jobs_total", null)?.increase).toBe(16);
-    expect(row("jobs_total", 'queue="a"')?.increase).toBe(13);
-    expect(row("queue_depth", null)).toMatchObject({
+    expect((await stats("jobs_total"))?.increase).toBe(16);
+    expect((await stats("jobs_total", 'queue="a"'))?.increase).toBe(13);
+    // Every dimension: the last scrape's values sum, and so do the others.
+    expect(await stats("queue_depth")).toMatchObject({
       count: 4,
       mean: 4.5,
       latest: 6,
     });
-    expect(row("queue_depth", 'code="500",route="/pay"')?.latest).toBe(2);
-    expect(rows.some((r) => r.metric === "lcp")).toBe(false);
-
-    // Two cards on one (metric, dimension) share one row, counted once.
-    const twice = await summary([
-      { metric: "queue_depth" },
-      { metric: "queue_depth" },
-    ]);
-    expect(((await twice.json()) as { data: MetricSummary[] }).data).toEqual([
-      expect.objectContaining({ count: 4, latest: 6, dimension: null }),
-    ]);
+    expect(
+      (await stats("queue_depth", 'code="500",route="/pay"'))?.latest,
+    ).toBe(2);
+    // No samples: null, not a row of NaN.
+    expect(await stats("lcp")).toBeNull();
+    expect(await stats("queue_depth", 'queue="none"')).toBeNull();
   }, 20000);
 });

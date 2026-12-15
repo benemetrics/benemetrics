@@ -25,7 +25,7 @@ const cards = [
   card("c2", "INP", "inp", "duration", 2),
   card("c3", "CLS", "cls", "number", 3),
 ];
-let failSummary = false;
+const failing = new Set<string>();
 let finishDuration = () => {};
 let finishSeries = () => {};
 globalThis.fetch = (async (path: string) => {
@@ -52,21 +52,23 @@ globalThis.fetch = (async (path: string) => {
     });
   if (metric === "failure_rate") return Response.json({ data: [{ dimension: "GET /cart", ...stat }] });
   if (url.pathname.endsWith("/metric-cards")) return Response.json(cards);
-  if (url.pathname.endsWith("/metrics/summary"))
-    return failSummary
-      ? Response.json({ error: "boom" }, { status: 500 })
-      : Response.json({
-          data: [
-            { metric: "lcp", dimension: null, latest: 0, increase: 0, ...stat, p75: 2100 },
-            { metric: "inp", dimension: null, latest: 0, increase: 0, ...stat, p75: 80 },
-          ],
-        });
+  if (url.pathname.endsWith("/metrics/stats")) {
+    if (failing.has(metric!)) return Response.json({ error: "boom" }, { status: 500 });
+    return Response.json({
+      data:
+        metric === "lcp"
+          ? { latest: 0, increase: 0, ...stat, p75: 2100 }
+          : metric === "inp"
+            ? { latest: 0, increase: 0, ...stat, p75: 80 }
+            : null,
+    });
+  }
   return Response.json({ error: "unexpected" }, { status: 500 });
 }) as unknown as typeof fetch;
 
 afterEach(() => {
   cleanup();
-  failSummary = false;
+  failing.clear();
 });
 
 function show() {
@@ -103,13 +105,17 @@ it("fills the table when its request answers, and the chart when the series does
   await waitFor(() => expect(screen.queryByRole("status", { name: "Loading chart" })).toBeNull());
 });
 
-it("offers a retry when the card values fail, and shows them once they load", async () => {
-  failSummary = true;
+it("fails one card on its own, and retries just that card", async () => {
+  failing.add("cls");
   show();
-  expect(await screen.findByText("boom")).toBeTruthy();
-  failSummary = false;
-  await act(async () => screen.getByRole("button", { name: "Retry" }).click());
   expect(await screen.findByText("2.10 s")).toBeTruthy();
+  expect(screen.getByText("80 ms")).toBeTruthy();
+  const retry = await screen.findByRole("button", { name: "Retry CLS" });
+  expect(screen.queryByRole("button", { name: "Retry LCP" })).toBeNull();
+  failing.clear();
+  await act(async () => retry.click());
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Retry CLS" })).toBeNull());
+  expect(screen.getAllByText("—")).toHaveLength(1);
 });
 
 it("hides the card editor from a reader", async () => {

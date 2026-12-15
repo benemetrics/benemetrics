@@ -10,16 +10,19 @@ export function useMetricCards(appId: string) {
   );
 }
 
-export function useCardSummaries(appId: string, cards: MetricCard[] | null, tick: number) {
-  const list = (cards ?? []).map(({ metric, dimension }) => ({ metric, dimension }));
+export function useCardStats(
+  appId: string,
+  card: Pick<MetricCard, "metric" | "dimension">,
+  tick: number,
+) {
   return useResource(
     async (signal) => {
-      if (list.length === 0) return [];
       const to = new Date();
       const response = await call(
-        client.api.apps({ appId }).metrics.summary.get({
+        client.api.apps({ appId }).metrics.stats.get({
           query: {
-            cards: list,
+            metric: card.metric,
+            ...(card.dimension !== null && { dimension: card.dimension }),
             from: new Date(to.getTime() - 24 * 60 * 60 * 1000).toISOString(),
             to: to.toISOString(),
           },
@@ -28,7 +31,7 @@ export function useCardSummaries(appId: string, cards: MetricCard[] | null, tick
       );
       return response.data;
     },
-    [appId, JSON.stringify(list), tick],
-    { fallbackError: "Failed to load the card values." },
+    [appId, card.metric, card.dimension, tick],
+    { fallbackError: "Failed to load the card value." },
   );
 }

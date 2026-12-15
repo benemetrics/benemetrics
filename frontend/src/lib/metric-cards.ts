@@ -1,26 +1,21 @@
-import type { MetricCard, MetricSummary } from "shared/metric-cards";
+import type { MetricCard, MetricStats } from "shared/metric-cards";
 
 // Cards cover the last 24 hours.
 const WINDOW_MINUTES = 24 * 60;
 
-export const findSummary = (
-  rows: MetricSummary[],
-  card: Pick<MetricCard, "metric" | "dimension">,
-) => rows.find((row) => row.metric === card.metric && row.dimension === card.dimension);
-
 /** The card's number, or null when its metric had no samples. */
 export function cardValue(
   card: Pick<MetricCard, "summary">,
-  summary: MetricSummary | undefined,
+  stats: MetricStats | null,
 ): number | null {
-  if (!summary) return null;
+  if (!stats) return null;
   switch (card.summary) {
     case "per_minute":
-      return summary.count / WINDOW_MINUTES;
+      return stats.count / WINDOW_MINUTES;
     case "increase_per_minute":
-      return summary.increase / WINDOW_MINUTES;
+      return stats.increase / WINDOW_MINUTES;
     default:
-      return summary[card.summary];
+      return stats[card.summary];
   }
 }
 

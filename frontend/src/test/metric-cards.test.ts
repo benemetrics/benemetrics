@@ -1,10 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import type { MetricSummary } from "shared/metric-cards";
-import { cardValue, findSummary, formatCardValue, positionBetween } from "@/lib/metric-cards";
+import type { MetricStats } from "shared/metric-cards";
+import { cardValue, formatCardValue, positionBetween } from "@/lib/metric-cards";
 
-const row: MetricSummary = {
-  metric: "jobs_total",
-  dimension: null,
+const row: MetricStats = {
   count: 0,
   mean: 0,
   p50: 0,
@@ -24,7 +22,7 @@ describe("cardValue", () => {
   });
 
   it("is null without samples", () => {
-    expect(cardValue({ summary: "p75" }, undefined)).toBeNull();
+    expect(cardValue({ summary: "p75" }, null)).toBeNull();
   });
 });
 
@@ -49,16 +47,5 @@ describe("positionBetween", () => {
     expect(positionBetween(3, undefined)).toBe(4);
     expect(positionBetween(undefined, 1)).toBe(0);
     expect(positionBetween(1, 2)).toBe(1.5);
-  });
-});
-
-describe("findSummary", () => {
-  it("matches the metric and the dimension, null being every dimension", () => {
-    const all = { ...row };
-    const a = { ...row, dimension: 'queue="a"' };
-    const rows = [a, all];
-    expect(findSummary(rows, { metric: "jobs_total", dimension: null })).toBe(all);
-    expect(findSummary(rows, { metric: "jobs_total", dimension: 'queue="a"' })).toBe(a);
-    expect(findSummary(rows, { metric: "other", dimension: null })).toBeUndefined();
   });
 });

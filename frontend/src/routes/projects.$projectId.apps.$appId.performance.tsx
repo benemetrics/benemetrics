@@ -4,7 +4,7 @@ import type { AppOutlet } from "@/hooks/use-apps";
 import { Btn, Skeleton } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
 import { useTransactions, useTransactionSeries } from "@/hooks/use-performance";
-import { useCardSummaries, useMetricCards } from "@/hooks/use-metric-cards";
+import { useMetricCards } from "@/hooks/use-metric-cards";
 import { MetricCardsRow } from "@/components/metric-cards";
 import { useLive } from "@/hooks/use-live";
 
@@ -129,7 +129,6 @@ export default function PerformancePage() {
   const { app, canWrite } = useOutletContext<AppOutlet>();
   const [tick, setTick] = useState(0);
   const cards = useMetricCards(app.id);
-  const summaries = useCardSummaries(app.id, cards.data, tick);
   const transactions = useTransactions(app.id, tick);
   const series = useTransactionSeries(app.id, tick);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -149,17 +148,10 @@ export default function PerformancePage() {
   return (
     <div className="space-y-6">
       <title>{`${app.name} · Performance — benemetrics`}</title>
-      {cards.error || summaries.error ? (
+      {cards.error ? (
         <div role="alert" className="panel space-y-3 p-4 text-sm text-destructive">
-          <p>{cards.error ?? summaries.error}</p>
-          <Btn
-            onClick={() => {
-              cards.reload();
-              summaries.reload();
-            }}
-          >
-            Retry
-          </Btn>
+          <p>{cards.error}</p>
+          <Btn onClick={cards.reload}>Retry</Btn>
         </div>
       ) : cards.data === null ? (
         <div role="status" aria-label="Loading cards" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -171,7 +163,7 @@ export default function PerformancePage() {
         <MetricCardsRow
           appId={app.id}
           cards={cards.data}
-          summaries={summaries.data ?? []}
+          tick={tick}
           canWrite={canWrite}
           onChange={cards.reload}
         />

@@ -109,66 +109,90 @@ describe("metric breakdown route", () => {
   });
 });
 
-describe("metric summary route", () => {
-  const cards = (value: unknown) =>
-    `cards=${encodeURIComponent(JSON.stringify(value))}`;
-
-  it("reads every card's pair in one call, a missing dimension being null", async () => {
+describe("metric stats route", () => {
+  it("reads one metric's stats, or one of its dimensions", async () => {
     reach();
-    const summary = spyOn(metricsDAO, "summary").mockResolvedValue([]);
-    const response = await read(
-      `summary?${cards([{ metric: "lcp" }, { metric: "jobs", dimension: 'queue="a"' }])}&from=${from}&to=${at(HOUR)}`,
-    );
+    const stats = spyOn(metricsDAO, "stats").mockResolvedValue(undefined);
+    const response = await read(`stats?metric=lcp&from=${from}&to=${at(HOUR)}`);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ data: [] });
-    expect(summary.mock.calls[0]![0]).toEqual({
+    expect(await response.json()).toEqual({ data: null });
+    expect(stats.mock.calls[0]![0]).toEqual({
+      metric: "lcp",
       projectId,
-      appId,
-      cards: [
-        { metric: "lcp", dimension: null },
-        { metric: "jobs", dimension: 'queue="a"' },
-      ],
+      appIds: [appId],
       from,
       to: at(HOUR),
     });
+    await read(
+      `stats?metric=jobs&dimension=${encodeURIComponent('queue="a"')}`,
+    );
+    expect(stats.mock.calls[1]![0]).toMatchObject({
+      metric: "jobs",
+      dimension: 'queue="a"',
+    });
   });
 
-  it("takes the cards as Eden sends an array, one value per card", async () => {
+  it("reads a dimension with commas whole, as a label set has", async () => {
     reach();
-    const summary = spyOn(metricsDAO, "summary").mockResolvedValue([]);
-    const query = [{ metric: "lcp" }, { metric: "inp", dimension: null }]
-      .map((card) => `cards=${encodeURIComponent(JSON.stringify(card))}`)
-      .join("&");
-    expect((await read(`summary?${query}`)).status).toBe(200);
-    expect(summary.mock.calls[0]![0].cards).toEqual([
-      { metric: "lcp", dimension: null },
-      { metric: "inp", dimension: null },
+    const stats = spyOn(metricsDAO, "stats").mockResolvedValue(undefined);
+    for (const dimension of ['code="500",route="/pay"', "a,,b,", 'queue="a"'])
+      await read(
+        `stats?metric=jobs&dimension=${encodeURIComponent(dimension)}`,
+      );
+    expect(stats.mock.calls.map(([options]) => options.dimension)).toEqual([
+      'code="500",route="/pay"',
+      "a,,b,",
+      'queue="a"',
     ]);
+    expect(
+      (
+        await read(
+          `stats?metric=jobs&dimension=${encodeURIComponent(`${"d,".repeat(101)}`)}`,
+        )
+      ).status,
+    ).toBe(400);
   });
 
-  it("rejects no cards, more than 12, a bad pair and an inverted range (400)", async () => {
+  it("answers the stats the read finds", async () => {
     reach();
-    const summary = spyOn(metricsDAO, "summary");
+    const found = {
+      count: 4,
+      mean: 4.5,
+      p50: 4,
+      p75: 5,
+      p95: 6,
+      p99: 6,
+      latest: 6,
+      increase: 0,
+    };
+    spyOn(metricsDAO, "stats").mockResolvedValue(found);
+    expect(await (await read("stats?metric=queue_depth")).json()).toEqual({
+      data: found,
+    });
+  });
+
+  it("rejects no metric, a long metric or dimension, and an inverted range (400)", async () => {
+    reach();
+    const stats = spyOn(metricsDAO, "stats");
     for (const query of [
-      cards([]),
-      cards(Array.from({ length: 13 }, () => ({ metric: "x" }))),
-      cards([{ metric: "" }]),
-      cards([{ metric: "x", dimension: "d".repeat(201) }]),
-      "cards=not-json",
-      `${cards([{ metric: "x" }])}&from=${at(HOUR)}&to=${from}`,
+      "",
+      "metric=",
+      `metric=${"m".repeat(201)}`,
+      `metric=x&dimension=${"d".repeat(201)}`,
+      `metric=x&from=${at(HOUR)}&to=${from}`,
     ])
-      expect((await read(`summary?${query}`)).status).toBe(400);
-    expect(summary).not.toHaveBeenCalled();
+      expect((await read(`stats?${query}`)).status).toBe(400);
+    expect(stats).not.toHaveBeenCalled();
   });
 });
 
 describe("metric route access", () => {
   it("asks for a token (401) and access to the app (404)", async () => {
-    for (const path of ["series", "breakdown"])
+    for (const path of ["series", "breakdown", "stats"])
       expect((await read(`${path}?metric=duration`)).status).toBe(401);
     signIn();
     spyOn(scopeDAO, "app").mockResolvedValue(undefined);
-    for (const path of ["series", "breakdown"])
+    for (const path of ["series", "breakdown", "stats"])
       expect((await read(`${path}?metric=duration`)).status).toBe(404);
   });
 });

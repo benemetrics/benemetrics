@@ -116,35 +116,32 @@ export const metricsRoutes = new Elysia<"/metrics", AppScoped>({
     },
   )
   .get(
-    "/summary",
+    "/stats",
     async ({ query, app }) => {
       const range = resolveRange(query);
       if (range instanceof ElysiaCustomStatusResponse) return range;
       return {
-        data: await metricsDAO.summary({
-          projectId: app.projectId,
-          appId: app.id,
-          cards: query.cards.map((card) => ({
-            metric: card.metric,
-            dimension: card.dimension ?? null,
-          })),
-          from: range.from,
-          to: range.to,
-        }),
+        data:
+          (await metricsDAO.stats({
+            metric: query.metric,
+            projectId: app.projectId,
+            appIds: [app.id],
+            ...(query.dimension !== undefined && {
+              dimension: query.dimension,
+            }),
+            from: range.from,
+            to: range.to,
+          })) ?? null,
       };
     },
     {
       query: arktype({
-        // A JSON array of the cards' (metric, dimension) pairs, which Elysia
-        // parses: a dimension can hold any character, so no separator would
-        // be safe.
-        cards: arktype({
-          metric: "0 < string <= 200",
-          "dimension?": "string <= 200 | null",
-        })
-          .array()
-          .moreThanLength(0)
-          .atMostLength(12),
+        metric: "0 < string <= 200",
+        "dimension?": arktype("string | string[]")
+          .pipe((dimension) =>
+            typeof dimension === "string" ? dimension : dimension.join(","),
+          )
+          .to("string <= 200"),
         from: "string.date.iso?",
         to: "string.date.iso?",
       }),

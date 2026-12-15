@@ -5,12 +5,12 @@ import {
   type CardFormat,
   type CardSummary,
   type MetricCard,
-  type MetricSummary,
 } from "shared/metric-cards";
 import { call, client } from "@/lib/client";
-import { cardValue, findSummary, formatCardValue, positionBetween } from "@/lib/metric-cards";
+import { cardValue, formatCardValue, positionBetween } from "@/lib/metric-cards";
+import { useCardStats } from "@/hooks/use-metric-cards";
 import { useMeasurements } from "@/hooks/use-alerts";
-import { Btn, Stat } from "@/components/ui-kit";
+import { Btn, Skeleton, Stat } from "@/components/ui-kit";
 import { ConfirmAction } from "@/components/confirm-action";
 import {
   Dialog,
@@ -198,16 +198,39 @@ function CardForm({
   );
 }
 
+function CardStat({ appId, card, tick }: { appId: string; card: MetricCard; tick: number }) {
+  const stats = useCardStats(appId, card, tick);
+  return (
+    <Stat
+      label={card.label}
+      value={
+        stats.error ? (
+          <Btn aria-label={`Retry ${card.label}`} onClick={stats.reload}>
+            Retry
+          </Btn>
+        ) : stats.loading && stats.data === null ? (
+          <span role="status" aria-label={`Loading ${card.label}`}>
+            <Skeleton className="my-1 h-6 w-16" />
+          </span>
+        ) : (
+          formatCardValue(card, cardValue(card, stats.data))
+        )
+      }
+      hint={[summaryLabels[card.summary], card.dimension, "24h"].filter(Boolean).join(" · ")}
+    />
+  );
+}
+
 export function MetricCardsRow({
   appId,
   cards,
-  summaries,
+  tick,
   canWrite,
   onChange,
 }: {
   appId: string;
   cards: MetricCard[];
-  summaries: MetricSummary[];
+  tick: number;
   canWrite: boolean;
   onChange: () => void;
 }) {
@@ -266,13 +289,7 @@ export function MetricCardsRow({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {cards.map((card, index) => (
             <div key={card.id} className="space-y-1">
-              <Stat
-                label={card.label}
-                value={formatCardValue(card, cardValue(card, findSummary(summaries, card)))}
-                hint={[summaryLabels[card.summary], card.dimension, "24h"]
-                  .filter(Boolean)
-                  .join(" · ")}
-              />
+              <CardStat appId={appId} card={card} tick={tick} />
               {editing && (
                 <div className="flex flex-wrap gap-1">
                   <Btn

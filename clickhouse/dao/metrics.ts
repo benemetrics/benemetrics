@@ -3,7 +3,7 @@ import { raw, mergeParams, where, type Fragment } from "../params";
 import { chLimit } from "../cursor";
 import { metrics, type MetricSample } from "../schema/metrics";
 import { toIsoTimestamp } from "../time";
-import type { MetricSummary } from "shared/metric-cards";
+import type { MetricStats } from "shared/metric-cards";
 
 interface MetricReadFilter {
   metric: string;
@@ -153,31 +153,13 @@ export const metricsDAO = {
     }));
   },
 
-  // Every summary of each requested (metric, dimension) pair in one read; a
-  // null dimension covers all of the metric's dimensions. A pair without
-  // samples has no row. `latest` sums the values at the pair's last
+  // One metric's stats over the window, of one dimension or of all of them;
+  // no row when there are no samples. `latest` sums the values at the last
   // `receivedAt` (one scrape of every series); `increase` sums, per series,
   // the rises between consecutive samples, a drop being a counter reset.
-  async summary(options: {
-    projectId: string;
-    appId: string;
-    cards: { metric: string; dimension: string | null }[];
-    from: string;
-    to: string;
-  }): Promise<MetricSummary[]> {
-    // Two cards on one pair would match every sample twice: one pair each.
-    const pairs = [
-      ...new Map(
-        options.cards.map((card) => [
-          JSON.stringify([card.metric, card.dimension]),
-          card,
-        ]),
-      ).values(),
-    ];
-    const rows = await chQuery<{
-      metric: string;
-      dimension: string;
-      everyDimension: number;
+  async stats(options: MetricReadFilter): Promise<MetricStats | undefined> {
+    const filters = metricsWhere(options);
+    const [row] = await chQuery<{
       count: string | number;
       mean: number;
       p50: number;
@@ -188,8 +170,7 @@ export const metricsDAO = {
       increase: number;
     }>(
       raw(
-        `SELECT pair.1 AS metric, pair.2 AS dimension, pair.3 AS everyDimension,
-                count() AS count,
+        `SELECT count() AS count,
                 avg(value) AS mean,
                 quantile(0.5)(value) AS p50,
                 quantile(0.75)(value) AS p75,
@@ -198,53 +179,33 @@ export const metricsDAO = {
                 sumIf(value, receivedAt = lastAt) AS latest,
                 sum(step) AS increase
            FROM (
-             SELECT pair, value, receivedAt,
-                    max(receivedAt) OVER (PARTITION BY pair) AS lastAt,
+             SELECT value, receivedAt,
+                    max(receivedAt) OVER () AS lastAt,
                     if(row_number() OVER series = 1, 0,
                        if(value >= lagInFrame(value) OVER series,
                           value - lagInFrame(value) OVER series,
                           value)) AS step
-               FROM (
-                 SELECT metric, dimension, value, receivedAt
-                   FROM ${metrics.qualifiedName} FINAL
-                  WHERE projectId = {projectId:String}
-                    AND appId = {appId:String}
-                    AND metric IN {metrics:Array(String)}
-                    AND receivedAt >= parseDateTime64BestEffort({from:String}, 3)
-                    AND receivedAt <= parseDateTime64BestEffort({to:String}, 3)
-               )
-              ARRAY JOIN arrayFilter(
-                p -> p.1 = metric AND (p.3 = 1 OR p.2 = dimension),
-                arrayZip({pairMetrics:Array(String)}, {pairDimensions:Array(String)}, {pairEvery:Array(UInt8)})
-              ) AS pair
-             WINDOW series AS (PARTITION BY pair, dimension ORDER BY receivedAt
+               FROM ${metrics.qualifiedName} FINAL
+               ${filters.sql}
+             WINDOW series AS (PARTITION BY dimension ORDER BY receivedAt
                                ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)
            )
-          GROUP BY pair`,
-        {
-          projectId: options.projectId,
-          appId: options.appId,
-          from: options.from,
-          to: options.to,
-          metrics: [...new Set(pairs.map((pair) => pair.metric))],
-          pairMetrics: pairs.map((pair) => pair.metric),
-          pairDimensions: pairs.map((pair) => pair.dimension ?? ""),
-          pairEvery: pairs.map((pair) => (pair.dimension === null ? 1 : 0)),
-        },
+         HAVING count > 0`,
+        filters.params,
       ),
     );
-    return rows.map((row) => ({
-      metric: row.metric,
-      dimension: Number(row.everyDimension) === 1 ? null : row.dimension,
-      count: Number(row.count),
-      mean: Number(row.mean),
-      p50: Number(row.p50),
-      p75: Number(row.p75),
-      p95: Number(row.p95),
-      p99: Number(row.p99),
-      latest: Number(row.latest),
-      increase: Number(row.increase),
-    }));
+    return (
+      row && {
+        count: Number(row.count),
+        mean: Number(row.mean),
+        p50: Number(row.p50),
+        p75: Number(row.p75),
+        p95: Number(row.p95),
+        p99: Number(row.p99),
+        latest: Number(row.latest),
+        increase: Number(row.increase),
+      }
+    );
   },
 
   // `projectId` is the sort-key prefix: the alert sweep runs these every

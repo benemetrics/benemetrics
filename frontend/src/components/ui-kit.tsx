@@ -172,7 +172,7 @@ export function Stat({
 export function Crumbs({
   items,
 }: {
-  items: { label: string; to?: string; params?: Record<string, string> }[];
+  items: { label: string; to?: string; params?: Record<string, string>; state?: unknown }[];
 }) {
   return (
     <nav className="flex flex-wrap items-center gap-1 font-mono text-xs text-muted-foreground">
@@ -182,7 +182,12 @@ export function Crumbs({
           <span>/</span>
           {it.to ? (
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            <Link to={it.to as any} params={it.params as any} className="hover:text-foreground">
+            <Link
+              to={it.to as any}
+              params={it.params as any}
+              state={it.state}
+              className="hover:text-foreground"
+            >
               {it.label}
             </Link>
           ) : (

@@ -262,7 +262,12 @@ export default function FlagsPage() {
       <Crumbs
         items={[
           { label: "projects", to: "/" },
-          { label: project.name, to: "/projects/$projectId", params: { projectId } },
+          {
+            label: project.name,
+            to: "/projects/$projectId",
+            params: { projectId },
+            state: project,
+          },
           { label: "flags" },
         ]}
       />

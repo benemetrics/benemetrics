@@ -145,6 +145,7 @@ export default function AppLayout() {
               label: project.name,
               to: "/projects/$projectId",
               params: { projectId: project.id },
+              state: project,
             },
             { label: app.name },
           ]}

@@ -2,7 +2,6 @@ import type { Issue } from "@/lib/data";
 
 export const issueFilterKeys = [
   "level",
-  "is",
   "release",
   "browser",
   "os",
@@ -15,7 +14,6 @@ export type IssueFilterKey = (typeof issueFilterKeys)[number];
 
 export const issueFilterHints: Record<IssueFilterKey, string> = {
   level: "Severity",
-  is: "Triage status",
   release: "Release version",
   browser: "Browser / runtime",
   os: "OS & version (e.g. Android 15)",
@@ -26,7 +24,6 @@ export const issueFilterHints: Record<IssueFilterKey, string> = {
 };
 
 export function issueFilterValues(key: IssueFilterKey, issues: Issue[]): string[] {
-  if (key === "is") return ["unresolved", "resolved", "ignored"];
   if (key === "level") return ["fatal", "error", "warning", "info"];
   if (key === "handled") return ["yes", "no"];
   return [

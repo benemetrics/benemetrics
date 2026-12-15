@@ -26,7 +26,30 @@ const record = {
   lastSeen: new Date().toISOString(),
   latestEventId: "e1",
 };
+const requested: string[] = [];
 globalThis.fetch = (async (path: string) => {
+  requested.push(path);
+  if (/\/issues\/i1$/.test(path)) return Response.json({ ...record, latestEventId: null });
+  if (/\/issues\/i1\/histogram/.test(path))
+    return Response.json({
+      data: Array.from({ length: 24 }, (_, index) => ({ bucket: String(index), count: index })),
+    });
+  if (/\/issues\/i1\/events/.test(path))
+    return Response.json({
+      data: [
+        {
+          eventId: "e1",
+          messageId: "m1",
+          receivedAt: new Date().toISOString(),
+          title: "TypeError: boom",
+          level: "error",
+          release: "2.4.1",
+          environment: "production",
+          user: "ada",
+          replayId: "rp1",
+        },
+      ],
+    });
   if (path.includes("/issues/live"))
     return new Response(
       new ReadableStream({
@@ -75,4 +98,20 @@ it("does not mark the list as live", async () => {
   await screen.findByText("TypeError");
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(screen.queryByText("live")).toBeNull();
+});
+
+it("opens the replay an occurrence carries from the issue details", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /TypeError/ }));
+  fireEvent.click((await screen.findAllByRole("button", { name: /Watch replay/ }))[0]!);
+  expect(await screen.findByRole("dialog", { name: "Session replay" })).toBeTruthy();
+  expect(screen.queryByText("No replay is available for this event.")).toBeNull();
+  expect(requested.some((path) => path.includes("/replays/rp1"))).toBe(true);
+});
+
+it("charts how often the issue happened over the last 24 hours", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /TypeError/ }));
+  const [chart] = await screen.findAllByRole("img", { name: "Events in the last 24 hours" });
+  expect(chart!.querySelectorAll("rect")).toHaveLength(24);
 });

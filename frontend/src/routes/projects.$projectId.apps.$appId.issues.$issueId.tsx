@@ -8,7 +8,7 @@ import { IssueDetail } from "@/components/issue-detail";
 import { call, client } from "@/lib/client";
 import { framesFromEventPayload, occurrencesToEvents, toIssueView } from "@/lib/issue-view";
 import type { IssueStatus } from "@/lib/data";
-import { useIssueDetail } from "@/hooks/use-issues";
+import { useIssueDetail, useIssueHistogram } from "@/hooks/use-issues";
 
 export default function IssuePage() {
   const params = useParams();
@@ -21,6 +21,7 @@ export default function IssuePage() {
     error: issueError,
     loading: issueLoading,
   } = useIssueDetail(params.appId, params.issueId);
+  const histogram = useIssueHistogram(params.appId, params.issueId);
   const [override, setOverride] = useState<IssueStatus | undefined>(undefined);
 
   if (issueNotFound) return <NotFoundPage />;
@@ -62,6 +63,8 @@ export default function IssuePage() {
       </Link>
       <div className="panel min-w-0 w-full p-5">
         <IssueDetail
+          appId={params.appId}
+          histogram={histogram}
           events={occurrencesToEvents(view.id, occurrences)}
           issue={view}
           status={view.status}

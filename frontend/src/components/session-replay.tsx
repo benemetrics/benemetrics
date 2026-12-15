@@ -15,7 +15,6 @@ export function ReplayCard({ detail, onWatch }: { detail: string; onWatch: () =>
           <MonitorPlay className="h-5 w-5" aria-hidden />
         </div>
         <div className="min-w-0 flex-1 font-mono text-xs">
-          <div className="font-semibold">rrweb recording</div>
           <div className="text-muted-foreground">{detail}</div>
         </div>
         <Btn variant="primary" onClick={onWatch}>
@@ -106,7 +105,7 @@ export function ReplaySheet({
   );
 }
 
-function ReplayPlayer({ events }: { events: RrwebEvent[] }) {
+export function ReplayPlayer({ events }: { events: RrwebEvent[] }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!ref.current) return;
@@ -114,9 +113,11 @@ function ReplayPlayer({ events }: { events: RrwebEvent[] }) {
     let disposed = false;
     void import("rrweb-player").then(({ default: Player }) => {
       if (disposed || !ref.current) return;
+      const width = ref.current.clientWidth;
+      const height = Math.max(160, Math.min(Math.round((width * 9) / 16), window.innerHeight - 260));
       player = new Player({
         target: ref.current,
-        props: { events: events as never, autoPlay: false, showController: true, speed: 1 },
+        props: { events: events as never, width, height, autoPlay: false, showController: true, speed: 1 },
       }) as unknown as { $destroy: () => void };
     });
     return () => {
@@ -124,7 +125,7 @@ function ReplayPlayer({ events }: { events: RrwebEvent[] }) {
       player?.$destroy();
     };
   }, [events]);
-  return <div ref={ref} />;
+  return <div ref={ref} className="w-full max-w-full overflow-hidden" />;
 }
 
 function RealSessionReplay({ appId, replayId }: { appId: string; replayId: string }) {

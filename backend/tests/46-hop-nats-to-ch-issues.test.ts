@@ -36,7 +36,7 @@ afterAll(async () => {
   await nats.close();
 });
 
-function digest(eventId: string, fingerprint: string) {
+function digest(eventId: string, fingerprint: string, replayId = "") {
   return {
     eventId,
     fingerprint,
@@ -47,6 +47,7 @@ function digest(eventId: string, fingerprint: string) {
     release: "1.2.3",
     environment: "production",
     user: "u-1",
+    replayId,
   };
 }
 
@@ -78,7 +79,7 @@ describe("Hop 2 (issues): NATS -> ClickHouse issue index", () => {
         appId: app.appId,
         envelopeHeader: JSON.stringify({ event_id: eventId }),
         envelopeItems: JSON.stringify([]),
-        issueEvents: JSON.stringify([digest(eventId, fingerprint)]),
+        issueEvents: JSON.stringify([digest(eventId, fingerprint, "replay-1")]),
         receivedAt: new Date().toISOString(),
         type: "store",
       },
@@ -95,7 +96,7 @@ describe("Hop 2 (issues): NATS -> ClickHouse issue index", () => {
           `${TEST_ORIGIN}/api/apps/${app.appId}/issues/${issueId}/events`,
           { headers: ADMIN_HEADERS },
         );
-        return (await response.json()) as { data: Array<{ eventId: string }> };
+        return (await response.json()) as { data: Array<{ eventId: string; replayId: string }> };
       },
       (result) => result !== undefined && result.data.length > 0,
       15000,
@@ -103,6 +104,17 @@ describe("Hop 2 (issues): NATS -> ClickHouse issue index", () => {
 
     expect(page!.data).toHaveLength(1);
     expect(page!.data[0]!.eventId).toBe(eventId);
+    expect(page!.data[0]!.replayId).toBe("replay-1");
+
+    const issueId = (await findIssueId(app.appId, fingerprint))!;
+    const histogram = (await (
+      await fetch(
+        `${TEST_ORIGIN}/api/apps/${app.appId}/issues/${issueId}/histogram`,
+        { headers: ADMIN_HEADERS },
+      )
+    ).json()) as { data: Array<{ count: number }> };
+    expect(histogram.data).toHaveLength(24);
+    expect(histogram.data.reduce((sum, hour) => sum + hour.count, 0)).toBe(1);
   }, 30000);
 
   it("paginates occurrences after the cursor instead of repeating the newest", async () => {

@@ -500,6 +500,15 @@ after they were resolved. See [releases](releases.md).
   stack trace (App only or Full), tags (environment, release, browser, OS,
   user, when), a replay card with "Watch replay" for an event that carries a
   replay id, and the stored event as JSON under "Raw event".
+- An issue's details show a histogram of its events by hour over the last 24
+  hours (`GET /api/apps/:appId/issues/:id/histogram`, always 24 rows, empty
+  hours counted as 0). It loads on its own, with a skeleton. An occurrence
+  that carries a replay (the issue index keeps each event's `replayId`) has its
+  replay badge and "Watch replay" in the details.
+- The replay player takes the width of the replay panel and a height that keeps
+  it inside the window; it never overflows the screen.
+- The issue search offers no `is:` or `environment:` keys; a typed `is:` still
+  filters, and the status tabs write it.
 - The Issues tab adds a live batch's new issues only while the filter is a
   status alone (another filter could exclude them).
 - The Issues tab always shows its status tabs: unresolved, resolved, ignored

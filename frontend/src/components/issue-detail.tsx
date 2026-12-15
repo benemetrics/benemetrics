@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import { Check, EyeOff, RotateCcw, X } from "lucide-react";
 import { compact, type EventItem, type Issue, type IssueStatus } from "@/lib/data";
 import { timeAgoReal } from "@/lib/time";
-import { Btn, LevelBadge, Pill, ReplayBadge, formatReplayDuration } from "@/components/ui-kit";
+import { Btn, LevelBadge, Pill, ReplayBadge, Skeleton, Sparkline, formatReplayDuration } from "@/components/ui-kit";
 import { ReplayCard, ReplaySheet } from "@/components/session-replay";
 import { StackTrace } from "@/components/stack-trace";
 import { cn } from "@/lib/utils";
 
 export function IssueDetail({
+  appId,
+  histogram,
   events,
   issue,
   status,
@@ -15,6 +17,8 @@ export function IssueDetail({
   canWrite,
   onClose,
 }: {
+  appId: string | undefined;
+  histogram: number[] | null;
   events: EventItem[];
   issue: Issue;
   status: IssueStatus;
@@ -97,6 +101,12 @@ export function IssueDetail({
         ))}
       </div>
 
+      {histogram ? (
+        <Sparkline data={histogram} label="Events in the last 24 hours" className="h-12 w-full" />
+      ) : (
+        <Skeleton className="h-12 w-full" />
+      )}
+
       <StackTrace key={issue.id} type={issue.type} message={issue.message} frames={issue.frames} />
 
       <div className="flex flex-wrap gap-1">
@@ -170,6 +180,8 @@ export function IssueDetail({
         open={!!replayEvent}
         onClose={() => setReplayEvent(null)}
         title={replayEvent?.title ?? ""}
+        appId={appId}
+        replayId={replayEvent?.replayId ?? null}
         meta={
           replayEvent
             ? `${replayEvent.user} · ${replayEvent.browser} · ${replayEvent.environment}`

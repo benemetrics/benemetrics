@@ -1,6 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
-import { Bug, Settings } from "lucide-react";
+import { Bug, LogOut, Settings } from "lucide-react";
 import { Toaster } from "@/components/ui/sonner";
 import { NotificationBell } from "@/components/notifications";
 import { Link } from "@/components/app-link";
@@ -17,9 +17,22 @@ export function RootLayout() {
     .map((part) => part[0]!.toUpperCase())
     .join("");
 
+  const [open, setOpen] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     window.scrollTo(0, 0);
+    setOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: PointerEvent) => {
+      if (!menu.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [open]);
 
   return (
     <>
@@ -40,15 +53,29 @@ export function RootLayout() {
               <Settings className="h-4 w-4" />
             </Link>
             <NotificationBell />
-            <button
-              type="button"
-              onClick={signOut}
-              title={label ? `Sign out ${label}` : "Sign out"}
-              aria-label="Sign out"
-              className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-accent-foreground hover:opacity-80"
+            <div
+              ref={menu}
+              className="group flex h-7 items-center overflow-hidden rounded-full bg-accent text-accent-foreground"
             >
-              {initials}
-            </button>
+              <button
+                type="button"
+                onClick={() => setOpen((value) => !value)}
+                aria-label={label ?? "Account"}
+                aria-expanded={open}
+                className="flex h-7 w-7 shrink-0 items-center justify-center"
+              >
+                {initials}
+              </button>
+              <button
+                type="button"
+                onClick={signOut}
+                title={label ? `Sign out ${label}` : "Sign out"}
+                aria-label="Sign out"
+                className={`flex h-7 shrink-0 items-center justify-center overflow-hidden transition-[width] duration-200 hover:bg-destructive hover:text-destructive-foreground focus-visible:w-7 group-hover:w-7 ${open ? "w-7" : "w-0"}`}
+              >
+                <LogOut className="h-4 w-4 shrink-0" />
+              </button>
+            </div>
           </div>
         </div>
       </header>

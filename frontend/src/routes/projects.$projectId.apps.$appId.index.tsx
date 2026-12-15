@@ -4,7 +4,7 @@ import { Search, User, X } from "lucide-react";
 import { toast } from "sonner";
 import { compact, type IssueStatus } from "@/lib/data";
 import { timeAgoReal } from "@/lib/time";
-import { Btn, LevelBadge, Pill } from "@/components/ui-kit";
+import { Btn, LevelBadge } from "@/components/ui-kit";
 import { issueFilterSuggestions } from "@/lib/issue-filter";
 import { IssueDetail } from "@/components/issue-detail";
 import { cn } from "@/lib/utils";
@@ -18,6 +18,7 @@ import {
   useAppIssues,
   useIssueCounts,
   useIssueDetail,
+  useIssueHistogram,
   type LiveIssueBatch,
 } from "@/hooks/use-issues";
 
@@ -28,7 +29,7 @@ const SORT_MAP: Record<IssueSort, "new" | "frequent" | "first-seen" | "users"> =
   users: "users",
 };
 
-const STATUSES: IssueStatus[] = ["unresolved", "resolved", "ignored"];
+const STATUSES = ["unresolved", "resolved", "ignored", "all"] as const;
 
 export default function IssuesPage() {
   const params = useParams();
@@ -60,7 +61,8 @@ export default function IssuesPage() {
     useAppIssues(params.appId, query, SORT_MAP[sort]);
   const { counts, reload: reloadCounts } = useIssueCounts(params.appId);
   const detail = useIssueDetail(params.appId, selectedId ?? undefined);
-  const live = useLive<LiveIssueBatch>(
+  const histogram = useIssueHistogram(params.appId, selectedId ?? undefined);
+  useLive<LiveIssueBatch>(
     params.appId && `/api/apps/${params.appId}/issues/live`,
     (batch) => {
       applyLiveBatch(batch);
@@ -111,40 +113,26 @@ export default function IssuesPage() {
       <title>{`${app.name} · Issues — benemetrics`}</title>
       <div className="min-w-0 space-y-3">
         <div className="flex min-w-0 flex-col gap-2 xl:flex-row xl:items-center xl:justify-between">
-          {filter === "all" ? (
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-md border bg-card px-2 py-1 font-mono text-xs">
-                all statuses
-                <button
-                  aria-label="Show unresolved issues only"
-                  title="Show unresolved issues only"
-                  onClick={() => setFilter("unresolved")}
-                  className="text-muted-foreground hover:text-foreground"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </span>
-            </div>
-          ) : (
-            <div className="grid min-w-0 grid-cols-3 gap-1 rounded-md bg-muted p-1">
-              {STATUSES.map((s) => (
-                <Btn
-                  key={s}
-                  onClick={() => {
-                    setFilter(s);
-                    setQ((value) => value.replace(/(?:^|\s)is:\S+/g, "").trim());
-                  }}
-                  className={cn(
-                    "justify-center border-0 px-1.5 py-1 text-xs capitalize sm:px-3",
-                    filter === s ? "bg-card text-foreground shadow-sm" : "text-muted-foreground",
-                  )}
-                >
-                  {s} <span className="font-mono opacity-60">{counts?.[s] ?? "—"}</span>
-                </Btn>
-              ))}
-            </div>
-          )}
-          {live && <Pill tone="primary">live</Pill>}
+          <div className="grid min-w-0 grid-cols-4 gap-1 rounded-md bg-muted p-1">
+            {STATUSES.map((s) => (
+              <Btn
+                key={s}
+                onClick={() => {
+                  setFilter(s);
+                  setQ((value) => value.replace(/(?:^|\s)is:\S+/g, "").trim());
+                }}
+                className={cn(
+                  "justify-center border-0 px-1.5 py-1 text-xs capitalize sm:px-3",
+                  filter === s ? "bg-card text-foreground shadow-sm" : "text-muted-foreground",
+                )}
+              >
+                {s}{" "}
+                <span className="font-mono opacity-60">
+                  {counts ? (s === "all" ? counts.unresolved + counts.resolved + counts.ignored : counts[s]) : "—"}
+                </span>
+              </Btn>
+            ))}
+          </div>
           <div className="relative min-w-0 xl:w-96">
             <label className="flex min-w-0 items-center gap-2 rounded-md border bg-card px-2 py-1.5">
               <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -308,6 +296,8 @@ export default function IssuesPage() {
         <div className="panel sticky top-16 max-h-[calc(100vh-5rem)] overflow-y-auto p-5">
           {selected ? (
             <IssueDetail
+              appId={params.appId}
+              histogram={histogram}
               events={selectedEvents}
               issue={selectedView ?? selected}
               status={selected.status}
@@ -331,6 +321,8 @@ export default function IssuesPage() {
             onClick={(e) => e.stopPropagation()}
           >
             <IssueDetail
+              appId={params.appId}
+              histogram={histogram}
               events={selectedEvents}
               issue={selectedView ?? selected}
               status={selected.status}

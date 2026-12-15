@@ -484,10 +484,52 @@ after they were resolved. See [releases](releases.md).
   fresh `Date.now()` on every render would change the query and refetch in a
   loop. A live event is newer than any closed range, so it is added only when
   the range is open-ended, and once (by id).
+- The Events, Issues and Performance tabs show no live indicator: new events and
+  issues join the top of the list, and the performance page reads again, as they
+  arrive. Each Events row links to the
+  event's page, apart from its replay badge.
+- The Events tab filters by level with the same segmented tabs as the Issues
+  tab's statuses.
+- A replay segment (an envelope with a `replay_event` item) is not an event of
+  its own: it belongs to the event whose `contexts.replay` names the replay.
+  The events list leaves such envelopes out (the live stream too), and the
+  replay is watched from the event's replay badge or page. A session update is
+  listed as "Session <status>" and reads as `info`, while the server stores it
+  with the level `error`.
+- An event that belongs to an issue opens the issue page with that event
+  selected (`GET /api/apps/:appId/events/:eventId/issue` names the issue, 404
+  when there is none; the issue page reads `?event=`). Its stack trace, tags
+  and replay card are the selected event's, and the event is listed first in
+  "Recent events" when it is not among the latest 20. An event with no issue
+  (transaction, session, feedback) keeps its own page: type, stack trace, tags,
+  a replay card with "Watch replay" when it carries a replay id, and the stored
+  event as JSON under "Raw event".
+- An issue's details show a histogram of its events by hour over the last 24
+  hours (`GET /api/apps/:appId/issues/:id/histogram`, always 24 rows, empty
+  hours counted as 0). It loads on its own, with a skeleton. An occurrence
+  that carries a replay (the issue index keeps each event's `replayId`) has its
+  replay badge and "Watch replay" in the details.
+- A replay loads segment by segment, in order, and plays from the first one:
+  the player starts once it holds two events and each later segment is added
+  to the running player (`addEvent`), which also lengthens its timeline. A
+  segment that fails after the first ends the load and keeps what has arrived;
+  one that fails before any event shows "Replay unavailable".
+- The replay player takes the width of the replay panel and a height that keeps
+  it inside the window; it never overflows the screen.
+- The issue search offers no `is:` or `environment:` keys; a typed `is:` still
+  filters, and the status tabs write it.
 - The Issues tab adds a live batch's new issues only while the filter is a
   status alone (another filter could exclude them).
+- The Issues tab always shows its status tabs: unresolved, resolved, ignored
+  and all (the release pages link to it with `status=all`). Its filter
+  suggestions come from the list on screen. An unfinished term such as
+  `release:` is no valid query: the list stays as it was (with the error) so
+  that the values can still be offered.
 - The Performance tab reloads on live events, throttled to one reload in 2
-  seconds: under steady traffic a debounce would never fire.
+  seconds: under steady traffic a debounce would never fire. Each vital
+  (LCP, INP, CLS), the transactions table and the chart load from their own
+  request and show their own skeleton, with a retry on failure; a reload keeps
+  what is on screen.
 - `useLive` reads a live stream with a reader loop: Safari does not iterate a
   `ReadableStream`.
 - The event routes return stored rows as they are (`id`, `receivedAt`,

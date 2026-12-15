@@ -8,6 +8,8 @@ export type ProjectCounts = Data<ReturnType<typeof client.api.projects>["get"]>;
 /** An app as a project lists it, with its unresolved issues. */
 export type ProjectApp = Data<ReturnType<typeof client.api.projects>["apps"]["get"]>[number];
 
+export type KnownApp = ProjectApp & { projectName: string };
+
 export function useProjectDetail(projectId: string | undefined) {
   return useResource(
     (signal) =>

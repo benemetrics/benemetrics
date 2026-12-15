@@ -87,6 +87,10 @@ export function Pending({ loading, error }: { loading: boolean; error: string | 
   );
 }
 
+export function Skeleton({ className }: { className?: string }) {
+  return <div aria-hidden className={cn("animate-pulse rounded-md bg-muted", className)} />;
+}
+
 export function Pill({
   children,
   tone = "muted",
@@ -168,7 +172,7 @@ export function Stat({
 export function Crumbs({
   items,
 }: {
-  items: { label: string; to?: string; params?: Record<string, string> }[];
+  items: { label: string; to?: string; params?: Record<string, string>; state?: unknown }[];
 }) {
   return (
     <nav className="flex flex-wrap items-center gap-1 font-mono text-xs text-muted-foreground">
@@ -178,7 +182,12 @@ export function Crumbs({
           <span>/</span>
           {it.to ? (
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            <Link to={it.to as any} params={it.params as any} className="hover:text-foreground">
+            <Link
+              to={it.to as any}
+              params={it.params as any}
+              state={it.state}
+              className="hover:text-foreground"
+            >
               {it.label}
             </Link>
           ) : (
@@ -215,7 +224,7 @@ export function Btn({
   );
 }
 
-export function Sparkline({ data, label }: { data: number[]; label: string }) {
+export function Sparkline({ data, label, className }: { data: number[]; label: string; className?: string }) {
   const max = Math.max(...data, 1);
   const width = 96;
   const height = 24;
@@ -223,7 +232,7 @@ export function Sparkline({ data, label }: { data: number[]; label: string }) {
   return (
     <svg
       viewBox={`0 0 ${width} ${height}`}
-      className="h-6 w-24 shrink-0"
+      className={cn("h-6 w-24 shrink-0", className)}
       preserveAspectRatio="none"
       role="img"
       aria-label={label}

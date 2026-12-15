@@ -28,8 +28,6 @@ import {
   ADMIN_HEADERS,
   type TestApp,
 } from "./test-helpers";
-import type { StoredEventRecord } from "frontend/src/lib/event-view";
-import { parseStoredEvent } from "e2e/stored-events";
 // A fresh client per call: Bun's global `s3` stops working after a listener
 // starts in the process, and the suite starts one per file.
 function objectStore(): S3Client {
@@ -134,13 +132,6 @@ async function sendEnvelope(
   });
 }
 
-async function apiGet<T>(path: string): Promise<T> {
-  const response = await appFetch(`${testServer.baseUrl}${path}`, {
-    headers: ADMIN_HEADERS,
-  });
-  return (await response.json()) as T;
-}
-
 function objectKeyFor(options: {
   replayKey: string;
   eventId: string;
@@ -214,14 +205,6 @@ describe("Replay segment offload to the S3-compatible object store", () => {
       storedItems.find((item) => item.header.type === "replay_recording")!
         .payload,
     ).toEqual({ key });
-
-    // The events API still serves the row: list summary + detail metadata.
-    const list = await apiGet<{ data: StoredEventRecord[] }>(
-      `/api/apps/${testServer.appId}/events`,
-    );
-    expect(
-      parseStoredEvent(list.data.find((row) => row.id === eventId)!).itemTypes,
-    ).toEqual(["replay_event", "replay_recording"]);
 
     const detail = await waitForEventPayload(testServer.appId, eventId);
     expect(detail.replay_id).toBe(replayId);

@@ -77,9 +77,11 @@ describe("JobQueue", () => {
     try {
       const appId = crypto.randomUUID();
       await enqueue(appId);
-      await until(async () => (await rowOf(appId))?.attempts === 1);
-      await until(async () => (await rowOf(appId))!.dueIn > 4);
-      expect((await rowOf(appId))?.lastError).toBe("down");
+      await until(async () => (await rowOf(appId))?.lastError === "down");
+      const row = (await rowOf(appId))!;
+      expect(row.attempts).toBe(1);
+      expect(row.dueIn).toBeGreaterThan(4);
+      expect(row.dueIn).toBeLessThanOrEqual(5);
     } finally {
       await queue.stop();
       await db.delete(jobRows);

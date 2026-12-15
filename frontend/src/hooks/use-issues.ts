@@ -96,9 +96,6 @@ export function useAppIssues(appId: string | undefined, query: string, sort: Iss
   useEffect(() => {
     if (!appId) return;
     if (!filters) {
-      setIssues([]);
-      setHasMore(false);
-      setNextCursor(null);
       setLoading(false);
       setError("Invalid issue query.");
       return;
@@ -276,6 +273,22 @@ export function useIssueDetail(appId: string | undefined, issueId: string | unde
     loading: resource.loading,
     reload: resource.reload,
   };
+}
+
+export function useIssueHistogram(appId: string | undefined, issueId: string | undefined) {
+  const resource = useResource(
+    async (signal) => ({
+      issueId,
+      counts: (
+        await call(
+          client.api.apps({ appId: appId! }).issues({ id: issueId! }).histogram.get(abortable(signal)),
+        )
+      ).data.map(({ count }) => count),
+    }),
+    [appId, issueId],
+    { enabled: !!appId && !!issueId },
+  );
+  return resource.data && resource.data.issueId === issueId ? resource.data.counts : null;
 }
 
 export function useIssueCounts(appId: string | undefined) {

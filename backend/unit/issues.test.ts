@@ -455,6 +455,40 @@ describe("issue routes", () => {
     expect((await call("GET", `${issuesPath}/${issueId}/events`)).status).toBe(
       404,
     );
+    expect(
+      (await call("GET", `${issuesPath}/${issueId}/histogram`)).status,
+    ).toBe(404);
+  });
+
+  it("names the issue an event belongs to, and 404s an event with none", async () => {
+    signIn();
+    reach();
+    const fingerprintOf = spyOn(issueEventsDAO, "fingerprintOf");
+    fingerprintOf.mockResolvedValue("a");
+    spyOn(issueDAO, "findByIdentity").mockResolvedValue([issue("a")]);
+    const path = `/api/apps/${appId}/events/e1/issue`;
+
+    expect(await (await call("GET", path)).json()).toEqual({ id: "id-a" });
+    expect(fingerprintOf).toHaveBeenCalledWith(appId, "e1");
+
+    fingerprintOf.mockResolvedValue(undefined);
+    expect((await call("GET", path)).status).toBe(404);
+  });
+
+  it("serves an issue's hourly counts from its fingerprint", async () => {
+    signIn();
+    reach();
+    spyOn(issueDAO, "findById").mockResolvedValue(issue("a"));
+    const histogram = spyOn(issueEventsDAO, "histogram").mockResolvedValue([
+      { bucket: "2026-12-15 10:00:00", count: 3 },
+    ]);
+
+    const response = await call("GET", `${issuesPath}/${issueId}/histogram`);
+
+    expect(await response.json()).toEqual({
+      data: [{ bucket: "2026-12-15 10:00:00", count: 3 }],
+    });
+    expect(histogram).toHaveBeenCalledWith({ appId, fingerprint: "a" });
   });
 
   it("serves an issue's events from its fingerprint", async () => {

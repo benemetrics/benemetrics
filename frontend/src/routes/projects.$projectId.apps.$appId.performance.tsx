@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import type { AppOutlet } from "@/hooks/use-apps";
-import { Btn, Pill, Stat } from "@/components/ui-kit";
+import { Btn, Skeleton, Stat } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
-import { useAppPerformance } from "@/hooks/use-performance";
+import { useTransactions, useTransactionSeries, useVital } from "@/hooks/use-performance";
 import { useLive } from "@/hooks/use-live";
 
 function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | null)[] }) {
@@ -125,44 +125,28 @@ function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | nul
 
 export default function PerformancePage() {
   const { app } = useOutletContext<AppOutlet>();
-  const { transactions, vitals, loading, error, reload } = useAppPerformance(app.id);
-  // New events reload the page, throttled rather than debounced: under steady
-  // traffic a debounce would keep postponing the reload forever.
+  const [tick, setTick] = useState(0);
+  const lcp = useVital(app.id, "lcp", tick);
+  const inp = useVital(app.id, "inp", tick);
+  const cls = useVital(app.id, "cls", tick);
+  const transactions = useTransactions(app.id, tick);
+  const series = useTransactionSeries(app.id, tick);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const live = useLive(`/api/apps/${app.id}/events/live`, () => {
+  useLive(`/api/apps/${app.id}/events/live`, () => {
     timer.current ??= setTimeout(() => {
       timer.current = undefined;
-      reload();
+      setTick((current) => current + 1);
     }, 2000);
   });
   const [selected, setSelected] = useState<string | null>(null);
 
-  if (loading) {
-    return (
-      <div className="panel p-6 text-sm text-muted-foreground">Loading performance metrics…</div>
-    );
-  }
-  if (error) {
-    return (
-      <div role="alert" className="panel space-y-3 p-4 text-sm text-destructive">
-        <p>{error}</p>
-        <Btn onClick={reload}>Retry</Btn>
-      </div>
-    );
-  }
+  const rows = transactions.data ?? [];
+  const tx = rows.find((t) => t.name === selected) ?? rows[0];
+  const waiting = transactions.loading && !transactions.data;
 
-  const tx = transactions.find((t) => t.name === selected) ?? transactions[0];
-  if (!tx) {
-    return (
-      <p className="panel p-6 text-center text-sm text-muted-foreground">
-        No transaction metrics in the last 24 hours.
-      </p>
-    );
-  }
-
-  const vital = (v: number | null, good: number, poor: number) =>
-    v === null
+  const vital = (v: number | null | undefined, good: number, poor: number) =>
+    v == null
       ? "text-muted-foreground"
       : v <= good
         ? "text-success"
@@ -170,96 +154,131 @@ export default function PerformancePage() {
           ? "text-warning"
           : "text-destructive";
 
+  const vitals = [
+    { label: "LCP", hint: "Largest paint", resource: lcp, good: 2.5, poor: 4, unit: "s" },
+    { label: "INP", hint: "Interaction delay", resource: inp, good: 200, poor: 500, unit: "ms" },
+    { label: "CLS", hint: "Layout shift", resource: cls, good: 0.1, poor: 0.25, unit: "" },
+  ];
+
   return (
     <div className="space-y-6">
       <title>{`${app.name} · Performance — benemetrics`}</title>
-      {live && (
-        <div className="flex items-center justify-end">
-          <Pill tone="primary">live</Pill>
-        </div>
-      )}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Stat
-          label="LCP"
-          value={
-            <span className={vital(vitals.lcp, 2.5, 4)}>
-              {vitals.lcp === null ? "—" : `${vitals.lcp}s`}
-            </span>
-          }
-          hint="Largest paint"
-        />
-        <Stat
-          label="INP"
-          value={
-            <span className={vital(vitals.inp, 200, 500)}>
-              {vitals.inp === null ? "—" : `${vitals.inp}ms`}
-            </span>
-          }
-          hint="Interaction delay"
-        />
-        <Stat
-          label="CLS"
-          value={
-            <span className={vital(vitals.cls, 0.1, 0.25)}>
-              {vitals.cls === null ? "—" : vitals.cls}
-            </span>
-          }
-          hint="Layout shift"
-        />
+        {vitals.map(({ label, hint, resource, good, poor, unit }) => (
+          <Stat
+            key={label}
+            label={label}
+            value={
+              resource.loading && resource.data === null ? (
+                <span role="status" aria-label={`Loading ${label}`}>
+                  <Skeleton className="my-1 h-6 w-16" />
+                </span>
+              ) : resource.error ? (
+                <Btn aria-label={`Retry ${label}`} onClick={resource.reload}>
+                  Retry
+                </Btn>
+              ) : (
+                <span className={vital(resource.data, good, poor)}>
+                  {resource.data == null ? "—" : `${resource.data}${unit}`}
+                </span>
+              )
+            }
+            hint={hint}
+          />
+        ))}
       </div>
 
       <section className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
         <div className="panel overflow-x-auto">
-          <table className="w-full min-w-[520px] text-sm">
-            <thead className="border-b text-left font-mono text-[11px] uppercase text-muted-foreground">
-              <tr>
-                <th className="p-3 font-normal">Transaction</th>
-                <th className="font-normal">tpm</th>
-                <th className="font-normal">p50</th>
-                <th className="font-normal">p95</th>
-                <th className="pr-3 font-normal">fail</th>
-              </tr>
-            </thead>
-            <tbody className="font-mono text-xs">
-              {transactions.map((t) => (
-                <tr
-                  key={t.name}
-                  onClick={() => setSelected(t.name)}
-                  className={cn(
-                    "cursor-pointer border-b last:border-0 hover:bg-muted/60",
-                    t === tx && "bg-accent",
-                  )}
-                >
-                  <td className="p-3 font-sans text-sm font-medium">{t.name}</td>
-                  <td>{t.throughput}</td>
-                  <td>{t.p50}ms</td>
-                  <td className={cn(t.p95 > 1000 && "text-destructive")}>{t.p95}ms</td>
-                  <td
+          {transactions.error ? (
+            <div role="alert" className="space-y-3 p-4 text-sm text-destructive">
+              <p>{transactions.error}</p>
+              <Btn onClick={transactions.reload}>Retry</Btn>
+            </div>
+          ) : waiting ? (
+            <div role="status" aria-label="Loading transactions" className="space-y-3 p-3">
+              {Array.from({ length: 5 }, (_, index) => (
+                <Skeleton key={index} className="h-5 w-full" />
+              ))}
+            </div>
+          ) : rows.length === 0 ? (
+            <p className="p-6 text-center text-sm text-muted-foreground">
+              No transaction metrics in the last 24 hours.
+            </p>
+          ) : (
+            <table className="w-full min-w-[520px] text-sm">
+              <thead className="border-b text-left font-mono text-[11px] uppercase text-muted-foreground">
+                <tr>
+                  <th className="p-3 font-normal">Transaction</th>
+                  <th className="font-normal">tpm</th>
+                  <th className="font-normal">p50</th>
+                  <th className="font-normal">p95</th>
+                  <th className="pr-3 font-normal">fail</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono text-xs">
+                {rows.map((t) => (
+                  <tr
+                    key={t.name}
+                    onClick={() => setSelected(t.name)}
                     className={cn(
-                      t.failureRate !== null && t.failureRate > 2 && "text-destructive",
+                      "cursor-pointer border-b last:border-0 hover:bg-muted/60",
+                      t === tx && "bg-accent",
                     )}
                   >
-                    {t.failureRate === null ? "—" : `${t.failureRate}%`}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                    <td className="p-3 font-sans text-sm font-medium">{t.name}</td>
+                    <td>{t.throughput}</td>
+                    <td>{t.p50}ms</td>
+                    <td className={cn(t.p95 > 1000 && "text-destructive")}>{t.p95}ms</td>
+                    <td
+                      className={cn(
+                        t.failureRate !== null && t.failureRate > 2 && "text-destructive",
+                      )}
+                    >
+                      {t.failureRate === null ? "—" : `${t.failureRate}%`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
         <div className="panel p-4">
           <div className="font-mono text-[11px] uppercase text-muted-foreground">
             Response time · last 24h, hourly
           </div>
-          <div className="mt-1 font-semibold">{tx.name}</div>
-          <p className="text-xs text-muted-foreground">
-            How long requests took. p50 = typical user, p95 = slowest 5%. Pick a row to compare.
-          </p>
-          <LatencyChart p95={tx.series} p50={tx.p50Series} />
-          <div className="flex justify-between font-mono text-[11px] text-muted-foreground">
-            <span>p50 {tx.p50}ms</span>
-            <span>p95 {tx.p95}ms</span>
-            <span>p99 {tx.p99}ms</span>
-          </div>
+          {waiting ? (
+            <Skeleton className="mt-2 h-5 w-40" />
+          ) : tx ? (
+            <>
+              <div className="mt-1 font-semibold">{tx.name}</div>
+              <p className="text-xs text-muted-foreground">
+                How long requests took. p50 = typical user, p95 = slowest 5%. Pick a row to
+                compare.
+              </p>
+              {series.data ? (
+                <LatencyChart
+                  p95={(series.data.byName.get(tx.name) ?? series.data.empty).p95}
+                  p50={(series.data.byName.get(tx.name) ?? series.data.empty).p50}
+                />
+              ) : series.error ? (
+                <p role="alert" className="mt-3 text-xs text-destructive">
+                  {series.error}
+                </p>
+              ) : (
+                <div role="status" aria-label="Loading chart" className="mt-3">
+                  <Skeleton className="h-40 w-full" />
+                </div>
+              )}
+              <div className="flex justify-between font-mono text-[11px] text-muted-foreground">
+                <span>p50 {tx.p50}ms</span>
+                <span>p95 {tx.p95}ms</span>
+                <span>p99 {tx.p99}ms</span>
+              </div>
+            </>
+          ) : (
+            <p className="mt-2 text-xs text-muted-foreground">Nothing to chart yet.</p>
+          )}
         </div>
       </section>
     </div>

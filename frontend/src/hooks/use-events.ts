@@ -3,8 +3,23 @@ import { ApiError } from "@/lib/api";
 import { abortable, call, client } from "@/lib/client";
 import type { Level } from "@/lib/data";
 import type { StoredEventRecord } from "@/lib/event-view";
+import { useResource } from "@/hooks/use-resource";
 
 const EVENT_PAGE_SIZE = 20;
+
+export function useEvent(appId: string | undefined, eventId: string | undefined) {
+  return useResource<StoredEventRecord>(
+    (signal) =>
+      call(
+        client.api
+          .apps({ appId: appId! })
+          .events({ eventId: encodeURIComponent(eventId!) })
+          .get(abortable(signal)),
+      ),
+    [appId, eventId],
+    { enabled: !!appId && !!eventId, fallbackError: "Failed to load the event." },
+  );
+}
 
 export function useAppEvents(
   appId: string | undefined,

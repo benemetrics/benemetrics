@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { toIssueView, type BackendIssue } from "../lib/issue-view";
+import { occurrencesToEvents, toIssueView, type BackendIssue } from "../lib/issue-view";
 
 const record: BackendIssue = {
   id: "2f1c7d1e-0000-7000-8000-000000000001",
@@ -63,5 +63,28 @@ describe("backend issue presentation", () => {
     const view = toIssueView({ ...record, tags: "not json" });
     expect(view.tags.browser).toBe("");
     expect(view.assignee).toBeUndefined();
+  });
+});
+
+describe("issue occurrences", () => {
+  const row = {
+    eventId: "e1",
+    messageId: "m1",
+    receivedAt: "2026-11-12T09:00:00.000Z",
+    title: "TypeError: boom",
+    level: "error",
+    release: "1.2.0",
+    environment: "production",
+    user: "ada",
+  };
+
+  it("carries the replay of an occurrence that has one", () => {
+    const [withReplay, without] = occurrencesToEvents("i1", [
+      { ...row, replayId: "rp1" },
+      { ...row, eventId: "e2", replayId: "" },
+    ]);
+    expect(withReplay).toMatchObject({ hasReplay: true, replayId: "rp1" });
+    expect(without).toMatchObject({ hasReplay: false });
+    expect(without!.replayId).toBeUndefined();
   });
 });

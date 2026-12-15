@@ -11,11 +11,44 @@ Browser session tokens stay in session storage; the server renders the initial
 page without user-specific permissions and the browser applies them after
 hydration and OIDC startup.
 
+Signing out clears those tokens and sends the browser to the provider's
+`end_session_endpoint` with the ID token as `id_token_hint` and the app's root
+as `post_logout_redirect_uri`, so the provider's own session ends too; the OIDC
+client must allow that redirect URI. Starting a login while the provider's
+session lives would sign the user straight back in. A provider without an end
+session endpoint gets the plain login redirect.
+
+A list that links to a page passes the row it already holds in the link's
+navigation state (the project cards to the project page, a project's app cards
+to the app page, an event row to the event page). The project crumb of the app
+and flags pages passes the project they loaded, so going back up the
+breadcrumbs shows the project page at once. The page reads it with `useKnown`, shows the name, the counts
+and the tabs at once, and puts an inline loader where the rest is still loading.
+The row is used only while the page's own request is running and only when its
+id is the URL's; a page opened by its URL has no row and shows its loader until
+the request answers. The list rows carry no `canWrite`, so the write controls
+appear when the request answers.
+
 The HTML contains only these public runtime settings: `OIDC_ISSUER`,
 `OIDC_CLIENT_ID`, `OIDC_SCOPES`, `OIDC_GROUPS_CLAIM`, `OIDC_ADMIN_GROUP`, and
 `OIDC_ALLOW_INSECURE_HTTP`. React escapes their values in meta tags. Never add
 client secrets or other private settings to this list. The HTML is not cached;
 the JavaScript and CSS are built once and do not contain deployment settings.
+
+The production build is split (`splitting` in `frontend/build.ts`): the entry
+and the code it shares load first, and the rarely opened pages (settings,
+notifications, flags, alerts, releases, log and metrics setup) and the replay
+player (`rrweb-player`) load when they are opened. The pages of the main
+flow (projects, apps, issues, events, performance) stay in the entry: a lazy
+page would wait for the page's own script until the router has rendered. The
+log setup page brings the regex engine (`rregex`, a 1.2 MB wasm file) with it,
+so no other page loads it.
+
+The two fonts (Space Grotesk and JetBrains Mono, variable, Latin and Latin
+Extended) are served from `/assets/fonts`, copied by the build from the
+`@fontsource-variable` packages and declared in `frontend/src/styles.css`.
+The page asks no other origin for its fonts, and no render-blocking request
+leaves the server.
 
 `bun run dev` rebuilds frontend assets when frontend files change. Refresh the
 browser to load the new assets. The backend continues to reload with Bun.

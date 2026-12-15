@@ -42,7 +42,6 @@ await acquireTestLock();
 
 const { redis } = await import("bun");
 await redis.flushdb();
-await import("../backend/nats");
 
 // Purge NATS streams and (re)create the test consumers BEFORE any backend
 // module loads: backend/consumer.ts starts consuming on import, so stale
@@ -57,9 +56,6 @@ await import("../backend/nats");
     pass: process.env.CLICKHOUSE_NATS_PASSWORD ?? "sentries-dev-internal-pass",
   });
   const manager = await jetstreamManager(nats);
-  await manager.streams.purge("CONSUMERS");
-  await manager.streams.purge("DLQ");
-  await manager.streams.purge("QUEUE");
   const consumer = { deliver_policy: "all", ack_policy: "explicit" } as const;
   const { STREAM_CONSUMERS } = await import("../backend/stream-consumers.ts");
   // Delete both the real and test names: a workqueue stream rejects a
@@ -80,6 +76,10 @@ await import("../backend/nats");
       // Missing consumer: nothing to reset.
     }
   }
+  await import("../backend/nats");
+  await manager.streams.purge("CONSUMERS");
+  await manager.streams.purge("DLQ");
+  await manager.streams.purge("QUEUE");
   for (const [stream, name, subject] of [
     ["CONSUMERS", "clickhouse-events", "benemetrics.events.*.*"],
     ["CONSUMERS", "clickhouse-metrics", "benemetrics.metrics"],

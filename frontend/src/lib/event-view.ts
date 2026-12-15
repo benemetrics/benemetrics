@@ -3,9 +3,7 @@ import type { EventItem, Level } from "./data";
 
 export type StoredEventRecord = Data<ReturnType<typeof client.api.apps>["events"]["get"]>["data"][number];
 
-export interface EventView extends EventItem {
-  replayId?: string;
-}
+export type EventView = EventItem;
 
 function asObject(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -25,6 +23,8 @@ export function eventPayloads(envelopeItems: string) {
     event: pick("event"),
     transaction: pick("transaction"),
     feedback: pick("feedback", "user_feedback"),
+    replay: pick("replay_event"),
+    session: pick("session"),
     first: items[0]?.payload as Record<string, unknown> | undefined,
   };
 }
@@ -34,8 +34,13 @@ export function mainPayload(envelopeItems: string): Record<string, unknown> {
   return event ?? transaction ?? feedback ?? first ?? {};
 }
 
-function titleOf(isFeedback: boolean, payload: Record<string, unknown> | null): string {
+function titleOf(
+  isFeedback: boolean,
+  payload: Record<string, unknown> | null,
+  session: Record<string, unknown> | null,
+): string {
   if (isFeedback) return "User feedback";
+  if (session) return `Session ${asString(session["status"]) ?? "update"}`;
   const exception = asObject(payload?.["exception"]);
   const values = exception?.["values"];
   const first = Array.isArray(values) ? asObject(values[0]) : null;
@@ -68,8 +73,9 @@ export function eventLevel(
 }
 
 export function toEventView(record: StoredEventRecord): EventView {
-  const { event, transaction, feedback } = eventPayloads(record.envelopeItems);
-  const payload = event ?? transaction;
+  const { event, transaction, feedback, session } = eventPayloads(record.envelopeItems);
+  const payload = event ?? transaction ?? session;
+  const attrs = asObject(session?.["attrs"]);
   const tags = asObject(payload?.["tags"]);
   const contexts = asObject(payload?.["contexts"]);
   const browser = asObject(contexts?.["browser"]);
@@ -87,11 +93,16 @@ export function toEventView(record: StoredEventRecord): EventView {
   return {
     id: record.id,
     issueId: "",
-    title: titleOf(!!feedback, payload),
-    level: eventLevel(payload, !!transaction),
+    title: titleOf(!!feedback, payload, session),
+    level: eventLevel(payload, !!(transaction ?? session)),
     timestamp: date && !Number.isNaN(date.getTime()) ? date.toISOString() : record.receivedAt,
-    release: asString(payload?.["release"]) ?? asString(tags?.["release"]) ?? "",
-    environment: asString(payload?.["environment"]) ?? asString(tags?.["environment"]) ?? "",
+    release:
+      asString(payload?.["release"]) ?? asString(tags?.["release"]) ?? asString(attrs?.["release"]) ?? "",
+    environment:
+      asString(payload?.["environment"]) ??
+      asString(tags?.["environment"]) ??
+      asString(attrs?.["environment"]) ??
+      "",
     user:
       asString(user?.["email"]) ??
       asString(user?.["username"]) ??

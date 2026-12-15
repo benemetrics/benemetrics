@@ -2,9 +2,9 @@
  * E2E Test: live issues in the browser.
  *
  * The issues page reads the app's live issue stream
- * (`GET /api/apps/:appId/issues/live`, JSON lines). This test asserts the
- * stream connects in the real browser and that a newly ingested event makes
- * the issue list update in place, without navigating.
+ * (`GET /api/apps/:appId/issues/live`, JSON lines). This test asserts that a
+ * newly ingested event makes the issue list update in place, without
+ * navigating.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
@@ -12,7 +12,6 @@ import {
   ADMIN_JWT,
   primeSession,
   startTestServer,
-  waitFor,
   type TestServer,
 } from "./test-helpers";
 import { waitForTextInUI } from "./ui-helpers";
@@ -38,17 +37,6 @@ describe("Live issues UI", () => {
     await view?.close();
     testServer?.stop();
   });
-
-  it("connects the live issue stream in the browser", async () => {
-    // The issue list shows a "live" pill once the stream is connected.
-    await waitFor(
-      async () =>
-        view.evaluate(`Array.from(document.querySelectorAll("span"))
-          .some((el) => el.textContent?.trim() === "live")`),
-      (connected) => connected === true,
-      20000,
-    );
-  }, 30000);
 
   it("adds a newly ingested issue without navigating", async () => {
     const response = await fetch(

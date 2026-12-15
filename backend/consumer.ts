@@ -65,17 +65,9 @@ export async function handleNotification(message: JsMsg): Promise<void> {
     message.ack();
     return;
   }
-  let delivery: NotificationDelivery;
+  let delivery: NotificationDelivery | undefined;
   try {
     delivery = message.json() as NotificationDelivery;
-  } catch {
-    // A malformed message can never parse: drop it instead of
-    // redelivering forever and blocking the queue behind it.
-    console.error("[NOTIFICATION] Dropping unparsable message");
-    message.ack();
-    return;
-  }
-  try {
     const { channel, notification } = delivery;
     // The message carries the channel identity only: resolve the config
     // now, so a rotated secret applies to queued deliveries and a

@@ -42,17 +42,25 @@ export const notificationRoutes = new Elysia({
       const entries = [];
       for (const message of dead) {
         const advisory = message.json<Advisory>();
-        const delivery = (
-          await readMessage(queue, advisory.stream_seq)
-        )?.json<NotificationDelivery>();
+        const original = await readMessage(queue, advisory.stream_seq);
+        let delivery: NotificationDelivery | undefined;
+        try {
+          delivery = original?.json<NotificationDelivery>();
+        } catch {}
         entries.push({
           seq: message.seq,
           notification: delivery?.notification ?? null,
           channel: delivery?.channel ?? null,
           attempts: advisory.deliveries,
+          preview:
+            original && !delivery
+              ? new TextDecoder().decode(original.data).slice(0, 500)
+              : null,
           error: delivery
             ? "max deliveries exceeded"
-            : "original delivery unavailable",
+            : original
+              ? "unparsable delivery"
+              : "original delivery unavailable",
           failedAt: new Date(message.time).toISOString(),
         });
       }

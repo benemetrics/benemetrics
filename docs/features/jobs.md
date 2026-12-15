@@ -33,7 +33,11 @@ statement that makes the change, so both commit or neither does, and no
 worker sees the job before its commit.
 
 Alert notifications stay on NATS: they come from ingestion, not a database
-write, and have their own retry schedule and dead letter queue.
+write, and have their own retry schedule and dead letter queue. A notification
+that cannot be parsed is retried like a failed delivery, not acked, so it
+reaches the dead letter queue; the Notifications page (Deliveries tab) shows its
+raw text and offers Dismiss only. A delivery for a deleted channel is acked and
+dropped.
 
 So does the events consumer (issues and their alerts). It retries a failing
 message until it succeeds or reaches 100 deliveries, so an outage of a few

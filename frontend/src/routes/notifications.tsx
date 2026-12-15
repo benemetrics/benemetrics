@@ -77,6 +77,11 @@ function Deliveries() {
                   <p className="mt-1 break-words text-sm text-muted-foreground">
                     {delivery.notification?.message}
                   </p>
+                  {delivery.preview && (
+                    <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-sm bg-muted p-2 font-mono text-xs">
+                      {delivery.preview}
+                    </pre>
+                  )}
                   <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs">
                     <span>channel: {channel}</span>
                     <span>attempts: {delivery.attempts}</span>
@@ -84,10 +89,12 @@ function Deliveries() {
                   </div>
                 </div>
                 <div className="flex shrink-0 gap-2">
-                  <Btn onClick={() => void act(delivery.seq, true)}>
-                    <RotateCw className="h-3.5 w-3.5" />
-                    Resend
-                  </Btn>
+                  {delivery.notification && (
+                    <Btn onClick={() => void act(delivery.seq, true)}>
+                      <RotateCw className="h-3.5 w-3.5" />
+                      Resend
+                    </Btn>
+                  )}
                   <Btn variant="danger" onClick={() => void act(delivery.seq, false)}>
                     <Trash2 className="h-3.5 w-3.5" />
                     Dismiss

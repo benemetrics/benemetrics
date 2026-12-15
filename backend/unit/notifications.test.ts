@@ -24,7 +24,12 @@ const delivery = {
  * The DLQ holds the notification advisories `seqs` and the events advisories
  * `others`; the queue still holds the originals of `kept`.
  */
-function streams(seqs: number[], kept: number[], others: number[] = []) {
+function streams(
+  seqs: number[],
+  kept: number[],
+  others: number[] = [],
+  raw: Record<number, string> = {},
+) {
   const deleted: [string, number][] = [];
   const stream = (name: string, messages: Map<number, unknown>) => ({
     getMessage: async ({ seq }: { seq: number }) =>
@@ -43,8 +48,11 @@ function streams(seqs: number[], kept: number[], others: number[] = []) {
         100 + s,
         {
           seq: 100 + s,
-          data: new TextEncoder().encode(JSON.stringify(delivery)),
-          json: () => delivery,
+          data: new TextEncoder().encode(raw[s] ?? JSON.stringify(delivery)),
+          json: () => {
+            if (raw[s] !== undefined) throw new SyntaxError("bad json");
+            return delivery;
+          },
         },
       ]),
     ),
@@ -87,17 +95,38 @@ describe("notification DLQ list", () => {
         notification: null,
         channel: null,
         attempts: 5,
+        preview: null,
         error: "original delivery unavailable",
         failedAt: "2026-12-09T10:00:00.000Z",
       },
       {
         seq: 7,
         ...delivery,
+        preview: null,
         attempts: 5,
         error: "max deliveries exceeded",
         failedAt: "2026-12-09T10:00:00.000Z",
       },
       expect.objectContaining({ seq: 6 }),
+    ]);
+  });
+
+  it("shows the raw message of an original that could not be parsed", async () => {
+    admin();
+    streams([7], [7], [], { 7: `{"title":${"x".repeat(600)}` });
+
+    const response = await call("GET", "/api/notifications/dlq");
+
+    expect(await response.json()).toEqual([
+      {
+        seq: 7,
+        notification: null,
+        channel: null,
+        attempts: 5,
+        preview: `{"title":${"x".repeat(600)}`.slice(0, 500),
+        error: "unparsable delivery",
+        failedAt: "2026-12-09T10:00:00.000Z",
+      },
     ]);
   });
 

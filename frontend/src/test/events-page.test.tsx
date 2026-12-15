@@ -50,17 +50,26 @@ const replayRecord = {
     { header: { type: "replay_recording" }, payload: {} },
   ]),
 };
+const liveEvent = {
+  id: "e2",
+  receivedAt: new Date().toISOString(),
+  envelopeItems: JSON.stringify([
+    { header: { type: "event" }, payload: { level: "error", message: "live one" } },
+  ]),
+};
 globalThis.fetch = (async (path: string) => {
   if (path.includes("/events/live"))
     return new Response(
       new ReadableStream({
         start: (controller) =>
-          controller.enqueue(new TextEncoder().encode(`{"receivedAt":"${record.receivedAt}"}\n`)),
+          controller.enqueue(
+            new TextEncoder().encode(`{"receivedAt":"${record.receivedAt}"}\n${JSON.stringify(replayRecord)}\n${JSON.stringify(liveEvent)}\n`),
+          ),
       }),
     );
   if (path.includes("/events/e1") || path.includes("/events/r1"))
     return new Promise<Response>(() => {});
-  return Response.json({ data: [record, replayRecord] });
+  return Response.json({ data: [record] });
 }) as unknown as typeof fetch;
 
 afterEach(cleanup);
@@ -97,12 +106,6 @@ it("does not mark the list as live", async () => {
   expect(screen.queryByText("live")).toBeNull();
 });
 
-it("shows a replay segment as a session replay with a replay badge", async () => {
-  show();
-  expect(await screen.findByText("Session replay · segment 3")).toBeTruthy();
-  expect(screen.getAllByRole("button", { name: /replay/ })).toHaveLength(1);
-});
-
 it("filters by level with the same segmented tabs as issues", async () => {
   show();
   await screen.findByText("TypeError: boom");
@@ -127,8 +130,9 @@ it("shows an event like an issue: type, stack trace with an App only toggle, tag
   expect(screen.queryByRole("button", { name: /Watch replay/ })).toBeNull();
 });
 
-it("offers to watch the replay of a replay event", async () => {
+it("adds live events to the list but not replay segments", async () => {
   show();
-  fireEvent.click(await screen.findByRole("link", { name: /Session replay · segment 3/ }));
-  expect(await screen.findByRole("button", { name: /Watch replay/ })).toBeTruthy();
+  expect(await screen.findByText("live one")).toBeTruthy();
+  expect(screen.queryByText(/Session replay/)).toBeNull();
+  expect(screen.queryByText("Event")).toBeNull();
 });

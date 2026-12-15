@@ -11,7 +11,7 @@ import type { AppOutlet } from "@/hooks/use-apps";
 import { NotFoundPage } from "@/components/not-found";
 import { useAppEvents } from "@/hooks/use-events";
 import { useLive } from "@/hooks/use-live";
-import { toEventView, type EventView, type StoredEventRecord } from "@/lib/event-view";
+import { eventPayloads, toEventView, type EventView, type StoredEventRecord } from "@/lib/event-view";
 
 const LEVELS: Array<Level | "all"> = ["all", "fatal", "error", "warning", "info"];
 
@@ -62,7 +62,8 @@ export default function EventsPage() {
   useLive<StoredEventRecord>(
     params.appId && `/api/apps/${params.appId}/events/live`,
     (record) => {
-      if (!until && (level === "all" || toEventView(record).level === level)) prepend(record);
+      if (until || eventPayloads(record.envelopeItems).replay) return;
+      if (level === "all" || toEventView(record).level === level) prepend(record);
     },
   );
 

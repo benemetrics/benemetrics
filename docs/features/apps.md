@@ -490,11 +490,12 @@ after they were resolved. See [releases](releases.md).
   event's page, apart from its replay badge.
 - The Events tab filters by level with the same segmented tabs as the Issues
   tab's statuses.
-- A replay segment (`replay_event`) is listed as "Session replay · segment N"
-  with a replay badge, and a session update as "Session <status>"; both read
-  as `info`. The server still stores them with the level `error` (the level of
-  anything that is not a transaction), so the `error` level filter returns
-  them too.
+- A replay segment (an envelope with a `replay_event` item) is not an event of
+  its own: it belongs to the event whose `contexts.replay` names the replay.
+  The events list leaves such envelopes out (the live stream too), and the
+  replay is watched from the event's replay badge or page. A session update is
+  listed as "Session <status>" and reads as `info`, while the server stores it
+  with the level `error`.
 - The event page follows the issue page: the exception type and message, the
   stack trace (App only or Full), tags (environment, release, browser, OS,
   user, when), a replay card with "Watch replay" for an event that carries a

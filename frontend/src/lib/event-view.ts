@@ -39,11 +39,9 @@ export function mainPayload(envelopeItems: string): Record<string, unknown> {
 function titleOf(
   isFeedback: boolean,
   payload: Record<string, unknown> | null,
-  replay: Record<string, unknown> | null,
   session: Record<string, unknown> | null,
 ): string {
   if (isFeedback) return "User feedback";
-  if (replay) return `Session replay · segment ${replay["segment_id"] ?? 0}`;
   if (session) return `Session ${asString(session["status"]) ?? "update"}`;
   const exception = asObject(payload?.["exception"]);
   const values = exception?.["values"];
@@ -77,16 +75,15 @@ export function eventLevel(
 }
 
 export function toEventView(record: StoredEventRecord): EventView {
-  const { event, transaction, feedback, replay, session } = eventPayloads(record.envelopeItems);
-  const payload = event ?? transaction ?? replay ?? session;
+  const { event, transaction, feedback, session } = eventPayloads(record.envelopeItems);
+  const payload = event ?? transaction ?? session;
   const attrs = asObject(session?.["attrs"]);
   const tags = asObject(payload?.["tags"]);
   const contexts = asObject(payload?.["contexts"]);
   const browser = asObject(contexts?.["browser"]);
   const os = asObject(contexts?.["os"]);
   const user = asObject(payload?.["user"]);
-  const replayId =
-    asString(replay?.["replay_id"]) ?? asString(asObject(contexts?.["replay"])?.["replay_id"]);
+  const replayId = asString(asObject(contexts?.["replay"])?.["replay_id"]);
   const rawTimestamp = payload?.["timestamp"];
   const date =
     typeof rawTimestamp === "number"
@@ -98,8 +95,8 @@ export function toEventView(record: StoredEventRecord): EventView {
   return {
     id: record.id,
     issueId: "",
-    title: titleOf(!!feedback, payload, replay, session),
-    level: eventLevel(payload, !!(transaction ?? replay ?? session)),
+    title: titleOf(!!feedback, payload, session),
+    level: eventLevel(payload, !!(transaction ?? session)),
     timestamp: date && !Number.isNaN(date.getTime()) ? date.toISOString() : record.receivedAt,
     release:
       asString(payload?.["release"]) ?? asString(tags?.["release"]) ?? asString(attrs?.["release"]) ?? "",

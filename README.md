@@ -8,6 +8,26 @@ safely, all on servers you control.
 It speaks the Sentry protocol, so if you already use a Sentry SDK you only
 change one line: the address it reports to.
 
+## See it
+
+Every project lists its apps, how many issues are open and how healthy each
+release is.
+
+![A project with four apps, their open issues and crash-free rates](docs/screenshots/project.png)
+
+Errors are grouped into issues. Open one for the stack trace, who it affected
+and the session replay.
+
+![An issue with its stack trace mapped to the source code](docs/screenshots/issues.png)
+
+Slow pages and failing requests, per transaction, with web vitals on top.
+
+![Web vitals and the slowest transactions of an app](docs/screenshots/performance.png)
+
+Alert rules say when to speak up and who to tell.
+
+![The new alert rule form](docs/screenshots/alerts.png)
+
 ## What's included
 
 ### Errors

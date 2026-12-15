@@ -199,7 +199,7 @@ services:
   # is the recommendation for a real one: the issuer URL is what the backend
   # and the browser agree on, so it must match the provider's own URL.
   keycloak:
-    image: quay.io/keycloak/keycloak:26.4.7
+    image: ghcr.io/benemetrics/demo-keycloak:latest
     command: ["start", "--import-realm"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin

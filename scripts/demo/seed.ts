@@ -1,4 +1,4 @@
-import { arg, connect, ensureDemo, send, type DemoApp } from "./client";
+import { arg, connect, ensureDemo, send, uploadSourceMaps, type DemoApp } from "./client";
 import {
   errorEvent,
   feedback,
@@ -17,7 +17,15 @@ const password = arg("password", process.env["DEMO_PASSWORD"] ?? "");
 if (!password) throw new Error("Pass the admin's password: --password, or DEMO_PASSWORD");
 
 const api = await connect(base, arg("user", "sso@example.com"), password);
-const { apps } = await ensureDemo(api, arg("metrics-url", "http://localhost:9464/metrics"));
+const { projectId, apps } = await ensureDemo(api, arg("metrics-url", "http://localhost:9464/metrics"));
+for (const app of apps)
+  if (app.platform === "frontend" || app.platform === "backend")
+    await uploadSourceMaps(base, api, { ...app, platform: app.platform });
+const group = arg("group", "frontend-team");
+const rules = await api<{ id: string; group: string }[]>("GET", "/api/permissions/rules?limit=100");
+const rule = rules.find((rule) => rule.group === group);
+if (rule) await api("PATCH", `/api/permissions/rules/${rule.id}`, { addProjectIds: [projectId], isEnabled: true });
+else await api("POST", "/api/permissions/rules", { name: group, group, projectIds: [projectId], isEnabled: true, canWrite: false });
 const sdkApps = apps.filter((app): app is DemoApp & { platform: "frontend" | "backend" | "mobile" } =>
   app.platform !== "service",
 );

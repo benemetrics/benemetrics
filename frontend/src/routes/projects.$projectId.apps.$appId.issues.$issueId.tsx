@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useOutletContext } from "react-router-dom";
+import { useOutletContext, useSearchParams } from "react-router-dom";
 import type { AppOutlet } from "@/hooks/use-apps";
 import { toast } from "sonner";
 import { Link, useParams } from "@/components/app-link";
@@ -7,6 +7,8 @@ import { NotFoundPage } from "@/components/not-found";
 import { IssueDetail } from "@/components/issue-detail";
 import { call, client } from "@/lib/client";
 import { framesFromEventPayload, occurrencesToEvents, toIssueView } from "@/lib/issue-view";
+import { mainPayload, toEventView } from "@/lib/event-view";
+import { useEvent } from "@/hooks/use-events";
 import type { IssueStatus } from "@/lib/data";
 import { useIssueDetail, useIssueHistogram } from "@/hooks/use-issues";
 
@@ -21,6 +23,9 @@ export default function IssuePage() {
     error: issueError,
     loading: issueLoading,
   } = useIssueDetail(params.appId, params.issueId);
+  const [search] = useSearchParams();
+  const eventId = search.get("event") ?? undefined;
+  const asked = useEvent(params.appId, eventId);
   const histogram = useIssueHistogram(params.appId, params.issueId);
   const [override, setOverride] = useState<IssueStatus | undefined>(undefined);
 
@@ -32,14 +37,21 @@ export default function IssuePage() {
       </div>
     );
   }
-  if (issueLoading || !issue) {
+  if (issueLoading || !issue || (eventId && asked.loading)) {
     return <div className="panel p-6 text-sm text-muted-foreground">Loading issue…</div>;
   }
   if (issue.appId !== params.appId) return <NotFoundPage />;
 
   const view = toIssueView(issue, override);
   const frames = framesFromEventPayload(event);
-  if (frames) view.frames = frames;
+  const askedPayload = asked.data && mainPayload(asked.data.envelopeItems);
+  const shown = framesFromEventPayload(askedPayload ?? null) ?? frames;
+  if (shown) view.frames = shown;
+  const occurred = occurrencesToEvents(view.id, occurrences);
+  const picked = asked.data && { ...toEventView(asked.data), issueId: view.id };
+  const events = picked
+    ? [picked, ...occurred.filter((entry) => entry.id !== picked.id)]
+    : occurred;
 
   const updateStatus = async (status: IssueStatus) => {
     setOverride(status);
@@ -65,7 +77,8 @@ export default function IssuePage() {
         <IssueDetail
           appId={params.appId}
           histogram={histogram}
-          events={occurrencesToEvents(view.id, occurrences)}
+          events={events}
+          selectedEventId={picked?.id}
           issue={view}
           status={view.status}
           onStatus={(status) => void updateStatus(status)}

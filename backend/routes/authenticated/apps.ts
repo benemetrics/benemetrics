@@ -9,7 +9,7 @@ import {
   ruleFields,
 } from "../../domain/alerting/rules";
 import { issueDAO } from "db/dao/issues";
-import { eventsDAO, metricsDAO, releaseEventsDAO } from "clickhouse";
+import { eventsDAO, issueEventsDAO, metricsDAO, releaseEventsDAO } from "clickhouse";
 import { chLimit } from "clickhouse/cursor";
 import { summarizeReleases } from "../../domain/releases";
 import { replayObjectPrefix } from "../../domain/ingest";
@@ -290,6 +290,17 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
         eventsDAO.findById(eventId, app.projectId, app.id),
       );
       return { id, receivedAt, envelopeItems };
+    },
+    { params: arktype({ appId: "string.uuid", eventId: "string" }) },
+  )
+  .get(
+    "/events/:eventId/issue",
+    async ({ app, params: { eventId } }) => {
+      const fingerprint = await issueEventsDAO.fingerprintOf(app.id, eventId);
+      const [issue] = fingerprint
+        ? await issueDAO.findByIdentity(app.id, [fingerprint])
+        : [];
+      return issue ? { id: issue.id } : status(404, "");
     },
     { params: arktype({ appId: "string.uuid", eventId: "string" }) },
   )

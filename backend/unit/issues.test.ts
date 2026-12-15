@@ -460,6 +460,21 @@ describe("issue routes", () => {
     ).toBe(404);
   });
 
+  it("names the issue an event belongs to, and 404s an event with none", async () => {
+    signIn();
+    reach();
+    const fingerprintOf = spyOn(issueEventsDAO, "fingerprintOf");
+    fingerprintOf.mockResolvedValue("a");
+    spyOn(issueDAO, "findByIdentity").mockResolvedValue([issue("a")]);
+    const path = `/api/apps/${appId}/events/e1/issue`;
+
+    expect(await (await call("GET", path)).json()).toEqual({ id: "id-a" });
+    expect(fingerprintOf).toHaveBeenCalledWith(appId, "e1");
+
+    fingerprintOf.mockResolvedValue(undefined);
+    expect((await call("GET", path)).status).toBe(404);
+  });
+
   it("serves an issue's hourly counts from its fingerprint", async () => {
     signIn();
     reach();

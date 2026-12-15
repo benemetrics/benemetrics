@@ -115,6 +115,12 @@ describe("Hop 2 (issues): NATS -> ClickHouse issue index", () => {
     ).json()) as { data: Array<{ count: number }> };
     expect(histogram.data).toHaveLength(24);
     expect(histogram.data.reduce((sum, hour) => sum + hour.count, 0)).toBe(1);
+
+    const owner = await fetch(
+      `${TEST_ORIGIN}/api/apps/${app.appId}/events/${eventId}/issue`,
+      { headers: ADMIN_HEADERS },
+    );
+    expect(await owner.json()).toEqual({ id: issueId });
   }, 30000);
 
   it("paginates occurrences after the cursor instead of repeating the newest", async () => {

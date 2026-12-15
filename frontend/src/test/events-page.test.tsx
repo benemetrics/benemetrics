@@ -3,7 +3,9 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
 const { cleanup, fireEvent, render, screen } = await import("@testing-library/react");
-const { createMemoryRouter, Outlet, RouterProvider } = await import("react-router-dom");
+const { createMemoryRouter, Outlet, RouterProvider, useSearchParams, useParams } = await import(
+  "react-router-dom"
+);
 const { default: EventsPage } = await import("@/routes/projects.$projectId.apps.$appId.events");
 const { default: EventDetailPage } = await import(
   "@/routes/projects.$projectId.apps.$appId.events.$eventId"
@@ -50,6 +52,7 @@ const replayRecord = {
     { header: { type: "replay_recording" }, payload: {} },
   ]),
 };
+let owner: string | null = null;
 const liveEvent = {
   id: "e2",
   receivedAt: new Date().toISOString(),
@@ -67,12 +70,22 @@ globalThis.fetch = (async (path: string) => {
           ),
       }),
     );
+  if (path.includes("/events/e1/issue"))
+    return owner ? Response.json({ id: owner }) : new Response(null, { status: 404 });
   if (path.includes("/events/e1") || path.includes("/events/r1"))
     return new Promise<Response>(() => {});
   return Response.json({ data: [record] });
 }) as unknown as typeof fetch;
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  owner = null;
+});
+
+function IssueProbe() {
+  const [search] = useSearchParams();
+  return <p>{`issue ${useParams()["issueId"]} event ${search.get("event")}`}</p>;
+}
 
 function show() {
   setSessionTokens({ idToken: `h.${btoa(JSON.stringify({ groups: [] }))}.s` });
@@ -84,6 +97,7 @@ function show() {
         children: [
           { path: "events", element: <EventsPage /> },
           { path: "events/:eventId", element: <EventDetailPage /> },
+          { path: "issues/:issueId", element: <IssueProbe /> },
         ],
       },
     ],
@@ -135,4 +149,11 @@ it("adds live events to the list but not replay segments", async () => {
   expect(await screen.findByText("live one")).toBeTruthy();
   expect(screen.queryByText(/Session replay/)).toBeNull();
   expect(screen.queryByText("Event")).toBeNull();
+});
+
+it("opens the issue an event belongs to, with that event selected", async () => {
+  owner = "i1";
+  show();
+  fireEvent.click(await screen.findByRole("link", { name: /TypeError: boom/ }));
+  expect(await screen.findByText("issue i1 event e1")).toBeTruthy();
 });

@@ -1,11 +1,12 @@
 import { db, type DbConn } from "db";
 import {
+  alertChannels,
   alertRules,
   alertRuleChannels,
   type AlertRuleInsert,
   alertRulePublicFields,
 } from "db/schema/alerts";
-import { activeApps } from "db/schema/apps";
+import { activeApps, apps } from "db/schema/apps";
 import { activeProjects } from "db/schema/project";
 import type { AlertChannelType, AlertTrigger } from "backend/protocol/alerting";
 import {
@@ -13,6 +14,7 @@ import {
   desc,
   eq,
   gt,
+  inArray,
   isNull,
   lt,
   lte,
@@ -50,6 +52,8 @@ function selectRulesWithChannels(where?: SQL, conn: DbConn = db) {
     .groupBy(alertRules.id);
 }
 
+export class ChannelInputError extends Error {}
+
 async function setChannels(
   ruleId: string,
   channelIds: string[],
@@ -60,9 +64,29 @@ async function setChannels(
     .where(eq(alertRuleChannels.ruleId, ruleId));
   const unique = [...new Set(channelIds)];
   if (unique.length === 0) return;
-  await conn
+  const linked = await conn
     .insert(alertRuleChannels)
-    .values(unique.map((channelId) => ({ ruleId, channelId })));
+    .select(
+      conn
+        .select({
+          ruleId: sql<string>`${ruleId}::uuid`.as("rule_id"),
+          channelId: alertChannels.id,
+        })
+        .from(alertChannels)
+        .innerJoin(apps, eq(apps.projectId, alertChannels.projectId))
+        .innerJoin(
+          alertRules,
+          and(eq(alertRules.appId, apps.id), eq(alertRules.id, ruleId)),
+        )
+        .where(inArray(alertChannels.id, unique)),
+    )
+    .returning({ channelId: alertRuleChannels.channelId });
+  if (linked.length < unique.length) {
+    const found = new Set(linked.map(({ channelId }) => channelId));
+    throw new ChannelInputError(
+      `unknown alert channel ids for this project: ${unique.filter((id) => !found.has(id)).join(", ")}`,
+    );
+  }
 }
 
 export const alertRuleDAO = {

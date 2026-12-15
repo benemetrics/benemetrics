@@ -81,22 +81,6 @@ describe("alertRuleDAO.listThresholdApps", () => {
 });
 
 describe("alert DAOs", () => {
-  it("checks only the requested channel ids in the project", async () => {
-    const { id: project } = await projectDAO.create({ name: "p" });
-    const { id: other } = await projectDAO.create({ name: "o" });
-    const channel = (projectId: string) =>
-      alertChannelDAO
-        .create({ name: "c", type: "webhook", config: {}, projectId })
-        .then((row) => row!);
-    const [mine, foreign] = [await channel(project), await channel(other)];
-
-    const found = await alertChannelDAO.findExistingIds(project, [
-      mine.id,
-      foreign.id,
-    ]);
-    expect(found.map(({ id }) => id)).toEqual([mine.id]);
-  });
-
   it("records the last trigger time for the UI", async () => {
     const { id: projectId } = await projectDAO.create({ name: "p" });
     const app = (await appDAO.create({
@@ -337,6 +321,33 @@ describe("alertRuleDAO", () => {
           )
         )?.channelIds,
       ).toEqual(channelIds);
+  });
+
+  it("refuses channels of another project or none, leaving no rule or link behind", async () => {
+    const { projectId, appId } = await scope();
+    const mine = await webhook(projectId);
+    const foreign = await webhook((await scope()).projectId);
+    const missing = crypto.randomUUID();
+
+    await expect(
+      ruleOf(appId, [mine.id, foreign.id, missing, foreign.id], "refused"),
+    ).rejects.toThrow(
+      `unknown alert channel ids for this project: ${foreign.id}, ${missing}`,
+    );
+    expect(await alertRuleDAO.listPaged({ appId })).toEqual([]);
+
+    const rule = await ruleOf(appId, [mine.id]);
+    await expect(
+      alertRuleDAO.updateMerged(appId, rule.id, () => ({ name: "renamed" }), [
+        foreign.id,
+      ]),
+    ).rejects.toThrow(
+      `unknown alert channel ids for this project: ${foreign.id}`,
+    );
+    expect(await alertRuleDAO.findById(rule.id)).toMatchObject({
+      name: "r",
+      channelIds: [mine.id],
+    });
   });
 
   it("merges concurrent patches onto the latest row, within the rule's app only", async () => {

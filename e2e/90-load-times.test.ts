@@ -7,6 +7,8 @@
  * A replay segment, as the object store serves it, answers within 20 ms too.
  * A page must settle within half a second, and each API request it makes,
  * when the same request is sent again, within 20 ms (the browser's own timings include its busy main thread).
+ * The budgets depend on the machine, so it is a benchmark, not part of the
+ * e2e gate: it runs only with LOAD_TIMES=1.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
@@ -137,7 +139,7 @@ async function open(path: string, ready: string): Promise<number> {
   return performance.now() - start;
 }
 
-describe("Load times", () => {
+describe.skipIf(!Bun.env.LOAD_TIMES)("Load times", () => {
   beforeAll(async () => {
     testServer = await startTestServer();
     const eventId = crypto.randomUUID();

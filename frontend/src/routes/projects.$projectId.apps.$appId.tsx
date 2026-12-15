@@ -223,7 +223,7 @@ export default function AppLayout() {
 
       {app.platform !== "service" && user.isAdmin && (
         <div className="panel flex flex-wrap items-center gap-3 p-3 text-xs">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
             <div className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
               Source map token
             </div>

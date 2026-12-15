@@ -1,9 +1,13 @@
 import { describe, expect, it } from "bun:test";
+import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
+import { unzipSync } from "fflate";
 import { mapRecord } from "shared/log-pipeline";
-import { parseEnvelope, usableEventId } from "../domain/envelope";
+import { extractEventId, parseEnvelope, usableEventId } from "../domain/envelope";
 import { extractMetricSamples } from "../domain/metrics-samples";
+import { mapsFromBundle } from "../source-maps";
 import { parsePrometheusText } from "../domain/prometheus";
 import {
+  bundles,
   envelope,
   errorEvent,
   errorKinds,
@@ -17,6 +21,7 @@ import {
   session,
   transaction,
 } from "../../scripts/demo/payloads";
+import { artifactBundle } from "../../scripts/demo/sourcemaps";
 
 const ctx = { release: "2.4.1", environment: "production", now: Date.UTC(2026, 11, 14, 12) };
 
@@ -34,6 +39,12 @@ describe("demo payloads", () => {
     ]);
   });
 
+  it("stores an error under the id its issue points to", () => {
+    const event = errorEvent(errorKinds[0]!, ctx) as Record<string, any>;
+    const parsed = parseEnvelope(envelope([{ type: "event", payload: event }]))!;
+    expect(extractEventId(parsed)).toBe(event.event_id);
+  });
+
   it("builds an error with a usable id, a stack and the context the UI reads", () => {
     for (const kind of errorKinds) {
       const event = errorEvent(kind, ctx) as Record<string, any>;
@@ -43,6 +54,41 @@ describe("demo payloads", () => {
       expect(event.release).toBe("2.4.1");
       expect(event.user.email).toContain("@");
       expect(event.timestamp).toBe(ctx.now / 1000);
+    }
+  });
+
+  it("sends the web and server frames minified, and each bundle's map restores them", () => {
+    for (const platform of ["frontend", "backend"] as const) {
+      const bundle = bundles[platform];
+      const map = new TraceMap(bundle.map);
+      for (const kind of errorKinds.filter((kind) => kind.platform === platform)) {
+        const event = errorEvent(kind, ctx) as Record<string, any>;
+        const frames = event.exception.values[0].stacktrace.frames;
+        frames.forEach((frame: Record<string, any>, index: number) => {
+          expect(frame.filename).toBe(bundle.filename);
+          expect(frame.context_line).toBeUndefined();
+          const original = originalPositionFor(map, { line: frame.lineno, column: frame.colno - 1 });
+          expect([original.source, original.line]).toEqual([kind.frames[index]![0], kind.frames[index]![2]]);
+        });
+      }
+    }
+  });
+
+  it("sends the mobile frames as they are", () => {
+    for (const kind of errorKinds.filter((kind) => kind.platform === "mobile")) {
+      const frames = (errorEvent(kind, ctx) as Record<string, any>).exception.values[0].stacktrace.frames;
+      expect(frames.map((frame: Record<string, any>) => frame.filename)).toEqual(kind.frames.map(([file]) => file));
+      expect(frames.at(-1).context_line).toBeTruthy();
+    }
+  });
+
+  it("packs a bundle that the upload route reads back into one map for its release", () => {
+    for (const platform of ["frontend", "backend"] as const) {
+      const maps = mapsFromBundle(unzipSync(artifactBundle(bundles[platform])), "2.4.1", null);
+      if (typeof maps === "string") throw new Error(maps);
+      expect(maps).toHaveLength(1);
+      expect(maps[0]!.release).toBe("2.4.1");
+      expect(maps[0]!.filename).toBe(`${bundles[platform].artifact}.map`);
     }
   });
 

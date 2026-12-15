@@ -150,6 +150,13 @@ services:
       until rc alias set local http://rustfs:9000 rustfsadmin rustfsadmin; do sleep 1; done;
       until rc ls local/ >/dev/null 2>&1; do sleep 1; done;
       rc ls local/benemetrics >/dev/null 2>&1 || rc mb local/benemetrics;
+      tries=0;
+      until rc bucket cors list local/benemetrics 2>/dev/null | grep -q 'Allowed origins'; do
+        tries=$$((tries+1));
+        if [ $$tries -gt 3 ]; then echo 'CORS rule did not persist'; exit 1; fi;
+        printf '%s' '{\"rules\":[{\"allowedOrigins\":[\"*\"],\"allowedMethods\":[\"GET\",\"HEAD\"],\"allowedHeaders\":[\"*\"],\"exposeHeaders\":[\"ETag\",\"Content-Length\",\"Content-Type\"],\"maxAgeSeconds\":3000}]}' | rc bucket cors set local/benemetrics -;
+        sleep 1;
+      done;
       "
 
   # Local identity provider (Keycloak). Realm clients/groups/users are

@@ -1,5 +1,6 @@
 import type { Platform } from "shared/apps";
-import { envelope, hex, logConfig } from "./payloads";
+import { bundles, envelope, hex, logConfig } from "./payloads";
+import { artifactBundle } from "./sourcemaps";
 
 export const arg = (name: string, fallback: string) => {
   const at = Bun.argv.indexOf(`--${name}`);
@@ -89,6 +90,27 @@ export async function connect(base: string, username: string, password: string) 
 }
 
 export type Api = Awaited<ReturnType<typeof connect>>;
+
+export async function uploadSourceMaps(base: string, api: Api, app: DemoApp & { platform: "frontend" | "backend" }) {
+  const { token } = await api<{ token: string }>("POST", `/api/apps/${app.id}/source-map-token/rotate`);
+  const bundle = artifactBundle(bundles[app.platform]);
+  const checksum = new Bun.CryptoHasher("sha1").update(bundle).digest("hex");
+  const headers = { authorization: `Bearer ${token}` };
+  const upload = `${base}/api/0/organizations/demo`;
+  const form = new FormData();
+  form.append("file", new File([bundle], checksum));
+  const chunk = await fetch(`${upload}/chunk-upload/`, { method: "POST", headers, body: form });
+  if (!chunk.ok) throw new Error(`${app.name} chunk upload: ${chunk.status} ${await chunk.text()}`);
+  for (const version of ["2.3.9", "2.4.0", "2.4.1"]) {
+    const assembled = await fetch(`${upload}/artifactbundle/assemble/`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ checksum, chunks: [checksum], version }),
+    });
+    const state = (await assembled.json()) as { state: string; detail?: string };
+    if (state.state !== "ok") throw new Error(`${app.name} ${version} source maps: ${state.state} ${state.detail ?? ""}`);
+  }
+}
 
 export async function ensureDemo(api: Api, metricsUrl: string) {
   const projects = await api<{ id: string; name: string }[]>("GET", "/api/projects?limit=100");

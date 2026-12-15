@@ -1,4 +1,5 @@
 import type { LogConfig, Platform } from "shared/apps";
+import { frameKey, minify } from "./sourcemaps";
 
 export interface Ctx {
   release: string;
@@ -14,7 +15,8 @@ export const hex = (bytes: number) =>
 export const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)]!;
 
 export function envelope(items: { type: string; payload: unknown }[]): string {
-  const lines = [JSON.stringify({ event_id: hex(16), sent_at: new Date().toISOString() })];
+  const eventId = (items[0]?.payload as { event_id?: string } | undefined)?.event_id ?? hex(16);
+  const lines = [JSON.stringify({ event_id: eventId, sent_at: new Date().toISOString() })];
   for (const { type, payload } of items) {
     const body = JSON.stringify(payload);
     lines.push(
@@ -212,6 +214,14 @@ export const errorKinds: ErrorKind[] = [
   },
 ];
 
+const framesOf = (platform: Platform) =>
+  errorKinds.filter((kind) => kind.platform === platform).flatMap((kind) => kind.frames);
+
+export const bundles = {
+  frontend: minify(framesOf("frontend"), "https://shop.example.com/assets/app.min.js", "~/assets/app.min.js"),
+  backend: minify(framesOf("backend"), "/srv/orders-api/dist/server.min.js", "~/server.min.js"),
+};
+
 const breadcrumbs = (now: number, route: string) => ({
   values: [
     { timestamp: now / 1000 - 12, category: "navigation", type: "navigation", data: { from: "/", to: route } },
@@ -230,17 +240,21 @@ export function errorEvent(
   const browser = pick(browsers);
   const device = pick(devices);
   const route = pick(["/checkout", "/cart", "/account", "/products"]);
-  const [last, ...rest] = [...kind.frames].reverse();
-  const frames = [...rest.reverse(), last!].map(([filename, fn, lineno, inApp]) => ({
-    filename,
-    function: fn,
-    lineno,
-    colno: 7 + (lineno % 23),
-    in_app: inApp,
-    ...(filename === last![0]
-      ? { context_line: kind.code[2], pre_context: kind.code.slice(0, 2), post_context: [kind.code[3]] }
-      : {}),
-  }));
+  const bundle = kind.platform === "frontend" || kind.platform === "backend" ? bundles[kind.platform] : undefined;
+  const frames = kind.frames.map(([filename, fn, lineno, inApp], index) =>
+    bundle
+      ? { filename: bundle.filename, function: fn, lineno: 1, colno: bundle.columns.get(frameKey(filename, fn, lineno))!, in_app: inApp }
+      : {
+          filename,
+          function: fn,
+          lineno,
+          colno: 7 + (lineno % 23),
+          in_app: inApp,
+          ...(index === kind.frames.length - 1
+            ? { context_line: kind.code[2], pre_context: kind.code.slice(0, 2), post_context: [kind.code[3]] }
+            : {}),
+        },
+  );
   const environment = {
     frontend: {
       browser: { name: browser.name, version: browser.version },

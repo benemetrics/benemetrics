@@ -133,6 +133,13 @@ describe("Linear new-issue link", () => {
     expect(new URL(result).searchParams.get("description")).toContain(issueUrl);
   });
 
+  it("stays under 2000 characters when the title itself grows a lot once encoded", () => {
+    const long = `https://${"h".repeat(60)}.example.com/projects/${id}/apps/${id}/issues/${id}`;
+    const result = linearNewIssueUrl({ ...issue, message: "✓".repeat(200) }, long);
+    expect(result.length).toBeLessThanOrEqual(2000);
+    expect(new URL(result).searchParams.get("description")).toContain(long);
+  });
+
   it("drops whole breakdowns from the end before the link or the facts", () => {
     const long = (title: string): TagBreakdown => ({
       title,

@@ -67,6 +67,27 @@ describe("connection routes", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it("trims the key, and rejects one that is only whitespace (400)", async () => {
+    signIn({ groups: ["admin"] });
+    const create = spyOn(connectionDAO, "create").mockResolvedValue(row);
+    const update = spyOn(connectionDAO, "update").mockResolvedValue(row);
+
+    await call("POST", "/api/settings/connections", { name: "Linear", apiKey: " lin_api_x\n" });
+    expect(create).toHaveBeenCalledWith({ name: "Linear", apiKey: "lin_api_x" });
+
+    await call("PATCH", `/api/settings/connections/${id}`, { apiKey: "\tnew \n" });
+    expect(update).toHaveBeenCalledWith(id, { apiKey: "new" });
+
+    for (const apiKey of ["  ", "\n"]) {
+      expect(
+        (await call("POST", "/api/settings/connections", { name: "Linear", apiKey })).status,
+      ).toBe(400);
+      expect(
+        (await call("PATCH", `/api/settings/connections/${id}`, { apiKey })).status,
+      ).toBe(400);
+    }
+  });
+
   it("patches the name and the key, 404 for an unknown id, 400 for a bad id", async () => {
     signIn({ groups: ["admin"] });
     const update = spyOn(connectionDAO, "update").mockResolvedValueOnce(row);

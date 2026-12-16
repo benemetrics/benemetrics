@@ -1,6 +1,8 @@
 import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
 import { issueDAO } from "db/dao/issues";
+import { connectionDAO } from "db/dao/connections";
+import { findLinearTicket } from "../../linear";
 import { issueEventsDAO } from "clickhouse";
 import { cursorQuery } from "../../domain/route-schemas";
 import {
@@ -67,6 +69,22 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
           fingerprint: issue.fingerprint,
         }),
       };
+    },
+    { params: issueParams },
+  )
+  .get(
+    "/:id/ticket",
+    async ({ app, params: { id } }) => {
+      const key = await connectionDAO.linearKeyForIssue(app.id, id);
+      if (!key) return status(404, "");
+      try {
+        return (await findLinearTicket(key, id)) ?? status(404, "");
+      } catch (error) {
+        console.error(
+          `[linear] lookup failed for issue ${id}: ${error instanceof Error ? error.message : "unknown"}`,
+        );
+        return status(502, "");
+      }
     },
     { params: issueParams },
   )

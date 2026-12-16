@@ -9,7 +9,7 @@ import {
   type FlagValue,
   type Segment,
 } from "@/lib/data";
-import { originOf, platforms, type Platform } from "shared/apps";
+import { originOf, platforms, type Platform } from "shared/origin";
 import type { client, Data } from "@/lib/client";
 import type { FlagView } from "@/lib/flag-view";
 import { remainder } from "@/lib/flag-view";

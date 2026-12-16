@@ -2,8 +2,11 @@
  * E2E Test: load times in a real browser.
  *
  * Each page is opened from a blank tab and timed until it has settled: its
- * content is on screen and no skeleton or loading text is left. The replay
- * is timed from the click on "Watch replay" until the player is on screen.
+ * content is on screen and no skeleton or loading text is left. The page is
+ * opened once before, untimed, so the timed open reads the page's JavaScript
+ * from the browser's cache and the time is the page's own, not the download of
+ * its code. The replay is timed from the click on "Watch replay" until the
+ * player is on screen, after a first untimed run that loads the player's code.
  * Each API request a page makes is timed again on its own (the browser's own
  * timings include its busy main thread), and so is each replay segment as the
  * object store serves it. The times depend on the machine, so they are only
@@ -110,7 +113,7 @@ async function timeApiCalls(): Promise<void> {
     (await view.evaluate(
       `JSON.stringify([...new Set(performance.getEntriesByType("resource")
         .map((entry) => entry.name)
-        .filter((name) => new URL(name).pathname.startsWith("/api/")))])`,
+        .filter((name) => new URL(name).pathname.startsWith("/api/") && !name.endsWith("/live")))])`,
     )) as string,
   ) as string[];
   for (const url of urls) {
@@ -126,11 +129,34 @@ async function timeApiCalls(): Promise<void> {
 }
 
 async function open(path: string, ready: string): Promise<number> {
+  await view.navigate(`${testServer.baseUrl}${path}`);
+  await settled(ready);
   await view.navigate("about:blank");
   const start = performance.now();
   await view.navigate(`${testServer.baseUrl}${path}`);
   await settled(ready);
   return performance.now() - start;
+}
+
+const issuePath = () => `/projects/${testServer.projectId}/apps/${testServer.appId}/issues/${issueId}`;
+const issueReady = () =>
+  `document.body.innerText.toLowerCase().includes("stack trace") && !!document.querySelector('[aria-label="Events in the last 24 hours"]')`;
+
+async function watchReplay(): Promise<number> {
+  await view.evaluate(`(() => {
+    const watch = Array.from(document.querySelectorAll("button"))
+      .find((el) => el.innerText.includes("Watch replay"));
+    if (watch) watch.click();
+  })()`);
+  const start = performance.now();
+  const deadline = start + 30000;
+  while (performance.now() < deadline) {
+    const player = await view.evaluate(
+      `!!document.querySelector("[role=dialog] .rr-player") && !/Loading replay/.test(document.body.innerText)`,
+    );
+    if (player === true) return performance.now() - start;
+  }
+  return Infinity;
 }
 
 describe("Load times", () => {
@@ -220,33 +246,15 @@ describe("Load times", () => {
   }, 60000);
 
   it("loads an issue", async () => {
-    timings["issue"] = await open(
-      `/projects/${testServer.projectId}/apps/${testServer.appId}/issues/${issueId}`,
-      `document.body.innerText.toLowerCase().includes("stack trace") && !!document.querySelector('[aria-label="Events in the last 24 hours"]')`,
-    );
+    timings["issue"] = await open(issuePath(), issueReady());
     await timeApiCalls();
   }, 60000);
 
   it("loads a session replay", async () => {
-    await view.evaluate(`(() => {
-      const watch = Array.from(document.querySelectorAll("button"))
-        .find((el) => el.innerText.includes("Watch replay"));
-      if (watch) watch.click();
-    })()`);
-    const start = performance.now();
-    const deadline = start + 30000;
-    let took = Infinity;
-    while (performance.now() < deadline) {
-      const player = await view.evaluate(
-        `!!document.querySelector("[role=dialog] .rr-player") && !/Loading replay/.test(document.body.innerText)`,
-      );
-      if (player === true) {
-        took = performance.now() - start;
-        break;
-      }
-    }
-    timings["replay"] = took;
-    expect(Number.isFinite(took)).toBe(true);
+    await watchReplay();
+    await open(issuePath(), issueReady());
+    timings["replay"] = await watchReplay();
+    expect(Number.isFinite(timings["replay"])).toBe(true);
     await timeApiCalls();
   }, 60000);
 

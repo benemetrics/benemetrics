@@ -97,7 +97,7 @@ export const connectionDAO = {
       .then(([row]) => row && { ...row, secretsConfigured: ["api_token"] });
   },
 
-  list: (after?: string, limit?: number) =>
+  list: (after?: string, limit?: number): Promise<ConnectionRow[]> =>
     db
       .select({
         id: connections.id,

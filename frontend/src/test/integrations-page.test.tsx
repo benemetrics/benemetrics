@@ -15,17 +15,37 @@ const row = {
   updatedAt: "2026-12-16T10:00:00.000Z",
   secretsConfigured: ["api_key"],
 };
+const jiraRow = {
+  id,
+  name: "Jira",
+  type: "jira",
+  updatedAt: "2026-12-16T10:00:00.000Z",
+  secretsConfigured: ["api_token"],
+  siteUrl: "https://acme.atlassian.net",
+  email: "ops@acme.com",
+  projectKey: "OPS",
+};
 let rows: unknown[] = [];
 let refuse: Response | undefined;
+let refuseDelete: Response | undefined;
+let refuseProjects: Response | undefined;
 const calls: { request: string; body: unknown }[] = [];
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
   const method = init?.method ?? "GET";
   calls.push({ request: `${method} ${path}`, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+  if (/\/jira\/projects$/.test(path))
+    return refuseProjects ?? Response.json([{ id: "10000", key: "OPS", name: "Ops" }]);
+  if (/\/jira\/issue-types$/.test(path)) return Response.json([{ id: "10001", name: "Bug" }]);
   if (method === "GET") return Response.json(rows);
+  if (method === "DELETE") {
+    if (refuseDelete) return refuseDelete;
+    rows = [];
+    return Response.json(null);
+  }
   if (refuse) return refuse;
-  if (method === "DELETE") rows = [];
-  else rows = [row];
-  return Response.json(method === "DELETE" ? null : row);
+  const created = (JSON.parse(String(init?.body)) as { type?: string }).type === "jira" ? jiraRow : row;
+  rows = [created];
+  return Response.json(created);
 }) as unknown as typeof fetch;
 
 afterEach(() => {
@@ -33,6 +53,8 @@ afterEach(() => {
   calls.length = 0;
   rows = [];
   refuse = undefined;
+  refuseDelete = undefined;
+  refuseProjects = undefined;
 });
 
 function show() {
@@ -110,4 +132,115 @@ it("shows the server's error when connecting fails", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
 
   expect((await screen.findByRole("alert")).textContent).toContain("A Linear connection already exists");
+});
+
+const fillJira = async () => {
+  fireEvent.click(await screen.findByRole("tab", { name: /^Jira/ }));
+  fireEvent.change(await screen.findByLabelText("Site"), { target: { value: " Acme.atlassian.net/ " } });
+  fireEvent.change(screen.getByLabelText("Account email"), { target: { value: "ops@acme.com" } });
+  fireEvent.change(screen.getByLabelText("API token"), { target: { value: "jira-token" } });
+  fireEvent.click(screen.getByRole("button", { name: "Load projects" }));
+  fireEvent.change(await screen.findByLabelText("Project"), { target: { value: "10000" } });
+  fireEvent.change(await screen.findByLabelText("Issue type"), { target: { value: "10001" } });
+};
+
+it("offers Linear and Jira, and marks the connected one", async () => {
+  rows = [row];
+  show();
+  expect(await screen.findByRole("tab", { name: "Linear (connected)" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Jira" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Linear (connected)" }).getAttribute("aria-selected")).toBe("true");
+});
+
+it("opens on the Jira tab when Jira is the connected tracker", async () => {
+  rows = [jiraRow];
+  show();
+  expect(await screen.findByText("https://acme.atlassian.net")).toBeTruthy();
+  expect(screen.getByText("ops@acme.com")).toBeTruthy();
+  expect(screen.getByText("OPS")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Remove connection" })).toBeTruthy();
+  expect(screen.queryByLabelText("API token")).toBeNull();
+  expect(document.body.textContent).not.toContain("jira-token");
+});
+
+it("loads the projects and issue types of the site, then connects Jira", async () => {
+  show();
+  await fillJira();
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+
+  await waitFor(() => expect(calls.find((call) => call.request === "POST /api/settings/connections")).toBeTruthy());
+  expect(calls.find((call) => call.request.endsWith("/jira/projects"))?.body).toEqual({
+    siteUrl: "https://acme.atlassian.net",
+    email: "ops@acme.com",
+    apiToken: "jira-token",
+  });
+  expect(calls.find((call) => call.request.endsWith("/jira/issue-types"))?.body).toEqual({
+    siteUrl: "https://acme.atlassian.net",
+    email: "ops@acme.com",
+    apiToken: "jira-token",
+    projectId: "10000",
+  });
+  expect(calls.find((call) => call.request === "POST /api/settings/connections")?.body).toEqual({
+    name: "Jira",
+    type: "jira",
+    siteUrl: "https://acme.atlassian.net",
+    email: "ops@acme.com",
+    apiToken: "jira-token",
+    projectId: "10000",
+    projectKey: "OPS",
+    issueTypeId: "10001",
+  });
+  expect(document.body.textContent).not.toContain("jira-token");
+});
+
+it("shows the server's message when Jira refuses the site, email or token", async () => {
+  refuseProjects = Response.json({ error: "Jira did not accept the site, email and token" }, { status: 400 });
+  show();
+  fireEvent.click(await screen.findByRole("tab", { name: /^Jira/ }));
+  fireEvent.change(await screen.findByLabelText("Site"), { target: { value: "acme.atlassian.net" } });
+  fireEvent.change(screen.getByLabelText("Account email"), { target: { value: "ops@acme.com" } });
+  fireEvent.change(screen.getByLabelText("API token"), { target: { value: "bad" } });
+  fireEvent.click(screen.getByRole("button", { name: "Load projects" }));
+
+  expect((await screen.findByRole("alert")).textContent).toContain("Jira did not accept");
+  expect(screen.queryByLabelText("Project")).toBeNull();
+});
+
+it("asks before replacing the connected tracker, then removes it and connects the other", async () => {
+  rows = [row];
+  show();
+  await fillJira();
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  expect(calls.some((call) => call.request === "POST /api/settings/connections")).toBe(false);
+  fireEvent.click(await screen.findByRole("button", { name: "Replace" }));
+
+  await waitFor(() => expect(calls.some((call) => call.request === "POST /api/settings/connections")).toBe(true));
+  const writes = calls.map((call) => call.request).filter((request) => !request.startsWith("GET") && !request.includes("/jira/"));
+  expect(writes).toEqual([`DELETE /api/settings/connections/${id}`, "POST /api/settings/connections"]);
+});
+
+it("keeps the connected tracker when removing it fails", async () => {
+  rows = [row];
+  refuseDelete = Response.json({ error: "boom" }, { status: 500 });
+  show();
+  await fillJira();
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Replace" }));
+
+  expect((await screen.findByRole("alert")).textContent).toContain("boom");
+  expect(calls.some((call) => call.request === "POST /api/settings/connections")).toBe(false);
+});
+
+it("replaces Jira with Linear after asking", async () => {
+  rows = [jiraRow];
+  show();
+  fireEvent.click(await screen.findByRole("tab", { name: "Linear" }));
+  fireEvent.change(await screen.findByLabelText("API key"), { target: { value: "lin_api_x" } });
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Replace" }));
+
+  await waitFor(() => expect(calls.some((call) => call.request === "POST /api/settings/connections")).toBe(true));
+  expect(calls.map((call) => call.request).filter((request) => request.startsWith("DELETE"))).toEqual([
+    `DELETE /api/settings/connections/${id}`,
+  ]);
 });

@@ -1,7 +1,7 @@
 import { abortable, call, client } from "@/lib/client";
 import { useResource } from "./use-resource";
 
-export function useLinearConnection() {
+export function useConnection() {
   const resource = useResource(
     (signal) => call(client.api.settings.connections.get(abortable(signal))),
     [],

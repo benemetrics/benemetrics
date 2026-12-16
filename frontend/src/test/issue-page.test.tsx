@@ -64,8 +64,12 @@ const older = {
   ]),
 };
 let ticketAnswer: (() => Response) | undefined;
+let ticketAsks = 0;
 globalThis.fetch = (async (path: string) => {
-  if (/\/issues\/i1\/ticket$/.test(path)) return ticketAnswer?.() ?? new Response("", { status: 404 });
+  if (/\/issues\/i1\/ticket$/.test(path)) {
+    ticketAsks++;
+    return ticketAnswer?.() ?? new Response("", { status: 404 });
+  }
   if (/\/events\/e9$/.test(path)) return Response.json(older);
   if (/\/issues\/i1\/histogram/.test(path))
     return Response.json({ data: Array.from({ length: 24 }, () => ({ bucket: "", count: 1 })) });
@@ -76,6 +80,7 @@ globalThis.fetch = (async (path: string) => {
 afterEach(() => {
   cleanup();
   ticketAnswer = undefined;
+  ticketAsks = 0;
 });
 
 function show(search: string, canWrite = true) {
@@ -158,7 +163,26 @@ it("looks again when the window regains focus", async () => {
   ticketAnswer = () => Response.json(linearTicket);
   window.dispatchEvent(new Event("focus"));
   expect(await screen.findByRole("link", { name: "ENG-7" })).toBeTruthy();
-  ticketAnswer = undefined;
+});
+
+it("does not ask Linear again on focus once it has the ticket", async () => {
+  ticketAnswer = () => Response.json(linearTicket);
+  show("");
+  await screen.findByRole("link", { name: "ENG-7" });
+  const asked = ticketAsks;
   window.dispatchEvent(new Event("focus"));
-  expect(await screen.findByRole("link", { name: "Create in Linear" })).toBeTruthy();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(ticketAsks).toBe(asked);
+});
+
+it("says so when it could not check Linear, and not when there is simply no ticket", async () => {
+  ticketAnswer = () => new Response("", { status: 502 });
+  show("");
+  expect(await screen.findByText("Couldn't check Linear for an existing ticket")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Create in Linear" })).toBeTruthy();
+  cleanup();
+  ticketAnswer = undefined;
+  show("");
+  await screen.findByRole("link", { name: "Create in Linear" });
+  expect(screen.queryByText("Couldn't check Linear for an existing ticket")).toBeNull();
 });

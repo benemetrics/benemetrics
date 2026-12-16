@@ -45,9 +45,11 @@ issue's UUID.
 | 502    | Linear failed (non-2xx, GraphQL errors, timeout, 429)                 |
 
 The page treats every answer but 200 as "no ticket" and shows Create in
-Linear, so Linear being down never breaks the page. It asks once when the page
-opens and again each time the browser window regains focus, which is how a
-ticket created in the new tab appears on return.
+Linear, so Linear being down never breaks the page. After a 502 it says
+"Couldn't check Linear for an existing ticket" beside the button, since a
+ticket may exist. It asks once when the page opens and again each time the
+browser window regains focus, which is how a ticket created in the new tab
+appears on return. Once it holds a ticket it stops asking.
 
 One database query reads the key, and it only returns it for an issue that
 belongs to the app. The route can therefore only search for the id of an issue

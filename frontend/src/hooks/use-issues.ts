@@ -302,19 +302,21 @@ export function useIssueTicket(appId: string | undefined, issueId: string | unde
     [appId, issueId],
     { enabled: !!appId && !!issueId },
   );
-  const { reload } = resource;
+  const { reload, data } = resource;
+  const ticket =
+    !resource.notFound && !resource.error && data && data.issueId === issueId
+      ? data.ticket
+      : null;
   useEffect(() => {
+    if (ticket) return;
     window.addEventListener("focus", reload);
     return () => window.removeEventListener("focus", reload);
-  }, [reload]);
+  }, [reload, ticket]);
   const settledFor = useRef<string | undefined>(undefined);
   if (!resource.loading) settledFor.current = issueId;
-  const { data } = resource;
   return {
-    ticket:
-      !resource.notFound && !resource.error && data && data.issueId === issueId
-        ? data.ticket
-        : null,
+    ticket,
+    failed: !!resource.error,
     loading: resource.loading && settledFor.current !== issueId,
   };
 }

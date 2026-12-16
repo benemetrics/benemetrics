@@ -38,7 +38,7 @@ export function IssueDetail({
   }, [issue.id, selectedEventId]);
   const selected = events.find((e) => e.id === selectedId) ?? events[0];
   const { projectId } = useParams();
-  const { ticket, loading: ticketLoading } = useIssueTicket(appId, issue.id);
+  const { ticket, failed: ticketFailed, loading: ticketLoading } = useIssueTicket(appId, issue.id);
   const linkClass =
     "inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary px-3 py-1.5 text-sm font-medium text-secondary-foreground transition-colors hover:bg-muted";
   const issueUrl =
@@ -112,6 +112,11 @@ export function IssueDetail({
             <ExternalLink className="h-4 w-4" />
             {ticket ? ticket.identifier : "Create in Linear"}
           </a>
+        )}
+        {ticketFailed && !ticket && (
+          <span className="self-center text-xs text-muted-foreground">
+            Couldn't check Linear for an existing ticket
+          </span>
         )}
       </div>
 

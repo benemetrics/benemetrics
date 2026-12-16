@@ -54,6 +54,10 @@ so the server-rendered page, which knows nothing of the user, does not flash the
 wrong theme. The button shows both icons and lets the `dark:` variant pick one,
 so it hydrates the same in either theme.
 
+The favicon is the header's bug icon in the primary blue: `frontend/public/favicon.svg`
+(served at `/favicon.svg`, switching to the dark theme's blue with the browser's
+`prefers-color-scheme`) with `favicon.ico` (16, 32 and 48 px) as the fallback.
+
 The two fonts (Space Grotesk and JetBrains Mono, variable, Latin and Latin
 Extended) are served from `/assets`, copied by the build from the
 `@fontsource-variable` packages with a content hash in each name, so they are

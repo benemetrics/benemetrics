@@ -82,9 +82,10 @@ describe("server", () => {
     expect(response.headers.get("content-type")).toContain("text/html");
   });
 
-  it("serves favicon.ico and robots.txt", async () => {
+  it("serves favicon.ico, favicon.svg and robots.txt", async () => {
     for (const [path, type] of [
       ["/favicon.ico", "image/x-icon"],
+      ["/favicon.svg", "image/svg+xml"],
       ["/robots.txt", "text/plain"],
     ]) {
       const response = await server.handle(new Request(`http://unit${path}`));

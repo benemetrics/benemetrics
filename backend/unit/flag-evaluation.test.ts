@@ -229,6 +229,20 @@ describe("evaluateFlag", () => {
     // 0.4% serves ~4 in 1000: on %100 buckets this arm could never serve.
     expect(seen).toEqual(new Set(["treatment", "default"]));
   });
+
+  it("splits the same users independently for flags with similar keys", () => {
+    const users = Array.from({ length: 300 }, (_, i) => `assign-user-${i}`);
+    const armOf = (key: string, user: string) =>
+      evaluateFlag(makeFlag({ key }), user, inAudience).variantKey;
+    for (let n = 0; n < 200; n += 1) {
+      const stamp = 1797377000000 + n * 1000;
+      const same = users.filter(
+        (user) => armOf(`left-${stamp}`, user) === armOf(`right-${stamp + 7}`, user),
+      ).length;
+      expect(same).toBeGreaterThan(105);
+      expect(same).toBeLessThan(195);
+    }
+  });
 });
 
 describe("computeResults", () => {

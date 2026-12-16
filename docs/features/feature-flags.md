@@ -60,7 +60,12 @@ authorized by the app's DSN key.
 
 - **Bucketing** is stateless: a hash of `flagKey:targetingKey` into 1000
   buckets, walked against the weights. The same user gets the same arm for
-  the same config; nothing is stored per user.
+  the same config; nothing is stored per user. The FNV-1a hash goes through a
+  Murmur3 finalizer, because FNV-1a alone mixes its low bits poorly and gave
+  correlated splits to flags with similar keys (such as timestamped ones), which
+  breaks the independence of experiments. Adding the finalizer moved every user
+  to a new bucket once, so a flag running at that time served some users a new
+  arm.
 - **Config cache**: a project's flags, segments and ETag load into Redis
   (`flags:<projectId>`) on a miss. The load reads them 200 rows at a time
   (`MAX_LIMIT`), by id, in one repeatable-read transaction, so the pages are one

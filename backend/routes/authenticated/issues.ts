@@ -73,6 +73,29 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
     { params: issueParams },
   )
   .get(
+    "/:id/tags/:key",
+    async ({ app, params: { id, key }, query }) => {
+      const issue = await issueDAO.findById(id, app.id);
+      if (!issue) return status(404, "");
+      return {
+        data: await issueEventsDAO.tagBreakdown({
+          appId: app.id,
+          fingerprint: issue.fingerprint,
+          key,
+          limit: query.limit,
+        }),
+      };
+    },
+    {
+      params: arktype({
+        "+": "ignore",
+        id: "string.uuid",
+        key: "0 < string <= 100",
+      }),
+      query: arktype({ "limit?": "string.integer.parse" }),
+    },
+  )
+  .get(
     "/:id/ticket",
     async ({ app, params: { id } }) => {
       const key = await connectionDAO.linearKeyForIssue(app.id, id);

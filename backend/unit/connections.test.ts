@@ -1,5 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { connectionDAO, type ConnectionRow } from "db/dao/connections";
+import * as jiraClient from "../jira";
 import { call, signIn } from "./helpers";
 
 const id = "2f1c7d1e-0000-7000-8000-000000000001";
@@ -11,6 +12,27 @@ const row: ConnectionRow = {
   secretsConfigured: ["api_key"],
 };
 
+const jira = {
+  name: "Jira",
+  type: "jira" as const,
+  siteUrl: "https://acme.atlassian.net",
+  email: "ops@acme.com",
+  apiToken: "jira-token",
+  projectId: "10000",
+  projectKey: "OPS",
+  issueTypeId: "10001",
+};
+const jiraRow: ConnectionRow = {
+  id,
+  name: "Jira",
+  type: "jira",
+  updatedAt: "2026-12-16T10:00:00.000Z",
+  secretsConfigured: ["api_token"],
+  siteUrl: jira.siteUrl,
+  email: jira.email,
+  projectKey: "OPS",
+};
+
 describe("connection routes", () => {
   it("refuses everyone who is not an admin", async () => {
     signIn({ groups: ["writers"] });
@@ -20,7 +42,7 @@ describe("connection routes", () => {
 
     for (const [method, path, body] of [
       ["GET", "/api/settings/connections", undefined],
-      ["POST", "/api/settings/connections", { name: "Linear", apiKey: "k" }],
+      ["POST", "/api/settings/connections", { name: "Linear", type: "linear", apiKey: "k" }],
       ["PATCH", `/api/settings/connections/${id}`, { name: "x" }],
       ["DELETE", `/api/settings/connections/${id}`, undefined],
     ] as const)
@@ -34,12 +56,13 @@ describe("connection routes", () => {
 
     const response = await call("POST", "/api/settings/connections", {
       name: "Linear",
+      type: "linear",
       apiKey: "lin_api_x",
     });
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(row);
-    expect(create).toHaveBeenCalledWith({ name: "Linear", apiKey: "lin_api_x" });
+    expect(create).toHaveBeenCalledWith({ name: "Linear", type: "linear", apiKey: "lin_api_x" });
   });
 
   it("answers 409 when a Linear connection exists", async () => {
@@ -48,6 +71,7 @@ describe("connection routes", () => {
 
     const response = await call("POST", "/api/settings/connections", {
       name: "Linear",
+      type: "linear",
       apiKey: "k",
     });
 
@@ -59,9 +83,11 @@ describe("connection routes", () => {
     const create = spyOn(connectionDAO, "create");
 
     for (const body of [
-      { name: "", apiKey: "k" },
-      { name: "n", apiKey: "" },
-      { name: "n" },
+      { name: "", type: "linear", apiKey: "k" },
+      { name: "n", type: "linear", apiKey: "" },
+      { name: "n", type: "linear" },
+      { name: "n", apiKey: "k" },
+      { name: "n", type: "other", apiKey: "k" },
     ])
       expect((await call("POST", "/api/settings/connections", body)).status).toBe(400);
     expect(create).not.toHaveBeenCalled();
@@ -72,15 +98,15 @@ describe("connection routes", () => {
     const create = spyOn(connectionDAO, "create").mockResolvedValue(row);
     const update = spyOn(connectionDAO, "update").mockResolvedValue(row);
 
-    await call("POST", "/api/settings/connections", { name: "Linear", apiKey: " lin_api_x\n" });
-    expect(create).toHaveBeenCalledWith({ name: "Linear", apiKey: "lin_api_x" });
+    await call("POST", "/api/settings/connections", { name: "Linear", type: "linear", apiKey: " lin_api_x\n" });
+    expect(create).toHaveBeenCalledWith({ name: "Linear", type: "linear", apiKey: "lin_api_x" });
 
     await call("PATCH", `/api/settings/connections/${id}`, { apiKey: "\tnew \n" });
     expect(update).toHaveBeenCalledWith(id, { apiKey: "new" });
 
     for (const apiKey of ["  ", "\n"]) {
       expect(
-        (await call("POST", "/api/settings/connections", { name: "Linear", apiKey })).status,
+        (await call("POST", "/api/settings/connections", { name: "Linear", type: "linear", apiKey })).status,
       ).toBe(400);
       expect(
         (await call("PATCH", `/api/settings/connections/${id}`, { apiKey })).status,
@@ -129,5 +155,108 @@ describe("connection routes", () => {
 
     expect(await response.json()).toEqual([row]);
     expect(list).toHaveBeenCalledWith(id, 5);
+  });
+
+  it("creates a Jira connection after checking the access, and never echoes the token", async () => {
+    signIn({ groups: ["admin"] });
+    const check = spyOn(jiraClient, "checkJiraAccess").mockResolvedValue(undefined);
+    const create = spyOn(connectionDAO, "create").mockResolvedValue(jiraRow);
+
+    const response = await call("POST", "/api/settings/connections", { ...jira, apiToken: " jira-token\n" });
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).not.toContain("jira-token");
+    expect(check).toHaveBeenCalledWith({ siteUrl: jira.siteUrl, email: jira.email, apiToken: "jira-token" });
+    expect(create).toHaveBeenCalledWith({ ...jira, apiToken: "jira-token" });
+  });
+
+  it("rejects a Jira token Jira refuses (400) and stores nothing", async () => {
+    signIn({ groups: ["admin"] });
+    spyOn(jiraClient, "checkJiraAccess").mockRejectedValue(new Error("Jira responded with status 401"));
+    const create = spyOn(connectionDAO, "create");
+
+    const response = await call("POST", "/api/settings/connections", jira);
+
+    expect(response.status).toBe(400);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("answers 409 when a tracker is already connected, for Jira too", async () => {
+    signIn({ groups: ["admin"] });
+    spyOn(jiraClient, "checkJiraAccess").mockResolvedValue(undefined);
+    spyOn(connectionDAO, "create").mockResolvedValue(undefined);
+
+    expect((await call("POST", "/api/settings/connections", jira)).status).toBe(409);
+  });
+
+  it("only takes a plain https atlassian.net site, on create and on both dropdown routes", async () => {
+    signIn({ groups: ["admin"] });
+    const check = spyOn(jiraClient, "checkJiraAccess");
+    const projects = spyOn(jiraClient, "listJiraProjects");
+    const types = spyOn(jiraClient, "listJiraIssueTypes");
+    const create = spyOn(connectionDAO, "create");
+
+    for (const siteUrl of [
+      "https://acme.atlassian.net@evil.com",
+      "https://evil.com/acme.atlassian.net",
+      "https://acme.atlassian.net/",
+      "https://acme.atlassian.net/path",
+      "https://acme.atlassian.net:8443",
+      "http://acme.atlassian.net",
+      "https://ACME.atlassian.net",
+      "https://acme.atlassian.net.evil.com",
+      "https://atlassian.net",
+      "",
+    ]) {
+      const access = { siteUrl, email: jira.email, apiToken: jira.apiToken };
+      expect((await call("POST", "/api/settings/connections", { ...jira, siteUrl })).status).toBe(400);
+      expect((await call("POST", "/api/settings/connections/jira/projects", access)).status).toBe(400);
+      expect(
+        (await call("POST", "/api/settings/connections/jira/issue-types", { ...access, projectId: "1" })).status,
+      ).toBe(400);
+    }
+    for (const spy of [check, projects, types, create]) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("lists Jira projects and issue types for the form", async () => {
+    signIn({ groups: ["admin"] });
+    const access = { siteUrl: jira.siteUrl, email: jira.email, apiToken: jira.apiToken };
+    spyOn(jiraClient, "listJiraProjects").mockResolvedValue([{ id: "10000", key: "OPS", name: "Ops" }]);
+    const types = spyOn(jiraClient, "listJiraIssueTypes").mockResolvedValue([{ id: "1", name: "Bug" }]);
+
+    const projects = await call("POST", "/api/settings/connections/jira/projects", access);
+    expect(await projects.json()).toEqual([{ id: "10000", key: "OPS", name: "Ops" }]);
+    const issueTypes = await call("POST", "/api/settings/connections/jira/issue-types", {
+      ...access,
+      projectId: "10000",
+    });
+    expect(await issueTypes.json()).toEqual([{ id: "1", name: "Bug" }]);
+    expect(types).toHaveBeenCalledWith(access, "10000");
+  });
+
+  it("answers 400 without Jira's text when Jira fails the dropdown calls", async () => {
+    signIn({ groups: ["admin"] });
+    spyOn(jiraClient, "listJiraProjects").mockRejectedValue(new Error("Jira responded with status 401"));
+    spyOn(jiraClient, "listJiraIssueTypes").mockRejectedValue(new Error("Jira request failed"));
+    const access = { siteUrl: jira.siteUrl, email: jira.email, apiToken: jira.apiToken };
+
+    const projects = await call("POST", "/api/settings/connections/jira/projects", access);
+    expect(projects.status).toBe(400);
+    expect(await projects.text()).not.toContain("status 401");
+    expect(
+      (await call("POST", "/api/settings/connections/jira/issue-types", { ...access, projectId: "1" })).status,
+    ).toBe(400);
+  });
+
+  it("refuses non-admins on the Jira dropdown routes", async () => {
+    signIn({ groups: ["writers"] });
+    const projects = spyOn(jiraClient, "listJiraProjects");
+    const access = { siteUrl: jira.siteUrl, email: jira.email, apiToken: jira.apiToken };
+
+    expect((await call("POST", "/api/settings/connections/jira/projects", access)).status).toBe(403);
+    expect(
+      (await call("POST", "/api/settings/connections/jira/issue-types", { ...access, projectId: "1" })).status,
+    ).toBe(403);
+    expect(projects).not.toHaveBeenCalled();
   });
 });

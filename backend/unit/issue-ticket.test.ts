@@ -1,6 +1,7 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { connectionDAO } from "db/dao/connections";
 import { scopeDAO } from "db/dao/permissions/scope";
+import * as jira from "../jira";
 import * as linear from "../linear";
 import { call, signIn } from "./helpers";
 
@@ -17,7 +18,7 @@ function reach() {
 describe("issue ticket route", () => {
   it("answers the ticket Linear holds for the issue, never the key", async () => {
     reach();
-    spyOn(connectionDAO, "linearKeyForIssue").mockResolvedValue(key);
+    spyOn(connectionDAO, "trackerForIssue").mockResolvedValue({ type: "linear", apiKey: key });
     const find = spyOn(linear, "findLinearTicket").mockResolvedValue({
       identifier: "ENG-7",
       url: "https://linear.app/x/issue/ENG-7",
@@ -37,7 +38,7 @@ describe("issue ticket route", () => {
 
   it("answers 404 with no connection or a foreign issue, without calling Linear", async () => {
     reach();
-    const keyFor = spyOn(connectionDAO, "linearKeyForIssue").mockResolvedValue(undefined);
+    const keyFor = spyOn(connectionDAO, "trackerForIssue").mockResolvedValue(undefined);
     const find = spyOn(linear, "findLinearTicket");
 
     expect((await call("GET", path)).status).toBe(404);
@@ -47,7 +48,7 @@ describe("issue ticket route", () => {
 
   it("answers 404 when Linear finds nothing", async () => {
     reach();
-    spyOn(connectionDAO, "linearKeyForIssue").mockResolvedValue(key);
+    spyOn(connectionDAO, "trackerForIssue").mockResolvedValue({ type: "linear", apiKey: key });
     spyOn(linear, "findLinearTicket").mockResolvedValue(null);
 
     expect((await call("GET", path)).status).toBe(404);
@@ -55,7 +56,7 @@ describe("issue ticket route", () => {
 
   it("answers 502 when Linear fails, with no upstream text", async () => {
     reach();
-    spyOn(connectionDAO, "linearKeyForIssue").mockResolvedValue(key);
+    spyOn(connectionDAO, "trackerForIssue").mockResolvedValue({ type: "linear", apiKey: key });
     spyOn(linear, "findLinearTicket").mockRejectedValue(new Error("upstream-marker"));
 
     const response = await call("GET", path);
@@ -69,5 +70,47 @@ describe("issue ticket route", () => {
     signIn();
     spyOn(scopeDAO, "app").mockResolvedValue(undefined);
     expect((await call("GET", path)).status).toBe(404);
+  });
+
+  const access = { siteUrl: "https://acme.atlassian.net", email: "ops@acme.com", apiToken: "jira-token-secret" };
+
+  it("answers the Jira ticket for the issue when Jira is the tracker, never the token", async () => {
+    reach();
+    spyOn(connectionDAO, "trackerForIssue").mockResolvedValue({ type: "jira", ...access });
+    const find = spyOn(jira, "findJiraTicket").mockResolvedValue({
+      identifier: "OPS-12",
+      url: "https://acme.atlassian.net/browse/OPS-12",
+    });
+    const findLinear = spyOn(linear, "findLinearTicket");
+
+    const response = await call("GET", path);
+
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(JSON.parse(text)).toEqual({ identifier: "OPS-12", url: "https://acme.atlassian.net/browse/OPS-12" });
+    expect(text).not.toContain(access.apiToken);
+    expect(find).toHaveBeenCalledWith(access, issueId);
+    expect(findLinear).not.toHaveBeenCalled();
+  });
+
+  it("answers 404 when Jira finds nothing", async () => {
+    reach();
+    spyOn(connectionDAO, "trackerForIssue").mockResolvedValue({ type: "jira", ...access });
+    spyOn(jira, "findJiraTicket").mockResolvedValue(null);
+
+    expect((await call("GET", path)).status).toBe(404);
+  });
+
+  it("answers 502 when Jira fails, logs a fixed line and never the token", async () => {
+    reach();
+    spyOn(connectionDAO, "trackerForIssue").mockResolvedValue({ type: "jira", ...access });
+    spyOn(jira, "findJiraTicket").mockRejectedValue(new Error("Jira responded with status 401"));
+    const log = spyOn(console, "error").mockImplementation(() => {});
+
+    const response = await call("GET", path);
+
+    expect(response.status).toBe(502);
+    expect(log).toHaveBeenCalledWith(`[jira] lookup failed for issue ${issueId}: Jira responded with status 401`);
+    expect(JSON.stringify(log.mock.calls)).not.toContain(access.apiToken);
   });
 });

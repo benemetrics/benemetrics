@@ -2,6 +2,7 @@ import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
 import { issueDAO } from "db/dao/issues";
 import { connectionDAO } from "db/dao/connections";
+import { findJiraTicket } from "../../jira";
 import { findLinearTicket } from "../../linear";
 import { issueEventsDAO } from "clickhouse";
 import { cursorQuery } from "../../domain/route-schemas";
@@ -98,13 +99,21 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
   .get(
     "/:id/ticket",
     async ({ app, params: { id } }) => {
-      const key = await connectionDAO.linearKeyForIssue(app.id, id);
-      if (!key) return status(404, "");
+      const tracker = await connectionDAO.trackerForIssue(app.id, id);
+      if (!tracker) return status(404, "");
+      const name = tracker.type;
       try {
-        return (await findLinearTicket(key, id)) ?? status(404, "");
+        const ticket =
+          tracker.type === "jira"
+            ? await findJiraTicket(
+                { siteUrl: tracker.siteUrl, email: tracker.email, apiToken: tracker.apiToken },
+                id,
+              )
+            : await findLinearTicket(tracker.apiKey, id);
+        return ticket ?? status(404, "");
       } catch (error) {
         console.error(
-          `[linear] lookup failed for issue ${id}: ${error instanceof Error ? error.message : "unknown"}`,
+          `[${name}] lookup failed for issue ${id}: ${error instanceof Error ? error.message : "unknown"}`,
         );
         return status(502, "");
       }

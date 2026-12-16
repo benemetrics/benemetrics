@@ -31,7 +31,7 @@ export default function IntegrationsPage() {
     setSaving(true);
     try {
       if (connection) await call(client.api.settings.connections({ id: connection.id }).patch({ apiKey }));
-      else await call(client.api.settings.connections.post({ name: "Linear", apiKey }));
+      else await call(client.api.settings.connections.post({ name: "Linear", type: "linear", apiKey }));
       setApiKey("");
       toast.success(connection ? "Linear key replaced" : "Linear connected");
       reload();

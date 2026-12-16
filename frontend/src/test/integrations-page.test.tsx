@@ -62,7 +62,7 @@ it("connects with the entered key and does not show it afterwards", async () => 
   expect(await screen.findByText("Connected")).toBeTruthy();
   expect(calls.find((call) => call.request.startsWith("POST"))).toEqual({
     request: "POST /api/settings/connections",
-    body: { name: "Linear", apiKey: "lin_api_x" },
+    body: { name: "Linear", type: "linear", apiKey: "lin_api_x" },
   });
   expect(document.body.textContent).not.toContain("lin_api_x");
   expect((screen.getByLabelText("New API key") as HTMLInputElement).value).toBe("");

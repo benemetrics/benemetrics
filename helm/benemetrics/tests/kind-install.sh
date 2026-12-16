@@ -4,6 +4,8 @@
 # authentication, the consumer's probes) and upgrades it through a credential
 # rotation. Needs docker, kind, kubectl and helm, and the application image
 # built as $IMAGE (default benemetrics:kind). Slow: run it in CI or by hand.
+# The image is imported without `kind load`, which asks for every platform of a
+# pulled multi-arch image and fails when only the runner's was downloaded.
 set -euo pipefail
 
 chart="$(cd "$(dirname "$0")/.." && pwd)"
@@ -27,7 +29,7 @@ cleanup() {
 trap cleanup EXIT
 
 kind get clusters | grep -qx "$cluster" || kind create cluster --name "$cluster" --wait 120s
-kind load docker-image "$image" --name "$cluster"
+docker save "$image" | docker exec --privileged -i "$cluster-control-plane" ctr --namespace=k8s.io images import --digests --snapshotter=overlayfs -
 command kubectl --context "kind-$cluster" create namespace "$namespace" --dry-run=client -o yaml | command kubectl --context "kind-$cluster" apply -f -
 
 cat <<YAML | kubectl apply -f -

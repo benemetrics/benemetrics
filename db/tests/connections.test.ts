@@ -4,13 +4,29 @@ import { eq } from "drizzle-orm";
 import { connectionDAO } from "db/dao/connections";
 import { projectDAO } from "db/dao/projects";
 import { appDAO } from "db/dao/apps";
-import { connections, connectionLinearSecrets } from "db/schema/connections";
+import {
+  connectionJiraConfig,
+  connectionJiraSecrets,
+  connectionLinearSecrets,
+  connections,
+} from "db/schema/connections";
 import { issues } from "db/schema/issues";
 
 beforeEach(async () => {
   process.env.SECRETS_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
   await db.delete(connections);
 });
+
+const jira = {
+  name: "Jira",
+  type: "jira" as const,
+  siteUrl: "https://acme.atlassian.net",
+  email: "ops@acme.com",
+  apiToken: "jira-token-secret",
+  projectId: "10000",
+  projectKey: "OPS",
+  issueTypeId: "10001",
+};
 
 async function anIssue() {
   const { id: projectId } = await projectDAO.create({ name: "p" });
@@ -24,7 +40,7 @@ async function anIssue() {
 
 describe("connectionDAO", () => {
   it("creates a Linear connection and reports its secret without returning it", async () => {
-    const row = await connectionDAO.create({ name: "Linear", apiKey: "lin_api_x" });
+    const row = await connectionDAO.create({ name: "Linear", type: "linear", apiKey: "lin_api_x" });
 
     expect(row).toMatchObject({ name: "Linear", type: "linear", secretsConfigured: ["api_key"] });
     expect(JSON.stringify(row)).not.toContain("lin_api_x");
@@ -32,7 +48,7 @@ describe("connectionDAO", () => {
   });
 
   it("stores the key sealed, never as text", async () => {
-    const row = (await connectionDAO.create({ name: "Linear", apiKey: "lin_api_secret" }))!;
+    const row = (await connectionDAO.create({ name: "Linear", type: "linear", apiKey: "lin_api_secret" }))!;
     const [stored] = await db.select().from(connectionLinearSecrets).where(eq(connectionLinearSecrets.connectionId, row.id));
     expect(stored!.apiKey).not.toContain("lin_api_secret");
 
@@ -43,14 +59,14 @@ describe("connectionDAO", () => {
   });
 
   it("allows one Linear connection", async () => {
-    await connectionDAO.create({ name: "Linear", apiKey: "k1" });
+    await connectionDAO.create({ name: "Linear", type: "linear", apiKey: "k1" });
 
-    expect(await connectionDAO.create({ name: "Other", apiKey: "k2" })).toBeUndefined();
+    expect(await connectionDAO.create({ name: "Other", type: "linear", apiKey: "k2" })).toBeUndefined();
     expect(await connectionDAO.list()).toHaveLength(1);
   });
 
   it("lists at most 200 at a time and nothing after the last row", async () => {
-    const row = (await connectionDAO.create({ name: "Linear", apiKey: "k" }))!;
+    const row = (await connectionDAO.create({ name: "Linear", type: "linear", apiKey: "k" }))!;
 
     expect(await connectionDAO.list(undefined, 500)).toHaveLength(1);
     expect(await connectionDAO.list(row.id)).toEqual([]);
@@ -58,21 +74,21 @@ describe("connectionDAO", () => {
 
   it("replaces the key and renames", async () => {
     const { appId, issueId } = await anIssue();
-    const row = (await connectionDAO.create({ name: "Linear", apiKey: "old" }))!;
+    const row = (await connectionDAO.create({ name: "Linear", type: "linear", apiKey: "old" }))!;
 
     await connectionDAO.update(row.id, { apiKey: "new" });
-    expect(await connectionDAO.linearKeyForIssue(appId, issueId)).toBe("new");
+    expect(await connectionDAO.trackerForIssue(appId, issueId)).toEqual({ type: "linear", apiKey: "new" });
 
     const renamed = await connectionDAO.update(row.id, { name: "Ops" });
     expect(renamed?.name).toBe("Ops");
     expect(JSON.stringify(renamed)).not.toContain("new");
-    expect(await connectionDAO.linearKeyForIssue(appId, issueId)).toBe("new");
+    expect(await connectionDAO.trackerForIssue(appId, issueId)).toEqual({ type: "linear", apiKey: "new" });
 
     expect(await connectionDAO.update(crypto.randomUUID(), { name: "x" })).toBeUndefined();
   });
 
   it("deletes, twice without error", async () => {
-    const row = (await connectionDAO.create({ name: "Linear", apiKey: "k" }))!;
+    const row = (await connectionDAO.create({ name: "Linear", type: "linear", apiKey: "k" }))!;
 
     await connectionDAO.delete(row.id);
     await connectionDAO.delete(row.id);
@@ -84,13 +100,74 @@ describe("connectionDAO", () => {
   it("gives the key only for an issue of the app", async () => {
     const { appId, issueId } = await anIssue();
     const other = await anIssue();
-    const row = (await connectionDAO.create({ name: "Linear", apiKey: "k" }))!;
+    const row = (await connectionDAO.create({ name: "Linear", type: "linear", apiKey: "k" }))!;
 
-    expect(await connectionDAO.linearKeyForIssue(appId, issueId)).toBe("k");
-    expect(await connectionDAO.linearKeyForIssue(other.appId, issueId)).toBeUndefined();
-    expect(await connectionDAO.linearKeyForIssue(appId, crypto.randomUUID())).toBeUndefined();
+    expect(await connectionDAO.trackerForIssue(appId, issueId)).toEqual({ type: "linear", apiKey: "k" });
+    expect(await connectionDAO.trackerForIssue(other.appId, issueId)).toBeUndefined();
+    expect(await connectionDAO.trackerForIssue(appId, crypto.randomUUID())).toBeUndefined();
 
     await connectionDAO.delete(row.id);
-    expect(await connectionDAO.linearKeyForIssue(appId, issueId)).toBeUndefined();
+    expect(await connectionDAO.trackerForIssue(appId, issueId)).toBeUndefined();
+  });
+
+  it("creates a Jira connection, stores the token sealed and never lists it", async () => {
+    const row = (await connectionDAO.create(jira))!;
+
+    expect(row).toMatchObject({ name: "Jira", type: "jira", secretsConfigured: ["api_token"] });
+    const [stored] = await db.select().from(connectionJiraSecrets).where(eq(connectionJiraSecrets.connectionId, row.id));
+    expect(stored!.apiToken).not.toContain("jira-token-secret");
+    const listed = await connectionDAO.list();
+    expect(listed[0]).toMatchObject({ siteUrl: jira.siteUrl, email: jira.email, projectKey: "OPS" });
+    expect(JSON.stringify(listed)).not.toContain("jira-token-secret");
+  });
+
+  it("allows one tracker, whichever type comes first", async () => {
+    const linear = (await connectionDAO.create({ name: "Linear", type: "linear", apiKey: "k" }))!;
+    expect(await connectionDAO.create(jira)).toBeUndefined();
+
+    await connectionDAO.delete(linear.id);
+    await connectionDAO.create(jira);
+    expect(await connectionDAO.create({ name: "Linear", type: "linear", apiKey: "k" })).toBeUndefined();
+    expect(await connectionDAO.list()).toHaveLength(1);
+  });
+
+  it("tells which tracker is connected without any secret", async () => {
+    expect(await connectionDAO.tracker()).toBeUndefined();
+
+    const linear = (await connectionDAO.create({ name: "Linear", type: "linear", apiKey: "k" }))!;
+    expect(await connectionDAO.tracker()).toEqual({ type: "linear" });
+
+    await connectionDAO.delete(linear.id);
+    await connectionDAO.create(jira);
+    expect(await connectionDAO.tracker()).toEqual({
+      type: "jira",
+      siteUrl: jira.siteUrl,
+      projectId: "10000",
+      issueTypeId: "10001",
+    });
+  });
+
+  it("gives the Jira access only for an issue of the app", async () => {
+    const { appId, issueId } = await anIssue();
+    const other = await anIssue();
+    await connectionDAO.create(jira);
+
+    expect(await connectionDAO.trackerForIssue(appId, issueId)).toEqual({
+      type: "jira",
+      siteUrl: jira.siteUrl,
+      email: jira.email,
+      apiToken: "jira-token-secret",
+    });
+    expect(await connectionDAO.trackerForIssue(other.appId, issueId)).toBeUndefined();
+    expect(await connectionDAO.trackerForIssue(appId, crypto.randomUUID())).toBeUndefined();
+  });
+
+  it("removes the Jira config and secret with the connection", async () => {
+    const row = (await connectionDAO.create(jira))!;
+
+    await connectionDAO.delete(row.id);
+
+    expect(await db.select().from(connectionJiraConfig)).toEqual([]);
+    expect(await db.select().from(connectionJiraSecrets)).toEqual([]);
   });
 });

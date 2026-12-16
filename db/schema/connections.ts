@@ -9,13 +9,13 @@ export const connections = pgTable(
       .default(sql`uuidv7()`)
       .primaryKey(),
     name: text("name").notNull(),
-    type: text("type").$type<"linear">().notNull(),
+    type: text("type").$type<"linear" | "jira">().notNull(),
     updatedAt: isoTimestamp("updated_at")
       .notNull()
       .default(sql`now()`)
       .$onUpdate(() => sql`now()`),
   },
-  (table) => [uniqueIndex().on(table.type).where(sql`${table.type} = 'linear'`)],
+  () => [uniqueIndex("connections_one_tracker").on(sql`(true)`)],
 );
 
 export const connectionLinearSecrets = pgTable("connection_linear_secrets", {
@@ -23,4 +23,22 @@ export const connectionLinearSecrets = pgTable("connection_linear_secrets", {
     .primaryKey()
     .references(() => connections.id, { onDelete: "cascade" }),
   apiKey: text("api_key").notNull(),
+});
+
+export const connectionJiraConfig = pgTable("connection_jira_config", {
+  connectionId: uuid("connection_id")
+    .primaryKey()
+    .references(() => connections.id, { onDelete: "cascade" }),
+  siteUrl: text("site_url").notNull(),
+  email: text("email").notNull(),
+  projectId: text("project_id").notNull(),
+  projectKey: text("project_key").notNull(),
+  issueTypeId: text("issue_type_id").notNull(),
+});
+
+export const connectionJiraSecrets = pgTable("connection_jira_secrets", {
+  connectionId: uuid("connection_id")
+    .primaryKey()
+    .references(() => connections.id, { onDelete: "cascade" }),
+  apiToken: text("api_token").notNull(),
 });

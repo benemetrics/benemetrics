@@ -1,5 +1,10 @@
 import { db } from "db";
-import { connectionLinearSecrets, connections } from "db/schema/connections";
+import {
+  connectionJiraConfig,
+  connectionJiraSecrets,
+  connectionLinearSecrets,
+  connections,
+} from "db/schema/connections";
 import { issues } from "db/schema/issues";
 import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
@@ -9,39 +14,112 @@ import { openSecret, sealSecret } from "db/secret-box";
 export type ConnectionRow = {
   id: string;
   name: string;
-  type: "linear";
+  type: "linear" | "jira";
   updatedAt: string;
   secretsConfigured: string[];
+  siteUrl?: string;
+  email?: string;
+  projectKey?: string;
 };
 
+type NewConnection =
+  | { name: string; type: "linear"; apiKey: string }
+  | {
+      name: string;
+      type: "jira";
+      siteUrl: string;
+      email: string;
+      apiToken: string;
+      projectId: string;
+      projectKey: string;
+      issueTypeId: string;
+    };
+
 export const connectionDAO = {
-  create: ({ name, apiKey }: { name: string; apiKey: string }) => {
+  create: (data: NewConnection) => {
     const saved = db
       .$with("saved")
-      .as(db.insert(connections).values({ name, type: "linear" }).onConflictDoNothing().returning());
+      .as(db.insert(connections).values({ name: data.name, type: data.type }).onConflictDoNothing().returning());
+    if (data.type === "linear") {
+      const secret = db
+        .$with("secret")
+        .as(
+          db
+            .insert(connectionLinearSecrets)
+            .select(
+              db
+                .select({ connectionId: saved.id, apiKey: sql<string>`${sealSecret(data.apiKey)}`.as("api_key") })
+                .from(saved),
+            )
+            .returning(),
+        );
+      return db
+        .with(saved, secret)
+        .select()
+        .from(saved)
+        .then(([row]) => row && { ...row, secretsConfigured: ["api_key"] });
+    }
+    const config = db
+      .$with("config")
+      .as(
+        db
+          .insert(connectionJiraConfig)
+          .select(
+            db
+              .select({
+                connectionId: saved.id,
+                siteUrl: sql<string>`${data.siteUrl}`.as("site_url"),
+                email: sql<string>`${data.email}`.as("email"),
+                projectId: sql<string>`${data.projectId}`.as("project_id"),
+                projectKey: sql<string>`${data.projectKey}`.as("project_key"),
+                issueTypeId: sql<string>`${data.issueTypeId}`.as("issue_type_id"),
+              })
+              .from(saved),
+          )
+          .returning(),
+      );
     const secret = db
       .$with("secret")
       .as(
         db
-          .insert(connectionLinearSecrets)
-          .select(db.select({ connectionId: saved.id, apiKey: sql<string>`${sealSecret(apiKey)}`.as("api_key") }).from(saved))
+          .insert(connectionJiraSecrets)
+          .select(
+            db
+              .select({ connectionId: saved.id, apiToken: sql<string>`${sealSecret(data.apiToken)}`.as("api_token") })
+              .from(saved),
+          )
           .returning(),
       );
     return db
-      .with(saved, secret)
+      .with(saved, config, secret)
       .select()
       .from(saved)
-      .then(([row]) => row && { ...row, secretsConfigured: ["api_key"] });
+      .then(([row]) => row && { ...row, secretsConfigured: ["api_token"] });
   },
 
   list: (after?: string, limit?: number) =>
     db
-      .select()
+      .select({
+        id: connections.id,
+        name: connections.name,
+        type: connections.type,
+        updatedAt: connections.updatedAt,
+        siteUrl: connectionJiraConfig.siteUrl,
+        email: connectionJiraConfig.email,
+        projectKey: connectionJiraConfig.projectKey,
+      })
       .from(connections)
+      .leftJoin(connectionJiraConfig, eq(connectionJiraConfig.connectionId, connections.id))
       .where(whereNotNull(lt, connections.id, after))
       .orderBy(desc(connections.id))
       .limit(cursorLimit(limit))
-      .then((rows) => rows.map((row) => ({ ...row, secretsConfigured: ["api_key"] }))),
+      .then((rows) =>
+        rows.map(({ siteUrl, email, projectKey, ...row }) =>
+          row.type === "jira"
+            ? { ...row, siteUrl: siteUrl!, email: email!, projectKey: projectKey!, secretsConfigured: ["api_token"] }
+            : { ...row, secretsConfigured: ["api_key"] },
+        ),
+      ),
 
   update: (id: string, data: { name?: string; apiKey?: string }) => {
     const saved = db
@@ -66,20 +144,56 @@ export const connectionDAO = {
       .with(saved, secret)
       .select()
       .from(saved)
-      .then(([row]) => row && { ...row, secretsConfigured: ["api_key"] });
+      .then(([row]) => row && { ...row, secretsConfigured: [row.type === "jira" ? "api_token" : "api_key"] });
   },
 
   delete: async (id: string) => {
     await db.delete(connections).where(eq(connections.id, id));
   },
 
-  linearKeyForIssue: (appId: string, issueId: string) =>
+  tracker: () =>
     db
-      .select({ apiKey: connectionLinearSecrets.apiKey })
+      .select({
+        type: connections.type,
+        siteUrl: connectionJiraConfig.siteUrl,
+        projectId: connectionJiraConfig.projectId,
+        issueTypeId: connectionJiraConfig.issueTypeId,
+      })
+      .from(connections)
+      .leftJoin(connectionJiraConfig, eq(connectionJiraConfig.connectionId, connections.id))
+      .limit(1)
+      .then(([row]) =>
+        row &&
+        (row.type === "jira"
+          ? { type: "jira" as const, siteUrl: row.siteUrl!, projectId: row.projectId!, issueTypeId: row.issueTypeId! }
+          : { type: "linear" as const }),
+      ),
+
+  trackerForIssue: (appId: string, issueId: string) =>
+    db
+      .select({
+        type: connections.type,
+        apiKey: connectionLinearSecrets.apiKey,
+        siteUrl: connectionJiraConfig.siteUrl,
+        email: connectionJiraConfig.email,
+        apiToken: connectionJiraSecrets.apiToken,
+      })
       .from(issues)
-      .innerJoin(connections, eq(connections.type, "linear"))
-      .innerJoin(connectionLinearSecrets, eq(connectionLinearSecrets.connectionId, connections.id))
+      .crossJoin(connections)
+      .leftJoin(connectionLinearSecrets, eq(connectionLinearSecrets.connectionId, connections.id))
+      .leftJoin(connectionJiraConfig, eq(connectionJiraConfig.connectionId, connections.id))
+      .leftJoin(connectionJiraSecrets, eq(connectionJiraSecrets.connectionId, connections.id))
       .where(and(eq(issues.id, issueId), eq(issues.appId, appId)))
       .limit(1)
-      .then(([row]) => row && openSecret(row.apiKey)),
+      .then(([row]) =>
+        row &&
+        (row.type === "jira"
+          ? {
+              type: "jira" as const,
+              siteUrl: row.siteUrl!,
+              email: row.email!,
+              apiToken: openSecret(row.apiToken!),
+            }
+          : { type: "linear" as const, apiKey: openSecret(row.apiKey!) }),
+      ),
 };

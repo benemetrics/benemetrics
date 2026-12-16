@@ -3,6 +3,7 @@ import { Elysia, status } from "elysia";
 import { bearerUser, type User } from "../../auth";
 import { permissionRoutes } from "./permissions";
 import { settingsRoutes } from "./settings";
+import { connectionRoutes } from "./connections";
 import { notificationRoutes } from "./notifications";
 import { deadEventRoutes } from "./dead-events";
 import { adminProjectRoutes } from "./projects";
@@ -26,6 +27,7 @@ export const adminRoutes = new Elysia({ name: "admin-routes" })
   })
   .use(permissionRoutes)
   .use(settingsRoutes)
+  .use(connectionRoutes)
   .use(notificationRoutes)
   .use(deadEventRoutes)
   .use(adminProjectRoutes)

@@ -9,7 +9,7 @@ export const connections = pgTable(
       .default(sql`uuidv7()`)
       .primaryKey(),
     name: text("name").notNull(),
-    type: text("type").notNull(),
+    type: text("type").$type<"linear">().notNull(),
     updatedAt: isoTimestamp("updated_at")
       .notNull()
       .default(sql`now()`)

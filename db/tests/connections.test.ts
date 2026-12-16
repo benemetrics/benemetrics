@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 import { db } from "db";
+import { eq } from "drizzle-orm";
 import { connectionDAO } from "db/dao/connections";
 import { projectDAO } from "db/dao/projects";
 import { appDAO } from "db/dao/apps";
@@ -7,6 +8,7 @@ import { connections, connectionLinearSecrets } from "db/schema/connections";
 import { issues } from "db/schema/issues";
 
 beforeEach(async () => {
+  process.env.SECRETS_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
   await db.delete(connections);
 });
 
@@ -27,6 +29,17 @@ describe("connectionDAO", () => {
     expect(row).toMatchObject({ name: "Linear", type: "linear", secretsConfigured: ["api_key"] });
     expect(JSON.stringify(row)).not.toContain("lin_api_x");
     expect(JSON.stringify(await connectionDAO.list())).not.toContain("lin_api_x");
+  });
+
+  it("stores the key sealed, never as text", async () => {
+    const row = (await connectionDAO.create({ name: "Linear", apiKey: "lin_api_secret" }))!;
+    const [stored] = await db.select().from(connectionLinearSecrets).where(eq(connectionLinearSecrets.connectionId, row.id));
+    expect(stored!.apiKey).not.toContain("lin_api_secret");
+
+    await connectionDAO.update(row.id, { apiKey: "lin_api_other" });
+    const [updated] = await db.select().from(connectionLinearSecrets).where(eq(connectionLinearSecrets.connectionId, row.id));
+    expect(updated!.apiKey).not.toContain("lin_api_other");
+    expect(updated!.apiKey).not.toBe(stored!.apiKey);
   });
 
   it("allows one Linear connection", async () => {

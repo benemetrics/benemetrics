@@ -36,6 +36,7 @@ x-app-environment: &app-environment
   OIDC_ADMIN_GROUP: admin
   OIDC_GROUPS_CLAIM: groups
   OIDC_ALLOW_INSECURE_HTTP: "true"
+  SECRETS_ENCRYPTION_KEY: ZGV2LW9ubHktc2VjcmV0cy1lbmNyeXB0aW9uLWtleSE=
 
 services:
   postgres:

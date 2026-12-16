@@ -97,6 +97,15 @@ patch; there is no reading it back, since the API returns only that an
 `api_key` is configured. Removing the connection (200 even if it is already
 gone) makes the lookup answer 404 and the page fall back to Create in Linear.
 
+The key is stored sealed, not as text: AES-256-GCM with a fresh random IV per
+write, as `v1:<iv>:<tag>:<data>` (`db/secret-box.ts`). The connections DAO seals
+on create and update and opens it only in `linearKeyForIssue`. The master key is
+`SECRETS_ENCRYPTION_KEY` (32 random bytes, base64: `openssl rand -base64 32`);
+without it, creating a connection and the lookup fail. Changing the key makes
+the stored one unreadable, so replace the key in Settings → Integrations after.
+The Helm chart does not carry the variable yet: set it with `backend.extraEnv`.
+Only this key is sealed so far; the alert-channel secrets are still plain.
+
 A personal key acts as the person who created it and reads everything that
 person can, so create it from a dedicated "Benemetrics" Linear user.
 

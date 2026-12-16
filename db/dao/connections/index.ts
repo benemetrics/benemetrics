@@ -4,6 +4,7 @@ import { issues } from "db/schema/issues";
 import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { whereNotNull } from "db/utils";
+import { openSecret, sealSecret } from "db/secret-box";
 
 export type ConnectionRow = {
   id: string;
@@ -23,7 +24,7 @@ export const connectionDAO = {
       .as(
         db
           .insert(connectionLinearSecrets)
-          .select(db.select({ connectionId: saved.id, apiKey: sql<string>`${apiKey}`.as("api_key") }).from(saved))
+          .select(db.select({ connectionId: saved.id, apiKey: sql<string>`${sealSecret(apiKey)}`.as("api_key") }).from(saved))
           .returning(),
       );
     return db
@@ -57,7 +58,7 @@ export const connectionDAO = {
       .as(
         db
           .update(connectionLinearSecrets)
-          .set({ apiKey: data.apiKey ?? connectionLinearSecrets.apiKey })
+          .set({ apiKey: data.apiKey ? sealSecret(data.apiKey) : connectionLinearSecrets.apiKey })
           .where(inArray(connectionLinearSecrets.connectionId, db.select({ id: saved.id }).from(saved)))
           .returning(),
       );
@@ -80,5 +81,5 @@ export const connectionDAO = {
       .innerJoin(connectionLinearSecrets, eq(connectionLinearSecrets.connectionId, connections.id))
       .where(and(eq(issues.id, issueId), eq(issues.appId, appId)))
       .limit(1)
-      .then(([row]) => row?.apiKey),
+      .then(([row]) => row && openSecret(row.apiKey)),
 };

@@ -36,6 +36,7 @@ x-app-environment: &app-environment
   OIDC_ADMIN_GROUP: ${OIDC_ADMIN_GROUP:-admin}
   OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-groups}
   OIDC_ALLOW_INSECURE_HTTP: ${OIDC_ALLOW_INSECURE_HTTP:-false}
+  SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:-}
 
 services:
   postgres:

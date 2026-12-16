@@ -103,6 +103,33 @@
     0 10px 30px -14px color-mix(in oklab, var(--primary) 40%, transparent);
 }
 
+.dark {
+  color-scheme: dark;
+  --background: oklch(0.155 0.012 265);
+  --foreground: oklch(0.96 0.005 265);
+  --card: oklch(0.225 0.014 265);
+  --card-foreground: oklch(0.96 0.005 265);
+  --popover: oklch(0.24 0.015 265);
+  --popover-foreground: oklch(0.96 0.005 265);
+  --primary: oklch(0.76 0.13 258);
+  --primary-foreground: oklch(0.16 0.02 265);
+  --secondary: oklch(0.27 0.014 265);
+  --secondary-foreground: oklch(0.96 0.005 265);
+  --muted: oklch(0.26 0.014 265);
+  --muted-foreground: oklch(0.75 0.02 265);
+  --accent: oklch(0.3 0.07 258);
+  --accent-foreground: oklch(0.88 0.07 258);
+  --destructive: oklch(0.76 0.15 25);
+  --destructive-foreground: oklch(0.16 0.02 25);
+  --warning: oklch(0.8 0.14 78);
+  --info: oklch(0.78 0.1 220);
+  --success: oklch(0.78 0.15 155);
+  --border: oklch(0.37 0.018 265);
+  --input: oklch(0.4 0.018 265);
+  --ring: oklch(0.76 0.13 258);
+  --code: oklch(0.19 0.012 265);
+}
+
 @layer base {
   * {
     border-color: var(--color-border);

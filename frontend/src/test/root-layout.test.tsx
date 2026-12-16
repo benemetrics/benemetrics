@@ -45,3 +45,17 @@ it("closes the sign out icon on a tap elsewhere", () => {
   fireEvent.pointerDown(document.body);
   expect(avatar.getAttribute("aria-expanded")).toBe("false");
 });
+
+it("toggles the dark theme and remembers the choice", () => {
+  open();
+  const toggle = screen.getByRole("button", { name: "Toggle dark mode" });
+  expect(document.documentElement.classList.contains("dark")).toBe(false);
+
+  fireEvent.click(toggle);
+  expect(document.documentElement.classList.contains("dark")).toBe(true);
+  expect(localStorage.getItem("theme")).toBe("dark");
+
+  fireEvent.click(toggle);
+  expect(document.documentElement.classList.contains("dark")).toBe(false);
+  expect(localStorage.getItem("theme")).toBe("light");
+});

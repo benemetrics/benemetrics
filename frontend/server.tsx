@@ -20,6 +20,11 @@ export async function renderPage(url: string, env: Record<string, string | undef
         {Object.entries(config).map(([name, value]) => value && <meta key={name} data-oidc="" name={name} content={value} />)}
         <link rel="icon" href="/assets/favicon.ico" type="image/x-icon" />
         <link rel="stylesheet" href="/assets/main.css" />
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `try{var t=localStorage.getItem("theme");if(t?t==="dark":matchMedia("(prefers-color-scheme: dark)").matches)document.documentElement.classList.add("dark")}catch(e){}`,
+          }}
+        />
       </head>
       <body>
         <div id="root"><App location={location.pathname + location.search} /></div>

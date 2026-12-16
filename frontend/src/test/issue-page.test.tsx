@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
-const { cleanup, render, screen } = await import("@testing-library/react");
+const { cleanup, render, screen, waitFor } = await import("@testing-library/react");
 const { createMemoryRouter, Outlet, RouterProvider } = await import("react-router-dom");
 const { default: IssuePage } = await import("@/routes/projects.$projectId.apps.$appId.issues.$issueId");
 const { setSessionTokens } = await import("@/lib/api");
@@ -65,7 +65,14 @@ const older = {
 };
 let ticketAnswer: (() => Response) | undefined;
 let ticketAsks = 0;
+let tagAnswer: ((key: string) => Response) | undefined;
+const tagAsks: string[] = [];
 globalThis.fetch = (async (path: string) => {
+  const tagKey = /\/issues\/i1\/tags\/([^/?]+)/.exec(path)?.[1];
+  if (tagKey) {
+    tagAsks.push(tagKey);
+    return tagAnswer?.(tagKey) ?? Response.json({ data: [] });
+  }
   if (/\/issues\/i1\/ticket$/.test(path)) {
     ticketAsks++;
     return ticketAnswer?.() ?? new Response("", { status: 404 });
@@ -81,15 +88,17 @@ afterEach(() => {
   cleanup();
   ticketAnswer = undefined;
   ticketAsks = 0;
+  tagAnswer = undefined;
+  tagAsks.length = 0;
 });
 
-function show(search: string, canWrite = true) {
+function show(search: string, canWrite = true, platform = "frontend") {
   setSessionTokens({ idToken: `h.${btoa(JSON.stringify({ groups: [] }))}.s` });
   const router = createMemoryRouter(
     [
       {
         path: "/projects/:projectId/apps/:appId",
-        element: <Outlet context={{ app: { name: "Checkout" }, canWrite }} />,
+        element: <Outlet context={{ app: { name: "Checkout", platform }, canWrite }} />,
         children: [{ path: "issues/:issueId", element: <IssuePage /> }],
       },
     ],
@@ -185,4 +194,40 @@ it("says so when it could not check Linear, and not when there is simply no tick
   show("");
   await screen.findByRole("link", { name: "Create in Linear" });
   expect(screen.queryByText("Couldn't check Linear for an existing ticket")).toBeNull();
+});
+
+const createDescription = async () =>
+  new URL((await screen.findByRole("link", { name: "Create in Linear" })).getAttribute("href") ?? "").searchParams.get(
+    "description",
+  ) ?? "";
+
+it("puts the top browsers and operating systems in the Linear description", async () => {
+  tagAnswer = (key) =>
+    Response.json({
+      data: [{ value: key === "browser" ? "Chrome 131" : "macOS 14", events: 3, users: 2 }],
+    });
+  show("");
+  await waitFor(async () => {
+    const description = await createDescription();
+    expect(description).toContain("**Top browsers**");
+    expect(description).toContain("| Chrome 131 | 3 | 2 |");
+    expect(description).toContain("| macOS 14 | 3 | 2 |");
+  });
+});
+
+it("asks for the tags of the app's platform", async () => {
+  show("", true, "mobile");
+  await waitFor(() => expect([...tagAsks].sort()).toEqual(["device", "os"]));
+  cleanup();
+  tagAsks.length = 0;
+  show("", true, "backend");
+  await waitFor(() => expect([...tagAsks].sort()).toEqual(["runtime", "server_name"]));
+});
+
+it("still links to Linear, with the facts, when a breakdown fails", async () => {
+  tagAnswer = () => new Response("", { status: 502 });
+  show("");
+  const description = await createDescription();
+  expect(description).toContain("| Events | 4 |");
+  expect(description).not.toContain("Top browsers");
 });

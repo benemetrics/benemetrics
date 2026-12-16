@@ -18,17 +18,35 @@ parameter, so neither is sent, and no team is preselected.
 
 - **Title:** `<type>: <message>`, cut to 200 characters (never through an
   emoji). An issue whose title had no `Type: ` prefix reads `Error: <title>`.
-- **Description**, one line each, left out when the issue has none:
-  1. `Benemetrics issue: <issue page URL>`, built from the browser's origin. It
-     holds the issue's UUID. It is first so it is the last line to go, and so
-     the lookup below can find the ticket by that UUID.
-  2. the short id, event and user counts and last seen;
-  3. the culprit;
-  4. the top in-app frame (`file:line in function`), or the first frame when
-     none is in-app.
+- **Description:** Markdown, in blocks separated by a blank line. There is no
+  stack trace.
+  1. `[Open in Benemetrics](<issue page URL>)`, built from the browser's
+     origin. It holds the issue's UUID. It is first so it is the last block to
+     go, and so the lookup below can find the ticket by that UUID.
+  2. A table of facts, each row left out when the issue has none: events,
+     users affected (left out at zero, as for most server errors), first seen
+     with its release, last seen with its release, environment, and the
+     culprit as a code span. Dates are `YYYY-MM-DD` (UTC).
+  3. One table per breakdown (below), top 3 values with their event and user
+     counts, left out when it has no rows.
+- **Breakdowns depend on the app's platform**, read from tags the SDK sends on
+  its events (`GET /api/apps/:appId/issues/:id/tags/:key`, the top values of
+  one tag with event and user counts, from ClickHouse):
+
+  | Platform | Tables                          | Tags                     |
+  | -------- | ------------------------------- | ------------------------ |
+  | frontend | Top browsers, top OS            | `browser`, `os`          |
+  | mobile   | Top devices, top OS versions    | `device`, `os`           |
+  | backend  | Top servers, top runtimes       | `server_name`, `runtime` |
+  | service  | none                            | none                     |
+
+  An SDK that does not send those tags gets no table. The page asks for the
+  two tags beside the lookup, each with its own request; the button never
+  waits for them, and a failed or empty one is simply left out.
+- **Cells:** capped at 120 characters, `|` escaped, newlines turned into spaces.
 - **Length:** Linear documents no URL length limit. The link is capped at 2000
-  characters; past that the description loses lines from the end, and if the
-  first line alone is still too long the title is shortened.
+  characters; past that whole blocks are dropped from the end, never the link,
+  and if the link alone is still too long the title is shortened.
 
 ## The ticket lookup
 

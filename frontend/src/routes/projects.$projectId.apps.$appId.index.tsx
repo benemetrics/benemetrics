@@ -297,6 +297,7 @@ export default function IssuesPage() {
           {selected ? (
             <IssueDetail
               appId={params.appId}
+              platform={app.platform}
               histogram={histogram}
               events={selectedEvents}
               issue={selectedView ?? selected}
@@ -322,6 +323,7 @@ export default function IssuesPage() {
           >
             <IssueDetail
               appId={params.appId}
+              platform={app.platform}
               histogram={histogram}
               events={selectedEvents}
               issue={selectedView ?? selected}

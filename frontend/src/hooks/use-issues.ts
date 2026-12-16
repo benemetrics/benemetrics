@@ -321,6 +321,34 @@ export function useIssueTicket(appId: string | undefined, issueId: string | unde
   };
 }
 
+export function useIssueTagBreakdown(
+  appId: string | undefined,
+  issueId: string | undefined,
+  key: string | undefined,
+) {
+  const resource = useResource(
+    async (signal) => ({
+      issueId,
+      key,
+      rows: (
+        await call(
+          client.api
+            .apps({ appId: appId! })
+            .issues({ id: issueId! })
+            .tags({ key: key! })
+            .get({ query: { limit: 3 }, ...abortable(signal) }),
+        )
+      ).data,
+    }),
+    [appId, issueId, key],
+    { enabled: !!appId && !!issueId && !!key },
+  );
+  const { data } = resource;
+  return !resource.notFound && !resource.error && data && data.issueId === issueId && data.key === key
+    ? data.rows
+    : null;
+}
+
 export function useIssueCounts(appId: string | undefined) {
   const resource = useResource(
     (signal) => call(client.api.apps({ appId: appId! }).issues.counts.get(abortable(signal))),

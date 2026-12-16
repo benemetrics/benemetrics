@@ -6,12 +6,14 @@ import { Btn, LevelBadge, Pill, ReplayBadge, Skeleton, Sparkline, formatReplayDu
 import { ReplayCard, ReplaySheet } from "@/components/session-replay";
 import { StackTrace } from "@/components/stack-trace";
 import { buildHref, useParams } from "@/components/app-link";
-import { linearNewIssueUrl } from "@/lib/linear-link";
-import { useIssueTicket } from "@/hooks/use-issues";
+import { LINEAR_BREAKDOWNS, linearNewIssueUrl } from "@/lib/linear-link";
+import { useIssueTagBreakdown, useIssueTicket } from "@/hooks/use-issues";
+import type { Platform } from "shared/origin";
 import { cn } from "@/lib/utils";
 
 export function IssueDetail({
   appId,
+  platform,
   histogram,
   events,
   selectedEventId,
@@ -22,6 +24,7 @@ export function IssueDetail({
   onClose,
 }: {
   appId: string | undefined;
+  platform: Platform | undefined;
   histogram: number[] | null;
   events: EventItem[];
   selectedEventId?: string | undefined;
@@ -39,6 +42,13 @@ export function IssueDetail({
   const selected = events.find((e) => e.id === selectedId) ?? events[0];
   const { projectId } = useParams();
   const { ticket, failed: ticketFailed, loading: ticketLoading } = useIssueTicket(appId, issue.id);
+  const breakdowns = platform ? LINEAR_BREAKDOWNS[platform] : [];
+  const firstRows = useIssueTagBreakdown(appId, issue.id, breakdowns[0]?.key);
+  const secondRows = useIssueTagBreakdown(appId, issue.id, breakdowns[1]?.key);
+  const tagBreakdowns = breakdowns.flatMap(({ title, column }, index) => {
+    const rows = [firstRows, secondRows][index];
+    return rows ? [{ title, column, rows }] : [];
+  });
   const linkClass =
     "inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary px-3 py-1.5 text-sm font-medium text-secondary-foreground transition-colors hover:bg-muted";
   const issueUrl =
@@ -104,7 +114,7 @@ export function IssueDetail({
           <Skeleton className="h-8 w-36" />
         ) : (
           <a
-            href={ticket ? ticket.url : linearNewIssueUrl(issue, issueUrl)}
+            href={ticket ? ticket.url : linearNewIssueUrl(issue, issueUrl, tagBreakdowns)}
             target="_blank"
             rel="noopener noreferrer"
             className={linkClass}

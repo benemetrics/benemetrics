@@ -23,7 +23,9 @@ parameter, so neither is sent.
   4. the top in-app frame (`file:line in function`), or the first frame when
      none is in-app.
 - **Length:** Linear documents no URL length limit. The link is capped at 2000
-  characters; past that the description loses lines from the end.
+  characters; past that the description loses lines from the end, and if the
+  first line alone is still too long the title is shortened. The title is cut
+  by character, never through an emoji.
 
 ## What it does not do
 

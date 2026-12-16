@@ -78,6 +78,18 @@ describe("Linear new-issue link", () => {
     expect(new URL(result).searchParams.get("description")).toContain(issueUrl);
   });
 
+  it("stays under 2000 characters when the title itself grows a lot once encoded", () => {
+    const long = `https://${"h".repeat(60)}.example.com/projects/${id}/apps/${id}/issues/${id}`;
+    const result = linearNewIssueUrl({ ...issue, message: "✓".repeat(200) }, long);
+    expect(result.length).toBeLessThanOrEqual(2000);
+    expect(new URL(result).searchParams.get("description")).toContain(long);
+  });
+
+  it("does not cut an emoji in half when it shortens the title", () => {
+    const title = parsed({ ...issue, message: "😀".repeat(300) }).searchParams.get("title") ?? "";
+    expect(title).not.toContain("\uFFFD");
+  });
+
   it("leaves out what the issue does not have", () => {
     const description =
       parsed({ ...issue, culprit: "", message: "", frames: [] }).searchParams.get("description") ?? "";

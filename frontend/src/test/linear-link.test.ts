@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { Issue } from "../lib/data";
-import { linearNewIssueUrl, LINEAR_BREAKDOWNS, type TagBreakdown } from "../lib/linear-link";
+import { linearNewIssueUrl } from "../lib/linear-link";
+import { BREAKDOWNS as LINEAR_BREAKDOWNS, type TagBreakdown } from "../lib/tracker-breakdowns";
 
 const id = "2f1c7d1e-0000-7000-8000-000000000001";
 const issueUrl = `https://bene.example/projects/p/apps/a/issues/${id}`;

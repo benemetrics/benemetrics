@@ -291,7 +291,19 @@ export function useIssueHistogram(appId: string | undefined, issueId: string | u
   return resource.data && resource.data.issueId === issueId ? resource.data.counts : null;
 }
 
-export function useIssueTicket(appId: string | undefined, issueId: string | undefined) {
+export function useTracker() {
+  const resource = useResource((signal) => call(client.api.tracker.get(abortable(signal))), []);
+  return {
+    tracker: resource.notFound || resource.error ? null : resource.data,
+    loading: resource.loading,
+  };
+}
+
+export function useIssueTicket(
+  appId: string | undefined,
+  issueId: string | undefined,
+  enabled: boolean,
+) {
   const resource = useResource(
     async (signal) => ({
       issueId,
@@ -299,8 +311,8 @@ export function useIssueTicket(appId: string | undefined, issueId: string | unde
         client.api.apps({ appId: appId! }).issues({ id: issueId! }).ticket.get(abortable(signal)),
       ),
     }),
-    [appId, issueId],
-    { enabled: !!appId && !!issueId },
+    [appId, issueId, enabled],
+    { enabled: !!appId && !!issueId && enabled },
   );
   const { reload, data } = resource;
   const ticket =

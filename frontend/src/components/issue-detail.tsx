@@ -6,8 +6,10 @@ import { Btn, LevelBadge, Pill, ReplayBadge, Skeleton, Sparkline, formatReplayDu
 import { ReplayCard, ReplaySheet } from "@/components/session-replay";
 import { StackTrace } from "@/components/stack-trace";
 import { buildHref, useParams } from "@/components/app-link";
-import { LINEAR_BREAKDOWNS, linearNewIssueUrl } from "@/lib/linear-link";
-import { useIssueTagBreakdown, useIssueTicket } from "@/hooks/use-issues";
+import { linearNewIssueUrl } from "@/lib/linear-link";
+import { jiraNewIssueUrl } from "@/lib/jira-link";
+import { BREAKDOWNS } from "@/lib/tracker-breakdowns";
+import { useIssueTagBreakdown, useIssueTicket, useTracker } from "@/hooks/use-issues";
 import type { Platform } from "shared/origin";
 import { cn } from "@/lib/utils";
 
@@ -41,8 +43,9 @@ export function IssueDetail({
   }, [issue.id, selectedEventId]);
   const selected = events.find((e) => e.id === selectedId) ?? events[0];
   const { projectId } = useParams();
-  const { ticket, failed: ticketFailed, loading: ticketLoading } = useIssueTicket(appId, issue.id);
-  const breakdowns = platform ? LINEAR_BREAKDOWNS[platform] : [];
+  const { tracker, loading: trackerLoading } = useTracker();
+  const { ticket, failed: ticketFailed, loading: ticketLoading } = useIssueTicket(appId, issue.id, !!tracker);
+  const breakdowns = platform && tracker ? BREAKDOWNS[platform] : [];
   const firstRows = useIssueTagBreakdown(appId, issue.id, breakdowns[0]?.key);
   const secondRows = useIssueTagBreakdown(appId, issue.id, breakdowns[1]?.key);
   const tagBreakdowns = breakdowns.flatMap(({ title, column }, index) => {
@@ -110,22 +113,30 @@ export function IssueDetail({
               Reopen
             </Btn>
           ))}
-        {ticketLoading ? (
+        {trackerLoading || ticketLoading ? (
           <Skeleton className="h-8 w-36" />
         ) : (
-          <a
-            href={ticket ? ticket.url : linearNewIssueUrl(issue, issueUrl, tagBreakdowns)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={linkClass}
-          >
-            <ExternalLink className="h-4 w-4" />
-            {ticket ? ticket.identifier : "Create in Linear"}
-          </a>
+          tracker && (
+            <a
+              href={
+                ticket
+                  ? ticket.url
+                  : tracker.type === "jira"
+                    ? jiraNewIssueUrl(issue, issueUrl, tracker, tagBreakdowns)
+                    : linearNewIssueUrl(issue, issueUrl, tagBreakdowns)
+              }
+              target="_blank"
+              rel="noopener noreferrer"
+              className={linkClass}
+            >
+              <ExternalLink className="h-4 w-4" />
+              {ticket ? ticket.identifier : tracker.type === "jira" ? "Create in Jira" : "Create in Linear"}
+            </a>
+          )
         )}
-        {ticketFailed && !ticket && (
+        {tracker && ticketFailed && !ticket && (
           <span className="self-center text-xs text-muted-foreground">
-            Couldn't check Linear for an existing ticket
+            Couldn't check {tracker.type === "jira" ? "Jira" : "Linear"} for an existing ticket
           </span>
         )}
       </div>

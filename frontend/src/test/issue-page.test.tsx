@@ -65,9 +65,11 @@ const older = {
 };
 let ticketAnswer: (() => Response) | undefined;
 let ticketAsks = 0;
+let trackerAnswer: (() => Response) | undefined;
 let tagAnswer: ((key: string) => Response) | undefined;
 const tagAsks: string[] = [];
 globalThis.fetch = (async (path: string) => {
+  if (/\/api\/tracker$/.test(path)) return trackerAnswer?.() ?? Response.json({ type: "linear" });
   const tagKey = /\/issues\/i1\/tags\/([^/?]+)/.exec(path)?.[1];
   if (tagKey) {
     tagAsks.push(tagKey);
@@ -88,6 +90,7 @@ afterEach(() => {
   cleanup();
   ticketAnswer = undefined;
   ticketAsks = 0;
+  trackerAnswer = undefined;
   tagAnswer = undefined;
   tagAsks.length = 0;
 });
@@ -230,4 +233,56 @@ it("still links to Linear, with the facts, when a breakdown fails", async () => 
   const description = await createDescription();
   expect(description).toContain("| Events | 4 |");
   expect(description).not.toContain("Top browsers");
+});
+
+const jiraTracker = { type: "jira", siteUrl: "https://acme.atlassian.net", projectId: "10000", issueTypeId: "10001" };
+
+it("links to the prefilled Jira form when Jira is the tracker", async () => {
+  trackerAnswer = () => Response.json(jiraTracker);
+  show("");
+  const link = await screen.findByRole("link", { name: "Create in Jira" });
+  const href = new URL(link.getAttribute("href") ?? "");
+  expect(href.origin + href.pathname).toBe("https://acme.atlassian.net/secure/CreateIssueDetails!init.jspa");
+  expect(href.searchParams.get("pid")).toBe("10000");
+  expect(href.searchParams.get("description")).toContain("http://localhost/projects/p/apps/a1/issues/i1");
+  expect(link.getAttribute("target")).toBe("_blank");
+  expect(link.getAttribute("rel")).toContain("noopener");
+  expect(screen.queryByRole("link", { name: "Create in Linear" })).toBeNull();
+});
+
+it("shows the Jira ticket key instead of the create button when Jira has one", async () => {
+  trackerAnswer = () => Response.json(jiraTracker);
+  ticketAnswer = () => Response.json({ identifier: "OPS-12", url: "https://acme.atlassian.net/browse/OPS-12" });
+  show("");
+  const link = await screen.findByRole("link", { name: "OPS-12" });
+  expect(link.getAttribute("href")).toBe("https://acme.atlassian.net/browse/OPS-12");
+  expect(screen.queryByRole("link", { name: "Create in Jira" })).toBeNull();
+});
+
+it("names Jira when it could not be checked", async () => {
+  trackerAnswer = () => Response.json(jiraTracker);
+  ticketAnswer = () => new Response("", { status: 502 });
+  show("");
+  expect(await screen.findByText("Couldn't check Jira for an existing ticket")).toBeTruthy();
+});
+
+it("puts the breakdowns in the Jira description in wiki markup", async () => {
+  trackerAnswer = () => Response.json(jiraTracker);
+  tagAnswer = () => Response.json({ data: [{ value: "Chrome 131", events: 3, users: 2 }] });
+  show("");
+  await waitFor(() => {
+    const link = screen.getByRole("link", { name: "Create in Jira" });
+    const description = new URL(link.getAttribute("href") ?? "").searchParams.get("description") ?? "";
+    expect(description).toContain("|Chrome 131|3|2|");
+  });
+});
+
+it("shows no tracker button and asks nothing more when no tracker is connected", async () => {
+  trackerAnswer = () => new Response("", { status: 404 });
+  show("");
+  await screen.findByText("TypeError: boom");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(screen.queryByRole("link", { name: /^Create in/ })).toBeNull();
+  expect(ticketAsks).toBe(0);
+  expect(tagAsks).toEqual([]);
 });

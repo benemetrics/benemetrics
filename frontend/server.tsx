@@ -18,7 +18,8 @@ export async function renderPage(url: string, env: Record<string, string | undef
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <meta name="description" content="Error monitoring, stack traces, feature-flag experiments and alerts." />
         {Object.entries(config).map(([name, value]) => value && <meta key={name} data-oidc="" name={name} content={value} />)}
-        <link rel="icon" href="/assets/favicon.ico" type="image/x-icon" />
+        <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+        <link rel="icon" href="/assets/favicon.ico" sizes="48x48" type="image/x-icon" />
         <link rel="stylesheet" href="/assets/main.css" />
         <script
           dangerouslySetInnerHTML={{

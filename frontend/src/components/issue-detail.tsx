@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
-import { Check, EyeOff, RotateCcw, X } from "lucide-react";
+import { Check, EyeOff, ExternalLink, RotateCcw, X } from "lucide-react";
 import { compact, type EventItem, type Issue, type IssueStatus } from "@/lib/data";
 import { timeAgoReal } from "@/lib/time";
 import { Btn, LevelBadge, Pill, ReplayBadge, Skeleton, Sparkline, formatReplayDuration } from "@/components/ui-kit";
 import { ReplayCard, ReplaySheet } from "@/components/session-replay";
 import { StackTrace } from "@/components/stack-trace";
+import { buildHref, useParams } from "@/components/app-link";
+import { linearNewIssueUrl } from "@/lib/linear-link";
 import { cn } from "@/lib/utils";
 
 export function IssueDetail({
@@ -34,6 +36,14 @@ export function IssueDetail({
     setSelectedId(selectedEventId ?? null);
   }, [issue.id, selectedEventId]);
   const selected = events.find((e) => e.id === selectedId) ?? events[0];
+  const { projectId } = useParams();
+  const issueUrl =
+    window.location.origin +
+    buildHref("/projects/$projectId/apps/$appId/issues/$issueId", {
+      projectId,
+      appId,
+      issueId: issue.id,
+    });
 
   return (
     <div className="min-w-0 space-y-4">
@@ -67,9 +77,9 @@ export function IssueDetail({
         )}
       </div>
 
-      {canWrite && (
-        <div className="flex flex-wrap gap-2">
-          {status === "unresolved" ? (
+      <div className="flex flex-wrap gap-2">
+        {canWrite &&
+          (status === "unresolved" ? (
             <>
               <Btn variant="primary" onClick={() => onStatus("resolved")}>
                 <Check className="h-4 w-4" />
@@ -85,9 +95,17 @@ export function IssueDetail({
               <RotateCcw className="h-4 w-4" />
               Reopen
             </Btn>
-          )}
-        </div>
-      )}
+          ))}
+        <a
+          href={linearNewIssueUrl(issue, issueUrl)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary px-3 py-1.5 text-sm font-medium text-secondary-foreground transition-colors hover:bg-muted"
+        >
+          <ExternalLink className="h-4 w-4" />
+          Create in Linear
+        </a>
+      </div>
 
       <div className="grid grid-cols-2 gap-2 font-mono text-xs sm:grid-cols-4">
         {[

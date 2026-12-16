@@ -73,13 +73,13 @@ globalThis.fetch = (async (path: string) => {
 
 afterEach(cleanup);
 
-function show(search: string) {
+function show(search: string, canWrite = true) {
   setSessionTokens({ idToken: `h.${btoa(JSON.stringify({ groups: [] }))}.s` });
   const router = createMemoryRouter(
     [
       {
         path: "/projects/:projectId/apps/:appId",
-        element: <Outlet context={{ app: { name: "Checkout" }, canWrite: true }} />,
+        element: <Outlet context={{ app: { name: "Checkout" }, canWrite }} />,
         children: [{ path: "issues/:issueId", element: <IssuePage /> }],
       },
     ],
@@ -98,4 +98,27 @@ it("selects the event it is opened from, even when it is not among the recent on
   expect((await screen.findByText(/^user:/)).textContent).toContain("grace@example.com");
   expect(screen.getByText("olderCall")).toBeTruthy();
   expect(screen.getByText("event e9")).toBeTruthy();
+});
+
+it("links to a prefilled Linear form", async () => {
+  show("");
+  const link = await screen.findByRole("link", { name: "Create in Linear" });
+  const href = link.getAttribute("href") ?? "";
+  expect(href.startsWith("https://linear.new?")).toBe(true);
+  expect(new URL(href).searchParams.get("description")).toContain(
+    "http://localhost/projects/p/apps/a1/issues/i1",
+  );
+  expect(link.getAttribute("target")).toBe("_blank");
+});
+
+it("does not give the Linear page access to the opener", async () => {
+  show("");
+  const link = await screen.findByRole("link", { name: "Create in Linear" });
+  expect(link.getAttribute("rel")).toContain("noopener");
+});
+
+it("shows the Linear link to people who cannot write", async () => {
+  show("", false);
+  expect(await screen.findByRole("link", { name: "Create in Linear" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /resolve/i })).toBeNull();
 });

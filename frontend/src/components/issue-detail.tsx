@@ -1,14 +1,19 @@
 import { useEffect, useState } from "react";
-import { Check, EyeOff, RotateCcw, X } from "lucide-react";
+import { Check, EyeOff, ExternalLink, RotateCcw, X } from "lucide-react";
 import { compact, type EventItem, type Issue, type IssueStatus } from "@/lib/data";
 import { timeAgoReal } from "@/lib/time";
 import { Btn, LevelBadge, Pill, ReplayBadge, Skeleton, Sparkline, formatReplayDuration } from "@/components/ui-kit";
 import { ReplayCard, ReplaySheet } from "@/components/session-replay";
 import { StackTrace } from "@/components/stack-trace";
+import { buildHref, useParams } from "@/components/app-link";
+import { LINEAR_BREAKDOWNS, linearNewIssueUrl } from "@/lib/linear-link";
+import { useIssueTagBreakdown, useIssueTicket } from "@/hooks/use-issues";
+import type { Platform } from "shared/origin";
 import { cn } from "@/lib/utils";
 
 export function IssueDetail({
   appId,
+  platform,
   histogram,
   events,
   selectedEventId,
@@ -19,6 +24,7 @@ export function IssueDetail({
   onClose,
 }: {
   appId: string | undefined;
+  platform: Platform | undefined;
   histogram: number[] | null;
   events: EventItem[];
   selectedEventId?: string | undefined;
@@ -34,6 +40,24 @@ export function IssueDetail({
     setSelectedId(selectedEventId ?? null);
   }, [issue.id, selectedEventId]);
   const selected = events.find((e) => e.id === selectedId) ?? events[0];
+  const { projectId } = useParams();
+  const { ticket, failed: ticketFailed, loading: ticketLoading } = useIssueTicket(appId, issue.id);
+  const breakdowns = platform ? LINEAR_BREAKDOWNS[platform] : [];
+  const firstRows = useIssueTagBreakdown(appId, issue.id, breakdowns[0]?.key);
+  const secondRows = useIssueTagBreakdown(appId, issue.id, breakdowns[1]?.key);
+  const tagBreakdowns = breakdowns.flatMap(({ title, column }, index) => {
+    const rows = [firstRows, secondRows][index];
+    return rows ? [{ title, column, rows }] : [];
+  });
+  const linkClass =
+    "inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary px-3 py-1.5 text-sm font-medium text-secondary-foreground transition-colors hover:bg-muted";
+  const issueUrl =
+    window.location.origin +
+    buildHref("/projects/$projectId/apps/$appId/issues/$issueId", {
+      projectId,
+      appId,
+      issueId: issue.id,
+    });
 
   return (
     <div className="min-w-0 space-y-4">
@@ -67,9 +91,9 @@ export function IssueDetail({
         )}
       </div>
 
-      {canWrite && (
-        <div className="flex flex-wrap gap-2">
-          {status === "unresolved" ? (
+      <div className="flex flex-wrap gap-2">
+        {canWrite &&
+          (status === "unresolved" ? (
             <>
               <Btn variant="primary" onClick={() => onStatus("resolved")}>
                 <Check className="h-4 w-4" />
@@ -85,9 +109,26 @@ export function IssueDetail({
               <RotateCcw className="h-4 w-4" />
               Reopen
             </Btn>
-          )}
-        </div>
-      )}
+          ))}
+        {ticketLoading ? (
+          <Skeleton className="h-8 w-36" />
+        ) : (
+          <a
+            href={ticket ? ticket.url : linearNewIssueUrl(issue, issueUrl, tagBreakdowns)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={linkClass}
+          >
+            <ExternalLink className="h-4 w-4" />
+            {ticket ? ticket.identifier : "Create in Linear"}
+          </a>
+        )}
+        {ticketFailed && !ticket && (
+          <span className="self-center text-xs text-muted-foreground">
+            Couldn't check Linear for an existing ticket
+          </span>
+        )}
+      </div>
 
       <div className="grid grid-cols-2 gap-2 font-mono text-xs sm:grid-cols-4">
         {[

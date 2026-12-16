@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { abortable, call, client } from "@/lib/client";
 import { parseIssueFilters, type IssueSort } from "@/lib/issue-query";
 import { useResource } from "./use-resource";
@@ -289,6 +289,64 @@ export function useIssueHistogram(appId: string | undefined, issueId: string | u
     { enabled: !!appId && !!issueId },
   );
   return resource.data && resource.data.issueId === issueId ? resource.data.counts : null;
+}
+
+export function useIssueTicket(appId: string | undefined, issueId: string | undefined) {
+  const resource = useResource(
+    async (signal) => ({
+      issueId,
+      ticket: await call(
+        client.api.apps({ appId: appId! }).issues({ id: issueId! }).ticket.get(abortable(signal)),
+      ),
+    }),
+    [appId, issueId],
+    { enabled: !!appId && !!issueId },
+  );
+  const { reload, data } = resource;
+  const ticket =
+    !resource.notFound && !resource.error && data && data.issueId === issueId
+      ? data.ticket
+      : null;
+  useEffect(() => {
+    if (ticket) return;
+    window.addEventListener("focus", reload);
+    return () => window.removeEventListener("focus", reload);
+  }, [reload, ticket]);
+  const settledFor = useRef<string | undefined>(undefined);
+  if (!resource.loading) settledFor.current = issueId;
+  return {
+    ticket,
+    failed: !!resource.error,
+    loading: resource.loading && settledFor.current !== issueId,
+  };
+}
+
+export function useIssueTagBreakdown(
+  appId: string | undefined,
+  issueId: string | undefined,
+  key: string | undefined,
+) {
+  const resource = useResource(
+    async (signal) => ({
+      issueId,
+      key,
+      rows: (
+        await call(
+          client.api
+            .apps({ appId: appId! })
+            .issues({ id: issueId! })
+            .tags({ key: key! })
+            .get({ query: { limit: 3 }, ...abortable(signal) }),
+        )
+      ).data,
+    }),
+    [appId, issueId, key],
+    { enabled: !!appId && !!issueId && !!key },
+  );
+  const { data } = resource;
+  return !resource.notFound && !resource.error && data && data.issueId === issueId && data.key === key
+    ? data.rows
+    : null;
 }
 
 export function useIssueCounts(appId: string | undefined) {

@@ -29,6 +29,13 @@ export default function SettingsLayout() {
         >
           Jobs
         </Link>
+        <Link
+          to="/settings/integrations"
+          className="-mb-px border-b-2 border-transparent px-3 py-2 text-muted-foreground hover:text-foreground"
+          activeProps={{ className: "!border-primary !text-foreground" }}
+        >
+          Integrations
+        </Link>
       </nav>
       <Outlet />
     </div>

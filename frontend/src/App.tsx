@@ -53,6 +53,7 @@ const routes = [
           { path: "permissions", ...page(() => import("./routes/settings.permissions")) },
           { path: "retention", ...page(() => import("./routes/settings.retention")) },
           { path: "jobs", ...page(() => import("./routes/settings.jobs")) },
+          { path: "integrations", ...page(() => import("./routes/settings.integrations")) },
         ],
       },
       {

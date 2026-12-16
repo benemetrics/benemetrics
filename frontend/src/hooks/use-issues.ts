@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { abortable, call, client } from "@/lib/client";
 import { parseIssueFilters, type IssueSort } from "@/lib/issue-query";
 import { useResource } from "./use-resource";
@@ -289,6 +289,34 @@ export function useIssueHistogram(appId: string | undefined, issueId: string | u
     { enabled: !!appId && !!issueId },
   );
   return resource.data && resource.data.issueId === issueId ? resource.data.counts : null;
+}
+
+export function useIssueTicket(appId: string | undefined, issueId: string | undefined) {
+  const resource = useResource(
+    async (signal) => ({
+      issueId,
+      ticket: await call(
+        client.api.apps({ appId: appId! }).issues({ id: issueId! }).ticket.get(abortable(signal)),
+      ),
+    }),
+    [appId, issueId],
+    { enabled: !!appId && !!issueId },
+  );
+  const { reload } = resource;
+  useEffect(() => {
+    window.addEventListener("focus", reload);
+    return () => window.removeEventListener("focus", reload);
+  }, [reload]);
+  const settledFor = useRef<string | undefined>(undefined);
+  if (!resource.loading) settledFor.current = issueId;
+  const { data } = resource;
+  return {
+    ticket:
+      !resource.notFound && !resource.error && data && data.issueId === issueId
+        ? data.ticket
+        : null,
+    loading: resource.loading && settledFor.current !== issueId,
+  };
 }
 
 export function useIssueCounts(appId: string | undefined) {

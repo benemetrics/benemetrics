@@ -7,6 +7,7 @@ import { ReplayCard, ReplaySheet } from "@/components/session-replay";
 import { StackTrace } from "@/components/stack-trace";
 import { buildHref, useParams } from "@/components/app-link";
 import { linearNewIssueUrl } from "@/lib/linear-link";
+import { useIssueTicket } from "@/hooks/use-issues";
 import { cn } from "@/lib/utils";
 
 export function IssueDetail({
@@ -37,6 +38,9 @@ export function IssueDetail({
   }, [issue.id, selectedEventId]);
   const selected = events.find((e) => e.id === selectedId) ?? events[0];
   const { projectId } = useParams();
+  const { ticket, loading: ticketLoading } = useIssueTicket(appId, issue.id);
+  const linkClass =
+    "inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary px-3 py-1.5 text-sm font-medium text-secondary-foreground transition-colors hover:bg-muted";
   const issueUrl =
     window.location.origin +
     buildHref("/projects/$projectId/apps/$appId/issues/$issueId", {
@@ -96,15 +100,19 @@ export function IssueDetail({
               Reopen
             </Btn>
           ))}
-        <a
-          href={linearNewIssueUrl(issue, issueUrl)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary px-3 py-1.5 text-sm font-medium text-secondary-foreground transition-colors hover:bg-muted"
-        >
-          <ExternalLink className="h-4 w-4" />
-          Create in Linear
-        </a>
+        {ticketLoading ? (
+          <Skeleton className="h-8 w-36" />
+        ) : (
+          <a
+            href={ticket ? ticket.url : linearNewIssueUrl(issue, issueUrl)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={linkClass}
+          >
+            <ExternalLink className="h-4 w-4" />
+            {ticket ? ticket.identifier : "Create in Linear"}
+          </a>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-2 font-mono text-xs sm:grid-cols-4">

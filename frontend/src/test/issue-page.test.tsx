@@ -63,7 +63,9 @@ const older = {
     },
   ]),
 };
+let ticketAnswer: (() => Response) | undefined;
 globalThis.fetch = (async (path: string) => {
+  if (/\/issues\/i1\/ticket$/.test(path)) return ticketAnswer?.() ?? new Response("", { status: 404 });
   if (/\/events\/e9$/.test(path)) return Response.json(older);
   if (/\/issues\/i1\/histogram/.test(path))
     return Response.json({ data: Array.from({ length: 24 }, () => ({ bucket: "", count: 1 })) });
@@ -71,7 +73,10 @@ globalThis.fetch = (async (path: string) => {
   return Response.json(issue);
 }) as unknown as typeof fetch;
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  ticketAnswer = undefined;
+});
 
 function show(search: string, canWrite = true) {
   setSessionTokens({ idToken: `h.${btoa(JSON.stringify({ groups: [] }))}.s` });
@@ -121,4 +126,39 @@ it("shows the Linear link to people who cannot write", async () => {
   show("", false);
   expect(await screen.findByRole("link", { name: "Create in Linear" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: /resolve/i })).toBeNull();
+});
+
+const linearTicket = { identifier: "ENG-7", url: "https://linear.app/x/issue/ENG-7" };
+
+it("shows the ticket instead of the create button when Linear has one", async () => {
+  ticketAnswer = () => Response.json(linearTicket);
+  show("");
+  const link = await screen.findByRole("link", { name: "ENG-7" });
+  expect(link.getAttribute("href")).toBe(linearTicket.url);
+  expect(link.getAttribute("target")).toBe("_blank");
+  expect(link.getAttribute("rel")).toContain("noopener");
+  expect(screen.queryByRole("link", { name: "Create in Linear" })).toBeNull();
+});
+
+it("keeps the create button when there is no ticket", async () => {
+  show("");
+  expect(await screen.findByRole("link", { name: "Create in Linear" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: /^ENG-/ })).toBeNull();
+});
+
+it("keeps the create button when Linear fails", async () => {
+  ticketAnswer = () => new Response("", { status: 502 });
+  show("");
+  expect(await screen.findByRole("link", { name: "Create in Linear" })).toBeTruthy();
+});
+
+it("looks again when the window regains focus", async () => {
+  show("");
+  await screen.findByRole("link", { name: "Create in Linear" });
+  ticketAnswer = () => Response.json(linearTicket);
+  window.dispatchEvent(new Event("focus"));
+  expect(await screen.findByRole("link", { name: "ENG-7" })).toBeTruthy();
+  ticketAnswer = undefined;
+  window.dispatchEvent(new Event("focus"));
+  expect(await screen.findByRole("link", { name: "Create in Linear" })).toBeTruthy();
 });

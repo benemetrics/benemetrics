@@ -1,18 +1,71 @@
 import type { Issue } from "@/lib/data";
+import type { Platform } from "shared/origin";
 
-export function linearNewIssueUrl(issue: Issue, issueUrl: string): string {
-  const frame = issue.frames.find((entry) => entry.inApp) ?? issue.frames[0];
-  const lines = [
-    `Benemetrics issue: ${issueUrl}`,
-    `- Issue: ${issue.shortId} (${issue.events} events, ${issue.users} users, last seen ${issue.lastSeen})`,
-    issue.culprit && `- Culprit: ${issue.culprit}`,
-    frame && `- Top frame: ${frame.file}:${frame.line} in ${frame.fn}`,
-  ].filter((line): line is string => Boolean(line));
-  const title = Array.from(`${issue.type}: ${issue.message}`).slice(0, 200);
+export type TagBreakdown = {
+  title: string;
+  column: string;
+  rows: { value: string; events: number; users: number }[];
+};
+
+export const LINEAR_BREAKDOWNS: Record<Platform, { key: string; title: string; column: string }[]> = {
+  frontend: [
+    { key: "browser", title: "Top browsers", column: "Browser" },
+    { key: "os", title: "Top operating systems", column: "OS" },
+  ],
+  mobile: [
+    { key: "device", title: "Top devices", column: "Device" },
+    { key: "os", title: "Top OS versions", column: "OS version" },
+  ],
+  backend: [
+    { key: "server_name", title: "Top servers", column: "Server" },
+    { key: "runtime", title: "Top runtimes", column: "Runtime" },
+  ],
+  service: [],
+};
+
+const cell = (value: string) =>
+  Array.from(value.replace(/\s+/g, " ").trim()).slice(0, 120).join("").replaceAll("|", "\\|");
+
+const row = (cells: string[]) => `| ${cells.join(" | ")} |`;
+
+export function linearNewIssueUrl(
+  issue: Issue,
+  issueUrl: string,
+  breakdowns: TagBreakdown[] = [],
+): string {
+  const facts = [
+    ["Events", String(issue.events)],
+    issue.users > 0 && ["Users affected", String(issue.users)],
+    [
+      "First seen",
+      issue.firstSeen.slice(0, 10) +
+        (issue.firstSeenRelease ? ` · release ${cell(issue.firstSeenRelease)}` : ""),
+    ],
+    [
+      "Last seen",
+      issue.lastSeen.slice(0, 10) + (issue.tags.release ? ` · release ${cell(issue.tags.release)}` : ""),
+    ],
+    issue.tags.environment && ["Environment", cell(issue.tags.environment)],
+    issue.culprit && ["Culprit", `\`${cell(issue.culprit).replaceAll("`", "'")}\``],
+  ].filter((fact): fact is string[] => Array.isArray(fact));
+  const blocks = [
+    `[Open in Benemetrics](${issueUrl})`,
+    ["| | |", "|---|---|", ...facts.map(row)].join("\n"),
+    ...breakdowns
+      .filter((breakdown) => breakdown.rows.length > 0)
+      .map((breakdown) =>
+        [
+          `**${cell(breakdown.title)}**`,
+          "",
+          row([cell(breakdown.column), "Events", "Users"]),
+          "|---|---|---|",
+          ...breakdown.rows.map((entry) => row([cell(entry.value), String(entry.events), String(entry.users)])),
+        ].join("\n"),
+      ),
+  ];
+  const title = Array.from(`${issue.type}: ${issue.message}`).slice(0, 200).join("");
   const build = () =>
-    `https://linear.new?${new URLSearchParams({ title: title.join(""), description: lines.join("\n") })}`;
-  while (build().length > 2000 && (lines.length > 1 || title.length > 0))
-    if (lines.length > 1) lines.pop();
-    else title.pop();
+    `https://linear.new?${new URLSearchParams({ title, description: blocks.join("\n\n") })}`;
+  while (build().length > 2000 && blocks.length > 1) blocks.pop();
   return build();
 }

@@ -81,7 +81,10 @@ export function JiraConnectionForm({
           projectKey: project!.key,
           issueTypeId,
         }),
-      );
+      ).catch((cause) => {
+        if (other) reload();
+        throw cause;
+      });
       setApiToken("");
       toast.success("Jira connected");
       reload();

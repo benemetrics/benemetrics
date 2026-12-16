@@ -116,6 +116,13 @@ describe("Jira create link", () => {
       expect(line.replace(/\\./g, "").split("|").filter(Boolean).length).toBeLessThanOrEqual(3);
   });
 
+  it("never writes an empty cell, which Jira reads as a header delimiter", () => {
+    const text = descriptionOf(issue, [{ title: "T", column: "C", rows: [{ value: "", events: 1, users: 1 }] }]);
+
+    expect(text.split("\n").filter((line) => line.startsWith("|") && !line.startsWith("||"))).not.toContainEqual(expect.stringContaining("||"));
+    expect(text).toContain("| |1|1|");
+  });
+
   it("keeps a multi-line or very long value to one short line", () => {
     const text = descriptionOf({ ...issue, culprit: `a\nb\n${"x".repeat(500)}` });
     const culprit = text.split("\n").find((line) => line.includes("*Culprit*"))!;

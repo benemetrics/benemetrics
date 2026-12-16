@@ -29,7 +29,10 @@ export function LinearConnectionForm({
       if (connection) await call(client.api.settings.connections({ id: connection.id }).patch({ apiKey }));
       else {
         if (other) await call(client.api.settings.connections({ id: other.id }).delete());
-        await call(client.api.settings.connections.post({ name: "Linear", type: "linear", apiKey }));
+        await call(client.api.settings.connections.post({ name: "Linear", type: "linear", apiKey })).catch((cause) => {
+          if (other) reload();
+          throw cause;
+        });
       }
       setApiKey("");
       toast.success(connection ? "Linear key replaced" : "Linear connected");

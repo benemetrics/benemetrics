@@ -8,7 +8,7 @@ export function useConnection() {
   );
   return {
     connection: resource.data?.[0] ?? null,
-    loading: resource.loading,
+    loading: resource.loading && resource.data === null,
     error: resource.error,
     reload: resource.reload,
   };

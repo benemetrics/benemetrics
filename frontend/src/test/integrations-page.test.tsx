@@ -244,3 +244,16 @@ it("replaces Jira with Linear after asking", async () => {
     `DELETE /api/settings/connections/${id}`,
   ]);
 });
+
+it("shows the real state when the new tracker is refused after the old one was removed", async () => {
+  rows = [row];
+  refuse = Response.json({ error: "Jira did not accept the site, email and token" }, { status: 400 });
+  show();
+  await fillJira();
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Replace" }));
+
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Linear" })).toBeTruthy());
+  expect(screen.queryByRole("tab", { name: "Linear (connected)" })).toBeNull();
+  expect((await screen.findByRole("alert")).textContent).toContain("Jira did not accept");
+});

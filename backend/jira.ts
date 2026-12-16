@@ -21,10 +21,21 @@ export async function checkJiraAccess(access: JiraAccess) {
 }
 
 export async function listJiraProjects(access: JiraAccess) {
-  const body = (await request(access, "/rest/api/3/project/search?maxResults=100")) as {
-    values?: { id: string; key: string; name: string }[];
-  };
-  return (body.values ?? []).map(({ id, key, name }) => ({ id, key, name }));
+  const projects: { id: string; key: string; name: string }[] = [];
+  let startAt = 0;
+  for (let page = 0; page < 10; page++) {
+    const body = (await request(access, `/rest/api/3/project/search?maxResults=100&startAt=${startAt}`)) as {
+      values?: { id: string; key: string; name: string }[];
+      isLast?: boolean;
+      startAt?: number;
+      maxResults?: number;
+    };
+    const values = body.values ?? [];
+    projects.push(...values.map(({ id, key, name }) => ({ id, key, name })));
+    if (body.isLast !== false || values.length === 0) break;
+    startAt = (body.startAt ?? startAt) + (body.maxResults ?? values.length);
+  }
+  return projects;
 }
 
 export async function listJiraIssueTypes(access: JiraAccess, projectId: string) {

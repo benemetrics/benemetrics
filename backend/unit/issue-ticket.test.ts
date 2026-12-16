@@ -113,4 +113,17 @@ describe("issue ticket route", () => {
     expect(log).toHaveBeenCalledWith(`[jira] lookup failed for issue ${issueId}: Jira responded with status 401`);
     expect(JSON.stringify(log.mock.calls)).not.toContain(access.apiToken);
   });
+
+  it("answers 502 and logs when the stored secret cannot be opened", async () => {
+    reach();
+    spyOn(connectionDAO, "trackerForIssue").mockRejectedValue(new Error("SECRETS_ENCRYPTION_KEY must be 32 bytes, base64 encoded"));
+    const log = spyOn(console, "error").mockImplementation(() => {});
+
+    const response = await call("GET", path);
+
+    expect(response.status).toBe(502);
+    expect(log).toHaveBeenCalledWith(
+      `[tracker] lookup failed for issue ${issueId}: SECRETS_ENCRYPTION_KEY must be 32 bytes, base64 encoded`,
+    );
+  });
 });

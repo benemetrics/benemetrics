@@ -7,7 +7,7 @@ const cell = (value: string) =>
     .join("")
     .replace(/[\\|[\]{}*_~^+?!]/g, "\\$&");
 
-const row = (cells: string[]) => `|${cells.join("|")}|`;
+const row = (cells: string[]) => `|${cells.map((cell) => cell || " ").join("|")}|`;
 
 export function jiraNewIssueUrl(
   issue: Issue,

@@ -99,10 +99,11 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
   .get(
     "/:id/ticket",
     async ({ app, params: { id } }) => {
-      const tracker = await connectionDAO.trackerForIssue(app.id, id);
-      if (!tracker) return status(404, "");
-      const name = tracker.type;
+      let name = "tracker";
       try {
+        const tracker = await connectionDAO.trackerForIssue(app.id, id);
+        if (!tracker) return status(404, "");
+        name = tracker.type;
         const ticket =
           tracker.type === "jira"
             ? await findJiraTicket(

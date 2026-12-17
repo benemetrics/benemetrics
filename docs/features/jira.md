@@ -33,7 +33,8 @@ from the backend with the token (not built).
 - **Summary:** `<type>: <message>`, cut to 200 characters (never through an
   emoji).
 - **Description:** Jira wiki markup, in blocks separated by a blank line, with
-  no stack trace: `[Open in Benemetrics|<issue page URL>]` first (it holds the
+  no stack trace: `[Open in Benemetrics (<issue id>)|<issue page URL>]` first (the id is written as visible
+  text because Jira's text search does not index link addresses; it holds the
   issue's UUID, which the lookup searches for), a table of facts
   (`|*Events*|42|`, culprit as `{{code}}`), then one table per breakdown
   (`||Browser||Events||Users||`), the same breakdowns per platform as Linear

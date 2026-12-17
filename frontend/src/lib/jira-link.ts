@@ -31,7 +31,7 @@ export function jiraNewIssueUrl(
     issue.culprit && ["Culprit", `{{${cell(issue.culprit)}}}`],
   ].filter((fact): fact is string[] => Array.isArray(fact));
   const blocks = [
-    `[Open in Benemetrics|${issueUrl}]`,
+    `[Open in Benemetrics (${issue.id})|${issueUrl}]`,
     facts.map(([label, value]) => row([`*${label}*`, value!])).join("\n"),
     ...breakdowns
       .filter((breakdown) => breakdown.rows.length > 0)

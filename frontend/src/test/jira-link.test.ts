@@ -59,6 +59,12 @@ describe("Jira create link", () => {
     expect([...url.searchParams.keys()].sort()).toEqual(["description", "pid", "summary"]);
   });
 
+  it("writes the issue id as visible text, because Jira's search does not index link addresses", () => {
+    const visible = descriptionOf(issue).replace(/\[[^|\]]*\|[^\]]*\]/g, (link) => link.slice(1, link.indexOf("|")));
+
+    expect(visible).toContain(id);
+  });
+
   it("caps the summary at 200 characters", () => {
     const summary = parsed({ ...issue, message: "x".repeat(500) }).searchParams.get("summary")!;
 
@@ -76,7 +82,7 @@ describe("Jira create link", () => {
   it("starts the description with the link back, then the facts in wiki markup, and has no stack trace", () => {
     const lines = descriptionOf({ ...issue, frames: [{ filename: "a.ts", function: "boom", lineno: 1, colno: 1, in_app: true }] as never }).split("\n");
 
-    expect(lines[0]).toBe(`[Open in Benemetrics|${issueUrl}]`);
+    expect(lines[0]).toBe(`[Open in Benemetrics (${id})|${issueUrl}]`);
     const text = lines.join("\n");
     expect(text).toContain("|*Events*|42|");
     expect(text).toContain("|*Users affected*|17|");
@@ -151,7 +157,7 @@ describe("Jira create link", () => {
     const href = jiraNewIssueUrl({ ...issue, message: "✓".repeat(500), culprit: "c".repeat(500) }, issueUrl, site, huge);
 
     expect(href.length).toBeLessThanOrEqual(2000);
-    expect(new URL(href).searchParams.get("description")).toContain(`[Open in Benemetrics|${issueUrl}]`);
+    expect(new URL(href).searchParams.get("description")).toContain(`[Open in Benemetrics (${id})|${issueUrl}]`);
   });
 
   it("drops whole breakdowns from the end before the link or the facts", () => {

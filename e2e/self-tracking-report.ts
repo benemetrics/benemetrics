@@ -1,8 +1,4 @@
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { CapturedTransaction } from "./capture-listener";
-
-const log = process.env.SELF_TRACKING_LOG ?? join(tmpdir(), "benemetrics-self-tracking.jsonl");
 
 function summary(samples: [string, number][]) {
   return [...Map.groupBy(samples, ([name]) => name)].map(([name, rows]) => {
@@ -12,7 +8,7 @@ function summary(samples: [string, number][]) {
   });
 }
 
-const transactions = (await Bun.file(log).text())
+const transactions = (await Bun.file(process.env.SELF_TRACKING_LOG!).text())
   .split("\n")
   .filter(Boolean)
   .map((line) => JSON.parse(line) as CapturedTransaction);

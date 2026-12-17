@@ -49,7 +49,7 @@ spec:
             - bun
             - -e
             - |
-              const url = "http://{{ include "benemetrics.fullname" . }}-backend:{{ .Values.backend.port }}/";
+              const url = "http://{{ include "benemetrics.fullname" . }}-backend:{{ .Values.backend.service.port }}/";
               for (let attempt = 1; attempt <= 120; attempt++) {
                 try {
                   const response = await fetch(url, { redirect: "manual" });
@@ -62,29 +62,58 @@ spec:
               }
               console.error("[wait-for-api] the API did not become ready");
               process.exit(1);
+          securityContext:
+            {{- include "benemetrics.containerSecurityContext" . | nindent 12 }}
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: consumer
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             - consumer-entry.js
+          ports:
+            - name: health
+              containerPort: {{ .Values.consumer.healthPort }}
+              protocol: TCP
           env:
             - name: NODE_ENV
               value: production
-            - name: DATABASE_URL
+            - name: HEALTH_PORT
+              value: {{ .Values.consumer.healthPort | quote }}
+            {{- include "benemetrics.databaseEnv" . | trim | nindent 12 }}
+            {{- if include "benemetrics.valkeyBundled" . }}
+            - name: VALKEY_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "benemetrics.secretName" . }}
-                  key: database-url
-            - name: NATS_AUTH_KEY_SEED
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "benemetrics.secretName" . }}
-                  key: nats-auth-key-seed
+                  name: {{ include "benemetrics.valkeySecretName" . | quote }}
+                  key: {{ include "benemetrics.valkeySecretKey" . | quote }}
+            {{- end }}
             - name: REDIS_URL
+              {{- if .Values.valkey.existingSecret }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.valkey.existingSecret | quote }}
+                  key: {{ .Values.valkey.existingSecretKey | quote }}
+              {{- else }}
               value: {{ include "benemetrics.valkeyUrl" . | quote }}
+              {{- end }}
             - name: NATS_SERVERS
+              {{- if .Values.nats.existingSecret }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.nats.existingSecret | quote }}
+                  key: {{ .Values.nats.existingSecretKey | quote }}
+              {{- else }}
               value: {{ include "benemetrics.natsServers" . | quote }}
+              {{- end }}
             - name: NATS_STREAM_MAX_BYTES
               value: {{ .Values.nats.streamMaxBytes | quote }}
             - name: NATS_AUTH_USER
@@ -95,8 +124,13 @@ spec:
             - name: NATS_AUTH_PASSWORD
               valueFrom:
                 secretKeyRef:
+                  {{- if .Values.nats.auth.existingSecret }}
+                  name: {{ .Values.nats.auth.existingSecret | quote }}
+                  key: {{ .Values.nats.auth.existingSecretKey | quote }}
+                  {{- else }}
                   name: {{ include "benemetrics.secretName" . }}
                   key: nats-auth-password
+                  {{- end }}
             - name: CLICKHOUSE_HOST
               value: {{ include "benemetrics.clickhouseHost" . | quote }}
             - name: CLICKHOUSE_PORT
@@ -108,8 +142,15 @@ spec:
             - name: CLICKHOUSE_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "benemetrics.secretName" . }}
-                  key: clickhouse-password
+                  name: {{ default (include "benemetrics.secretName" .) .Values.clickhouse.existingSecret | quote }}
+                  key: {{ ternary .Values.clickhouse.existingSecretKey "clickhouse-password" (not (empty .Values.clickhouse.existingSecret)) | quote }}
+            - name: CLICKHOUSE_NATS_USER
+              value: {{ .Values.clickhouse.natsUser | quote }}
+            - name: CLICKHOUSE_NATS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "benemetrics.clickhouseNatsSecretName" . | quote }}
+                  key: {{ include "benemetrics.clickhouseNatsSecretKey" . | quote }}
             - name: CLICKHOUSE_NATS_URL
               value: {{ include "benemetrics.clickhouseNatsUrl" . | quote }}
             - name: S3_ENDPOINT
@@ -121,13 +162,23 @@ spec:
             - name: S3_ACCESS_KEY_ID
               valueFrom:
                 secretKeyRef:
+                  {{- if .Values.objectStorage.existingSecret }}
+                  name: {{ .Values.objectStorage.existingSecret | quote }}
+                  key: {{ .Values.objectStorage.existingSecretKeys.accessKeyId | quote }}
+                  {{- else }}
                   name: {{ include "benemetrics.secretName" . }}
                   key: object-storage-access-key-id
+                  {{- end }}
             - name: S3_SECRET_ACCESS_KEY
               valueFrom:
                 secretKeyRef:
+                  {{- if .Values.objectStorage.existingSecret }}
+                  name: {{ .Values.objectStorage.existingSecret | quote }}
+                  key: {{ .Values.objectStorage.existingSecretKeys.secretAccessKey | quote }}
+                  {{- else }}
                   name: {{ include "benemetrics.secretName" . }}
                   key: object-storage-secret-access-key
+                  {{- end }}
             - name: INIT_RETRY_ATTEMPTS
               value: {{ .Values.config.initRetryAttempts | quote }}
             - name: INIT_RETRY_DELAY_MS
@@ -143,13 +194,44 @@ spec:
             {{- with .Values.consumer.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+          {{- if .Values.consumer.probes.startup.enabled }}
+          startupProbe:
+            httpGet:
+              path: /livez
+              port: health
+            failureThreshold: {{ .Values.consumer.probes.startup.failureThreshold }}
+            periodSeconds: {{ .Values.consumer.probes.startup.periodSeconds }}
+          {{- end }}
+          {{- if .Values.consumer.probes.readiness.enabled }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: {{ .Values.consumer.probes.readiness.periodSeconds }}
+            failureThreshold: {{ .Values.consumer.probes.readiness.failureThreshold }}
+          {{- end }}
+          {{- if .Values.consumer.probes.liveness.enabled }}
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: health
+            periodSeconds: {{ .Values.consumer.probes.liveness.periodSeconds }}
+            failureThreshold: {{ .Values.consumer.probes.liveness.failureThreshold }}
+          {{- end }}
           resources:
             {{- toYaml .Values.consumer.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop:
                 - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
       {{- with .Values.consumer.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

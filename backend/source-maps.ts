@@ -1,6 +1,14 @@
 import * as trace from "@jridgewell/trace-mapping";
 import { sourceMapDAO } from "db/dao/source-maps";
-import type { SourceMapInsert } from "db/schema/source-maps";
+import { objectStore } from "./object-store";
+
+type SourceMap = {
+  release: string | null;
+  dist: string | null;
+  filename: string;
+  debugId: string | null;
+  body: string;
+};
 
 export function sourceMapForStorage(text: string) {
   try {
@@ -21,10 +29,9 @@ const debugIdFrom = (value: unknown) =>
 
 export function mapsFromBundle(
   files: Record<string, Uint8Array>,
-  appId: string,
   release: string | null,
   dist: string | null,
-): SourceMapInsert[] | string {
+): SourceMap[] | string {
   const utf8 = new TextDecoder();
   let manifest;
   try {
@@ -53,8 +60,8 @@ export function mapsFromBundle(
   const maps = [];
   for (const [path, entry] of entries) {
     if (entry?.type !== "source_map") continue;
-    const mapJson = sourceMapForStorage(utf8.decode(files[path]));
-    if (typeof entry.url !== "string" || !mapJson)
+    const body = sourceMapForStorage(utf8.decode(files[path]));
+    if (typeof entry.url !== "string" || !body)
       return `Invalid source map in bundle: ${path}`;
     const debugId = debugIdFrom(header("debug-id", entry.headers));
     // A map is found by its release or by its debug ID; one without
@@ -62,30 +69,65 @@ export function mapsFromBundle(
     if (!release && !debugId)
       return "A release is required for source maps without debug IDs";
     maps.push({
-      appId,
       release,
       dist,
       filename:
         mapNames.get(URL.parse(abs(entry.url))?.pathname ?? "") ?? entry.url,
-      mapJson,
+      body,
       debugId,
     });
   }
   return maps;
 }
 
-// Parsed maps keyed by artifact id and version, least recently used first,
-// bounded by the size of their map JSON so a few large maps cannot exhaust
-// the backend. A re-upload on any replica bumps `updatedAt`, so the stale
-// parse is never hit again and ages out.
+/**
+ * Stores a bundle's maps: each body in the object store, named by its
+ * checksum (a body unchanged across releases is stored once), then the rows
+ * in one statement, the last map winning a repeated identity. A deleted app
+ * takes no rows: the bodies just written are deleted again, as its delete
+ * job may have run already.
+ */
+export async function storeSourceMaps(appId: string, maps: SourceMap[]) {
+  const store = objectStore();
+  const bodies = new Map<string, string>();
+  const rows = new Map<string, Omit<SourceMap, "body"> & { checksum: string }>();
+  for (const { body, ...map } of maps) {
+    const checksum = Bun.SHA256.hash(body, "hex");
+    bodies.set(`sourcemaps/${appId}/${checksum}`, body);
+    rows.set(JSON.stringify([map.release, map.dist, map.filename]), {
+      ...map,
+      checksum,
+    });
+  }
+  await Promise.all(
+    bodies
+      .entries()
+      .map(([key, body]) =>
+        store.write(key, body, { type: "application/json" }),
+      ),
+  );
+  if ((await sourceMapDAO.create(appId, [...rows.values()])).length === 0)
+    await Promise.all(bodies.keys().map((key) => store.delete(key)));
+}
+
+// Parsed maps keyed by their object, least recently used first, bounded by
+// the size of their map JSON so a few large maps cannot exhaust the
+// backend. An object is named by its body's checksum, so it never changes:
+// a re-upload names another.
 const traceMaps = new Map<string, { bytes: number; map: trace.TraceMap }>();
 let cachedBytes = 0;
 
-async function traceMapFor(artifact: { id: string; updatedAt: string }) {
-  const key = `${artifact.id}@${artifact.updatedAt}`;
+async function traceMapFor(artifact: { appId: string; checksum: string }) {
+  const key = `sourcemaps/${artifact.appId}/${artifact.checksum}`;
   let entry = traceMaps.get(key);
   if (!entry) {
-    const mapJson = await sourceMapDAO.findBody(artifact.id);
+    const mapJson = await objectStore()
+      .file(key)
+      .text()
+      .catch((error) => {
+        // Gone with its app (the delete job deletes the rows first).
+        if (error?.code !== "NoSuchKey") throw error;
+      });
     if (mapJson === undefined) return;
     entry = { bytes: mapJson.length, map: trace.AnyMap(mapJson) };
   }
@@ -115,8 +157,29 @@ export async function symbolicateFrames(appId: string, payload: any) {
     if (debugId) debugIdOf.set(code_file, debugId);
   }
   if (!release && !debugIdOf.size) return;
-  // Newest first, so `find` picks a debug ID's latest upload.
-  const rows = await sourceMapDAO.find(appId, release, debugIdOf.values());
+  const frames = values
+    .flatMap((value) => value?.stacktrace?.frames ?? [])
+    .filter(Boolean);
+  // The path a `~/` artifact name matches on any scheme and host, as in
+  // Sentry: `https://cdn/app.js` and `app:///app.js` are both `~/app.js`.
+  const pathOf = (filename: string) =>
+    filename[0] === "/" ? filename : URL.parse(filename)?.pathname;
+  const basenameOf = (filename: string) => filename.split(/[\\/]/).at(-1)!;
+  // Newest first, so `find` picks a debug ID's latest upload. The basenames
+  // of each frame's file and of its path (a URL's query string is in the
+  // first, not the second): every way `bestFor` matches by name.
+  const rows = await sourceMapDAO.find(appId, release, [...debugIdOf.values()], [
+    ...new Set(
+      frames
+        .map(({ filename }) => filename)
+        .filter((filename) => typeof filename === "string")
+        .flatMap((filename: string) =>
+          [filename, pathOf(filename)]
+            .filter((name) => name !== undefined)
+            .map(basenameOf),
+        ),
+    ),
+  ]);
   const maps = rows.filter((row) => row.release === release);
 
   // The artifact for a frame's file. The event's dist wins over the
@@ -128,14 +191,12 @@ export async function symbolicateFrames(appId: string, payload: any) {
     const debugId = debugIdOf.get(filename);
     const byId = rows.find((row) => row.debugId === debugId);
     if (byId) return byId;
-    // The path a `~/` artifact name matches on any scheme and host, as in
-    // Sentry: `https://cdn/app.js` and `app:///app.js` are both `~/app.js`.
-    const path = filename[0] === "/" ? filename : URL.parse(filename)?.pathname;
-    const basename = filename.split(/[\\/]/).at(-1);
+    const path = pathOf(filename);
+    const basename = basenameOf(filename);
     const tiers = [
       (file: string) => file === filename,
       (file: string) => path !== undefined && file === `~${path}`,
-      (file: string) => file.split(/[\\/]/).at(-1) === basename,
+      (file: string) => basenameOf(file) === basename,
     ];
     const found = [dist, null]
       .values()
@@ -152,8 +213,7 @@ export async function symbolicateFrames(appId: string, payload: any) {
     return found?.length === 1 ? found[0] : undefined;
   };
 
-  const frames = values.flatMap((value) => value?.stacktrace?.frames ?? []);
-  for (const frame of frames.filter(Boolean)) {
+  for (const frame of frames) {
     const { filename, lineno, colno } = frame;
     if (
       typeof filename !== "string" ||

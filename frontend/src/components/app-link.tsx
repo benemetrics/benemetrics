@@ -1,10 +1,11 @@
-import { forwardRef, type ComponentProps } from "react";
+import { forwardRef, type ComponentProps, type FocusEvent, type MouseEvent, type TouchEvent } from "react";
 import {
   Link as RouterLink,
   NavLink,
   useNavigate as useRouterNavigate,
   useParams as useRouterParams,
 } from "react-router-dom";
+import { preload } from "@/lib/preload";
 import { cn } from "@/lib/utils";
 
 type Params = Record<string, string | number | undefined>;
@@ -40,10 +41,24 @@ type LinkProps = Omit<ComponentProps<typeof RouterLink>, "to"> & {
 };
 
 export const Link = forwardRef<HTMLAnchorElement, LinkProps>(function Link(
-  { to, params, search, activeProps, activeOptions, className, ...rest },
+  { to, params, search, activeProps, activeOptions, className, onMouseEnter, onFocus, onTouchStart, ...rest },
   ref,
 ) {
   const href = buildHref(to, params, search);
+  const warm = {
+    onMouseEnter: (event: MouseEvent<HTMLAnchorElement>) => {
+      preload(href);
+      onMouseEnter?.(event);
+    },
+    onFocus: (event: FocusEvent<HTMLAnchorElement>) => {
+      preload(href);
+      onFocus?.(event);
+    },
+    onTouchStart: (event: TouchEvent<HTMLAnchorElement>) => {
+      preload(href);
+      onTouchStart?.(event);
+    },
+  };
   if (activeProps || activeOptions) {
     return (
       <NavLink
@@ -51,11 +66,12 @@ export const Link = forwardRef<HTMLAnchorElement, LinkProps>(function Link(
         to={href}
         end={activeOptions?.exact ?? false}
         className={({ isActive }) => cn(className, isActive ? activeProps?.className : undefined)}
+        {...warm}
         {...(rest as Omit<ComponentProps<typeof NavLink>, "to">)}
       />
     );
   }
-  return <RouterLink ref={ref} to={href} className={className} {...rest} />;
+  return <RouterLink ref={ref} to={href} className={className} {...warm} {...rest} />;
 });
 
 type NavigateTarget = string | { to: string; params?: Params; search?: Search; replace?: boolean };

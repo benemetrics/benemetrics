@@ -1,326 +1,89 @@
+// Projects and apps across the services: ingest through an app's DSN, the
+// Redis cache in front of it, the delete and duplicate jobs (backend/jobs), the
+// flag stream and ClickHouse. Routes alone are covered by
+// backend/unit/{projects,apps}.test.ts, the SQL by db/tests/.
 import { describe, it, expect, spyOn } from "bun:test";
 import { redis } from "bun";
-import { projectDAO } from "db/dao/projects";
-import { appDAO, appServiceDAO } from "db/dao/apps";
+import { appDAO, appSdkDAO } from "db/dao/apps";
+import { issueDAO } from "db/dao/issues";
+import { sourceMapDAO } from "db/dao/source-maps";
+import { storeSourceMaps } from "../source-maps";
+import { objectStore } from "../object-store";
+import { db } from "db";
+import { issues } from "db/schema/issues";
+import { apps } from "db/schema/apps";
+import { projects } from "db/schema/project";
+import { featureFlags, segments } from "db/schema/feature-flags";
+import { alertChannels } from "db/schema/alerts";
+import { eq } from "drizzle-orm";
 import { eventsDAO } from "clickhouse/dao/events";
-import { cached, forget, keys, version } from "../cache";
-import { natsStream, TOPICS } from "../nats";
-import { STREAM_CONSUMERS } from "../stream-consumers";
-import { jetstream } from "@nats-io/jetstream";
+import { cached, keys, version } from "../cache";
 import {
   handleFetch as fetch,
   TEST_ORIGIN,
   waitForStoredEvent,
   makeApiRequest,
-  connectTestNats,
-  makeEventPublisher,
-  waitForConsumerAck,
+  waitFor,
 } from "./test-helpers";
 const apiRequest = makeApiRequest(() => TEST_ORIGIN);
-
-const baseUrl = TEST_ORIGIN;
-
-interface ProjectResponse {
-  id: string;
-  name: string;
-  description: string;
-  createdAt: string;
-}
 
 interface AppResponse {
   id: string;
   projectId: string;
-  name: string;
-  platform: string;
   publicKey: string;
-  createdAt: string;
 }
 
 // The value a reader would see now under the root's current version.
 const cachedValue = async (root: string, field: string) =>
   redis.get(`${root}:${await version(root)}:${field}`);
 
-describe("Projects & Apps Management", () => {
-  it("creates, lists, gets and deletes projects", async () => {
-    const created = await apiRequest("POST", "/api/projects", {
-      name: "Checkout Platform",
-      description: "Payments and billing services",
-    });
-    expect(created.status).toBe(200);
-    const data = (await created.json()) as ProjectResponse;
-    expect(data.id).toBeDefined();
-    expect(data.name).toBe("Checkout Platform");
-    expect(data.description).toBe("Payments and billing services");
+const createProject = async (name: string) =>
+  (await (await apiRequest("POST", "/api/projects", { name })).json()) as {
+    id: string;
+  };
 
-    const list = await apiRequest("GET", "/api/projects");
-    expect(list.status).toBe(200);
-    const body = (await list.json()) as ProjectResponse[];
-    expect(body.some((p) => p.id === data.id)).toBe(true);
+const createApp = async (projectId: string, platform: string) =>
+  (await (
+    await apiRequest("POST", `/api/projects/${projectId}/apps`, {
+      name: "a",
+      platform,
+    })
+  ).json()) as AppResponse;
 
-    const detail = await apiRequest("GET", `/api/projects/${data.id}`);
-    expect(detail.status).toBe(200);
-
-    const deleted = await apiRequest("DELETE", `/api/projects/${data.id}`);
-    expect(deleted.status).toBe(200);
-
-    const gone = await apiRequest("GET", `/api/projects/${data.id}`);
-    expect(gone.status).toBe(404);
+const store = (publicKey: string, message: string) =>
+  fetch(`${TEST_ORIGIN}/api/1/store/`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Sentry-Auth": `Sentry sentry_key=${publicKey}`,
+    },
+    body: JSON.stringify({
+      event_id: crypto.randomUUID(),
+      level: "error",
+      message,
+    }),
   });
 
-  it("paginates the project list newest-first without repeating", async () => {
-    for (let index = 0; index < 3; index += 1) {
-      const response = await apiRequest("POST", "/api/projects", {
-        name: `Paged Project ${Date.now()}-${index}`,
-      });
-      expect(response.status).toBe(200);
-    }
-
-    const first = (await (
-      await apiRequest("GET", "/api/projects?limit=2")
-    ).json()) as ProjectResponse[];
-    expect(first).toHaveLength(2);
-
-    const cursor = first[1]!.id;
-    const second = (await (
-      await apiRequest("GET", `/api/projects?limit=2&cursor=${cursor}`)
-    ).json()) as ProjectResponse[];
-
-    const firstIds = new Set(first.map((project) => project.id));
-    expect(second.some((project) => firstIds.has(project.id))).toBe(false);
-    expect(second.every((project) => project.id < cursor)).toBe(true);
+describe("Projects & Apps across services", () => {
+  it("removes a project after its queued app cleanups finish", async () => {
+    const project = await createProject("Queued app cleanup");
+    const first = await createApp(project.id, "frontend");
+    const second = await createApp(project.id, "frontend");
+    for (const app of [first, second])
+      await issueDAO.insert({ appId: app.id, fingerprint: "f", release: null, receivedAt: new Date().toISOString() });
+    expect((await apiRequest("DELETE", `/api/projects/${project.id}`)).status).toBe(200);
+    expect(await waitFor(() => db.$count(projects, eq(projects.id, project.id)), (count) => count === 0)).toBe(0);
+    expect(await db.$count(apps, eq(apps.projectId, project.id))).toBe(0);
+    expect(await db.$count(issues, eq(issues.appId, first.id))).toBe(0);
+    expect(await db.$count(issues, eq(issues.appId, second.id))).toBe(0);
   });
-
-  it("returns 400 when name is missing", async () => {
-    const response = await apiRequest("POST", "/api/projects", {});
-    expect(response.status).toBe(400);
-  });
-
-  it("rejects project creation without admin auth and creates nothing", async () => {
-    const response = await fetch(`${baseUrl}/api/projects`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: "NoSideEffect" }),
-    });
-    expect(response.status).toBe(401);
-    const list = await apiRequest("GET", "/api/projects");
-    const body = (await list.json()) as ProjectResponse[];
-    expect(body.some((p) => p.name === "NoSideEffect")).toBe(false);
-  });
-
-  it("creates an app inside a project with the default app creation path", async () => {
-    const project = await apiRequest("POST", "/api/projects", {
-      name: "App Project",
-    });
-    expect(project.status).toBe(200);
-    const projectData = (await project.json()) as { id: string };
-
-    const app = await apiRequest(
-      "POST",
-      `/api/projects/${projectData.id}/apps`,
-      { name: "Checkout App", platform: "frontend" },
-    );
-    expect(app.status).toBe(200);
-    const appData = (await app.json()) as AppResponse;
-    expect(appData.id).toBeDefined();
-    expect(appData.projectId).toBe(projectData.id);
-    expect(appData.name).toBe("Checkout App");
-    expect(appData.publicKey).toBeDefined();
-  });
-
-  it("creates an app with a custom platform", async () => {
-    const project = await apiRequest("POST", "/api/projects", {
-      name: "Platform Project",
-    });
-    expect(project.status).toBe(200);
-    const projectData = (await project.json()) as { id: string };
-
-    const app = await apiRequest(
-      "POST",
-      `/api/projects/${projectData.id}/apps`,
-      { name: "iOS App", platform: "mobile" },
-    );
-    expect(app.status).toBe(200);
-    const appData = (await app.json()) as AppResponse;
-    expect(appData.platform).toBe("mobile");
-  });
-
-  it("rejects app creation without a platform", async () => {
-    const project = await apiRequest("POST", "/api/projects", {
-      name: "Platform Required Project",
-    });
-    expect(project.status).toBe(200);
-    const projectData = (await project.json()) as { id: string };
-
-    const app = await apiRequest(
-      "POST",
-      `/api/projects/${projectData.id}/apps`,
-      { name: "No Platform App" },
-    );
-    expect(app.status).toBe(400);
-    const unknown = await apiRequest(
-      "POST",
-      `/api/projects/${projectData.id}/apps`,
-      { name: "Unknown Platform App", platform: "javascript" },
-    );
-    expect(unknown.status).toBe(400);
-  });
-
-  it("edits a project and an app", async () => {
-    const project = await apiRequest("POST", "/api/projects", {
-      name: "Editable Project",
-      description: "old",
-    });
-    expect(project.status).toBe(200);
-    const projectData = (await project.json()) as ProjectResponse;
-
-    const patchedProject = await apiRequest(
-      "PATCH",
-      `/api/projects/${projectData.id}`,
-      { name: "Renamed Project", description: "new" },
-    );
-    expect(patchedProject.status).toBe(200);
-    const projectBody = (await patchedProject.json()) as ProjectResponse;
-    expect(projectBody.name).toBe("Renamed Project");
-    expect(projectBody.description).toBe("new");
-
-    const app = await apiRequest(
-      "POST",
-      `/api/projects/${projectData.id}/apps`,
-      { name: "Old App", platform: "frontend" },
-    );
-    expect(app.status).toBe(200);
-    const appData = (await app.json()) as AppResponse;
-
-    const patchedApp = await apiRequest("PATCH", `/api/apps/${appData.id}`, {
-      name: "New App",
-    });
-    expect(patchedApp.status).toBe(200);
-    const appBody = (await patchedApp.json()) as AppResponse;
-    expect(appBody.name).toBe("New App");
-    expect(appBody.platform).toBe("frontend");
-
-    const replatformed = await apiRequest("PATCH", `/api/apps/${appData.id}`, {
-      name: "New App",
-      platform: "service",
-    });
-    expect(replatformed.status).toBe(400);
-
-    const missingProject = await apiRequest(
-      "PATCH",
-      `/api/projects/${crypto.randomUUID()}`,
-      { name: "x" },
-    );
-    expect(missingProject.status).toBe(404);
-
-    const missingApp = await apiRequest(
-      "PATCH",
-      `/api/apps/${crypto.randomUUID()}`,
-      { name: "x" },
-    );
-    expect(missingApp.status).toBe(404);
-  });
-
-  it("deletes an app", async () => {
-    const project = await apiRequest("POST", "/api/projects", {
-      name: "Delete App Project",
-    });
-    expect(project.status).toBe(200);
-    const projectData = (await project.json()) as { id: string };
-
-    const app = await apiRequest(
-      "POST",
-      `/api/projects/${projectData.id}/apps`,
-      { name: "To Delete", platform: "frontend" },
-    );
-    expect(app.status).toBe(200);
-    const appData = (await app.json()) as { id: string };
-
-    const deleted = await apiRequest("DELETE", `/api/apps/${appData.id}`);
-    expect(deleted.status).toBe(200);
-
-    const gone = await apiRequest("GET", `/api/apps/${appData.id}`);
-    expect(gone.status).toBe(404);
-  });
-
-  it("clears an app's cached key that a push re-filled during the project delete", async () => {
-    const project = (await (
-      await apiRequest("POST", "/api/projects", { name: "Del" })
-    ).json()) as { id: string };
-    const app = (await (
-      await apiRequest("POST", `/api/projects/${project.id}/apps`, {
-        name: "a",
-        platform: "backend",
-      })
-    ).json()) as AppResponse;
-    const remove = projectDAO.delete;
-    const spy = spyOn(projectDAO, "delete").mockImplementationOnce((async (
-      ...args: Parameters<typeof remove>
-    ) => {
-      await cached(keys.apps.byPublicKey(app.publicKey), {
-        app: async () => app,
-      });
-      return remove(...args);
-    }) as never);
-    expect(
-      (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
-    ).toBe(200);
-    spy.mockRestore();
-    expect(
-      await cachedValue(keys.apps.byPublicKey(app.publicKey), "app"),
-    ).toBeNull();
-  });
-
-  it("rejects a malformed list cursor with 400", async () => {
-    const listed = await apiRequest("GET", "/api/projects?cursor=not-a-uuid");
-    expect(listed.status).toBe(400);
-  });
-
-  it("duplicates a project with its apps", async () => {
-    const source = await apiRequest("POST", "/api/projects", {
-      name: "Source Project",
-    });
-    expect(source.status).toBe(200);
-    const sourceData = (await source.json()) as { id: string };
-
-    await apiRequest("POST", `/api/projects/${sourceData.id}/apps`, {
-      name: "Source App",
-      platform: "frontend",
-    });
-
-    const copied = await apiRequest(
-      "POST",
-      `/api/projects/${sourceData.id}/duplicate`,
-      {
-        name: "Copy Project",
-      },
-    );
-    expect(copied.status).toBe(200);
-    const copyData = (await copied.json()) as { id: string };
-    const copiedApps = (await (
-      await apiRequest("GET", `/api/projects/${copyData.id}/apps`)
-    ).json()) as AppResponse[];
-    expect(copiedApps).toHaveLength(1);
-    expect(copiedApps[0]!.name).toBe("Source App");
-  });
-
-  it("ingests an event through a generated app DSN", async () => {
-    const project = await apiRequest("POST", "/api/projects", {
-      name: "Ingest Project",
-    });
-    expect(project.status).toBe(200);
-    const projectData = (await project.json()) as { id: string };
-
-    const app = await apiRequest(
-      "POST",
-      `/api/projects/${projectData.id}/apps`,
-      { name: "Ingest App", platform: "frontend" },
-    );
-    expect(app.status).toBe(200);
-    const appData = (await app.json()) as AppResponse;
+  it("ingests through an app's DSN, then deletes the project and, by its job, its apps", async () => {
+    const project = await createProject("Ingest Project");
+    const app = await createApp(project.id, "frontend");
 
     const eventId = crypto.randomUUID();
     const ingested = await fetch(
-      `${baseUrl}/api/1/store/?sentry_key=${appData.publicKey}`,
+      `${TEST_ORIGIN}/api/1/store/?sentry_key=${app.publicKey}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -334,426 +97,94 @@ describe("Projects & Apps Management", () => {
       },
     );
     expect(ingested.ok).toBe(true);
-
     await waitForStoredEvent(eventId);
 
-    const stats = await apiRequest(
-      "GET",
-      `/api/projects/${projectData.id}/stats`,
-    );
-    expect(stats.status).toBe(200);
-    expect(await stats.json()).toMatchObject({
-      flags: 0,
-      events: [{ appId: appData.id, events24h: 1, release: "1.2.0" }],
-    });
+    const since = new Date(Date.now() - 86_400_000).toISOString();
+    expect(
+      await (
+        await apiRequest(
+          "GET",
+          `/api/projects/${project.id}/events/count?since=${since}`,
+        )
+      ).json(),
+    ).toEqual({ count: 1 });
+    expect(
+      await (
+        await apiRequest(
+          "GET",
+          `/api/projects/${project.id}/releases?appIds=${app.id}`,
+        )
+      ).json(),
+    ).toMatchObject([{ appId: app.id, release: "1.2.0" }]);
+
+    // A flag, a segment and a channel, which the delete job removes too.
+    for (const [path, body] of [
+      ["feature-flags", { key: "f", type: "boolean", value: false }],
+      ["feature-flags/segments", { name: "s", rules: [] }],
+      ["channels", { name: "c", type: "webhook" }],
+    ] as const)
+      expect(
+        (await apiRequest("POST", `/api/projects/${project.id}/${path}`, body))
+          .ok,
+      ).toBe(true);
+    const children = () =>
+      Promise.all(
+        [featureFlags, segments, alertChannels].map((table) =>
+          db.$count(table, eq(table.projectId, project.id)),
+        ),
+      );
+    expect(await children()).toEqual([1, 1, 1]);
+
+    expect(
+      (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
+    ).toBe(200);
+    expect(
+      (await apiRequest("GET", `/api/projects/${project.id}`)).status,
+    ).toBe(404);
+    // Its job deletes the flags, segments and channels, then the app, and
+    // forgets the app's cached key.
+    expect(
+      await waitFor(children, (counts) => counts.every((n) => n === 0)),
+    ).toEqual([0, 0, 0]);
+    expect(
+      await waitFor(
+        async () => (await store(app.publicKey, "after delete")).status,
+        (status) => status === 401,
+      ),
+    ).toBe(401);
+    expect(await appDAO.findById(app.id)).toBeUndefined();
+    // A repeat is still 200.
+    expect(
+      (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
+    ).toBe(200);
   });
 
   it("rotates the DSN public key and invalidates the old key", async () => {
-    const project = await apiRequest("POST", "/api/projects", {
-      name: "Rotate Project",
-    });
-    expect(project.status).toBe(200);
-    const projectData = (await project.json()) as { id: string };
+    const project = await createProject("Rotate Project");
+    const app = await createApp(project.id, "frontend");
+    expect((await store(app.publicKey, "before rotate")).ok).toBe(true);
 
-    const app = await apiRequest(
-      "POST",
-      `/api/projects/${projectData.id}/apps`,
-      { name: "Rotate App", platform: "frontend" },
-    );
-    expect(app.status).toBe(200);
-    const appData = (await app.json()) as AppResponse;
-    const oldKey = appData.publicKey;
-
-    const before = await fetch(`${baseUrl}/api/1/store/`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Sentry-Auth": `Sentry sentry_key=${oldKey}`,
-      },
-      body: JSON.stringify({
-        event_id: crypto.randomUUID(),
-        level: "error",
-        message: "before rotate",
-      }),
-    });
-    expect(before.ok).toBe(true);
-
-    const rotated = await apiRequest(
-      "POST",
-      `/api/apps/${appData.id}/rotate-key`,
-    );
-    expect(rotated.status).toBe(200);
-    const rotatedData = (await rotated.json()) as AppResponse;
-    expect(rotatedData.publicKey).not.toBe(oldKey);
-
-    const detail = await apiRequest("GET", `/api/apps/${appData.id}`);
-    expect(detail.status).toBe(200);
-    expect((await detail.json()).publicKey).toBe(rotatedData.publicKey);
-
-    const withOld = await fetch(`${baseUrl}/api/1/store/`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Sentry-Auth": `Sentry sentry_key=${oldKey}`,
-      },
-      body: JSON.stringify({
-        event_id: crypto.randomUUID(),
-        level: "error",
-        message: "after rotate old key",
-      }),
-    });
-    expect(withOld.status).toBe(401);
-
-    const withNew = await fetch(`${baseUrl}/api/1/store/`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Sentry-Auth": `Sentry sentry_key=${rotatedData.publicKey}`,
-      },
-      body: JSON.stringify({
-        event_id: crypto.randomUUID(),
-        level: "error",
-        message: "after rotate new key",
-      }),
-    });
-    expect(withNew.ok).toBe(true);
-  });
-
-  it("clears a scrape target", async () => {
-    const project = await apiRequest("POST", "/api/projects", {
-      name: "Scrape Project",
-    });
-    const projectData = (await project.json()) as { id: string };
-    const app = await apiRequest(
-      "POST",
-      `/api/projects/${projectData.id}/apps`,
-      { name: "Scraped App", platform: "service" },
-    );
-    const appData = (await app.json()) as { id: string };
-
-    const set = await apiRequest(
-      "PUT",
-      `/api/apps/${appData.id}/scrape-config`,
-      {
-        url: "http://metrics.local/metrics",
-        frequency: 60,
-        prefixes: [],
-      },
-    );
-    expect(set.status).toBe(200);
-
-    const cleared = await apiRequest(
-      "DELETE",
-      `/api/apps/${appData.id}/scrape-config`,
-    );
-    expect(cleared.status).toBe(200);
-    const reread = await apiRequest("GET", `/api/apps/${appData.id}`);
-    expect(await reread.json()).toMatchObject({
-      logConfig: null,
-      scrapeConfig: null,
-    });
-  });
-
-  it("keeps log and scrape setup to service apps", async () => {
-    const project = await apiRequest("POST", "/api/projects", {
-      name: "Platform Guard",
-    });
-    const { id: projectId } = (await project.json()) as { id: string };
-    const sdkApp = (await (
-      await apiRequest("POST", `/api/projects/${projectId}/apps`, {
-        name: "SDK App",
-        platform: "backend",
-      })
-    ).json()) as { id: string; publicKey: string };
-
-    expect(
-      await (await apiRequest("GET", `/api/apps/${sdkApp.id}`)).json(),
-    ).toMatchObject({ logConfig: null, scrapeConfig: null });
-    for (const [method, path, body] of [
-      [
-        "PUT",
-        "log-config",
-        {
-          format: "json",
-          regex: "",
-          mappings: [],
-          unmapped: "drop",
-          version: 1,
-        },
-      ],
-      [
-        "PUT",
-        "scrape-config",
-        { url: "http://metrics.local/metrics", frequency: 60, prefixes: [] },
-      ],
-    ] as const) {
-      expect(
-        (await apiRequest(method, `/api/apps/${sdkApp.id}/${path}`, body))
-          .status,
-      ).toBe(409);
-    }
-    // Nothing to clear on a non-service app: the delete is a no-op 200.
-    expect(
-      (await apiRequest("DELETE", `/api/apps/${sdkApp.id}/scrape-config`))
-        .status,
-    ).toBe(200);
-    const logs = await fetch(
-      `${TEST_ORIGIN}/api/1/logs?sentry_key=${sdkApp.publicKey}`,
-      { method: "POST", body: '{"message":"x"}\n' },
-    );
-    expect(logs.status).toBe(400);
-
-    await expect(
-      appServiceDAO.set(sdkApp.id, { logConfig: null }),
-    ).rejects.toThrow();
-  });
-
-  it("gives no source map token to a service app", async () => {
-    const project = await apiRequest("POST", "/api/projects", {
-      name: "Token Guard",
-    });
-    const { id: projectId } = (await project.json()) as { id: string };
-    const app = (await (
-      await apiRequest("POST", `/api/projects/${projectId}/apps`, {
-        name: "Service",
-        platform: "service",
-      })
-    ).json()) as { id: string };
-    expect(
-      (await apiRequest("POST", `/api/apps/${app.id}/source-map-token/rotate`))
-        .status,
-    ).toBe(400);
-  });
-
-  it("rejects an unsupported log regex (400) and accepts a safe one", async () => {
-    const project = await apiRequest("POST", "/api/projects", {
-      name: "Log Regex Guard",
-    });
-    const projectData = (await project.json()) as { id: string };
-    const app = await apiRequest(
-      "POST",
-      `/api/projects/${projectData.id}/apps`,
-      { name: "Regex App", platform: "service" },
-    );
-    const appData = (await app.json()) as { id: string };
-
-    const unsupported = await apiRequest(
-      "PUT",
-      `/api/apps/${appData.id}/log-config`,
-      {
-        format: "regex",
-        regex: "(?<m>a(?=b))",
-        mappings: [],
-        unmapped: "drop",
-        version: 1,
-      },
-    );
-    expect(unsupported.status).toBe(400);
-
-    const safe = await apiRequest("PUT", `/api/apps/${appData.id}/log-config`, {
-      format: "regex",
-      regex: "^(?<ts>\\S+) (?<level>\\w+) (?<msg>.*)$",
-      mappings: [],
-      unmapped: "drop",
-      version: 1,
-    });
-    expect(safe.status).toBe(200);
-    expect(
-      ((await safe.json()) as { logConfig: { regex: string } }).logConfig.regex,
-    ).toContain("(?<msg>");
-  });
-
-  it("rejects malformed log and scrape configs instead of coercing them", async () => {
-    const project = await apiRequest("POST", "/api/projects", {
-      name: "Config Schema",
-    });
-    const projectData = (await project.json()) as { id: string };
-    const app = await apiRequest(
-      "POST",
-      `/api/projects/${projectData.id}/apps`,
-      { name: "Schema App", platform: "service" },
-    );
-    const appData = (await app.json()) as { id: string };
-    const log = (body: Record<string, unknown>) =>
-      apiRequest("PUT", `/api/apps/${appData.id}/log-config`, {
-        format: "json",
-        regex: "",
-        mappings: [],
-        unmapped: "drop",
-        version: 1,
-        ...body,
-      });
-    expect((await log({})).status).toBe(200);
-    expect((await log({ format: "xml" })).status).toBe(400);
-    expect(
-      (await log({ mappings: [{ target: "message", kind: "magic" }] })).status,
-    ).toBe(400);
-    expect((await log({ version: 0 })).status).toBe(400);
-    const scrape = (
-      frequency: number,
-      url = "https://metrics.example.com/metrics",
-    ) =>
-      apiRequest("PUT", `/api/apps/${appData.id}/scrape-config`, {
-        url,
-        frequency,
-        prefixes: [],
-      });
-    expect((await scrape(60, "http://")).status).toBe(400);
-    expect((await scrape(60, "https:///metrics")).status).toBe(400);
-    expect((await scrape(30)).status).toBe(400);
-    expect((await scrape(7200)).status).toBe(400);
-    expect((await scrape(60.5)).status).toBe(400);
-  });
-
-  it("rejects a scrape target on a disallowed address", async () => {
-    const project = await apiRequest("POST", "/api/projects", {
-      name: "Scrape Guard",
-    });
-    const projectData = (await project.json()) as { id: string };
-    const app = await apiRequest(
-      "POST",
-      `/api/projects/${projectData.id}/apps`,
-      { name: "Guarded App", platform: "frontend" },
-    );
-    const appData = (await app.json()) as { id: string };
-
-    const denied = await apiRequest(
-      "PUT",
-      `/api/apps/${appData.id}/scrape-config`,
-      {
-        url: "http://169.254.169.254/latest/meta-data",
-        frequency: 60,
-        prefixes: [],
-      },
-    );
-    expect(denied.status).toBe(400);
-  });
-
-  it("keeps an app and its project when the purge cannot be queued", async () => {
-    const project = (await (
-      await apiRequest("POST", "/api/projects", { name: "Unpurged" })
-    ).json()) as { id: string };
-    const app = (await (
-      await apiRequest("POST", `/api/projects/${project.id}/apps`, {
-        name: "kept",
-        platform: "backend",
-      })
+    const rotated = (await (
+      await apiRequest("POST", `/api/apps/${app.id}/rotate-key`)
     ).json()) as AppResponse;
-    for (const path of [
-      `/api/apps/${app.id}?purge=true`,
-      `/api/projects/${project.id}?purge=true`,
-    ]) {
-      // Only the purge fails: other in-process publishes must go through.
-      const publish = natsStream.publish.bind(natsStream);
-      const spy = spyOn(natsStream, "publish").mockImplementation(
-        (subject, ...rest) =>
-          subject === TOPICS.APP_PURGE
-            ? Promise.reject(new Error("NATS down"))
-            : publish(subject, ...rest),
-      );
-      expect((await apiRequest("DELETE", path)).status).toBe(500);
-      spy.mockRestore();
-      expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(200);
-    }
-  });
+    expect(rotated.publicKey).not.toBe(app.publicKey);
 
-  it("forgets a deleted app's project", async () => {
-    const project = (await (
-      await apiRequest("POST", "/api/projects", { name: "Forget" })
-    ).json()) as { id: string };
-    const app = (await (
-      await apiRequest("POST", `/api/projects/${project.id}/apps`, {
-        name: "forget",
-        platform: "service",
-      })
-    ).json()) as AppResponse;
-    expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(200);
-    const root = keys.apps.byId(app.id);
-    expect(await cachedValue(root, "project")).toBe(JSON.stringify(project.id));
-    await apiRequest("DELETE", `/api/apps/${app.id}`);
-    expect(await cachedValue(root, "project")).toBeNull();
-    expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(404);
-  });
-
-  it("finds an app created outside the API", async () => {
-    const project = (await (
-      await apiRequest("POST", "/api/projects", { name: "Unseen" })
-    ).json()) as { id: string };
-    const seen = (await (
-      await apiRequest("POST", `/api/projects/${project.id}/apps`, {
-        name: "seen",
-        platform: "service",
-      })
-    ).json()) as AppResponse;
-    expect((await apiRequest("GET", `/api/apps/${seen.id}`)).status).toBe(200);
-    const unseen = await appDAO.create({
-      projectId: project.id,
-      name: "unseen",
-      platform: "service",
-    });
-    // A write outside the API leaves the cached scopes stale until dropped.
-    await forget(keys.scopes);
-    expect((await apiRequest("GET", `/api/apps/${unseen.id}`)).status).toBe(
-      200,
-    );
-  });
-
-  it("answers 404 when the app is gone after the access check", async () => {
-    const project = (await (
-      await apiRequest("POST", "/api/projects", { name: "Gone" })
-    ).json()) as { id: string };
-    const app = (await (
-      await apiRequest("POST", `/api/projects/${project.id}/apps`, {
-        name: "gone",
-        platform: "service",
-      })
-    ).json()) as AppResponse;
-    expect((await apiRequest("GET", `/api/apps/${app.id}`)).status).toBe(200);
-    await appDAO.delete(app.id);
-    for (const [method, path, body] of [
-      ["PATCH", "", { name: "renamed" }],
-      ["POST", "/rotate-key", undefined],
-      ["POST", "/source-map-token/rotate", undefined],
-    ] as const)
-      expect(
-        (await apiRequest(method, `/api/apps/${app.id}${path}`, body)).status,
-      ).toBe(404);
-    expect(
-      (
-        await apiRequest("PUT", `/api/apps/${app.id}/log-config`, {
-          format: "json",
-          regex: "",
-          unmapped: "drop",
-          version: 1,
-          mappings: [],
-        })
-      ).status,
-    ).toBe(409);
+    expect((await store(app.publicKey, "old key")).status).toBe(401);
+    expect((await store(rotated.publicKey, "new key")).ok).toBe(true);
   });
 
   it("stops accepting a rotated key for cached log pipelines", async () => {
-    const project = await apiRequest("POST", "/api/projects", {
-      name: "Log Cache Project",
-    });
-    const projectData = (await project.json()) as { id: string };
-    const app = await apiRequest(
-      "POST",
-      `/api/projects/${projectData.id}/apps`,
-      { name: "Logged App", platform: "service" },
-    );
-    const appData = (await app.json()) as { id: string; publicKey: string };
-
-    const logUrl = `${baseUrl}/api/${projectData.id.toUpperCase()}/logs?sentry_key=${appData.publicKey}`;
+    const project = await createProject("Log Cache Project");
+    const app = await createApp(project.id, "service");
+    const logUrl = `${TEST_ORIGIN}/api/${project.id.toUpperCase()}/logs?sentry_key=${app.publicKey}`;
     const record =
       '{"ts":"2026-10-28T23:01:02Z","severity":"ERROR","body":"cache probe","service":{"name":"checkout"}}';
-    const unset = await fetch(logUrl, { method: "POST", body: record });
-    expect(unset.status).toBe(400);
-    expect(((await unset.json()) as { error: string }).error).toContain(
-      "Logs need a service app with a saved log setup",
+    expect((await fetch(logUrl, { method: "POST", body: record })).status).toBe(
+      400,
     );
     expect(
       (
-        await apiRequest("PUT", `/api/apps/${appData.id}/log-config`, {
+        await apiRequest("PUT", `/api/apps/${app.id}/log-config`, {
           format: "json",
           regex: "",
           unmapped: "drop",
@@ -762,34 +193,107 @@ describe("Projects & Apps Management", () => {
         })
       ).status,
     ).toBe(200);
-    const warm = await fetch(logUrl, { method: "POST", body: record });
-    expect(warm.status).toBe(200);
-    const root = keys.apps.byPublicKey(appData.publicKey);
+    expect((await fetch(logUrl, { method: "POST", body: record })).status).toBe(
+      200,
+    );
+    const root = keys.apps.byPublicKey(app.publicKey);
     expect(await cachedValue(root, "app")).not.toBeNull();
 
-    const rotated = await apiRequest(
-      "POST",
-      `/api/apps/${appData.id}/rotate-key`,
-    );
-    expect(rotated.status).toBe(200);
+    expect(
+      (await apiRequest("POST", `/api/apps/${app.id}/rotate-key`)).status,
+    ).toBe(200);
     expect(await cachedValue(root, "app")).toBeNull();
+    expect((await fetch(logUrl, { method: "POST", body: record })).status).toBe(
+      401,
+    );
+  });
 
-    const stale = await fetch(logUrl, { method: "POST", body: record });
-    expect(stale.status).toBe(401);
+  it("clears an app's cached key that a push re-filled during its delete", async () => {
+    const project = await createProject("Del");
+    const app = await createApp(project.id, "backend");
+    const remove = appDAO.delete;
+    const spy = spyOn(appDAO, "delete").mockImplementationOnce((async (
+      ...args: Parameters<typeof remove>
+    ) => {
+      await cached(keys.apps.byPublicKey(app.publicKey), {
+        app: async () => app,
+      });
+      return remove(...args);
+    }) as never);
+    expect(
+      (await apiRequest("DELETE", `/api/projects/${project.id}`)).status,
+    ).toBe(200);
+    try {
+      expect(
+        await waitFor(
+          () => cachedValue(keys.apps.byPublicKey(app.publicKey), "app"),
+          (value) => value === null,
+        ),
+      ).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("duplicates a project with its apps by the duplicate job", async () => {
+    const source = await createProject("Source Project");
+    await createApp(source.id, "frontend");
+
+    const copied = await apiRequest(
+      "POST",
+      `/api/projects/${source.id}/duplicate`,
+      { name: "Copy Project" },
+    );
+    expect(copied.status).toBe(200);
+    const copy = (await copied.json()) as { id: string };
+    const copiedApps = await waitFor(
+      async () =>
+        (await (
+          await apiRequest("GET", `/api/projects/${copy.id}/apps`)
+        ).json()) as AppResponse[],
+      (apps) => apps.length === 1,
+    );
+    expect(copiedApps).toHaveLength(1);
+  });
+
+  it("deletes an app's issues, source maps and their bodies in its job", async () => {
+    const project = await createProject("Maps");
+    const app = await createApp(project.id, "frontend");
+    await appSdkDAO.rotateToken(app.id);
+    await storeSourceMaps(app.id, [
+      { release: "1", dist: null, filename: "a.js.map", debugId: null, body: "{}" },
+    ]);
+    const [map] = await sourceMapDAO.find(app.id, "1", [], ["a.js"]);
+    const body = objectStore().file(`sourcemaps/${app.id}/${map!.checksum}`);
+    expect(await body.exists()).toBe(true);
+    await issueDAO.insert({
+      appId: app.id,
+      fingerprint: "f",
+      release: null,
+      receivedAt: new Date().toISOString(),
+    });
+
+    expect((await apiRequest("DELETE", `/api/projects/${project.id}/apps/${app.id}`)).status).toBe(200);
+    expect(
+      await waitFor(
+        () => body.exists(),
+        (exists) => !exists,
+      ),
+    ).toBe(false);
+    expect(await sourceMapDAO.find(app.id, "1", [], ["a.js"])).toEqual([]);
+    expect(
+      await waitFor(
+        () => db.$count(issues, eq(issues.appId, app.id)),
+        (count) => count === 0,
+      ),
+    ).toBe(0);
   });
 
   it("ends a deleted project's open flag stream", async () => {
-    const project = (await (
-      await apiRequest("POST", "/api/projects", { name: "Streamed" })
-    ).json()) as { id: string };
-    const app = (await (
-      await apiRequest("POST", `/api/projects/${project.id}/apps`, {
-        name: "a",
-        platform: "frontend",
-      })
-    ).json()) as AppResponse;
+    const project = await createProject("Streamed");
+    const app = await createApp(project.id, "frontend");
     const stream = await fetch(
-      `${baseUrl}/ofrep/v1/events?sentry_key=${app.publicKey}`,
+      `${TEST_ORIGIN}/ofrep/v1/events?sentry_key=${app.publicKey}`,
     );
     await apiRequest("DELETE", `/api/projects/${project.id}`);
     // The stream's keepalive re-checks the key and ends the stream.
@@ -797,97 +301,34 @@ describe("Projects & Apps Management", () => {
     while (!(await reader.read()).done);
   }, 10000);
 
-  it("drops a queued event whose project was deleted", async () => {
-    const connection = await connectTestNats();
-    const id = crypto.randomUUID();
-    const [projectId, appId] = [crypto.randomUUID(), crypto.randomUUID()];
-    const digest = {
-      eventId: id,
-      fingerprint: "gone",
-      title: "gone",
-      culprit: null,
-      level: "error",
-      type: "error",
-      release: null,
-      environment: null,
-      user: null,
-      tags: {},
-    };
-    try {
-      const { seq } = await makeEventPublisher(() => jetstream(connection))(
-        {
-          id,
-          projectId,
-          appId,
-          envelopeHeader: "{}",
-          envelopeItems: "[]",
-          receivedAt: new Date().toISOString(),
-          issueEvents: JSON.stringify([digest]),
-        },
+  it("counts a project's events of the last 24 hours at most", async () => {
+    const projectId = crypto.randomUUID();
+    const daysAgo = (days: number) =>
+      new Date(Date.now() - days * 86_400_000).toISOString();
+    await eventsDAO.insert(
+      [daysAgo(2), daysAgo(0.5)].map((receivedAt) => ({
+        id: crypto.randomUUID(),
         projectId,
-        appId,
-      );
-      await waitForConsumerAck(STREAM_CONSUMERS.events, seq);
-    } finally {
-      await connection.close();
-    }
-    expect(await eventsDAO.findById(id)).toBeUndefined();
-  });
-
-  it("serves project stats while ClickHouse is down", async () => {
-    const project = (await (
-      await apiRequest("POST", "/api/projects", { name: "No CH" })
-    ).json()) as { id: string };
-    spyOn(eventsDAO, "projectStats").mockRejectedValueOnce(new Error("down"));
-    const stats = await apiRequest("GET", `/api/projects/${project.id}/stats`);
-    expect(stats.status).toBe(200);
-    expect(await stats.json()).toEqual({
-      flags: 0,
-      openIssues: [],
-      events: [],
-    });
-  });
-});
-
-describe("Versioned cache", () => {
-  it("serves a filled value until the root is forgotten", async () => {
-    const root = `test:${crypto.randomUUID()}`;
-    await cached(root, { value: async () => "first" });
-    expect((await cached(root, { value: async () => "second" })).value).toBe(
-      "first",
+        appId: crypto.randomUUID(),
+        envelopeHeader: "{}",
+        envelopeItems: "[]",
+        release: "",
+        receivedAt,
+      })),
     );
-    await forget(root);
-    expect((await cached(root, { value: async () => "second" })).value).toBe(
-      "second",
+    // An older `since` counts from 24 hours ago: the 2-day-old event is out.
+    expect(await eventsDAO.countProjectEvents(projectId, daysAgo(3))).toEqual(
+      { count: 1 },
     );
+    expect(
+      await eventsDAO.countProjectEvents(projectId, daysAgo(0.25)),
+    ).toEqual({ count: 0 });
   });
 
-  it("keeps a slow reader's stale fill out of the new version", async () => {
-    const root = `test:${crypto.randomUUID()}`;
-    // The reader misses, then the writer commits and forgets before the
-    // reader's fill lands.
-    const slow = cached(root, {
-      value: async () => {
-        await forget(root);
-        return "stale";
-      },
-    });
-    expect((await slow).value).toBe("stale");
-    expect((await cached(root, { value: async () => "fresh" })).value).toBe(
-      "fresh",
-    );
-  });
-
-  it("never caches a miss", async () => {
-    const root = `test:${crypto.randomUUID()}`;
-    let loads = 0;
-    const load = async () => {
-      loads += 1;
-      return undefined;
-    };
-    expect(await cached(root, { value: load })).toEqual({ value: null });
-    await cached(root, { value: load });
-    expect(loads).toBe(2);
-    expect(await cachedValue(root, "value")).toBeNull();
+  it("reads app releases from ClickHouse", async () => {
+    expect(await eventsDAO.appReleases(crypto.randomUUID(), [])).toEqual([]);
+    expect(
+      await eventsDAO.appReleases(crypto.randomUUID(), [crypto.randomUUID()]),
+    ).toEqual([]);
   });
 });

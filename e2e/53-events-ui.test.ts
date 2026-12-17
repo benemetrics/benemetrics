@@ -80,12 +80,12 @@ describe("Events list UI", () => {
   }, 30000);
 
   it("narrows the list with the level filter", async () => {
-    expect(await clickText(view, "error")).toBe(true);
+    expect(await clickText(view, "Error")).toBe(true);
     // The transaction row is filtered out; the error stays.
     expect(await waitForTextGone(view, TRANSACTION_NAME)).toBe(true);
     expect(await bodyText(view)).toContain(ERROR_MESSAGE);
 
-    expect(await clickText(view, "all")).toBe(true);
+    expect(await clickText(view, "All")).toBe(true);
     await waitForTextInUI(view, TRANSACTION_NAME);
   }, 30000);
 });

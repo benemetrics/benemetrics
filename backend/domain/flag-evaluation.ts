@@ -85,6 +85,11 @@ function bucketFor(flagKey: string, targetingKey: string): number {
     hash ^= input.charCodeAt(i);
     hash = Math.imul(hash, 0x01000193);
   }
+  hash ^= hash >>> 16;
+  hash = Math.imul(hash, 0x85ebca6b);
+  hash ^= hash >>> 13;
+  hash = Math.imul(hash, 0xc2b2ae35);
+  hash ^= hash >>> 16;
   // Permille buckets: 1-decimal weights ("1 in 250" → 0.4) only resolve
   // truthfully below 1% on a 0–999 range. Re-bucketing reshuffles users
   // across arms once, but the per-arm shares stay the same.
@@ -205,6 +210,7 @@ export function evaluateMany(
       exposures.push({
         projectId: flag.projectId,
         flagId: flag.id,
+        measurementVersion: flag.measurementVersion,
         variantKey: result.variantKey,
         userId: targetingKey,
       });
@@ -216,7 +222,10 @@ export function evaluateMany(
       metadata: { flagType: flag.type },
     });
   }
-  if (exposures.length > 0) metrics.push(TOPICS.FLAG_EXPOSURES, exposures);
+  if (exposures.length > 0)
+    void Promise.resolve(metrics.push(TOPICS.FLAG_EXPOSURES, exposures)).catch((error) =>
+      console.error("[flags] exposure publish failed:", error),
+    );
   return entries;
 }
 

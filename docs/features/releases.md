@@ -4,7 +4,18 @@ A release is a version string an SDK attaches to what it sends (`release` on
 an event or transaction, `attrs.release` on a session). There is no release
 table and nothing to create: a version appears on the **Releases** tab once
 the app has sent an event or a session carrying it, and leaves it when
-retention has expired all of them. Service apps have no Releases tab.
+retention has expired all of them. Service apps have no Releases tab. An
+accepted envelope with multiple event or transaction items stores each as its
+own event so each item's release is retained; non-event items stay with the
+first event.
+
+Event storage includes the app in its replacement key, so identical event IDs
+received at the same millisecond in different apps remain separate. The
+upgrade copies retained events before switching tables; events already merged
+away under the previous key cannot be recovered. During that upgrade, pause
+retention changes and app or project purge jobs: they can otherwise modify
+the old table while it is being copied. Incoming events remain queued while
+the ClickHouse ingestion source is detached.
 
 A version is kept only when it is a string of 1–200 characters with no `"`
 and no control characters (`validRelease`); anything else counts as no
@@ -13,12 +24,16 @@ query `release:"<version>"`.
 
 ## What the page shows
 
-`GET /api/apps/:id/releases` returns the 100 releases first seen most recently,
-newest first. Per release:
+`GET /api/apps/:id/releases` returns `{ data, nextCursor }`: releases first
+seen most recently, ordered by first-seen time and then version, newest first.
+`limit` defaults to 20 and is at most 100; pass `nextCursor` as `cursor` to
+read the next page. There is no limit on how many releases an app can have.
+The page loads more on demand. A late event or retention can change a release's
+first-seen time between requests, so pagination is not a snapshot. Per release:
 
 | Field                  | Where it comes from                                                                         |
 | ---------------------- | ------------------------------------------------------------------------------------------- |
-| `firstSeen`/`lastSeen` | Earliest and latest event or `session_total` sample with that version.                      |
+| `firstSeen`/`lastSeen` | Earliest and latest event or session sample with that version.                      |
 | `eventCount`           | Distinct events with that version (any type: errors, transactions…).                        |
 | `trend`                | Events per hour over the last 24 hours; the frontend fills empty hours with 0.              |
 | `issueCount`           | Issues with an event in that release that still exist in Postgres.                          |
@@ -29,22 +44,30 @@ newest first. Per release:
 | `environments`         | Distinct non-empty `environment` values the SDK sent on the release's issue events, sorted. |
 | `userCount`            | Distinct users on the release's issue events, shown as "affected users": not all users.      |
 | `replayCount`          | Distinct replays linked from the release's issue events.                                    |
-| `sessionCount`         | Sessions started (`init`) with that version.                                                |
-| `crashedSessionCount`  | Session updates with status `crashed`. `abnormal` is not a crash.                           |
+| `sessionCount`         | Distinct started session IDs, plus pre-aggregated server-mode session totals.                |
+| `crashedSessionCount`  | Distinct crashed session IDs, plus pre-aggregated server-mode crashes. `abnormal` is not a crash. |
 
-The page splits releases into **active** (last seen within 3 days) and
-**dead**, and shows crash-free sessions per release that has sessions. Active
+The page splits loaded releases into **active** (last seen within 3 days) and
+**dead**, and shows crash-free sessions per release that has started sessions. A crash-only release remains visible, but its crash-free percentage is unavailable until a session start is recorded.
+`GET /api/apps/:id/releases/totals` independently returns the active and dead
+counts and total events across all releases, used for the cards and event
+shares even before all pages are loaded. Active
 releases carry a pill per environment; a release with only sessions has none,
 since sessions record no environment.
 
 `GET /api/apps/:id/releases` runs one ClickHouse statement (the list, joined
 to the issue, session and trend aggregates of the listed releases only) and
-one Postgres query for the state of the issues it found.
+one Postgres query for the state of the issues it found. The release page CTE
+is materialized once per request. ClickHouse aggregate projections hold exact
+distinct event states and first/last timestamps per release, plus hourly event
+states for the trend; they add storage and ingest work. The results still need
+aggregation and sorting before pagination. Materialized CTEs require ClickHouse
+26.11.20.21, the version pinned in the bundled deployment configurations.
 
 ## App crash-free sessions
 
 An app's crash-free figure is the share of sessions without a crash over its
-**active** releases: those with an event or a session start in the last 3
+**active** releases: those with an event or a session update in the last 3
 days, the same rule the page uses. A dead release's sessions no longer count,
 so an old, quiet release cannot hide a new one that crashes; an active
 release counts all its retained sessions. Sessions sent without a release
@@ -58,12 +81,17 @@ It shows in three places, all from the same definition:
   send no sessions. The pill is hidden while the app has no sessions.
 - The **Crash-free** card on this page, from the same layout request (no
   request of its own).
-- Each app's card on the project overview, from `GET /api/projects/:id/stats`,
+- Each app's card on the project overview, from `GET /api/projects/:id/releases?appIds=`,
   which also returns the app's events per hour over the last 24 hours for the
-  card's sparkline.
+  card's sparkline, for the current page of apps.
 
 The browser turns the counts into a percentage and fills the hours without
-events with 0.
+events with 0. Individual session updates carrying a session ID are deduplicated
+by ID within each release, including in the app-wide totals. The project overview
+uses the same first-seen and version ordering as the releases page. An update without a session ID remains an aggregate
+count because there is no stable identity to deduplicate. Older aggregate
+samples also remain as recorded; their individual session IDs were not stored,
+so duplicate updates in those samples cannot be corrected retroactively.
 
 ## New and regressed issues
 

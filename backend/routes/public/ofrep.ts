@@ -180,15 +180,15 @@ export const trackRoutes = new Elysia({ prefix: "/benemetrics/flags" })
       const exposure = {
         projectId,
         flagId: flag.id,
+        measurementVersion: flag.measurementVersion,
         variantKey: result.variantKey,
         userId: body.userId,
       } satisfies FlagExposureEvent;
-      metrics.push(TOPICS.FLAG_EXPOSURES, exposure);
-      metrics.push(TOPICS.FLAG_METRICS, {
+      await Promise.all([metrics.push(TOPICS.FLAG_EXPOSURES, exposure), metrics.push(TOPICS.FLAG_METRICS, {
         ...exposure,
         metricName: body.metric,
         value: body.value ?? 1,
-      } satisfies FlagMetricEvent);
+      } satisfies FlagMetricEvent)]);
       return {
         flagKey: body.flagKey,
         variantKey: result.variantKey,

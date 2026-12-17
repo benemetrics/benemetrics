@@ -5,11 +5,10 @@
 import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
 import { unzipSync } from "fflate";
-import { sourceMapDAO } from "db/dao/source-maps";
-import { sourceMapChunkDAO } from "db/dao/source-maps/chunks";
 import { appSdkDAO } from "db/dao/apps";
 import { cached, keys } from "../../cache";
-import { mapsFromBundle } from "../../source-maps";
+import { objectStore } from "../../object-store";
+import { mapsFromBundle, storeSourceMaps } from "../../source-maps";
 import {
   ingestLimits,
   readBytesCapped,
@@ -127,7 +126,10 @@ export const sourceMapUploadRoutes = new Elysia({
         // The part is named by the checksum of its uncompressed bytes.
         if (Bun.SHA1.hash(bytes, "hex") !== part.name)
           return status(400, { error: "Chunk checksum mismatch" });
-        await sourceMapChunkDAO.store(appId, part.name, bytes);
+        await objectStore().write(
+          `sourcemaps/chunks/${appId}/${part.name}`,
+          bytes,
+        );
       }
       return status(200, "");
     },
@@ -138,7 +140,8 @@ export const sourceMapUploadRoutes = new Elysia({
     async ({ request, appId }) => {
       const body = arktype({
         checksum: "string",
-        chunks: "string[]",
+        // SHA-1 checksums only: each names an object key.
+        chunks: arktype(/^[0-9a-f]{40}$/).array(),
         "version?": "string",
         "dist?": "string",
       })(await readJson(request));
@@ -147,14 +150,26 @@ export const sourceMapUploadRoutes = new Elysia({
       if (body.chunks.length * CHUNK_BYTES > REQUEST_BYTES)
         return assembleError(`Bundles are limited to ${REQUEST_BYTES} bytes`);
 
-      await sourceMapChunkDAO.pruneStale();
-      const stored = await sourceMapChunkDAO.load(appId, body.chunks);
-      const missingChunks = [...new Set(body.chunks).difference(stored)];
+      // Chunks are kept until the bucket lifecycle expires them (a day):
+      // the CLI calls assemble again after an "ok", and that call must
+      // succeed too.
+      const store = objectStore();
+      const chunks = await Promise.all(
+        body.chunks.map((sum) =>
+          store
+            .file(`sourcemaps/chunks/${appId}/${sum}`)
+            .bytes()
+            .catch((error) => {
+              if (error?.code !== "NoSuchKey") throw error;
+            }),
+        ),
+      );
+      const missingChunks = [
+        ...new Set(body.chunks.filter((_, index) => !chunks[index])),
+      ];
       if (missingChunks.length) return { state: "not_found", missingChunks };
 
-      // Chunks are kept until they age out: the CLI calls assemble again
-      // after an "ok", and that call must succeed too.
-      const bundle = Buffer.concat(body.chunks.map((sum) => stored.get(sum)!));
+      const bundle = Buffer.concat(chunks as Uint8Array[]);
       if (Bun.SHA1.hash(bundle, "hex") !== body.checksum)
         return assembleError("Bundle checksum mismatch");
 
@@ -172,12 +187,11 @@ export const sourceMapUploadRoutes = new Elysia({
 
       const maps = mapsFromBundle(
         files,
-        appId,
         body.version || null,
         body.dist || null,
       );
       if (typeof maps === "string") return assembleError(maps);
-      for (const map of maps) await sourceMapDAO.create(map);
+      await storeSourceMaps(appId, maps);
       return { state: "ok", missingChunks: [] };
     },
     { parse: "none" },

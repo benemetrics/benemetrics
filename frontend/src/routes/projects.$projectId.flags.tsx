@@ -20,7 +20,7 @@ import { Segments } from "@/components/segments";
 import { ConfirmAction } from "@/components/confirm-action";
 import { useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
-import { api } from "@/lib/api";
+import { abortable, call, client } from "@/lib/client";
 import { useProjectFlags, useFlagResults, useFlagWinners } from "@/hooks/use-flags";
 import { useResource } from "@/hooks/use-resource";
 import { useCursorList } from "@/hooks/use-cursor-list";
@@ -32,7 +32,6 @@ import {
   toBackendVariants,
   toSegmentView,
   type BackendFlag,
-  type BackendSegment,
   type FlagView,
 } from "@/lib/flag-view";
 import { SplitBar, armColors } from "@/components/traffic-split";
@@ -55,17 +54,27 @@ export default function FlagsPage() {
     const timer = setTimeout(() => setSearch(q.trim()), 250);
     return () => clearTimeout(timer);
   }, [q]);
-  const flagQuery = new URLSearchParams({
-    ...(filter === "all" ? {} : { status: filter }),
-    ...(search ? { search } : {}),
-  });
-  const flags = useCursorList<BackendFlag>(
-    `/api/projects/${projectId}/feature-flags?${flagQuery}`,
+  const flags = useCursorList(
+    (page, signal) =>
+      call(
+        client.api.projects({ projectId })["feature-flags"].get({
+          query: { ...page, ...(filter !== "all" && { status: filter }), ...(search && { search }) },
+          ...abortable(signal),
+        }),
+      ),
+    [projectId, filter, search],
     (flag) => flag.id,
     50,
   );
-  const segments = useCursorList<BackendSegment>(
-    `/api/projects/${projectId}/feature-flags/segments`,
+  const segments = useCursorList(
+    (page, signal) =>
+      call(
+        client.api.projects({ projectId })["feature-flags"].segments.get({
+          query: page,
+          ...abortable(signal),
+        }),
+      ),
+    [projectId],
     (segment) => segment.id,
     100,
   );
@@ -89,9 +98,11 @@ export default function FlagsPage() {
   const attached = useResource(
     async (signal) => ({
       flagId: selectedFlag!.id,
-      groups: await api.get<BackendSegment[]>(
-        `/api/projects/${projectId}/feature-flags/${selectedFlag!.id}/segments`,
-        signal,
+      groups: await call(
+        client.api
+          .projects({ projectId })
+          ["feature-flags"]({ id: selectedFlag!.id })
+          .segments.get(abortable(signal)),
       ),
     }),
     [projectId, selectedFlag?.id, selectedFlag?.updatedAt],
@@ -177,11 +188,11 @@ export default function FlagsPage() {
   const saveGroups = async (flag: FlagView, ids: string[]) => {
     setSavingGroups(true);
     try {
-      const updated = await api.patch<BackendFlag>(
-        `/api/projects/${project.id}/feature-flags/${flag.flagId}`,
-        {
-          segments: ids,
-        },
+      const updated = await call(
+        client.api
+          .projects({ projectId: project.id })
+          ["feature-flags"]({ id: flag.flagId })
+          .patch({ type: flag.type, segments: ids }),
       );
       updateFlag(updated);
     } catch (cause) {
@@ -193,13 +204,17 @@ export default function FlagsPage() {
 
   const giveAll = (flag: FlagView, index: number) =>
     run(
-      api
-        .patch<BackendFlag>(`/api/projects/${project.id}/feature-flags/${flag.flagId}`, {
-          variants: toBackendVariants(
-            flag.variants.map((v, j) => ({ ...v, weight: j === index ? 100 : 0 })),
-          ),
-        })
-        .then(updateFlag),
+      call(
+        client.api
+          .projects({ projectId: project.id })
+          ["feature-flags"]({ id: flag.flagId })
+          .patch({
+            type: flag.type,
+            variants: toBackendVariants(
+              flag.variants.map((v, j) => ({ ...v, weight: j === index ? 100 : 0 })),
+            ),
+          }),
+      ).then(updateFlag),
       `Everyone in the attached groups now gets ${flag.variants[index]?.key}`,
       "Could not update split",
     );
@@ -208,28 +223,33 @@ export default function FlagsPage() {
     const variants = toBackendVariants(input.variants);
     const value = encodeDefaultValue(input.type, input.defaultValue);
     if (existing) {
-      const updated = await api.patch<BackendFlag>(
-        `/api/projects/${project.id}/feature-flags/${existing.flagId}`,
-        {
-          description: input.description,
-          value,
-          variants,
-          segments: input.groups ?? existing.groups,
-          primaryMetric: input.primaryMetric,
-        },
+      const updated = await call(
+        client.api
+          .projects({ projectId: project.id })
+          ["feature-flags"]({ id: existing.flagId })
+          .patch({
+            type: existing.type,
+            description: input.description,
+            value,
+            variants,
+            segments: input.groups ?? existing.groups,
+            primaryMetric: input.primaryMetric,
+          }),
       );
       updateFlag(updated);
       toast.success("Flag saved");
     } else {
-      const created = await api.post<{ id: string }>(`/api/projects/${project.id}/feature-flags`, {
-        key: input.key,
-        description: input.description,
-        type: input.type,
-        value,
-        variants,
-        segments: input.groups ?? [],
-        primaryMetric: input.primaryMetric,
-      });
+      const created = await call(
+        client.api.projects({ projectId: project.id })["feature-flags"].post({
+          key: input.key,
+          description: input.description,
+          type: input.type,
+          value,
+          variants,
+          segments: input.groups ?? [],
+          primaryMetric: input.primaryMetric,
+        }),
+      );
       setSelected(created.id);
       toast.success("Flag created");
       reload();
@@ -242,7 +262,12 @@ export default function FlagsPage() {
       <Crumbs
         items={[
           { label: "projects", to: "/" },
-          { label: project.name, to: "/projects/$projectId", params: { projectId } },
+          {
+            label: project.name,
+            to: "/projects/$projectId",
+            params: { projectId },
+            state: project,
+          },
           { label: "flags" },
         ]}
       />
@@ -294,7 +319,8 @@ export default function FlagsPage() {
             onSaved={(updated) => {
               segments.setRows((rows) =>
                 rows.map((row) =>
-                  row.id === updated.id ? { ...updated, flagCount: row.flagCount } : row,
+                  // A saved segment comes back without its flag count: keep it.
+                  row.id === updated.id ? { ...row, ...updated } : row,
                 ),
               );
               attached.mutate((current) => ({
@@ -428,14 +454,12 @@ export default function FlagsPage() {
             onGroups={(ids) => void saveGroups(f, ids)}
             onStatus={(s) =>
               void run(
-                api
-                  .post<BackendFlag>(
-                    `/api/projects/${project.id}/feature-flags/${f.flagId}/status`,
-                    {
-                      status: s,
-                    },
-                  )
-                  .then(updateFlag),
+                call(
+                  client.api
+                    .projects({ projectId: project.id })
+                    ["feature-flags"]({ id: f.flagId })
+                    .status.post({ status: s }),
+                ).then(updateFlag),
                 `${f.key} is now ${s}`,
                 "Could not update the status",
               )
@@ -454,7 +478,12 @@ export default function FlagsPage() {
         onConfirm={() =>
           remove &&
           run(
-            api.delete(`/api/projects/${project.id}/feature-flags/${remove.flagId}`).then(() => {
+            call(
+              client.api
+                .projects({ projectId: project.id })
+                ["feature-flags"]({ id: remove.flagId })
+                .delete(),
+            ).then(() => {
               setRemove(null);
               setSelected(null);
               reload();
@@ -473,17 +502,15 @@ export default function FlagsPage() {
         onConfirm={() =>
           promote &&
           run(
-            api
-              .post<BackendFlag>(
-                `/api/projects/${project.id}/feature-flags/${promote.flag.flagId}/promote`,
-                {
-                  key: promote.key,
-                },
-              )
-              .then((updated) => {
-                updateFlag(updated);
-                setPromote(null);
-              }),
+            call(
+              client.api
+                .projects({ projectId: project.id })
+                ["feature-flags"]({ id: promote.flag.flagId })
+                .promote.post({ key: promote.key }),
+            ).then((updated) => {
+              updateFlag(updated);
+              setPromote(null);
+            }),
             "Winner promoted",
             "Could not promote winner",
           )

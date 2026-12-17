@@ -1,189 +1,188 @@
-import { db, type DbConn } from "db";
-import { apps } from "db/schema/apps";
-import { projects } from "db/schema/project";
+import { db } from "db";
 import {
   permissionGrantPublicFields,
   permissionGrants,
-  permissionRules,
-  permissionsRulesProjects,
   permissionsGrantsProjects,
   type PermissionGrantInsert,
 } from "db/schema/permissions";
-import { and, desc, eq, inArray, lt } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
+import { activeProjects } from "db/schema/project";
 import { cursorLimit } from "../cursor";
-import { one, whereNotNull } from "db/utils";
-
-async function projectsByGrant(
-  grantIds: string[],
-  conn: DbConn = db,
-): Promise<Map<string, string[]>> {
-  const byGrant = new Map<string, string[]>();
-  if (grantIds.length === 0) return byGrant;
-  for (const row of await conn
-    .select({
-      grantId: permissionsGrantsProjects.permissionGrantId,
-      projectId: permissionsGrantsProjects.projectId,
-    })
-    .from(permissionsGrantsProjects)
-    .where(inArray(permissionsGrantsProjects.permissionGrantId, grantIds))) {
-    const list = byGrant.get(row.grantId);
-    if (list) list.push(row.projectId);
-    else byGrant.set(row.grantId, [row.projectId]);
-  }
-  return byGrant;
-}
-
-async function setProjects(
-  grantId: string,
-  projectIds: string[],
-  conn: DbConn = db,
-): Promise<void> {
-  await conn
-    .delete(permissionsGrantsProjects)
-    .where(eq(permissionsGrantsProjects.permissionGrantId, grantId));
-  if (projectIds.length === 0) return;
-  await conn.insert(permissionsGrantsProjects).values(
-    projectIds.map((projectId) => ({
-      permissionGrantId: grantId,
-      projectId,
-    })),
-  );
-}
+import { requiredRow, whereNotNull } from "db/utils";
 
 export const permissionGrantDAO = {
-  create: async (input: PermissionGrantInsert & { projectIds?: string[] }) =>
-    db.transaction(async (tx) => {
-      const { projectIds, ...values } = input;
-      const row = one(
-        await tx
+  create: (input: PermissionGrantInsert & { projectIds?: string[] }) => {
+    const { projectIds = [], ...values } = input;
+    const grant = db
+      .$with("saved")
+      .as(
+        db
           .insert(permissionGrants)
           .values(values)
           .returning(permissionGrantPublicFields),
       );
-      const ids = projectIds ?? [];
-      await setProjects(row.id, ids, tx);
-      return { ...row, projectIds: ids };
-    }),
-
-  list: async (options?: { cursor?: string; limit?: number }) => {
-    const data = await db
-      .select(permissionGrantPublicFields)
-      .from(permissionGrants)
-      .where(whereNotNull(lt, permissionGrants.id, options?.cursor))
-      .orderBy(desc(permissionGrants.id))
-      .limit(cursorLimit(options?.limit));
-
-    const projects = await projectsByGrant(data.map((row) => row.id));
-    return data.map((row) => ({
-      ...row,
-      projectIds: projects.get(row.id) ?? [],
-    }));
+    const links = db.$with("links").as(
+      db.insert(permissionsGrantsProjects).select(
+        db
+          .select({
+            permissionGrantId: sql<string>`${grant.id}`.as(
+              "permission_grant_id",
+            ),
+            projectId: sql<string>`unnest(${sql.param(projectIds)}::uuid[])`.as(
+              "project_id",
+            ),
+          })
+          .from(grant),
+      ),
+    );
+    return db
+      .with(grant, links)
+      .select()
+      .from(grant)
+      .then((rows) => ({ ...requiredRow(rows[0]), projectIds }));
   },
 
-  update: async (
-    id: string,
-    data: Partial<PermissionGrantInsert> & { projectIds?: string[] },
+  /**
+   * Every grant whose identity starts with `prefix` (case-insensitive; empty
+   * matches all), in identity order, a page at a time from the search
+   * index; the cursor is the last row's id and identity. A range of the
+   * index, as for the project search (projectDAO.search). Each row carries
+   * its number of links and its first 8 linked projects named, in
+   * link-index order (project id). Raw names in the subqueries: Drizzle
+   * drops table names from columns in a single-table select, which makes
+   * correlated references ambiguous.
+   */
+  search: (
+    prefix: string,
+    page: { cursor?: string; cursorIdentity?: string; limit?: number },
   ) =>
-    db.transaction(async (tx) => {
-      const { projectIds, ...values } = data;
-      const [row] = await tx
-        .update(permissionGrants)
-        .set({
-          ...values,
-          updatedAt: new Date().toISOString(),
-        })
-        .where(eq(permissionGrants.id, id))
-        .returning(permissionGrantPublicFields);
-      if (row && projectIds !== undefined) {
-        await setProjects(id, projectIds, tx);
-      }
-      return (
-        row && {
-          ...row,
-          projectIds:
-            projectIds ?? (await projectsByGrant([id], tx)).get(id) ?? [],
-        }
-      );
-    }),
+    db
+      .select({
+        ...permissionGrantPublicFields,
+        projectCount: sql<number>`(select count(*)::int from permission_grants_projects l
+          where l.permission_grant_id = permission_grants.id and exists (select 1 from active_projects p where p.id = l.project_id))`,
+        projects: sql<{ id: string; name: string }[]>`coalesce((
+          select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
+          from (
+            select l.project_id from permission_grants_projects l
+            where l.permission_grant_id = permission_grants.id
+              and exists (select 1 from active_projects p where p.id = l.project_id)
+            order by l.project_id limit 8
+          ) l
+          join active_projects p on p.id = l.project_id
+        ), '[]'::jsonb)`,
+      })
+      .from(permissionGrants)
+      .where(
+        sql`(lower(${permissionGrants.identityId}) collate "C", ${permissionGrants.id})
+            > (greatest(lower(${prefix}) collate "C", lower(${page.cursorIdentity ?? ""}) collate "C"),
+               ${page.cursor ?? "00000000-0000-0000-0000-000000000000"}::uuid)
+          and lower(${permissionGrants.identityId}) collate "C" < lower(${prefix}) || chr(1114111)`,
+      )
+      .orderBy(
+        sql`lower(${permissionGrants.identityId}) collate "C"`,
+        permissionGrants.id,
+      )
+      .limit(cursorLimit(page.limit)),
 
-  // Every project and app, all writable: the scope behind the admin group.
-  adminScope: async () => {
-    const [projectRows, appRows] = await Promise.all([
-      db.select({ id: projects.id }).from(projects),
-      db.select({ id: apps.id, projectId: apps.projectId }).from(apps),
-    ]);
-    return {
-      projects: projectRows.map(({ id }) => ({ id, writable: true })),
-      apps: appRows.map((app) => ({ ...app, writable: true })),
-    };
-  },
+  findById: (id: string) =>
+    db
+      .select({
+        ...permissionGrantPublicFields,
+        projectCount: sql<number>`(select count(*)::int from permission_grants_projects l
+          where l.permission_grant_id = permission_grants.id and exists (select 1 from active_projects p where p.id = l.project_id))`,
+        projects: sql<{ id: string; name: string }[]>`coalesce((
+          select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
+          from (
+            select l.project_id from permission_grants_projects l
+            where l.permission_grant_id = permission_grants.id
+              and exists (select 1 from active_projects p where p.id = l.project_id)
+            order by l.project_id limit 8
+          ) l
+          join active_projects p on p.id = l.project_id
+        ), '[]'::jsonb)`,
+      })
+      .from(permissionGrants)
+      .where(eq(permissionGrants.id, id))
+      .then(([row]) => row),
 
-  // The projects (and their apps) granted to an identity directly or through
-  // its groups; a project is writable when any link to it can write.
-  scope: async (identityId: string, userGroups: string[]) => {
-    const [grantLinks, ruleLinks] = await Promise.all([
-      db
-        .select({
-          projectId: permissionsGrantsProjects.projectId,
-          canWrite: permissionGrants.canWrite,
-        })
-        .from(permissionGrants)
-        .innerJoin(
-          permissionsGrantsProjects,
-          eq(permissionsGrantsProjects.permissionGrantId, permissionGrants.id),
-        )
-        .where(
-          and(
-            eq(permissionGrants.identityId, identityId),
-            eq(permissionGrants.isEnabled, true),
+  projects: (id: string, options?: { cursor?: string; limit?: number }) =>
+    db
+      .select({ id: activeProjects.id, name: activeProjects.name })
+      .from(permissionsGrantsProjects)
+      .innerJoin(activeProjects, eq(activeProjects.id, permissionsGrantsProjects.projectId))
+      .where(
+        and(
+          eq(permissionsGrantsProjects.permissionGrantId, id),
+          whereNotNull(
+            gt,
+            permissionsGrantsProjects.projectId,
+            options?.cursor,
           ),
         ),
-      userGroups.length > 0
-        ? db
-            .select({
-              projectId: permissionsRulesProjects.projectId,
-              canWrite: permissionRules.canWrite,
-            })
-            .from(permissionRules)
-            .innerJoin(
-              permissionsRulesProjects,
-              eq(permissionsRulesProjects.permissionRuleId, permissionRules.id),
-            )
-            .where(
-              and(
-                inArray(permissionRules.group, userGroups),
-                eq(permissionRules.isEnabled, true),
+      )
+      .orderBy(asc(permissionsGrantsProjects.projectId))
+      .limit(cursorLimit(options?.limit)),
+
+  update: (
+    id: string,
+    data: Partial<PermissionGrantInsert> & {
+      addProjectIds?: string[];
+      removeProjectIds?: string[];
+    },
+  ) => {
+    const { addProjectIds = [], removeProjectIds = [], ...values } = data;
+    const added = addProjectIds.filter(
+      (projectId) => !removeProjectIds.includes(projectId),
+    );
+    const grant = db.$with("saved").as(
+      db
+        .update(permissionGrants)
+        // updatedAt is always set, so a patch of the projects alone still
+        // returns the row the link writes hang off.
+        .set({ ...values, updatedAt: sql`now()` })
+        .where(eq(permissionGrants.id, id))
+        .returning(permissionGrantPublicFields),
+    );
+    const dropped = db
+      .$with("dropped")
+      .as(
+        db
+          .delete(permissionsGrantsProjects)
+          .where(
+            and(
+              inArray(
+                permissionsGrantsProjects.permissionGrantId,
+                db.select({ id: grant.id }).from(grant),
               ),
-            )
-        : Promise.resolve([]),
-    ]);
-    const writable = new Map<string, boolean>();
-    for (const { projectId, canWrite } of [...grantLinks, ...ruleLinks])
-      writable.set(projectId, writable.get(projectId) || canWrite);
-    const appRows =
-      writable.size > 0
-        ? await db
-            .select({ id: apps.id, projectId: apps.projectId })
-            .from(apps)
-            .where(inArray(apps.projectId, [...writable.keys()]))
-        : [];
-    return {
-      projects: [...writable].map(([id, canWrite]) => ({
-        id,
-        writable: canWrite,
-      })),
-      apps: appRows.map((app) => ({
-        ...app,
-        writable: writable.get(app.projectId)!,
-      })),
-    };
+              sql`${permissionsGrantsProjects.projectId} = any(${sql.param(removeProjectIds)}::uuid[])`,
+            ),
+          ),
+      );
+    const links = db.$with("links").as(
+      db
+        .insert(permissionsGrantsProjects)
+        .select(
+          db
+            .select({
+              permissionGrantId: sql<string>`${grant.id}`.as(
+                "permission_grant_id",
+              ),
+              projectId: sql<string>`unnest(${sql.param(added)}::uuid[])`.as(
+                "project_id",
+              ),
+            })
+            .from(grant),
+        )
+        .onConflictDoNothing(),
+    );
+    return db
+      .with(grant, dropped, links)
+      .select()
+      .from(grant)
+      .then(([row]) => row);
   },
 
-  delete: async (id: string) =>
-    db.transaction(async (tx) => {
-      await tx
-        .delete(permissionsGrantsProjects)
-        .where(eq(permissionsGrantsProjects.permissionGrantId, id));
-      await tx.delete(permissionGrants).where(eq(permissionGrants.id, id));
-    }),
+  delete: (id: string) =>
+    db.delete(permissionGrants).where(eq(permissionGrants.id, id)),
 };

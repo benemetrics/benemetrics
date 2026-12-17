@@ -4,33 +4,19 @@ import type {
   FlagResults,
   TargetingRule as BackendTargetingRule,
 } from "shared/feature-flags";
+import type { client, Data } from "@/lib/client";
 import type { Flag, FlagType, FlagValue, Segment, TargetingRule, Variant } from "@/lib/data";
 
 type BackendOperator = BackendTargetingRule["operator"];
 
-export interface BackendFlag {
-  id: string;
-  key: string;
-  description: string;
-  type: FlagType;
-  value: string;
-  variants: FeatureFlagVariant[];
-  segments: string[];
-  status: FeatureFlagStatus;
-  primaryMetric: string;
-  projectId: string;
-  updatedAt: string;
-}
+export type BackendFlag = Data<
+  ReturnType<ReturnType<typeof client.api.projects>["feature-flags"]>["patch"]
+>;
 
-export interface BackendSegment {
-  id: string;
-  projectId: string;
-  name: string;
-  description: string;
-  match?: "all" | "any";
-  rules: BackendTargetingRule[];
-  flagCount?: number;
-}
+export type BackendSegment = Omit<
+  Data<ReturnType<typeof client.api.projects>["feature-flags"]["segments"]["get"]>[number],
+  "flagCount"
+> & { flagCount?: number };
 
 export interface FlagView extends Flag {
   flagId: string;

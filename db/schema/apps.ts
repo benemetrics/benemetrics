@@ -1,17 +1,20 @@
 import {
   check,
+  boolean,
   foreignKey,
   index,
   jsonb,
   pgTable,
+  pgView,
   text,
   unique,
   uuid,
 } from "drizzle-orm/pg-core";
 import { sql, type SQL } from "drizzle-orm/sql";
+import { eq } from "drizzle-orm";
 import { isoTimestamp } from "./timestamps";
+import type { LogConfig, Platform, ScrapeConfig } from "shared/apps";
 import { projects } from "./project";
-import type { LogConfig, ScrapeConfig } from "shared/apps";
 
 export const apps = pgTable(
   "apps",
@@ -19,11 +22,14 @@ export const apps = pgTable(
     id: uuid("id")
       .default(sql`uuidv7()`)
       .primaryKey(),
-    projectId: uuid("project_id")
-      .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").notNull().references(() => projects.id),
+    active: boolean("active").notNull().default(true),
     name: text("name").notNull(),
-    platform: text("platform").notNull(),
+    platform: text("platform").$type<Platform>().notNull(),
+    allowedOrigins: text("allowed_origins")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
     publicKey: uuid("public_key")
       .default(sql`gen_random_uuid()`)
       .notNull()
@@ -34,13 +40,21 @@ export const apps = pgTable(
       .$onUpdate(() => sql`now()`),
   },
   (t) => [
-    index().on(t.projectId),
+    index().on(t.projectId, t.id),
     unique().on(t.id, t.platform),
     check(
       "apps_platform",
       sql`${t.platform} in ('frontend', 'backend', 'mobile', 'service')`,
     ),
+    check(
+      "apps_allowed_origins_frontend",
+      sql`${t.platform} = 'frontend' or cardinality(${t.allowedOrigins}) = 0`,
+    ),
   ],
+);
+
+export const activeApps = pgView("active_apps").as((qb) =>
+  qb.select().from(apps).where(eq(apps.active, true)),
 );
 
 export const appServices = pgTable(
@@ -82,7 +96,7 @@ export const appSdks = pgTable(
   ],
 );
 
-export const hexKey = (key: SQL | typeof apps.publicKey) =>
+export const hexKey = (key: SQL | typeof apps.publicKey | typeof activeApps.publicKey) =>
   sql<string>`replace(${key}::text, '-', '')`;
 
 export const appPublicFields = {
@@ -90,6 +104,7 @@ export const appPublicFields = {
   name: apps.name,
   projectId: apps.projectId,
   platform: apps.platform,
+  allowedOrigins: apps.allowedOrigins,
   publicKey: hexKey(apps.publicKey),
   updatedAt: apps.updatedAt,
 };

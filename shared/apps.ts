@@ -1,8 +1,18 @@
 import { type as arktype } from "arktype";
+import { originOf, platforms } from "./origin";
 
-export const platforms = ["frontend", "backend", "mobile", "service"] as const;
-export type Platform = (typeof platforms)[number];
+export type { Platform } from "./origin";
+
 export const appPlatform = arktype.enumerated(...platforms);
+
+export const allowedOriginsSchema = arktype("string")
+  .narrow(
+    (value, ctx) =>
+      originOf(value) === value ||
+      ctx.mustBe("a web origin as a browser sends it, such as https://example.com"),
+  )
+  .array()
+  .atMostLength(50);
 
 export const logConfigSchema = arktype({
   format: "'json' | 'logfmt' | 'regex'",

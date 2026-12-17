@@ -1,11 +1,31 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError } from "@/lib/api";
+import { ApiError } from "@/lib/api";
+import { abortable, call, client } from "@/lib/client";
+import type { Level } from "@/lib/data";
 import type { StoredEventRecord } from "@/lib/event-view";
+import { useResource } from "@/hooks/use-resource";
 
 const EVENT_PAGE_SIZE = 20;
 
-/** `filter` is the query string of the list filters (since, until, level). */
-export function useAppEvents(appId: string | undefined, filter: string, enabled = true) {
+export function useEvent(appId: string | undefined, eventId: string | undefined) {
+  return useResource<StoredEventRecord>(
+    (signal) =>
+      call(
+        client.api
+          .apps({ appId: appId! })
+          .events({ eventId: encodeURIComponent(eventId!) })
+          .get(abortable(signal)),
+      ),
+    [appId, eventId],
+    { enabled: !!appId && !!eventId, fallbackError: "Failed to load the event." },
+  );
+}
+
+export function useAppEvents(
+  appId: string | undefined,
+  filter: { since?: string; until?: string; level?: Level },
+  enabled = true,
+) {
   const [events, setEvents] = useState<StoredEventRecord[]>([]);
   const [notFound, setNotFound] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -33,11 +53,12 @@ export function useAppEvents(appId: string | undefined, filter: string, enabled 
     setLoading(true);
     setError(null);
     setNotFound(false);
-    void api
-      .get<{ data: StoredEventRecord[] }>(
-        `/api/apps/${appId}/events?limit=${EVENT_PAGE_SIZE}&${filter}`,
-        controller.signal,
-      )
+    void call(
+      client.api.apps({ appId }).events.get({
+        query: { limit: EVENT_PAGE_SIZE, ...filter },
+        ...abortable(controller.signal),
+      }),
+    )
       .then((page) => {
         if (!alive) return;
         setEvents(page.data);
@@ -57,7 +78,7 @@ export function useAppEvents(appId: string | undefined, filter: string, enabled 
       alive = false;
       controller.abort();
     };
-  }, [appId, filter, enabled, reloadKey]);
+  }, [appId, filter.since, filter.until, filter.level, enabled, reloadKey]);
 
   const loadMore = useCallback(async () => {
     if (!appId || !hasMore || loadingMore) return;
@@ -65,8 +86,15 @@ export function useAppEvents(appId: string | undefined, filter: string, enabled 
     if (!last) return;
     setLoadingMore(true);
     try {
-      const page = await api.get<{ data: StoredEventRecord[] }>(
-        `/api/apps/${appId}/events?limit=${EVENT_PAGE_SIZE}&cursor=${encodeURIComponent(last.id)}&${filter}`,
+      const page = await call(
+        client.api.apps({ appId }).events.get({
+          query: {
+            limit: EVENT_PAGE_SIZE,
+            cursor: last.id,
+            before: last.receivedAt,
+            ...filter,
+          },
+        }),
       );
       setEvents((current) => [...current, ...page.data]);
       setHasMore(page.data.length === EVENT_PAGE_SIZE);
@@ -75,11 +103,12 @@ export function useAppEvents(appId: string | undefined, filter: string, enabled 
     } finally {
       setLoadingMore(false);
     }
-  }, [appId, filter, events, hasMore, loadingMore]);
+  }, [appId, filter.since, filter.until, filter.level, events, hasMore, loadingMore]);
 
+  // Adds a live event on top, once.
   const prepend = useCallback((record: StoredEventRecord) => {
     setEvents((current) =>
-      current.some((event) => event.id === record.id) ? current : [record, ...current],
+      current.some((event) => event.id === record.id && event.receivedAt === record.receivedAt) ? current : [record, ...current],
     );
   }, []);
 

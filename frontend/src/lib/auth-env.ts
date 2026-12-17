@@ -1,6 +1,7 @@
-// Placeholder for the public OIDC settings. The bundler plugin
-// (frontend/auth-env-plugin.ts, wired through bunfig [serve.static]) replaces
-// this module's contents with the compiled env at bundle time — only those
-// public variable names ever reach the browser bundle, never secrets.
 const authEnv: Record<string, string | undefined> = {};
+if (typeof document !== "undefined") {
+  for (const element of document.querySelectorAll<HTMLMetaElement>('meta[data-oidc]')) {
+    authEnv[element.name] = element.content;
+  }
+}
 export default authEnv;

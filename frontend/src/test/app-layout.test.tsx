@@ -177,3 +177,18 @@ it("shows the app's crash-free sessions beneath its name, SDK apps only", async 
   expect(screen.queryByText(/crash-free/)).toBeNull();
   expect(requested).not.toContain("/api/apps/s1/crash-free");
 });
+
+it("hands the project it already loaded to the project page through the breadcrumb", async () => {
+  const router = createMemoryRouter(
+    [
+      { path: "/projects/:projectId/apps/:appId", element: <AppLayout /> },
+      { path: "/projects/:projectId", element: <p>project page</p> },
+    ],
+    { initialEntries: ["/projects/p/apps/a1"] },
+  );
+  render(<RouterProvider router={router} />);
+
+  fireEvent.click(await screen.findByRole("link", { name: "project" }));
+  await screen.findByText("project page");
+  expect(router.state.location.state).toEqual(routes["GET /api/projects/p"]);
+});

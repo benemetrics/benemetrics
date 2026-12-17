@@ -2,9 +2,9 @@ import { Save } from "lucide-react";
 import { useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { toast } from "sonner";
-import { api } from "@/lib/api";
+import { call, client } from "@/lib/client";
 import type { ScrapeConfig } from "shared/apps";
-import type { AppOutlet, AppService } from "@/hooks/use-apps";
+import type { AppOutlet } from "@/hooks/use-apps";
 import { Btn } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
 import { Link, useParams } from "@/components/app-link";
@@ -56,11 +56,13 @@ export default function MetricsSetupPage() {
     }
     setSaving(true);
     try {
-      const saved = await api.put<AppService>(`/api/apps/${params.appId}/scrape-config`, {
-        url,
-        frequency,
-        prefixes,
-      });
+      const saved = await call(
+        client.api.apps({ appId: params.appId })["scrape-config"].put({
+          url,
+          frequency,
+          prefixes,
+        }),
+      );
       setForm(toForm(saved.scrapeConfig));
       setDirty(false);
       updateApp(saved);
@@ -74,7 +76,7 @@ export default function MetricsSetupPage() {
   const remove = async () => {
     setSaving(true);
     try {
-      await api.delete(`/api/apps/${params.appId}/scrape-config`);
+      await call(client.api.apps({ appId: params.appId })["scrape-config"].delete());
       updateApp({ scrapeConfig: null });
       setForm(toForm(null));
       setDirty(false);

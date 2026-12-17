@@ -1,35 +1,63 @@
 import { useEffect, useState } from "react";
-import { Check, EyeOff, MonitorPlay, RotateCcw, X } from "lucide-react";
+import { Check, EyeOff, ExternalLink, RotateCcw, X } from "lucide-react";
 import { compact, type EventItem, type Issue, type IssueStatus } from "@/lib/data";
 import { timeAgoReal } from "@/lib/time";
-import { Btn, LevelBadge, Pill, ReplayBadge, formatReplayDuration } from "@/components/ui-kit";
-import { ReplaySheet } from "@/components/session-replay";
+import { Btn, LevelBadge, Pill, ReplayBadge, Skeleton, Sparkline, formatReplayDuration } from "@/components/ui-kit";
+import { ReplayCard, ReplaySheet } from "@/components/session-replay";
+import { StackTrace } from "@/components/stack-trace";
+import { buildHref, useParams } from "@/components/app-link";
+import { LINEAR_BREAKDOWNS, linearNewIssueUrl } from "@/lib/linear-link";
+import { useIssueTagBreakdown, useIssueTicket } from "@/hooks/use-issues";
+import type { Platform } from "shared/origin";
 import { cn } from "@/lib/utils";
 
 export function IssueDetail({
+  appId,
+  platform,
+  histogram,
   events,
+  selectedEventId,
   issue,
   status,
   onStatus,
   canWrite,
   onClose,
 }: {
+  appId: string | undefined;
+  platform: Platform | undefined;
+  histogram: number[] | null;
   events: EventItem[];
+  selectedEventId?: string | undefined;
   issue: Issue;
   status: IssueStatus;
   onStatus: (s: IssueStatus) => void;
   canWrite: boolean;
   onClose?: () => void;
 }) {
-  const [appOnly, setAppOnly] = useState(true);
   const [replayEvent, setReplayEvent] = useState<EventItem | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(selectedEventId ?? null);
   useEffect(() => {
-    setAppOnly(true);
-    setSelectedId(null);
-  }, [issue.id]);
+    setSelectedId(selectedEventId ?? null);
+  }, [issue.id, selectedEventId]);
   const selected = events.find((e) => e.id === selectedId) ?? events[0];
-  const frames = appOnly ? issue.frames.filter((f) => f.inApp) : issue.frames;
+  const { projectId } = useParams();
+  const { ticket, failed: ticketFailed, loading: ticketLoading } = useIssueTicket(appId, issue.id);
+  const breakdowns = platform ? LINEAR_BREAKDOWNS[platform] : [];
+  const firstRows = useIssueTagBreakdown(appId, issue.id, breakdowns[0]?.key);
+  const secondRows = useIssueTagBreakdown(appId, issue.id, breakdowns[1]?.key);
+  const tagBreakdowns = breakdowns.flatMap(({ title, column }, index) => {
+    const rows = [firstRows, secondRows][index];
+    return rows ? [{ title, column, rows }] : [];
+  });
+  const linkClass =
+    "inline-flex items-center gap-1.5 rounded-md border border-border bg-secondary px-3 py-1.5 text-sm font-medium text-secondary-foreground transition-colors hover:bg-muted";
+  const issueUrl =
+    window.location.origin +
+    buildHref("/projects/$projectId/apps/$appId/issues/$issueId", {
+      projectId,
+      appId,
+      issueId: issue.id,
+    });
 
   return (
     <div className="min-w-0 space-y-4">
@@ -63,9 +91,9 @@ export function IssueDetail({
         )}
       </div>
 
-      {canWrite && (
-        <div className="flex flex-wrap gap-2">
-          {status === "unresolved" ? (
+      <div className="flex flex-wrap gap-2">
+        {canWrite &&
+          (status === "unresolved" ? (
             <>
               <Btn variant="primary" onClick={() => onStatus("resolved")}>
                 <Check className="h-4 w-4" />
@@ -81,9 +109,26 @@ export function IssueDetail({
               <RotateCcw className="h-4 w-4" />
               Reopen
             </Btn>
-          )}
-        </div>
-      )}
+          ))}
+        {ticketLoading ? (
+          <Skeleton className="h-8 w-36" />
+        ) : (
+          <a
+            href={ticket ? ticket.url : linearNewIssueUrl(issue, issueUrl, tagBreakdowns)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={linkClass}
+          >
+            <ExternalLink className="h-4 w-4" />
+            {ticket ? ticket.identifier : "Create in Linear"}
+          </a>
+        )}
+        {ticketFailed && !ticket && (
+          <span className="self-center text-xs text-muted-foreground">
+            Couldn't check Linear for an existing ticket
+          </span>
+        )}
+      </div>
 
       <div className="grid grid-cols-2 gap-2 font-mono text-xs sm:grid-cols-4">
         {[
@@ -99,74 +144,13 @@ export function IssueDetail({
         ))}
       </div>
 
-      <section className="space-y-2">
-        <div className="flex items-center justify-between">
-          <h3 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
-            Stack trace
-          </h3>
-          <div className="flex gap-1 rounded-md bg-muted p-0.5 text-xs">
-            {(
-              [
-                ["App only", true],
-                ["Full", false],
-              ] as const
-            ).map(([l, v]) => (
-              <button
-                key={l}
-                onClick={() => setAppOnly(v)}
-                className={cn(
-                  "rounded-sm px-2 py-0.5",
-                  appOnly === v ? "bg-card shadow-sm" : "text-muted-foreground",
-                )}
-              >
-                {l}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="overflow-hidden rounded-lg border bg-code font-mono text-xs">
-          <div className="break-words border-b px-3 py-2 text-destructive">
-            {issue.type}: {issue.message}
-          </div>
-          {frames.length === 0 && (
-            <div className="px-3 py-2 text-muted-foreground">No stack trace available.</div>
-          )}
-          {frames.map((f, idx) => (
-            <div key={idx} className="border-b last:border-0">
-              <div
-                className={cn(
-                  "flex flex-wrap gap-x-2 break-all px-3 py-2",
-                  !f.inApp && "opacity-50",
-                )}
-              >
-                <span className="text-muted-foreground">at</span>
-                <span className="font-semibold text-warning">{f.fn}</span>
-                <span className="text-muted-foreground">
-                  ({f.file}:<span className="text-foreground">{f.line}</span>:{f.col})
-                </span>
-              </div>
-              {f.context && (
-                <pre className="overflow-x-auto bg-card py-1">
-                  {f.context.map((c) => (
-                    <div
-                      key={c.line}
-                      className={cn(
-                        "px-3",
-                        c.line === f.line && "bg-destructive/10 text-foreground",
-                      )}
-                    >
-                      <span className="mr-4 inline-block w-8 text-right text-muted-foreground">
-                        {c.line}
-                      </span>
-                      {c.code}
-                    </div>
-                  ))}
-                </pre>
-              )}
-            </div>
-          ))}
-        </div>
-      </section>
+      {histogram ? (
+        <Sparkline data={histogram} label="Events in the last 24 hours" className="h-12 w-full" />
+      ) : (
+        <Skeleton className="h-12 w-full" />
+      )}
+
+      <StackTrace key={issue.id} type={issue.type} message={issue.message} frames={issue.frames} />
 
       <div className="flex flex-wrap gap-1">
         {selected && (
@@ -193,26 +177,10 @@ export function IssueDetail({
       </div>
 
       {selected?.hasReplay && (
-        <section>
-          <h3 className="mb-2 font-mono text-xs uppercase tracking-wider text-muted-foreground">
-            Session replay
-          </h3>
-          <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-code p-3">
-            <div className="flex h-12 w-16 shrink-0 items-center justify-center rounded-sm border border-primary/40 bg-primary/10 text-primary">
-              <MonitorPlay className="h-5 w-5" aria-hidden />
-            </div>
-            <div className="min-w-0 flex-1 font-mono text-xs">
-              <div className="font-semibold">rrweb recording</div>
-              <div className="text-muted-foreground">
-                {selected.user} · {formatReplayDuration(selected.replayDuration)}
-              </div>
-            </div>
-            <Btn variant="primary" onClick={() => setReplayEvent(selected)}>
-              <MonitorPlay className="h-4 w-4" />
-              Watch replay
-            </Btn>
-          </div>
-        </section>
+        <ReplayCard
+          detail={`${selected.user} · ${formatReplayDuration(selected.replayDuration)}`}
+          onWatch={() => setReplayEvent(selected)}
+        />
       )}
 
       <section>
@@ -255,6 +223,8 @@ export function IssueDetail({
         open={!!replayEvent}
         onClose={() => setReplayEvent(null)}
         title={replayEvent?.title ?? ""}
+        appId={appId}
+        replayId={replayEvent?.replayId ?? null}
         meta={
           replayEvent
             ? `${replayEvent.user} · ${replayEvent.browser} · ${replayEvent.environment}`

@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
-const { cleanup, render, screen } = await import("@testing-library/react");
+const { cleanup, fireEvent, render, screen } = await import("@testing-library/react");
 const { createMemoryRouter, Outlet, RouterProvider } = await import("react-router-dom");
 const { default: ReleasesPage } = await import(
   "@/routes/projects.$projectId.apps.$appId.releases"
@@ -28,19 +28,18 @@ const release = {
 };
 // Every listed release, one active and one dead, has these session counts.
 let sessions = { sessionCount: 0, crashedSessionCount: 0 };
-globalThis.fetch = (async () =>
-  Response.json([
-    { ...release, ...sessions },
-    {
-      ...release,
-      version: "0.9.0",
-      firstSeen: tenDaysAgo,
-      lastSeen: tenDaysAgo,
-      ...sessions,
-    },
-  ])) as unknown as typeof fetch;
+let failNextPage = false;
+globalThis.fetch = (async (path: string) => {
+  if (path.endsWith("/totals")) return Response.json({ active: 1, dead: 1, eventCount: 10 });
+  if (path.includes("cursor=next") && failNextPage) {
+    failNextPage = false;
+    return Response.json({ error: "Try again" }, { status: 500 });
+  }
+  if (path.includes("cursor=next")) return Response.json({ data: [{ ...release, version: "0.9.0", firstSeen: tenDaysAgo, lastSeen: tenDaysAgo, ...sessions }], nextCursor: null });
+  return Response.json({ data: [{ ...release, ...sessions }], nextCursor: "next" });
+}) as unknown as typeof fetch;
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); failNextPage = false; });
 
 // The page sits under the app layout, which provides the app's crash-free
 // sessions.
@@ -87,18 +86,40 @@ it("shows each release's crash-free rate when it has sessions", async () => {
   show();
   expect(await screen.findByText("90%")).toBeTruthy();
   expect(screen.getByText("crash-free")).toBeTruthy();
-  expect(screen.getByText(/90% crash-free/)).toBeTruthy();
+  fireEvent.click(screen.getByText("Load more releases"));
+  expect(await screen.findByText(/90% crash-free/)).toBeTruthy();
   sessions = { sessionCount: 0, crashedSessionCount: 0 };
 });
 
 it("hides a release's crash-free rate when it has no sessions", async () => {
   show();
+  fireEvent.click(await screen.findByText("Load more releases"));
   await screen.findByText("0.9.0");
   expect(screen.queryByText(/crash-free/)).toBeNull();
 });
 
 it("names the browser tab after the app and page", async () => {
   show();
+  fireEvent.click(await screen.findByText("Load more releases"));
   await screen.findByText("0.9.0");
   expect(document.title).toBe("Checkout · Releases — benemetrics");
+});
+
+it("loads more releases on demand and keeps overall totals", async () => {
+  show();
+  expect(await screen.findByText("Load more releases")).toBeTruthy();
+  expect(screen.queryByText("0.9.0")).toBeNull();
+  fireEvent.click(screen.getByText("Load more releases"));
+  expect(await screen.findByText("0.9.0")).toBeTruthy();
+  expect(screen.queryByText("Load more releases")).toBeNull();
+});
+
+it("keeps loaded releases when a page fails and allows a retry", async () => {
+  failNextPage = true;
+  show();
+  fireEvent.click(await screen.findByText("Load more releases"));
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(screen.getAllByText("1.0.0").length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByText("Load more releases"));
+  expect(await screen.findByText("0.9.0")).toBeTruthy();
 });

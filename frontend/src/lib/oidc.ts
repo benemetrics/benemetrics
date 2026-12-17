@@ -1,4 +1,5 @@
 import * as client from "openid-client";
+import { useSyncExternalStore } from "react";
 import authEnv from "./auth-env";
 import {
   clearSession,
@@ -29,8 +30,6 @@ const ALLOW_INSECURE_HTTP = authEnv["OIDC_ALLOW_INSECURE_HTTP"] === "true";
 export const CALLBACK_PATH = "/auth/callback";
 const LOGIN_PATH = "/";
 
-let configurationPromise: Promise<client.Configuration | null> | null = null;
-
 function sessionGet(key: string): string | null {
   try {
     return typeof sessionStorage === "undefined" ? null : sessionStorage.getItem(key);
@@ -51,20 +50,18 @@ function sessionRemove(key: string): void {
   } catch {}
 }
 
-function getConfiguration(): Promise<client.Configuration | null> {
-  if (typeof window === "undefined" || typeof document === "undefined" || !ISSUER || !CLIENT_ID)
-    return Promise.resolve(null);
-  configurationPromise ??= client
-    .discovery(new URL(ISSUER), CLIENT_ID, undefined, client.None(), {
-      timeout: 10,
-      ...(ALLOW_INSECURE_HTTP ? { execute: [client.allowInsecureRequests] } : {}),
-    })
-    .catch((error: unknown) => {
-      console.error("[auth] OIDC discovery failed:", error);
-      return null;
-    });
-  return configurationPromise;
-}
+const configuration =
+  typeof window === "undefined" || typeof document === "undefined" || !ISSUER || !CLIENT_ID
+    ? null
+    : await client
+        .discovery(new URL(ISSUER), CLIENT_ID, undefined, client.None(), {
+          timeout: 10,
+          ...(ALLOW_INSECURE_HTTP ? { execute: [client.allowInsecureRequests] } : {}),
+        })
+        .catch((error: unknown) => {
+          console.error("[auth] OIDC discovery failed:", error);
+          return null;
+        });
 
 function isCallback(): boolean {
   return window.location.pathname.replace(/\/+$/, "") === CALLBACK_PATH.replace(/\/+$/, "");
@@ -172,7 +169,6 @@ async function refresh(configuration: client.Configuration): Promise<boolean> {
 }
 
 export async function bootstrapOidc(): Promise<void> {
-  const configuration = await getConfiguration();
   if (!configuration) return;
 
   try {
@@ -201,7 +197,6 @@ export async function bootstrapOidc(): Promise<void> {
 }
 
 setUnauthorizedHandler(async () => {
-  const configuration = await getConfiguration();
   if (!configuration) return false;
   if (await refresh(configuration)) return true;
   clearSession();
@@ -213,12 +208,19 @@ setUnauthorizedHandler(async () => {
   return false;
 });
 
+// The provider's own session ends too: starting a login while it lives would
+// sign the user straight back in.
 export function signOut(): void {
+  const idToken = getToken();
   clearSession();
-  void getConfiguration().then((configuration) => {
-    if (configuration) void startLogin(configuration);
-    else window.location.reload();
-  });
+  if (!configuration) return window.location.reload();
+  if (!configuration.serverMetadata().end_session_endpoint) return void startLogin(configuration);
+  window.location.assign(
+    client.buildEndSessionUrl(configuration, {
+      ...(idToken && { id_token_hint: idToken }),
+      post_logout_redirect_uri: `${window.location.origin}${LOGIN_PATH}`,
+    }).href,
+  );
 }
 
 export function currentUser(): {
@@ -228,4 +230,9 @@ export function currentUser(): {
   isAdmin: boolean;
 } {
   return { isAuthenticated: Boolean(getToken()), ...readIdTokenClaims() };
+}
+
+export function useCurrentUser() {
+  const token = useSyncExternalStore(() => () => {}, getToken, () => null);
+  return token ? currentUser() : { isAuthenticated: false, isAdmin: false, name: undefined, email: undefined };
 }

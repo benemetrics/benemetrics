@@ -15,6 +15,7 @@ const EXPOSITION = [
   "# HELP checkout_orders_total Total orders.",
   "# TYPE checkout_orders_total counter",
   'checkout_orders_total{route="/pay"} 42',
+  'checkout_orders_total{route="/cart"} 8',
   "# TYPE checkout_temp_celsius gauge",
   'checkout_temp_celsius{room="a"} 23.5',
   "",
@@ -132,8 +133,9 @@ describe("Prometheus scrape ingestion", () => {
 
   it("scrapes the fixture into the metrics series", async () => {
     await scrapeDueTargets();
+    // Both label sets of the metric are kept, not collapsed into one row.
     const orders = await series(testServer.appId, "checkout_orders_total");
-    expect(orders.points[0]?.mean).toBe(42);
+    expect(orders.points[0]).toMatchObject({ count: 2, mean: 25 });
     expect(orders.unit).toBe("none");
     expect(
       (await series(testServer.appId, "checkout_temp_celsius")).points[0]?.mean,
@@ -166,7 +168,7 @@ describe("Prometheus scrape ingestion", () => {
 
     await scrapeDueTargets();
     expect((await series(appId, "checkout_orders_total")).points[0]?.mean).toBe(
-      42,
+      25,
     );
     const temp = await fetch(
       `${testServer.baseUrl}/api/apps/${appId}/metrics/series?metric=checkout_temp_celsius&stepSeconds=60`,

@@ -64,6 +64,17 @@ describe("backend event presentation", () => {
     expect(view.environment).toBe("");
   });
 
+  it("shows a session update by its status", () => {
+    const view = toEventView(
+      record({ session: { status: "crashed", timestamp: "2026-11-12T09:00:00.000Z", attrs: { release: "1.2.0", environment: "production" } } }),
+    );
+    expect(view.title).toBe("Session crashed");
+    expect(view.level).toBe("info");
+    expect(view.hasReplay).toBe(false);
+    expect(view.release).toBe("1.2.0");
+    expect(view.timestamp).toBe("2026-11-12T09:00:00.000Z");
+  });
+
   it("treats debug levels as info", () => {
     const view = toEventView(record({ event: { level: "debug" } }));
     expect(view.level).toBe("info");

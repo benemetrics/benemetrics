@@ -3,6 +3,7 @@ import { raw, mergeParams, where, type Fragment } from "../params";
 import { chLimit } from "../cursor";
 import { metrics, type MetricSample } from "../schema/metrics";
 import { toIsoTimestamp } from "../time";
+import type { MetricStats } from "shared/metric-cards";
 
 interface MetricReadFilter {
   metric: string;
@@ -112,7 +113,7 @@ export const metricsDAO = {
   },
 
   async breakdown(
-    options: MetricReadFilter & { limit: number; total?: boolean },
+    options: MetricReadFilter & { limit: number },
   ): Promise<MetricBreakdownRow[]> {
     const filters = metricsWhere(options);
     return (
@@ -126,7 +127,7 @@ export const metricsDAO = {
         p99: number;
       }>(
         raw(
-          `SELECT ${options.total ? "''" : "dimension"} AS key,
+          `SELECT dimension AS key,
                 count() AS count,
                 avg(value) AS mean,
                 quantile(0.5)(value) AS p50,
@@ -150,6 +151,61 @@ export const metricsDAO = {
       p95: Number(row.p95),
       p99: Number(row.p99),
     }));
+  },
+
+  // One metric's stats over the window, of one dimension or of all of them;
+  // no row when there are no samples. `latest` sums the values at the last
+  // `receivedAt` (one scrape of every series); `increase` sums, per series,
+  // the rises between consecutive samples, a drop being a counter reset.
+  async stats(options: MetricReadFilter): Promise<MetricStats | undefined> {
+    const filters = metricsWhere(options);
+    const [row] = await chQuery<{
+      count: string | number;
+      mean: number;
+      p50: number;
+      p75: number;
+      p95: number;
+      p99: number;
+      latest: number;
+      increase: number;
+    }>(
+      raw(
+        `SELECT count() AS count,
+                avg(value) AS mean,
+                quantile(0.5)(value) AS p50,
+                quantile(0.75)(value) AS p75,
+                quantile(0.95)(value) AS p95,
+                quantile(0.99)(value) AS p99,
+                sumIf(value, receivedAt = lastAt) AS latest,
+                sum(step) AS increase
+           FROM (
+             SELECT value, receivedAt,
+                    max(receivedAt) OVER () AS lastAt,
+                    if(row_number() OVER series = 1, 0,
+                       if(value >= lagInFrame(value) OVER series,
+                          value - lagInFrame(value) OVER series,
+                          value)) AS step
+               FROM ${metrics.qualifiedName} FINAL
+               ${filters.sql}
+             WINDOW series AS (PARTITION BY dimension ORDER BY receivedAt
+                               ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)
+           )
+         HAVING count > 0`,
+        filters.params,
+      ),
+    );
+    return (
+      row && {
+        count: Number(row.count),
+        mean: Number(row.mean),
+        p50: Number(row.p50),
+        p75: Number(row.p75),
+        p95: Number(row.p95),
+        p99: Number(row.p99),
+        latest: Number(row.latest),
+        increase: Number(row.increase),
+      }
+    );
   },
 
   // `projectId` is the sort-key prefix: the alert sweep runs these every
@@ -200,28 +256,30 @@ export const metricsDAO = {
     return Number.isFinite(value) ? value : null;
   },
 
-  // `projectId` is the sort-key prefix: without it the read scans every
-  // project's parts.
   async listMeasurements(options: {
     projectId: string;
     appId: string;
+    prefix?: string;
     cursor?: string;
     limit?: number;
   }): Promise<string[]> {
     return (
       await chQuery<{ metric: string }>(
         raw(
-          `SELECT DISTINCT metric
-           FROM ${metrics.qualifiedName} FINAL
+          `SELECT metric
+           FROM ${metrics.qualifiedName}
           WHERE projectId = {projectId:String}
             AND appId = {appId:String}
             AND metric > {cursor:String}
-            AND metric NOT IN ('event_count', 'error_count', 'fatal_count', 'failure_rate', 'session_total', 'session_crashed')
+            AND startsWith(metric, {prefix:String})
+            AND metric NOT IN ('event_count', 'error_count', 'fatal_count', 'failure_rate', 'session_total', 'session_crashed', 'session_started_unique', 'session_crashed_unique')
+          GROUP BY metric
           ORDER BY metric ASC
           LIMIT {limit:UInt32}`,
           {
             projectId: options.projectId,
             appId: options.appId,
+            prefix: options.prefix ?? "",
             cursor: options.cursor ?? "",
             limit: chLimit(options.limit),
           },

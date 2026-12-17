@@ -91,6 +91,12 @@ export interface NatsEngineConfig {
   stream: string;
 }
 
+if (
+  process.env.NODE_ENV === "production" &&
+  !process.env.CLICKHOUSE_NATS_PASSWORD
+)
+  throw new Error("CLICKHOUSE_NATS_PASSWORD is required in production");
+
 export const natsEngineConfig: NatsEngineConfig = {
   url: readString("CLICKHOUSE_NATS_URL", "nats:4222"),
   user: readString("CLICKHOUSE_NATS_USER", "sentries-internal"),

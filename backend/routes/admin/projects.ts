@@ -2,22 +2,35 @@ import { Elysia } from "elysia";
 import { type as arktype } from "arktype";
 import { projectDAO } from "db/dao/projects";
 import { forget, keys } from "../../cache";
-import { forgetApps } from "../../auth";
-import { displayName, assertFound } from "../../domain/route-schemas";
-import { queueAppPurge } from "../../domain/app-purge";
+import { purgeDelayMs } from "../../domain/app-purge";
+import {
+  displayName,
+  assertFound,
+  projectDescription,
+} from "../../domain/route-schemas";
 import type { Admin } from ".";
 
 export const adminProjectRoutes = new Elysia<"/projects", Admin>({
   prefix: "/projects",
 })
-  .post(
-    "/",
-    async ({ body }) => {
-      const project = await projectDAO.create(body);
-      await forget(keys.scopes);
-      return project;
+  .post("/", ({ body }) => projectDAO.create(body), {
+    body: arktype({
+      name: displayName,
+      "description?": projectDescription,
+    }),
+  })
+  .get(
+    "/search",
+    ({ query: { q, ...page } }) => projectDAO.search(q ?? "", page),
+    {
+      query: arktype({
+        "q?": "string <= 200",
+        "cursor?": "string.uuid",
+        "cursorName?": "string <= 200",
+        "limit?": "string.integer.parse",
+        "source?": "string.uuid",
+      }),
     },
-    { body: arktype({ name: displayName, description: "string?" }) },
   )
   .group(
     "/:projectId",
@@ -27,27 +40,28 @@ export const adminProjectRoutes = new Elysia<"/projects", Admin>({
         .delete(
           "/",
           async ({ params: { projectId }, query }) => {
-            const gone = await projectDAO.delete(
-              projectId,
-              (gone) =>
-                query.purge === "true" &&
-                Promise.all(
-                  gone.map((app) => queueAppPurge(projectId, app.id)),
-                ),
-            );
-            await Promise.all([forgetApps(gone), forget(keys.scopes)]);
+            if (
+              await projectDAO.delete(
+                projectId,
+                query.purge === "true" ? purgeDelayMs() : undefined,
+              )
+            )
+              await Promise.all([
+                forget(keys.scopes),
+                forget(keys.flags(projectId)),
+              ]);
           },
           { query: arktype({ purge: "'true' | 'false'?" }) },
         )
         .post(
           "/duplicate",
-          async ({ params: { projectId }, body }) => {
-            const { project } = await assertFound(
-              projectDAO.duplicate(projectId, body),
-            );
-            await forget(keys.scopes);
-            return project;
+          ({ params: { projectId: sourceId }, body }) =>
+            assertFound(projectDAO.duplicate(sourceId, body)),
+          {
+            body: arktype({
+              "name?": displayName,
+              "description?": projectDescription,
+            }),
           },
-          { body: arktype({ "name?": displayName, description: "string?" }) },
         ),
   );

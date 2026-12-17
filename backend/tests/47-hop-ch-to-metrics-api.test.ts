@@ -4,12 +4,13 @@
  * Samples are seeded directly (bypassing ingestion entirely); the metrics
  * API must serve them: a bucketed series with quantiles and the auto
  * step, a dimension breakdown, and the project / app / environment
- * scopes. ClickHouse is the samples store — no ingestion involved.
+ * scopes. ClickHouse is the samples store — no ingestion involved. The
+ * routes' bounds and access are unit tested (backend/unit/metrics.test.ts).
  */
 
 import { describe, it, expect } from "bun:test";
-import { oidcProvider } from "e2e/oidc-provider";
 import { metricsDAO } from "clickhouse";
+import type { MetricStats } from "shared/metric-cards";
 import {
   ADMIN_HEADERS,
   handleFetch as fetch,
@@ -95,6 +96,42 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
     expect(point.p50).toBeCloseTo(250);
     expect(point.p95).toBeCloseTo(385);
     expect(point.p99).toBeCloseTo(397);
+  }, 20000);
+
+  it("buckets the series on an explicit stepSeconds", async () => {
+    const app = await startTestApp();
+    const base = Math.floor(Date.now() / 120_000) * 120_000 - 240_000;
+    // Two samples in the first 120s bucket, one in the next.
+    await metricsDAO.insert(
+      [10, 70, 130].map((offsetSeconds, index) => ({
+        projectId: app.projectId,
+        appId: app.appId,
+        eventId: crypto.randomUUID(),
+        metric: "duration",
+        value: (index + 1) * 100,
+        dimension: "GET /step",
+        tags: {},
+        receivedAt: new Date(base + offsetSeconds * 1000).toISOString(),
+      })),
+    );
+    const from = new Date(base).toISOString();
+    const to = new Date(base + 240_000).toISOString();
+    const response = await fetch(
+      `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/series?metric=duration&stepSeconds=120&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+      { headers: ADMIN_HEADERS },
+    );
+    expect(response.status).toBe(200);
+    const series = (await response.json()) as SeriesBody;
+    expect(
+      series.points.map((point) => [
+        Date.parse(point.bucketStart) - base,
+        point.count,
+        point.mean,
+      ]),
+    ).toEqual([
+      [0, 2, 150],
+      [120_000, 1, 300],
+    ]);
   }, 20000);
 
   it("splits the series per dimension for the top dimensions", async () => {
@@ -232,10 +269,10 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
 
     const from = new Date(base - 10 * 60_000).toISOString();
     const to = new Date(base + 60_000).toISOString();
-    const breakdown = async (appId: string, limit?: number, total = false) =>
+    const breakdown = async (appId: string, limit?: number) =>
       (await (
         await fetch(
-          `${TEST_ORIGIN}/api/apps/${appId}/metrics/breakdown?metric=duration&from=${from}&to=${to}&total=${total}${limit ? `&limit=${limit}` : ""}`,
+          `${TEST_ORIGIN}/api/apps/${appId}/metrics/breakdown?metric=duration&from=${from}&to=${to}${limit ? `&limit=${limit}` : ""}`,
           { headers: ADMIN_HEADERS },
         )
       ).json()) as BreakdownBody;
@@ -270,107 +307,83 @@ describe("Hop 4: ClickHouse -> metrics reads", () => {
       },
     ]);
 
-    // `total` folds every dimension of the scope into one row.
-    const total = await breakdown(app.appId, undefined, true);
-    expect(total.data).toHaveLength(1);
-    expect(total.data[0]).toMatchObject({
-      dimension: "",
-      count: 4,
-      mean: 27.5,
-    });
-    expect(total.data[0]!.p75).toBeCloseTo(35);
     // No samples: no row (not a row of NaN quantiles).
     const empty = (await (
       await fetch(
-        `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/breakdown?metric=no_such_metric&total=true`,
+        `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/breakdown?metric=no_such_metric`,
         { headers: ADMIN_HEADERS },
       )
     ).json()) as BreakdownBody;
     expect(empty.data).toEqual([]);
   }, 20000);
 
-  it("rejects an inverted range and unknown apps", async () => {
-    const app = await startTestApp();
-    const now = Date.now();
-    const inverted = await fetch(
-      `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/series?metric=duration&from=${new Date(now).toISOString()}&to=${new Date(now - 60_000).toISOString()}`,
-      { headers: ADMIN_HEADERS },
-    );
-    expect(inverted.status).toBe(400);
-
-    const unknownApp = await fetch(
-      `${TEST_ORIGIN}/api/apps/${crypto.randomUUID()}/metrics/series?metric=duration`,
-      { headers: ADMIN_HEADERS },
-    );
-    expect(unknownApp.status).toBe(404);
-
-    const unauthenticated = await fetch(
-      `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/series?metric=duration`,
-    );
-    expect(unauthenticated.status).toBe(401);
-  }, 20000);
-
-  it("confines a non-admin read to their projects and apps", async () => {
-    const owned = await startTestApp();
-    const other = await startTestApp();
-    const group = `metrics-scope-${crypto.randomUUID()}`;
-
-    const rule = await fetch(`${TEST_ORIGIN}/api/permissions/rules`, {
-      method: "POST",
-      headers: ADMIN_HEADERS,
-      body: JSON.stringify({
-        name: `Metrics Scope ${group}`,
-        group,
-        isEnabled: true,
-        projectIds: [owned.projectId],
+  it("reads one metric's stats, whole or of one dimension", async () => {
+    const app = await startTestApp("service");
+    const base = Math.floor(Date.now() / 60_000) * 60_000 - 10 * 60_000;
+    // Four scrapes a minute apart, each with its own eventId and receivedAt.
+    const scrapes: Array<Array<[string, string, number]>> = [
+      [
+        ["jobs_total", 'queue="a"', 10],
+        ["jobs_total", 'queue="b"', 1],
+      ],
+      [
+        ["jobs_total", 'queue="a"', 15],
+        ["jobs_total", 'queue="b"', 4],
+      ],
+      [
+        ["jobs_total", 'queue="a"', 3],
+        ["queue_depth", 'code="500",route="/pay"', 5],
+        ["queue_depth", 'queue="b"', 7],
+      ],
+      [
+        ["jobs_total", 'queue="a"', 8],
+        ["queue_depth", 'code="500",route="/pay"', 2],
+        ["queue_depth", 'queue="b"', 4],
+      ],
+    ];
+    await metricsDAO.insert(
+      scrapes.flatMap((samples, index) => {
+        const eventId = crypto.randomUUID();
+        const receivedAt = new Date(base + index * 60_000).toISOString();
+        return samples.map(([metric, dimension, value]) => ({
+          projectId: app.projectId,
+          appId: app.appId,
+          eventId,
+          metric,
+          value,
+          dimension,
+          tags: {},
+          receivedAt,
+        }));
       }),
-    });
-    expect(rule.status).toBe(200);
-
-    const token = await oidcProvider.sign({
-      claims: { sub: `metrics-${group}`, groups: [group] },
-    });
-    const headers = { Authorization: `Bearer ${token}` };
-
-    const base = Math.floor(Date.now() / 60_000) * 60_000;
-    const sample = (projectId: string, appId: string, value: number) => ({
-      projectId,
-      appId,
-      eventId: crypto.randomUUID(),
-      metric: "duration",
-      value,
-      dimension: "GET /scoped",
-      tags: {},
-      receivedAt: new Date(base + 1_000).toISOString(),
-    });
-    await metricsDAO.insert([
-      sample(owned.projectId, owned.appId, 100),
-      sample(other.projectId, other.appId, 900),
-    ]);
-
-    const from = new Date(base - 10 * 60_000).toISOString();
-    const to = new Date(base + 60_000).toISOString();
-    const series = async (appId: string) => {
+    );
+    const stats = async (metric: string, dimension?: string) => {
       const response = await fetch(
-        `${TEST_ORIGIN}/api/apps/${appId}/metrics/series?metric=duration&from=${from}&to=${to}`,
-        { headers },
+        `${TEST_ORIGIN}/api/apps/${app.appId}/metrics/stats?metric=${metric}${
+          dimension === undefined
+            ? ""
+            : `&dimension=${encodeURIComponent(dimension)}`
+        }&from=${new Date(base - 60_000).toISOString()}&to=${new Date().toISOString()}`,
+        { headers: ADMIN_HEADERS },
       );
-      return {
-        status: response.status,
-        body:
-          response.status === 200
-            ? ((await response.json()) as SeriesBody)
-            : ({} as SeriesBody),
-      };
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { data: MetricStats | null }).data;
     };
 
-    // The owned app is readable, and only its samples come back.
-    const owned200 = await series(owned.appId);
-    expect(owned200.status).toBe(200);
-    expect(owned200.body.points).toHaveLength(1);
-    expect(owned200.body.points[0]!.mean).toBe(100);
-
-    // Another project's app is not.
-    expect((await series(other.appId)).status).toBe(404);
+    // A drop (15 -> 3) is a counter reset: 5 + 3 + 5 on "a", 3 on "b".
+    expect((await stats("jobs_total"))?.increase).toBe(16);
+    expect((await stats("jobs_total", 'queue="a"'))?.increase).toBe(13);
+    // Every dimension: the last scrape's values sum, and so do the others.
+    expect(await stats("queue_depth")).toMatchObject({
+      count: 4,
+      mean: 4.5,
+      latest: 6,
+    });
+    expect(
+      (await stats("queue_depth", 'code="500",route="/pay"'))?.latest,
+    ).toBe(2);
+    // No samples: null, not a row of NaN.
+    expect(await stats("lcp")).toBeNull();
+    expect(await stats("queue_depth", 'queue="none"')).toBeNull();
   }, 20000);
 });

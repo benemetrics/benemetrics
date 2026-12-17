@@ -1,0 +1,25 @@
+import { spyOn } from "bun:test";
+import * as auth from "../auth";
+import { api } from "../api";
+
+/** Signs every request in as this user (admins are in the "admin" group). */
+export function signIn(user: { id?: string; groups?: string[] } = {}) {
+  spyOn(auth, "bearerUser").mockResolvedValue({
+    id: user.id ?? "user",
+    groups: new Set(user.groups ?? []),
+  });
+}
+
+/** A request through every route and the error mapping, with no server. */
+export function call(method: string, path: string, body?: unknown) {
+  return api.handle(
+    new Request(`http://unit${path}`, {
+      method,
+      ...(body !== undefined && {
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    }),
+  );
+}
+

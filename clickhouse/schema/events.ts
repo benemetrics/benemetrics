@@ -50,7 +50,7 @@ export const events = chTable(
   },
   {
     engine: "ReplacingMergeTree()",
-    orderBy: ["projectId", "receivedAt", "id"],
+    orderBy: ["projectId", "receivedAt", "id", "appId"],
     ttl: true,
     settings:
       "index_granularity = 8192, fsync_after_insert = 1, fsync_part_directory = 1",

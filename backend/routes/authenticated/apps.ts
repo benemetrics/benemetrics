@@ -2,52 +2,37 @@ import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
 import { appDAO, appServiceDAO } from "db/dao/apps";
 import { alertRuleDAO } from "db/dao/alerts/rules";
-import { alertChannelDAO } from "db/dao/alerts/channels";
 import {
   NO_THRESHOLD,
   normalizeRule,
   ruleFields,
 } from "../../domain/alerting/rules";
 import { issueDAO } from "db/dao/issues";
-import { eventsDAO, metricsDAO, releaseEventsDAO } from "clickhouse";
+import { eventsDAO, issueEventsDAO, metricsDAO, releaseEventsDAO } from "clickhouse";
+import { chLimit } from "clickhouse/cursor";
 import { summarizeReleases } from "../../domain/releases";
-import { objectStore, replayObjectPrefix } from "../../domain/ingest";
+import { replayObjectPrefix } from "../../domain/ingest";
+import { objectStore } from "../../object-store";
 import { isDisallowedLiteral } from "../../domain/egress";
 import { checkLogRegex } from "shared/log-pipeline";
 import { forget, keys } from "../../cache";
-import { forgetApps, isMutation } from "../../auth";
+import { isMutation } from "../../auth";
 import {
   displayName,
   assertFound,
   cursorQuery,
   idCursorQuery,
 } from "../../domain/route-schemas";
-import { logConfigSchema, scrapeConfigSchema } from "shared/apps";
-import { queueAppPurge } from "../../domain/app-purge";
+import { allowedOriginsSchema, logConfigSchema, scrapeConfigSchema } from "shared/apps";
+import { live, TOPICS } from "../../nats";
 import type { Authenticated } from ".";
 import { issueRoutes } from "./issues";
 import { metricsRoutes } from "./metrics";
+import { metricCardRoutes } from "./metric-cards";
 
 const URL_TTL_SECONDS = 900;
 
 const ruleParams = arktype({ appId: "string.uuid", ruleId: "string.uuid" });
-
-async function assertChannelsInProject(
-  channelIds: string[],
-  projectId: string,
-): Promise<void> {
-  if (channelIds.length === 0) return;
-  const requested = new Set(channelIds);
-  const found = await alertChannelDAO.findExistingIds(projectId, [
-    ...requested,
-  ]);
-  const unknown = requested.difference(new Set(found.map(({ id }) => id)));
-  if (unknown.size > 0) {
-    throw status(400, {
-      error: `unknown alert channel ids for this project: ${[...unknown].join(", ")}`,
-    });
-  }
-}
 
 /** The context the app's child route modules receive. */
 export type AppScoped = Authenticated<{
@@ -72,15 +57,25 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
   })
   .use(issueRoutes)
   .use(metricsRoutes)
+  .use(metricCardRoutes)
   .get(
     "/",
     async ({ app }) => (await appDAO.findById(app.id)) ?? status(404, ""),
   )
   .patch(
     "/",
-    async ({ app, body }) =>
-      (await appDAO.update(app.id, body)) ?? status(404, ""),
-    { body: arktype({ name: displayName }).onUndeclaredKey("reject") },
+    async ({ app, body }) => {
+      const updated = await appDAO.update(app.id, body);
+      if (!updated) return status(404, "");
+      await forget(keys.apps.byPublicKey(updated.publicKey));
+      return updated;
+    },
+    {
+      body: arktype({
+        name: displayName,
+        "allowedOrigins?": allowedOriginsSchema,
+      }).onUndeclaredKey("reject"),
+    },
   )
   .get(
     "/rules",
@@ -91,7 +86,6 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
     "/rules",
     async ({ app, body }) => {
       const { channelIds = [], ...rule } = body;
-      await assertChannelsInProject(channelIds, app.projectId);
       return alertRuleDAO.create(
         {
           ...rule,
@@ -111,7 +105,6 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
     "/rules/:ruleId",
     async ({ app, params: { ruleId }, body }) => {
       const { channelIds, ...patch } = body;
-      if (channelIds) await assertChannelsInProject(channelIds, app.projectId);
       return assertFound(
         alertRuleDAO.updateMerged(
           app.id,
@@ -139,27 +132,53 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
   )
   .get(
     "/measurements",
-    ({ app, query }) =>
+    ({ app, query: { q, ...page } }) =>
       metricsDAO.listMeasurements({
-        ...query,
+        ...page,
+        prefix: q,
         projectId: app.projectId,
         appId: app.id,
       }),
-    { query: cursorQuery },
+    {
+      query: arktype({
+        "q?": "string <= 200",
+        "cursor?": "string",
+        "limit?": "string.integer.parse",
+      }),
+    },
   )
-  .get("/releases", async ({ app }) => {
-    const releases = await releaseEventsDAO.list(app.projectId, app.id);
-    return summarizeReleases(
-      releases,
-      await issueDAO.findReleaseStates(app.id, [
-        ...new Set(
-          releases.flatMap((release) =>
-            release.issues.map((issue) => issue.fingerprint),
-          ),
-        ),
-      ]),
-    );
-  })
+  .get("/releases", async ({ app, query }) => {
+    let after: { firstSeen: string; version: string } | undefined;
+    if (query.cursor) {
+      try {
+        const value = JSON.parse(Buffer.from(query.cursor, "base64url").toString("utf8"));
+        if (
+          typeof value.firstSeen !== "string" ||
+          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value.firstSeen) ||
+          !Number.isFinite(Date.parse(value.firstSeen)) ||
+          typeof value.version !== "string" ||
+          value.version.length < 1 || value.version.length > 200
+        ) throw new Error("invalid cursor");
+        after = value;
+      } catch {
+        return status(400, { error: "Invalid release cursor" });
+      }
+    }
+    const limit = chLimit(query.limit);
+    const rows = await releaseEventsDAO.list(app.projectId, app.id, { limit, after });
+    const releases = rows.slice(0, limit);
+    const data = summarizeReleases(releases, await issueDAO.findReleaseStates(app.id, [
+      ...new Set(releases.flatMap((release) => release.issues.map((issue) => issue.fingerprint))),
+    ]));
+    const last = data.at(-1);
+    return {
+      data,
+      nextCursor: rows.length > limit && last
+        ? Buffer.from(JSON.stringify({ firstSeen: last.firstSeen, version: last.version })).toString("base64url")
+        : null,
+    };
+  }, { query: cursorQuery })
+  .get("/releases/totals", ({ app }) => releaseEventsDAO.totals(app.projectId, app.id))
   .get("/crash-free", ({ app }) =>
     releaseEventsDAO.crashFree(app.projectId, app.id),
   )
@@ -203,35 +222,33 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
   .delete("/scrape-config", async ({ app }) => {
     await appServiceDAO.clearScrapeConfig(app.id);
   })
-  .delete(
-    "/",
-    async ({ app, query }) => {
-      const gone = await appDAO.delete(
-        app.id,
-        () => query.purge === "true" && queueAppPurge(app.projectId, app.id),
-      );
-      await Promise.all([forgetApps(gone), forget(keys.scopes)]);
-    },
-    { query: arktype({ purge: "'true' | 'false'?" }) },
-  )
   .get(
     "/events",
-    async ({ app, query }) => ({
-      data: (
-        await eventsDAO.list({
-          ...query,
-          projectId: app.projectId,
-          appId: app.id,
-        })
-      ).map(({ id, receivedAt, envelopeItems }) => ({
-        id,
-        receivedAt,
-        envelopeItems,
-      })),
-    }),
+    async ({ app, query: { cursor, before, ...query } }) => {
+      const timestamp = before && /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d{1,3})?Z?$/.test(before)
+        ? new Date(`${before.replace(" ", "T")}${before.endsWith("Z") ? "" : "Z"}`)
+        : null;
+      if (!!cursor !== !!before || (before && (!timestamp || !Number.isFinite(timestamp.getTime()))))
+        return status(400, { error: "Invalid event cursor" });
+      return {
+        data: (
+          await eventsDAO.list({
+            ...query,
+            ...(cursor && timestamp ? { cursor: { id: cursor, timestamp: timestamp.toISOString() } } : {}),
+            projectId: app.projectId,
+            appId: app.id,
+          })
+        ).map(({ id, receivedAt, envelopeItems }) => ({
+          id,
+          receivedAt,
+          envelopeItems,
+        })),
+      };
+    },
     {
       query: arktype({
         cursor: "string?",
+        before: "string <= 40?",
         limit: "string.integer.parse?",
         since: "string.date.iso?",
         until: "string.date.iso?",
@@ -240,12 +257,32 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
     },
   )
   .get(
+    "/events/live",
+    async function* ({ app, query: { since }, request, server, set }) {
+      set.headers["content-type"] = "application/x-ndjson";
+      server?.timeout(request, 0);
+      yield* live(`${TOPICS.LIVE}.events.${app.id}`, since);
+    },
+    { query: arktype({ "since?": "string.date.iso" }) },
+  )
+  .get(
     "/events/:eventId",
     async ({ app, params: { eventId } }) => {
       const { id, receivedAt, envelopeItems } = await assertFound(
         eventsDAO.findById(eventId, app.projectId, app.id),
       );
       return { id, receivedAt, envelopeItems };
+    },
+    { params: arktype({ appId: "string.uuid", eventId: "string" }) },
+  )
+  .get(
+    "/events/:eventId/issue",
+    async ({ app, params: { eventId } }) => {
+      const fingerprint = await issueEventsDAO.fingerprintOf(app.id, eventId);
+      const [issue] = fingerprint
+        ? await issueDAO.findByIdentity(app.id, [fingerprint])
+        : [];
+      return issue ? { id: issue.id } : status(404, "");
     },
     { params: arktype({ appId: "string.uuid", eventId: "string" }) },
   )
@@ -271,7 +308,6 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
           : null;
         return {
           replayId,
-          available: true,
           expiresAt: new Date(
             Date.now() + URL_TTL_SECONDS * 1000,
           ).toISOString(),
@@ -285,14 +321,7 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
         };
       } catch (e) {
         console.error("[replays] object store list failed:", e);
-        return {
-          replayId,
-          available: false,
-          expiresAt: null,
-          segments: [],
-          nextCursor: null,
-          hasMore: false,
-        };
+        return status(503, { error: "Replay storage temporarily unavailable" });
       }
     },
     {

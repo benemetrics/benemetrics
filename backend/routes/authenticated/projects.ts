@@ -2,21 +2,19 @@ import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
 import { projectDAO } from "db/dao/projects";
 import { appDAO } from "db/dao/apps";
-import { featureFlagDAO } from "db/dao/feature-flags";
-import { issueDAO } from "db/dao/issues";
 import { eventsDAO } from "clickhouse";
-import { forget, keys } from "../../cache";
 import { alertChannelDAO } from "db/dao/alerts/channels";
-import { toChannelResponse } from "../../alert-channels/helpers";
 import { notifiers } from "../../alert-channels";
 import { buildChannelTestNotification } from "../../domain/alerting/notifications";
-import { isMutation } from "../../auth";
+import { forgetApps, isMutation } from "../../auth";
+import { purgeDelayMs } from "../../domain/app-purge";
 import type { Authenticated } from ".";
 import { featureFlagRoutes, segmentRoutes } from "./feature-flags";
 import {
   displayName,
   assertFound,
   idCursorQuery,
+  projectDescription,
 } from "../../domain/route-schemas";
 import { appPlatform } from "shared/apps";
 
@@ -59,21 +57,18 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
   )
   .get(
     "/channels",
-    async ({ params: { projectId: id }, query }) =>
-      (await alertChannelDAO.list(id, query)).map(toChannelResponse),
+    ({ params: { projectId: id }, query }) => alertChannelDAO.list(id, query),
     { query: idCursorQuery },
   )
   .post(
     "/channels",
-    async ({ params: { projectId: id }, body }) =>
-      toChannelResponse(
-        await assertFound(
-          alertChannelDAO.create({
-            ...body,
-            config: body.config ?? {},
-            projectId: id,
-          }),
-        ),
+    ({ params: { projectId: id }, body }) =>
+      assertFound(
+        alertChannelDAO.create({
+          ...body,
+          config: body.config ?? {},
+          projectId: id,
+        }),
       ),
     {
       body: arktype({
@@ -85,18 +80,14 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
   )
   .get(
     "/channels/:channelId",
-    async ({ params: { projectId: id, channelId } }) =>
-      toChannelResponse(
-        await assertFound(alertChannelDAO.findInProject(id, channelId)),
-      ),
+    ({ params: { projectId: id, channelId } }) =>
+      assertFound(alertChannelDAO.findInProject(id, channelId)),
     { params: channelParams },
   )
   .patch(
     "/channels/:channelId",
-    async ({ params: { projectId: id, channelId }, body }) =>
-      toChannelResponse(
-        await assertFound(alertChannelDAO.update(id, channelId, body)),
-      ),
+    ({ params: { projectId: id, channelId }, body }) =>
+      assertFound(alertChannelDAO.update(id, channelId, body)),
     {
       params: channelParams,
       body: arktype({
@@ -125,7 +116,7 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
     "/channels/:channelId/test",
     async ({ params: { projectId: id, channelId } }) => {
       const channel = await assertFound(
-        alertChannelDAO.findInProject(id, channelId),
+        alertChannelDAO.findForDelivery(id, channelId),
       );
       const base = {
         channelId: channel.id,
@@ -138,14 +129,11 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
           channel.config,
         );
         return { result: { ...base, ok: true } };
-      } catch (error) {
+      } catch {
         // The detail stays in the server log: echoing upstream status
         // text or connection errors would turn the test endpoint into a
         // port/status oracle for the internal network.
-        console.error(
-          `[alerting] test delivery failed via ${channel.type} channel "${channel.name}":`,
-          error instanceof Error ? error.message : error,
-        );
+        console.error(`[alerting] test delivery failed for ${channel.type} channel ${channel.id}`);
         return {
           result: { ...base, ok: false, error: "delivery failed" },
         };
@@ -157,14 +145,27 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
     ...(await assertFound(projectDAO.findById(id))),
     canWrite: project.writable,
   }))
-  .get("/stats", async ({ params: { projectId: id } }) => {
-    const [flags, openIssues, events] = await Promise.all([
-      featureFlagDAO.countByProject(id),
-      issueDAO.countUnresolvedByProject(id),
-      eventsDAO.projectStats(id).catch(() => []),
-    ]);
-    return { flags, openIssues, events };
-  })
+  .get("/duplication", ({ params: { projectId: id } }) =>
+    assertFound(projectDAO.duplication(id)),
+  )
+  .get(
+    "/events/count",
+    ({ params: { projectId: id }, query: { since } }) =>
+      eventsDAO.countProjectEvents(id, since),
+    { query: arktype({ since: "string.date.iso" }) },
+  )
+  .get(
+    "/releases",
+    ({ params: { projectId: id }, query: { appIds } }) =>
+      eventsDAO.appReleases(id, appIds),
+    {
+      query: arktype({
+        appIds: arktype("string.uuid | string.uuid[]")
+          .pipe((ids) => (Array.isArray(ids) ? ids : [ids]))
+          .to("string[] <= 200"),
+      }),
+    },
+  )
   .patch(
     "/",
     ({ params: { projectId: id }, body }) =>
@@ -172,32 +173,41 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
     {
       body: arktype({
         "name?": displayName,
-        description: "string?",
+        "description?": projectDescription,
       }),
     },
   )
   .post(
     "/apps",
-    async ({ params: { projectId: id }, body }) => {
-      const app = await appDAO.create({ projectId: id, ...body });
-      await forget(keys.scopes);
-      return app;
-    },
+    ({ params: { projectId: id }, body }) =>
+      assertFound(appDAO.create({ projectId: id, ...body })),
     {
       body: arktype({
         name: displayName,
         platform: appPlatform,
       }),
     },
+  )
+  .delete(
+    "/apps/:appId",
+    async ({ params: { projectId, appId }, query }) =>
+      forgetApps(
+        await appDAO.delete(
+          appId,
+          projectId,
+          query.purge === "true" ? purgeDelayMs() : undefined,
+        ),
+      ),
+    {
+      params: arktype({ projectId: "string.uuid", appId: "string.uuid" }),
+      query: arktype({ purge: "'true' | 'false'?" }),
+    },
   );
 
 export const projectRoutes = new Elysia<"/projects", Authenticated>({
   prefix: "/projects",
 })
-  .get(
-    "/",
-    async ({ query, access }) =>
-      projectDAO.list(query, await access.projectIds()),
-    { query: idCursorQuery },
-  )
+  .get("/", ({ query, access }) => projectDAO.list(access.scope(query)), {
+    query: idCursorQuery,
+  })
   .use(projectScope);

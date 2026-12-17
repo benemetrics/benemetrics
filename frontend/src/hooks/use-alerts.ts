@@ -1,48 +1,59 @@
-import { fetchAllPages } from "@/lib/pagination";
-import type { AlertMetric } from "@/lib/data";
+import { useCallback } from "react";
+import { abortable, call, client, type Data } from "@/lib/client";
 import { useResource } from "./use-resource";
 
-export type BackendAlertOperator = "gt" | "lt";
-export type BackendAlertTrigger = "threshold" | "new_issue" | "regression";
+export type BackendAlertRule = Data<ReturnType<typeof client.api.apps>["rules"]["get"]>[number];
+export type BackendAlertTrigger = BackendAlertRule["trigger"];
+export type BackendAlertOperator = NonNullable<BackendAlertRule["operator"]>;
 
-export interface BackendAlertRule {
-  id: string;
-  name: string;
-  trigger: BackendAlertTrigger;
-  metric: AlertMetric | null;
-  operator: BackendAlertOperator | null;
-  threshold: number | null;
-  windowSeconds: number | null;
-  measurement: string | null;
-  percentile: number | null;
-  appId: string;
-  channelIds: string[];
-  isEnabled: boolean;
-  lastTriggeredAt: string | null;
-  updatedAt: string;
-}
+const PAGE_SIZE = 50;
 
-export function useAlertRules(appId: string) {
-  const { data, error, loading, reload } = useResource(
-    (signal) =>
-      fetchAllPages<BackendAlertRule>(`/api/apps/${appId}/rules`, signal, (rule) => rule.id, 100),
-    [appId],
-    { fallbackError: "Failed to load alert rules." },
+async function rulesPage(appId: string, cursor: string, signal?: AbortSignal) {
+  const rules = await call(
+    client.api.apps({ appId }).rules.get({
+      query: { limit: PAGE_SIZE, ...(cursor && { cursor }) },
+      ...abortable(signal),
+    }),
   );
-  return { rules: data, error, loading, reload };
+  return { rules, more: rules.length === PAGE_SIZE };
 }
 
-export function useMeasurements(appId: string) {
-  // A failed load leaves the known names and free text: the picker stays usable.
+/** An app's alert rules, newest first, one page at a time. */
+export function useAlertRules(appId: string) {
+  const resource = useResource((signal) => rulesPage(appId, "", signal), [appId], {
+    fallbackError: "Failed to load alert rules.",
+  });
+  const { data, mutate } = resource;
+  const loadMore = useCallback(async () => {
+    const cursor = data?.more && data.rules.at(-1)?.id;
+    if (!cursor) return;
+    const next = await rulesPage(appId, cursor);
+    // Appended only to the page it continues.
+    mutate((current) =>
+      current.rules.at(-1)?.id === cursor
+        ? { rules: [...current.rules, ...next.rules], more: next.more }
+        : current,
+    );
+  }, [data, mutate, appId]);
+  return { ...resource, loadMore };
+}
+
+/**
+ * The app's measurement names starting with `prefix`, the first 50, as
+ * suggestions while the editor is open (`enabled`). A failed load leaves the
+ * known names and free text: the picker stays usable.
+ */
+export function useMeasurements(appId: string, prefix: string, enabled: boolean) {
   const { data } = useResource(
     (signal) =>
-      fetchAllPages<string>(
-        `/api/apps/${appId}/measurements`,
-        signal,
-        (measurement) => measurement,
-        100,
+      call(
+        client.api.apps({ appId }).measurements.get({
+          query: { q: prefix, limit: 50 },
+          ...abortable(signal),
+        }),
       ),
-    [appId],
+    [appId, prefix],
+    { enabled },
   );
   return data ?? [];
 }

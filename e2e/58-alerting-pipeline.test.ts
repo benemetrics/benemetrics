@@ -86,13 +86,19 @@ describe("Alerting pipeline", () => {
     });
     webhookUrl = `http://localhost:${webhook.port}/hook`;
 
+    const connection = (await (
+      await api("POST", "/api/settings/alert-connections", {
+        name: `pipeline-webhook-${Date.now()}`,
+        type: "webhook",
+        secrets: { url: webhookUrl },
+      })
+    ).json()) as { id: string };
     const channel = await api(
       "POST",
       `/api/projects/${testServer.projectId}/channels`,
       {
         name: `pipeline-webhook-${Date.now()}`,
-        type: "webhook",
-        config: { url: webhookUrl },
+        connectionId: connection.id,
       },
     );
     expect(channel.status).toBe(200);

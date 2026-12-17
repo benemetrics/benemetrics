@@ -118,10 +118,17 @@ describe("Projects & Apps across services", () => {
     ).toMatchObject([{ appId: app.id, release: "1.2.0" }]);
 
     // A flag, a segment and a channel, which the delete job removes too.
+    const connection = (await (
+      await apiRequest("POST", "/api/settings/alert-connections", {
+        name: "c",
+        type: "webhook",
+        secrets: { url: "http://localhost:9999/hook" },
+      })
+    ).json()) as { id: string };
     for (const [path, body] of [
       ["feature-flags", { key: "f", type: "boolean", value: false }],
       ["feature-flags/segments", { name: "s", rules: [] }],
-      ["channels", { name: "c", type: "webhook" }],
+      ["channels", { name: "c", connectionId: connection.id }],
     ] as const)
       expect(
         (await apiRequest("POST", `/api/projects/${project.id}/${path}`, body))

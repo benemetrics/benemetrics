@@ -32,6 +32,7 @@ process.env.REDIS_URL ??= "redis://localhost:6379/15";
 // The OFREP stream's keepalive (and its key re-check) every 200ms instead
 // of every 20s, so stream tests see a ping without waiting.
 process.env.OFREP_PING_INTERVAL_MS ??= "200";
+process.env.SECRETS_ENCRYPTION_KEY ??= "ZGV2LW9ubHktc2VjcmV0cy1lbmNyeXB0aW9uLWtleSE=";
 
 // Serialize concurrent test processes before touching the shared Redis +
 // NATS streams/consumers. This must run before the flush/purge below and

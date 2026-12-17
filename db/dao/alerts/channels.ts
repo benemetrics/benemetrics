@@ -14,7 +14,7 @@ import { whereNotNull } from "db/utils";
 import { openSecret } from "db/secret-box";
 import { projects, activeProjects } from "db/schema/project";
 
-export type ChannelRow = {
+type ChannelRow = {
   id: string;
   name: string;
   type: AlertChannelType;

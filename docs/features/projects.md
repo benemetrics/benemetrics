@@ -91,6 +91,9 @@ not hold back the rest.
   `GET /api/projects/:id/tracker-options`: the project's link to a Jira project
   or Linear team (`docs/features/jira.md#the-project-link`). The page shows the
   select to writers when a tracker is connected.
+- `GET /api/alert-connections?limit=`: `{ id, name, type }` of each alert
+  connection, for the channel form's select. Any signed-in user; never a host
+  or a credential.
 - `GET /api/projects/:id/apps`: a page of the project's apps, oldest first
   (`cursor`, `limit`), each with its unresolved issues as `openIssues`.
 - `GET /api/projects/:id/events/count?since=`: `{ count }`, the project's
@@ -152,15 +155,18 @@ The page never loads every rule, grant or link:
 
 ## Implementation notes
 
-- Alert channels keep their shared identity and type in `alert_channels`.
-  Each type stores its supported configuration in its own table and its
-  credentials in a one-to-one secrets table. API queries return only public
-  fields and the names of configured secrets; delivery reads both rows.
-  Delivery failures log the channel identity without upstream error text,
-  which can contain webhook URLs or credentials.
-  Changing a channel's type removes
-  the old configuration and secrets. Only supported configuration fields
-  are stored. No existing configuration is migrated.
+- Alert channels keep their shared identity, type and connection in
+  `alert_channels`. A channel holds no credential: it points at an alert
+  connection (`docs/features/alert-connections.md`), whose type it takes, and
+  each type stores only its own fields (an email's `from` and `to`, a Slack
+  `channel`) in a table of its own. Channel reads return those fields and
+  `connectionId`; delivery joins the connection and merges its config and
+  opened secrets into the one config the notifier gets. Delivery failures log
+  the channel identity without upstream error text, which can contain webhook
+  URLs or credentials. Moving a channel to a connection of another type
+  removes the old type's fields. Only supported fields are stored. A channel
+  without a connection (every channel from before connections) is shown as
+  incomplete and fails delivery until a writer picks one.
 
 - The row's first 8 projects and the Linked pages walk the link table's
   `(source, project_id)` index: 8 or 50 entries whatever the number of

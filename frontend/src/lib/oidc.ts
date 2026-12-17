@@ -20,7 +20,7 @@ const STATE_KEY = "benemetrics.oidc.state";
 const VERIFIER_KEY = "benemetrics.oidc.verifier";
 const RETURN_KEY = "benemetrics.oidc.returnTo";
 
-const ISSUER = (authEnv["OIDC_ISSUER"] ?? "").replace(/\/+$/, "");
+const ISSUER = authEnv["OIDC_ISSUER"] ?? "";
 const CLIENT_ID = authEnv["OIDC_CLIENT_ID"] ?? "";
 const SCOPES = ["openid", "groups", ...(authEnv["OIDC_SCOPES"] ?? "").split(/\s+/)]
   .filter((scope, index, all) => scope.length > 0 && all.indexOf(scope) === index)

@@ -38,6 +38,11 @@ export async function listJiraProjects(access: JiraAccess) {
   return projects;
 }
 
+export async function findJiraBugTypeId(access: JiraAccess) {
+  const body = (await request(access, "/rest/api/3/issuetype")) as { id: string; name: string; subtask?: boolean }[];
+  return (Array.isArray(body) ? body : []).find((type) => type.name === "Bug" && !type.subtask)?.id;
+}
+
 export async function findJiraTicket(
   access: JiraAccess,
   issueId: string,

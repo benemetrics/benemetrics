@@ -128,7 +128,7 @@ export function IssueDetail({
                     ? jiraNewIssueUrl(
                         issue,
                         issueUrl,
-                        { siteUrl: tracker.siteUrl, projectId: link!.externalId },
+                        { siteUrl: tracker.siteUrl, projectId: link!.externalId, issueTypeId: link!.issueTypeId },
                         tagBreakdowns,
                       )
                     : linearNewIssueUrl(issue, issueUrl, tagBreakdowns, link?.externalKey)

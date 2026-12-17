@@ -5,7 +5,7 @@ import type { TagBreakdown } from "../lib/tracker-breakdowns";
 
 const id = "2f1c7d1e-0000-7000-8000-000000000001";
 const issueUrl = `https://bene.example/projects/p/apps/a/issues/${id}`;
-const jira = { siteUrl: "https://acme.atlassian.net", projectId: "10000" };
+const jira = { siteUrl: "https://acme.atlassian.net", projectId: "10000", issueTypeId: "10004" };
 
 const issue: Issue = {
   id,
@@ -33,7 +33,11 @@ const browsers: TagBreakdown = {
   ],
 };
 
-const parsed = (view: Issue, breakdowns: TagBreakdown[] = [], site = jira) =>
+const parsed = (
+  view: Issue,
+  breakdowns: TagBreakdown[] = [],
+  site: { siteUrl: string; projectId: string; issueTypeId?: string } = jira,
+) =>
   new URL(jiraNewIssueUrl(view, issueUrl, site, breakdowns));
 const descriptionOf = (view: Issue, breakdowns: TagBreakdown[] = []) =>
   parsed(view, breakdowns).searchParams.get("description") ?? "";
@@ -43,9 +47,16 @@ describe("Jira create link", () => {
     const url = parsed(issue);
 
     expect(url.origin + url.pathname).toBe("https://acme.atlassian.net/secure/CreateIssueDetails!init.jspa");
-    expect([...url.searchParams.keys()].sort()).toEqual(["description", "pid", "summary"]);
+    expect([...url.searchParams.keys()].sort()).toEqual(["description", "issuetype", "pid", "summary"]);
     expect(url.searchParams.get("pid")).toBe("10000");
+    expect(url.searchParams.get("issuetype")).toBe("10004");
     expect(url.searchParams.get("summary")).toBe("TypeError: Cannot read properties of undefined");
+  });
+
+  it("sends no issue type when the project has none to offer", () => {
+    const url = parsed(issue, [], { siteUrl: jira.siteUrl, projectId: "10000" });
+
+    expect([...url.searchParams.keys()].sort()).toEqual(["description", "pid", "summary"]);
   });
 
   it("caps the summary at 200 characters", () => {

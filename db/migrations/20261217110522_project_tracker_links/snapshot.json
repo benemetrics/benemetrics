@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "eab7045b-9aa8-4a90-ba4c-e16b2affc7d7",
+  "id": "643d455c-c66b-45b6-8906-44642182095d",
   "prevIds": [
     "23069b18-c241-468f-9ddd-458afa34136c"
   ],
@@ -1762,6 +1762,19 @@
       "generated": null,
       "identity": null,
       "name": "external_key",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "project_tracker_links"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "issue_type_id",
       "entityType": "columns",
       "schema": "public",
       "table": "project_tracker_links"

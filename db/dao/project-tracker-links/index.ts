@@ -6,12 +6,16 @@ import { eq, sql } from "drizzle-orm";
 export const projectTrackerLinkDAO = {
   get: (projectId: string) =>
     db
-      .select({ externalId: projectTrackerLinks.externalId, externalKey: projectTrackerLinks.externalKey })
+      .select({
+        externalId: projectTrackerLinks.externalId,
+        externalKey: projectTrackerLinks.externalKey,
+        issueTypeId: projectTrackerLinks.issueTypeId,
+      })
       .from(projectTrackerLinks)
       .where(eq(projectTrackerLinks.projectId, projectId))
       .then(([row]) => row),
 
-  put: (projectId: string, data: { externalId: string; externalKey: string }) =>
+  put: (projectId: string, data: { externalId: string; externalKey: string; issueTypeId?: string }) =>
     db
       .insert(projectTrackerLinks)
       .select(
@@ -21,6 +25,7 @@ export const projectTrackerLinkDAO = {
             connectionId: connections.id,
             externalId: sql<string>`${data.externalId}`.as("external_id"),
             externalKey: sql<string>`${data.externalKey}`.as("external_key"),
+            issueTypeId: sql<string | null>`${data.issueTypeId ?? null}`.as("issue_type_id"),
           })
           .from(connections)
           .crossJoin(activeProjects)
@@ -33,9 +38,14 @@ export const projectTrackerLinkDAO = {
           connectionId: sql`excluded.connection_id`,
           externalId: sql`excluded.external_id`,
           externalKey: sql`excluded.external_key`,
+          issueTypeId: sql`excluded.issue_type_id`,
         },
       })
-      .returning({ externalId: projectTrackerLinks.externalId, externalKey: projectTrackerLinks.externalKey })
+      .returning({
+        externalId: projectTrackerLinks.externalId,
+        externalKey: projectTrackerLinks.externalKey,
+        issueTypeId: projectTrackerLinks.issueTypeId,
+      })
       .then(([row]) => row),
 
   delete: async (projectId: string) => {

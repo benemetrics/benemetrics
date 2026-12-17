@@ -240,7 +240,7 @@ it("still links to Linear, with the facts, when a breakdown fails", async () => 
 
 const jiraTracker = { type: "jira", siteUrl: "https://acme.atlassian.net" };
 
-const jiraLink = () => Response.json({ externalId: "10000", externalKey: "OPS" });
+const jiraLink = () => Response.json({ externalId: "10000", externalKey: "OPS", issueTypeId: "10004" });
 
 it("links to the prefilled Jira form of the project's Jira project", async () => {
   trackerAnswer = () => Response.json(jiraTracker);
@@ -250,6 +250,7 @@ it("links to the prefilled Jira form of the project's Jira project", async () =>
   const href = new URL(link.getAttribute("href") ?? "");
   expect(href.origin + href.pathname).toBe("https://acme.atlassian.net/secure/CreateIssueDetails!init.jspa");
   expect(href.searchParams.get("pid")).toBe("10000");
+  expect(href.searchParams.get("issuetype")).toBe("10004");
   expect(href.searchParams.get("description")).toContain("http://localhost/projects/p/apps/a1/issues/i1");
   expect(link.getAttribute("target")).toBe("_blank");
   expect(link.getAttribute("rel")).toContain("noopener");

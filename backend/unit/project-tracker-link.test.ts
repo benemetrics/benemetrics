@@ -9,7 +9,7 @@ import { call, signIn } from "./helpers";
 const projectId = "0190f5a0-0000-7000-8000-000000000001";
 const linkPath = `/api/projects/${projectId}/tracker-link`;
 const optionsPath = `/api/projects/${projectId}/tracker-options`;
-const link = { externalId: "10000", externalKey: "OPS" };
+const link = { externalId: "10000", externalKey: "OPS", issueTypeId: "10004" };
 
 function member(writable: boolean) {
   signIn();
@@ -36,10 +36,13 @@ describe("project tracker link routes", () => {
     member(true);
     const put = spyOn(projectTrackerLinkDAO, "put").mockResolvedValueOnce(link);
 
-    const saved = await call("PUT", linkPath, { externalId: " 10000\n", externalKey: " OPS " });
+    const saved = await call("PUT", linkPath, { externalId: " 10000\n", externalKey: " OPS ", issueTypeId: " 10004 " });
     expect(saved.status).toBe(200);
     expect(await saved.json()).toEqual(link);
     expect(put).toHaveBeenCalledWith(projectId, link);
+
+    await call("PUT", linkPath, { externalId: "t1", externalKey: "ENG" });
+    expect(put).toHaveBeenLastCalledWith(projectId, { externalId: "t1", externalKey: "ENG" });
 
     put.mockResolvedValueOnce(undefined);
     expect((await call("PUT", linkPath, link)).status).toBe(404);
@@ -86,11 +89,12 @@ describe("tracker options route", () => {
       apiToken: "jira-token",
     });
     const list = spyOn(jiraClient, "listJiraProjects").mockResolvedValue([{ id: "10000", key: "OPS", name: "Ops" }]);
+    spyOn(jiraClient, "findJiraBugTypeId").mockResolvedValue("10004");
 
     const response = await call("GET", optionsPath);
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual([{ id: "10000", key: "OPS", name: "Ops" }]);
+    expect(await response.json()).toEqual([{ id: "10000", key: "OPS", name: "Ops", issueTypeId: "10004" }]);
     expect(list).toHaveBeenCalledWith({ siteUrl: "https://acme.atlassian.net", email: "ops@acme.com", apiToken: "jira-token" });
   });
 
@@ -132,6 +136,7 @@ describe("tracker options route", () => {
       apiToken: "jira-token",
     });
     spyOn(jiraClient, "listJiraProjects").mockRejectedValue(new Error("Jira responded with status 401"));
+    spyOn(jiraClient, "findJiraBugTypeId").mockResolvedValue("10004");
 
     const response = await call("GET", optionsPath);
 

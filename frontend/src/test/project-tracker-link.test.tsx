@@ -11,8 +11,8 @@ const options = "/api/projects/p/tracker-options";
 let tracker: Response = Response.json({ type: "jira", siteUrl: "https://acme.atlassian.net" });
 let saved: { externalId: string; externalKey: string } | undefined;
 let optionsAnswer: Response = Response.json([
-  { id: "10000", key: "OPS", name: "Ops" },
-  { id: "20000", key: "DEV", name: "Dev" },
+  { id: "10000", key: "OPS", name: "Ops", issueTypeId: "10004" },
+  { id: "20000", key: "DEV", name: "Dev", issueTypeId: "10004" },
 ]);
 let refuse: Response | undefined;
 const calls: { request: string; body: unknown }[] = [];
@@ -39,8 +39,8 @@ afterEach(() => {
   refuse = undefined;
   tracker = Response.json({ type: "jira", siteUrl: "https://acme.atlassian.net" });
   optionsAnswer = Response.json([
-    { id: "10000", key: "OPS", name: "Ops" },
-    { id: "20000", key: "DEV", name: "Dev" },
+    { id: "10000", key: "OPS", name: "Ops", issueTypeId: "10004" },
+    { id: "20000", key: "DEV", name: "Dev", issueTypeId: "10004" },
   ]);
 });
 
@@ -91,6 +91,21 @@ it("links the project to the chosen option", async () => {
   expect(calls.find((call) => call.request === `PUT ${link}`)?.body).toEqual({
     externalId: "10000",
     externalKey: "OPS",
+    issueTypeId: "10004",
+  });
+});
+
+it("links a Linear team without an issue type", async () => {
+  tracker = Response.json({ type: "linear" });
+  optionsAnswer = Response.json([{ id: "t1", key: "ENG", name: "Engineering" }]);
+  show();
+  await screen.findByRole("option", { name: "ENG — Engineering" });
+  fireEvent.change(screen.getByLabelText("Linear team"), { target: { value: "t1" } });
+
+  await waitFor(() => expect(calls.some((call) => call.request === `PUT ${link}`)).toBe(true));
+  expect(calls.find((call) => call.request === `PUT ${link}`)?.body).toEqual({
+    externalId: "t1",
+    externalKey: "ENG",
   });
 });
 

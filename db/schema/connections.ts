@@ -50,4 +50,5 @@ export const projectTrackerLinks = pgTable("project_tracker_links", {
     .references(() => connections.id, { onDelete: "cascade" }),
   externalId: text("external_id").notNull(),
   externalKey: text("external_key").notNull(),
+  issueTypeId: text("issue_type_id"),
 });

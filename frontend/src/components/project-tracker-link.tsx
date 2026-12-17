@@ -19,7 +19,10 @@ export function ProjectTrackerLink({ projectId, canWrite }: { projectId: string;
     try {
       const chosen = options.find((option) => option.id === externalId);
       const target = client.api.projects({ projectId })["tracker-link"];
-      if (chosen) await call(target.put({ externalId: chosen.id, externalKey: chosen.key }));
+      if (chosen) {
+        const issueTypeId = (chosen as { issueTypeId?: string }).issueTypeId;
+        await call(target.put({ externalId: chosen.id, externalKey: chosen.key, ...(issueTypeId && { issueTypeId }) }));
+      }
       else await call(target.delete());
       toast.success(chosen ? "Tracker link saved" : "Tracker link removed");
       reload();

@@ -14,12 +14,15 @@ A plain link to Jira's create form, prefilled from the issue. It needs no
 credential and makes no request: the browser builds it
 (`frontend/src/lib/jira-link.ts`).
 
-`<site>/secure/CreateIssueDetails!init.jspa?pid=…&summary=…&description=…`,
+`<site>/secure/CreateIssueDetails!init.jspa?pid=…&issuetype=…&summary=…&description=…`,
 encoded with `URLSearchParams`. `pid` is the numeric id of the Jira project the
-Benemetrics project is linked to (see below). Jira refuses the form without it
-("You have not selected a valid project to create an issue in"). No issue type
-is sent; whether Jira then picks the project's default is not verified on a
-real site. A project with no link gets no create link, and the issue page says
+Benemetrics project is linked to (see below); Jira refuses the form without it
+("You have not selected a valid project to create an issue in"). `issuetype` is
+the numeric id of the site's **Bug** type, which differs per site: it is read
+when the project is linked (`GET /rest/api/3/issuetype`, the non-sub-task type
+named exactly `Bug`) and stored with the link. A site with no such type gets no
+`issuetype`, and Jira's own form asks. The id is site-wide, so a project whose
+scheme lacks Bug gets Jira's error for it. A project with no link gets no create link, and the issue page says
 "Link a Jira project on the project page"; a ticket already found still shows.
 
 Atlassian documents this link only in old, unsupported articles and disabled it
@@ -45,16 +48,16 @@ from the backend with the token (not built).
 Each Benemetrics project is linked to one Jira project from its page: a
 "Jira project" select, shown to writers of the project when Jira is connected,
 saved on change. The link lives in `project_tracker_links` (project id, the
-connection id, the tracker's id and key), with `ON DELETE CASCADE` on the
+connection id, the tracker's id and key, and for Jira the Bug issue type id), with `ON DELETE CASCADE` on the
 connection and the project: removing the connection, or replacing Jira with
 Linear, drops every link, so no id outlives its tracker.
 
 | Route (under `/api/projects/:projectId`) | Who | Does |
 | --- | --- | --- |
-| `GET /tracker-link` | readers | `{ externalId, externalKey }`, or 404 with an empty body |
-| `PUT /tracker-link` | writers | links to the connected tracker (404 when none); repeating gives the same answer |
+| `GET /tracker-link` | readers | `{ externalId, externalKey, issueTypeId }` (`issueTypeId` null for Linear), or 404 with an empty body |
+| `PUT /tracker-link` | writers | body `{ externalId, externalKey, issueTypeId? }`; links to the connected tracker (404 when none); repeating gives the same answer |
 | `DELETE /tracker-link` | writers | unlinks; 200 even when there was no link |
-| `GET /tracker-options` | writers | `[{ id, key, name }]`: the Jira projects (paged, at most 1000), read with the stored token; 404 when no tracker is connected, 502 `Jira could not be reached` on failure |
+| `GET /tracker-options` | writers | `[{ id, key, name, issueTypeId? }]`: the Jira projects (paged, at most 1000), each with the site's Bug id, read with the stored token; 404 when no tracker is connected, 502 `Jira could not be reached` on failure |
 
 The ticket lookup below is not scoped to the linked project: it searches the
 whole site.

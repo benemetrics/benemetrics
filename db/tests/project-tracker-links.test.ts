@@ -26,14 +26,17 @@ describe("projectTrackerLinkDAO", () => {
     await connectionDAO.create(jira);
 
     expect(await projectTrackerLinkDAO.get(id)).toBeUndefined();
-    expect(await projectTrackerLinkDAO.put(id, { externalId: "10000", externalKey: "OPS" })).toEqual({
+    expect(
+      await projectTrackerLinkDAO.put(id, { externalId: "10000", externalKey: "OPS", issueTypeId: "10004" }),
+    ).toEqual({ externalId: "10000", externalKey: "OPS", issueTypeId: "10004" });
+    expect(await projectTrackerLinkDAO.get(id)).toEqual({
       externalId: "10000",
       externalKey: "OPS",
+      issueTypeId: "10004",
     });
-    expect(await projectTrackerLinkDAO.get(id)).toEqual({ externalId: "10000", externalKey: "OPS" });
 
     await projectTrackerLinkDAO.put(id, { externalId: "20000", externalKey: "DEV" });
-    expect(await projectTrackerLinkDAO.get(id)).toEqual({ externalId: "20000", externalKey: "DEV" });
+    expect(await projectTrackerLinkDAO.get(id)).toEqual({ externalId: "20000", externalKey: "DEV", issueTypeId: null });
     expect(await db.select().from(projectTrackerLinks)).toHaveLength(1);
   });
 

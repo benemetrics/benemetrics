@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { checkJiraAccess, findJiraTicket, listJiraProjects } from "../jira";
+import { checkJiraAccess, findJiraBugTypeId, findJiraTicket, listJiraProjects } from "../jira";
 
 const original = globalThis.fetch;
 afterEach(() => {
@@ -62,6 +62,23 @@ describe("Jira requests", () => {
     expect(await listJiraProjects(access)).toHaveLength(10);
     expect(asked).toBe(10);
   });
+
+  it("finds the id of the Bug issue type, not a sub-task or another name", async () => {
+    const calls = answer([
+      { id: "1", name: "Task", subtask: false },
+      { id: "2", name: "Bug sub-task", subtask: true },
+      { id: "3", name: "bug", subtask: true },
+      { id: "10004", name: "Bug", subtask: false },
+    ]);
+
+    expect(await findJiraBugTypeId(access)).toBe("10004");
+    expect(calls[0]?.url).toBe("https://acme.atlassian.net/rest/api/3/issuetype");
+
+    answer([{ id: "1", name: "Task", subtask: false }]);
+    expect(await findJiraBugTypeId(access)).toBeUndefined();
+    answer({ not: "a list" });
+    expect(await findJiraBugTypeId(access)).toBeUndefined();
+  });
 });
 
 describe("findJiraTicket", () => {
@@ -115,6 +132,7 @@ describe("failures", () => {
       for (const run of [
         () => checkJiraAccess(access),
         () => listJiraProjects(access),
+        () => findJiraBugTypeId(access),
         () => findJiraTicket(access, issueId),
       ]) {
         const error = await run().then(

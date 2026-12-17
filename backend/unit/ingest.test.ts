@@ -522,6 +522,15 @@ describe("pushed Prometheus metrics", () => {
     expect(samples).not.toHaveBeenCalled();
   });
 
+  it("takes 1000 series and refuses more rather than dropping them silently (413)", async () => {
+    const { samples } = sdkApp();
+    const series = (count: number) =>
+      Array.from({ length: count }, (_, i) => `m{i="${i}"} 1`).join("\n");
+    expect((await ingest("metrics", series(1000))).status).toBe(200);
+    expect((await ingest("metrics", series(1001))).status).toBe(413);
+    expect(samples).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses a request without a known key (401)", async () => {
     spyOn(appDAO, "findByPublicKey").mockResolvedValue(undefined);
     expect((await ingest("metrics", body, "sentry_key=nope")).status).toBe(401);

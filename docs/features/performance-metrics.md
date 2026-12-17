@@ -49,8 +49,8 @@ A service app can also push: `POST /api/:id/metrics` takes the same text
 exposition format as the body (the app's key authenticates it like the other
 ingest routes, `sentry_key` or the headers). It goes through the same parser as
 a scrape, so the same lines are skipped, the app's scrape prefixes apply when
-it has a scrape config (push works without one), and at most 1000 samples are
-kept per request. The body is capped like other ingest bodies (1 MiB). A
+it has a scrape config (push works without one). More than 1000 samples in a
+request is a 413 (a scrape keeps the first 1000). The body is capped like other ingest bodies (1 MiB). A
 request's samples share one `eventId` and `receivedAt`, as a scrape's do. A
 non-service app, or a body with no usable sample, is a 400. The Metrics setup
 tab shows the URL and a `curl` example.

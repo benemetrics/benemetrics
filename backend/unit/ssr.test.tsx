@@ -62,3 +62,10 @@ test("never hides the page when sign-in is not configured", async () => {
   expect(await hideScript({})).toBeUndefined();
   expect(await hideScript({ OIDC_ISSUER: "https://idp.test" })).toBeUndefined();
 });
+
+test("shows the page again when scripts are off", async () => {
+  const html = await (
+    await renderPage("http://localhost/overview", { OIDC_ISSUER: "https://idp.test", OIDC_CLIENT_ID: "client" })
+  ).text();
+  expect(html).toContain("<noscript><style>html{visibility:visible!important}</style></noscript>");
+});

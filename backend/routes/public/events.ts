@@ -76,9 +76,12 @@ export const ingestionRoutes = new Elysia()
       const samples = await parsePrometheusText(
         (await readIngestBody(request, { growsWhenLarge: false })).split("\n"),
         app.scrapeConfig?.prefixes,
+        1001,
       );
       if (samples.length === 0)
         return status(400, { error: "No metric samples found" });
+      if (samples.length > 1000)
+        return status(413, { error: "At most 1000 metric samples per push" });
       await pushSamples(app, samples);
     },
     { parse: "none" },

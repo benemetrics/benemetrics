@@ -23,11 +23,14 @@ export async function renderPage(url: string, env: Record<string, string | undef
         <link rel="icon" href="/assets/favicon.ico" sizes="48x48" type="image/x-icon" />
         <link rel="stylesheet" href="/assets/main.css" />
         {env.OIDC_ISSUER && env.OIDC_CLIENT_ID && (
-          <script
-            dangerouslySetInnerHTML={{
-              __html: `try{if(!sessionStorage.getItem("benemetrics.credential"))document.documentElement.style.visibility="hidden"}catch(e){}`,
-            }}
-          />
+          <>
+            <noscript><style>{"html{visibility:visible!important}"}</style></noscript>
+            <script
+              dangerouslySetInnerHTML={{
+                __html: `try{if(!sessionStorage.getItem("benemetrics.credential"))document.documentElement.style.visibility="hidden"}catch(e){}`,
+              }}
+            />
+          </>
         )}
         <script
           dangerouslySetInnerHTML={{

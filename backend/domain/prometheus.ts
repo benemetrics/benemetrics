@@ -16,6 +16,7 @@ export interface ScrapedSample {
 export async function parsePrometheusText(
   lines: Iterable<string> | AsyncIterable<string>,
   prefixes: string[] = [],
+  limit = 1000,
 ): Promise<ScrapedSample[]> {
   const samples: ScrapedSample[] = [];
   for await (const line of lines) {
@@ -59,7 +60,7 @@ export async function parsePrometheusText(
         .join(","),
       tags: Object.fromEntries(labels),
     });
-    if (samples.length >= 1000) break;
+    if (samples.length >= limit) break;
   }
   return samples;
 }

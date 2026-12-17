@@ -23,7 +23,7 @@ hidden` when session storage holds no token, and `main.tsx` shows it again
 once `bootstrapOidc()` settles. When that call answers `null` the browser is
 leaving for the provider: nothing hydrates and the page is never shown. A
 provider error (`?auth_error=1`) answers `undefined`, so the app renders
-instead of looping.
+instead of looping. A `<noscript>` rule shows the page when scripts are off.
 
 Signing out clears those tokens and sends the browser to the provider's
 `end_session_endpoint` with the ID token as `id_token_hint` and the app's root

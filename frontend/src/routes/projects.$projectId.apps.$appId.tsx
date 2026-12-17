@@ -59,7 +59,7 @@ export default function AppLayout() {
   const [action, setAction] = useState<"rotate" | "delete" | "token" | null>(null);
   const [editing, setEditing] = useState(false);
   const [purge, setPurge] = useState(false);
-  const [otlp, setOtlp] = useState(false);
+  const [otlpAppId, setOtlpAppId] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<{ appId: string; token: string } | null>(null);
   // Service apps send no sessions.
   const { data: sessions } = useCrashFree(
@@ -118,7 +118,7 @@ export default function AppLayout() {
   const revealedToken = revealed?.appId === app.id ? revealed.token : null;
   const appSessions = sessions?.appId === app.id ? sessions : null;
   const sdk = app.platform !== "service";
-  const shownOtlp = sdk && otlp;
+  const shownOtlp = sdk && otlpAppId === app.id;
   const dsn = shownOtlp ? appOtlpUrl(app) : appDsn(app);
   const keyLabel = dsnLabel(app);
   const ingestLabel = shownOtlp ? "OTLP traces URL" : keyLabel;
@@ -193,9 +193,9 @@ export default function AppLayout() {
                 key={String(label)}
                 type="button"
                 role="tab"
-                aria-selected={otlp === value}
-                onClick={() => setOtlp(value as boolean)}
-                className={`rounded-sm px-2 py-0.5 ${otlp === value ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                aria-selected={shownOtlp === value}
+                onClick={() => setOtlpAppId(value ? app.id : null)}
+                className={`rounded-sm px-2 py-0.5 ${shownOtlp === value ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
               >
                 {label}
               </button>

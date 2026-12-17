@@ -210,6 +210,11 @@ it("switches an SDK app's ingest line between the Sentry DSN and the OpenTelemet
 
   fireEvent.click(screen.getByRole("tab", { name: "Sentry DSN" }));
   expect(screen.getByLabelText("Copy DSN")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("tab", { name: "OpenTelemetry" }));
+  await act(() => router.navigate("/projects/p/apps/a2"));
+  await screen.findByRole("heading", { name: "app a2" });
+  expect(screen.getByLabelText("Copy DSN")).toBeTruthy();
 });
 
 it("gives a service app no ingest tabs", async () => {

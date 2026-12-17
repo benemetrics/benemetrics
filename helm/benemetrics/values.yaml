@@ -202,6 +202,10 @@ clickhouse:
   # and point this at it, so the chart restarts the backend and NATS together.
   natsExistingSecret: ""
   natsExistingSecretKey: "password"
+  # The password of the restricted ClickHouse user that runs the SQL of
+  # POST /api/query. Generated and kept across upgrades when empty; the backend
+  # sets it on that user at every start, so changing it needs no other step.
+  queryPassword: ""
 
 # --- NATS JetStream (the broker) -------------------------------------------
 nats:

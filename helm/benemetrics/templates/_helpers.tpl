@@ -122,6 +122,20 @@ secret, like the Postgres password.
 {{- end -}}
 {{- end -}}
 
+{{- define "benemetrics.clickhouseQueryPassword" -}}
+{{- if .Values.clickhouse.queryPassword -}}
+{{- .Values.clickhouse.queryPassword -}}
+{{- else -}}
+{{- $secret := lookup "v1" "Secret" .Release.Namespace (include "benemetrics.secretName" .) | default dict -}}
+{{- $password := get (default dict $secret.data) "clickhouse-query-password" | default "" | b64dec -}}
+{{- if $password -}}
+{{- $password -}}
+{{- else -}}
+{{- include "benemetrics.generated" (dict "context" . "name" "clickhouse-query" "length" 32) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{/*
 Where the ClickHouse NATS user's password is read from: an existing Secret
 when one is configured, the chart's Secret otherwise.

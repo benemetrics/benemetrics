@@ -153,6 +153,7 @@ Each feature has a plain description of what it does, and what it does not do:
 [Projects and access](docs/features/projects.md) ·
 [Releases](docs/features/releases.md) ·
 [Performance metrics](docs/features/performance-metrics.md) ·
+[SQL queries](docs/features/queries.md) ·
 [Feature flags](docs/features/feature-flags.md) ·
 [Deployment](docs/features/deployment.md)
 

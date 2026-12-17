@@ -59,6 +59,15 @@ source maps from it. A check pins its platform to the SDK platforms, so a
 service app never has one and takes no source maps; rotating a service
 app's token is a 400.
 
+### Query key
+
+Any app can have one **query key**, which lets a script run SQL over that app's
+data ([queries](queries.md)). It is created, rotated and revoked by
+administrators (`/api/apps/:appId/query-key`); only its SHA-256 hash and prefix
+are stored, and the key itself is shown once. A rotation or revocation applies
+at once; the key of a deleted app may answer until its cache entry expires, up
+to 300 s, like the ingest key.
+
 ## Access
 
 There are no per-app grants. A user can read an app when they can read its

@@ -151,6 +151,11 @@ spec:
                 secretKeyRef:
                   name: {{ include "benemetrics.clickhouseNatsSecretName" . | quote }}
                   key: {{ include "benemetrics.clickhouseNatsSecretKey" . | quote }}
+            - name: CLICKHOUSE_QUERY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "benemetrics.secretName" . | quote }}
+                  key: clickhouse-query-password
             - name: CLICKHOUSE_NATS_URL
               value: {{ include "benemetrics.clickhouseNatsUrl" . | quote }}
             - name: S3_ENDPOINT

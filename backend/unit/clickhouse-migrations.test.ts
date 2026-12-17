@@ -3,7 +3,7 @@
  * metadata + probe logic; a fake MigrationDb is enough to exercise both
  * branches without a live ClickHouse.
  */
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect, spyOn } from "bun:test";
 import {
   RECEIVED_AT_PARSE,
   chDateTime64,
@@ -365,5 +365,28 @@ describe("the restricted query user", () => {
       statements.indexOf(grants[0]!),
     );
     expect(statements.some((sql) => sql.includes("flag"))).toBe(false);
+    for (const [index, store] of stores.entries())
+      expect(statements.indexOf(policies[index]!)).toBeLessThan(
+        statements.indexOf(grants[index]!),
+      );
+  });
+
+  it("logs and carries on when ClickHouse refuses to manage the user, so ingestion still boots", async () => {
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    const refused = new Error("Not enough privileges: CREATE USER");
+
+    await expect(
+      reconcileQueryUser({
+        command: async () => {
+          throw refused;
+        },
+        rows: async () => [],
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(error).toHaveBeenCalledWith(
+      "[ClickHouse] The query user could not be set up, so SQL queries are unavailable:",
+      refused.message,
+    );
   });
 });

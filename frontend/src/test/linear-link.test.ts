@@ -44,6 +44,23 @@ describe("Linear new-issue link", () => {
     expect([...url.searchParams.keys()]).toEqual(["title", "description"]);
   });
 
+  it("opens the team's form when the project is linked to a team", () => {
+    const url = new URL(linearNewIssueUrl(issue, issueUrl, [], "ENG"));
+    expect(url.origin + url.pathname).toBe("https://linear.app/team/ENG/new");
+    expect([...url.searchParams.keys()]).toEqual(["title", "description"]);
+  });
+
+  it("encodes a team key that is not a plain word", () => {
+    expect(new URL(linearNewIssueUrl(issue, issueUrl, [], "A/B?c")).pathname).toBe("/team/A%2FB%3Fc/new");
+  });
+
+  it("stays under 2000 characters with a team key", () => {
+    const huge = "x".repeat(5000);
+    const result = linearNewIssueUrl({ ...issue, message: huge, culprit: huge }, issueUrl, [], "ENG");
+    expect(result.length).toBeLessThanOrEqual(2000);
+    expect(new URL(result).searchParams.get("description")).toContain(issueUrl);
+  });
+
   it("titles the ticket with the issue type and message", () => {
     expect(parsed(issue).searchParams.get("title")).toBe(
       "TypeError: Cannot read properties of undefined",

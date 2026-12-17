@@ -5,7 +5,7 @@ import type { TagBreakdown } from "../lib/tracker-breakdowns";
 
 const id = "2f1c7d1e-0000-7000-8000-000000000001";
 const issueUrl = `https://bene.example/projects/p/apps/a/issues/${id}`;
-const jira = { siteUrl: "https://acme.atlassian.net" };
+const jira = { siteUrl: "https://acme.atlassian.net", projectId: "10000" };
 
 const issue: Issue = {
   id,
@@ -39,11 +39,12 @@ const descriptionOf = (view: Issue, breakdowns: TagBreakdown[] = []) =>
   parsed(view, breakdowns).searchParams.get("description") ?? "";
 
 describe("Jira create link", () => {
-  it("opens the create form of the site with a summary and description", () => {
+  it("opens the create form of the linked project with a summary and description", () => {
     const url = parsed(issue);
 
     expect(url.origin + url.pathname).toBe("https://acme.atlassian.net/secure/CreateIssueDetails!init.jspa");
-    expect([...url.searchParams.keys()].sort()).toEqual(["description", "summary"]);
+    expect([...url.searchParams.keys()].sort()).toEqual(["description", "pid", "summary"]);
+    expect(url.searchParams.get("pid")).toBe("10000");
     expect(url.searchParams.get("summary")).toBe("TypeError: Cannot read properties of undefined");
   });
 

@@ -10,6 +10,7 @@ export function linearNewIssueUrl(
   issue: Issue,
   issueUrl: string,
   breakdowns: TagBreakdown[] = [],
+  teamKey?: string,
 ): string {
   const facts = [
     ["Events", String(issue.events)],
@@ -43,7 +44,7 @@ export function linearNewIssueUrl(
   ];
   const title = Array.from(`${issue.type}: ${issue.message}`).slice(0, 200);
   const build = () =>
-    `https://linear.new?${new URLSearchParams({ title: title.join(""), description: blocks.join("\n\n") })}`;
+    `${teamKey ? `https://linear.app/team/${encodeURIComponent(teamKey)}/new` : "https://linear.new"}?${new URLSearchParams({ title: title.join(""), description: blocks.join("\n\n") })}`;
   while (build().length > 2000 && blocks.length > 1) blocks.pop();
   while (build().length > 2000 && title.length > 0) title.pop();
   return build();

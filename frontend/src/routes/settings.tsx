@@ -1,8 +1,11 @@
-import { Outlet } from "react-router-dom";
+import { Navigate, Outlet } from "react-router-dom";
 import { Link } from "@/components/app-link";
 import { Crumbs } from "@/components/ui-kit";
+import { useCurrentUser } from "@/lib/oidc";
 
 export default function SettingsLayout() {
+  const user = useCurrentUser();
+  if (user.isAuthenticated && !user.isAdmin) return <Navigate to="/" replace />;
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <Crumbs items={[{ label: "settings" }]} />

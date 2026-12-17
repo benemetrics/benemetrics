@@ -35,4 +35,5 @@ export {
   connectionJiraSecrets,
 } from "./connections";
 
+export { alertConnections } from "./alert-connections";
 export * from "./alert-channel-types";

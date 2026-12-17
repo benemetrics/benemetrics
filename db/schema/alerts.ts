@@ -13,6 +13,7 @@ import { isoTimestamp } from "./timestamps";
 import { apps } from "./apps";
 import { projects } from "./project";
 import { channelConfig, configuredSecrets } from "./channel-config";
+import { alertConnections } from "./alert-connections";
 import type {
   AlertChannelType,
   AlertMetric,
@@ -29,6 +30,7 @@ export const alertChannels = pgTable(
     name: text("name").notNull(),
     type: text("type").notNull(),
     projectId: uuid("project_id").notNull().references(() => projects.id),
+    connectionId: uuid("connection_id").references(() => alertConnections.id, { onDelete: "restrict" }),
     updatedAt: isoTimestamp("updated_at")
       .notNull()
       .default(sql`now()`)

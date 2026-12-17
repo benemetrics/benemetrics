@@ -157,6 +157,16 @@ const fillJira = async () => {
   fireEvent.change(screen.getByLabelText("API token"), { target: { value: "jira-token" } });
 };
 
+it("gives the alert connections heading an icon like the issue tracker's", async () => {
+  show();
+  const issueTracker = (await screen.findByRole("heading", { name: "Issue tracker" })).parentElement!;
+  const alerts = screen.getByRole("heading", { name: "Alert connections" }).parentElement!;
+  expect(issueTracker.querySelector("svg")).toBeTruthy();
+  expect(alerts.querySelector("svg")?.getAttribute("class")).toBe(
+    issueTracker.querySelector("svg")?.getAttribute("class")?.replace("lucide-plug", "lucide-bell-ring"),
+  );
+});
+
 it("offers Linear and Jira, and marks the connected one", async () => {
   rows = [row];
   show();

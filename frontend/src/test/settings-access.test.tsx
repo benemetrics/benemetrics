@@ -51,3 +51,11 @@ it("hides the settings gear from a non-admin and sends them away from settings",
   expect(screen.queryByLabelText("Settings")).toBeNull();
   expect(screen.queryByText("permissions tab")).toBeNull();
 });
+
+it("lets the settings tabs scroll sideways when they overflow", async () => {
+  signIn(["admin"]);
+  open("/settings/permissions");
+  await screen.findByText("permissions tab");
+  const tabs = screen.getByRole("link", { name: "Permissions" }).closest("nav");
+  expect(tabs?.className).toContain("overflow-x-auto");
+});

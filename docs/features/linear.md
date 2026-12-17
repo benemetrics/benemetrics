@@ -4,7 +4,10 @@ An issue's detail, on the issue page and in the issues side panel, has one
 button next to Resolve and Ignore. It is **Create in Linear** until Benemetrics
 finds a ticket for the issue, then the ticket's identifier (`ENG-123`) as a
 link to it. Both open in a new tab (`rel="noopener noreferrer"`) and show to
-everyone who can see the issue, whether or not the team uses Linear.
+everyone who can see the issue, once an admin has connected Linear. With no
+tracker connected the page shows no button at all, and makes no ticket or tag
+request. An instance has one tracker, Linear or Jira
+(`docs/features/jira.md`); the page asks `GET /api/tracker` which.
 
 ## Create in Linear
 
@@ -13,8 +16,12 @@ no key and makes no request: the browser builds it
 (`frontend/src/lib/linear-link.ts`).
 
 `https://linear.new?title=…&description=…`, encoded with `URLSearchParams`.
-Linear documents only `+` for spaces; it documents no `links` or `team` query
-parameter, so neither is sent, and no team is preselected.
+When the Benemetrics project is linked to a Linear team (project page, "Linear
+team" select, see `docs/features/jira.md#the-project-link` for the routes) it is
+`https://linear.app/team/<team key>/new?title=…&description=…`, the form Linear
+documents for a team. Without a link no team is preselected. The link holds the
+team's id and key; deleting the connection drops it. An unknown team key in the
+path is untested.
 
 - **Title:** `<type>: <message>`, cut to 200 characters (never through an
   emoji). An issue whose title had no `Type: ` prefix reads `Error: <title>`.
@@ -59,7 +66,7 @@ issue's UUID.
 | Answer | Meaning                                                              |
 | ------ | -------------------------------------------------------------------- |
 | 200    | `{ identifier, url }`: the ticket                                    |
-| 404    | no ticket, no Linear connection, or an issue that is not the app's   |
+| 404    | no ticket, no tracker connected, or an issue that is not the app's   |
 | 502    | Linear failed (non-2xx, GraphQL errors, timeout, 429)                 |
 
 The page treats every answer but 200 as "no ticket" and shows Create in
@@ -69,7 +76,7 @@ ticket may exist. It asks once when the page opens and again each time the
 browser window regains focus, which is how a ticket created in the new tab
 appears on return. Once it holds a ticket it stops asking.
 
-One database query reads the key, and it only returns it for an issue that
+One database query reads the tracker and its key, and it only returns them for an issue that
 belongs to the app. The route can therefore only search for the id of an issue
 the caller can already see, never for arbitrary text in the Linear workspace.
 The key is never in a response, a log line or an error message: failures from
@@ -91,15 +98,17 @@ Limits worth knowing:
 
 Under **Settings → Integrations** (admins only) an admin pastes a Linear
 personal API key. It lives in `connections` and `connection_linear_secrets`
-(`db/schema/connections.ts`); at most one Linear connection exists per
-instance (a unique index, a second create is 409). Replacing the key is a
+(`db/schema/connections.ts`); at most one tracker connection, Linear or Jira,
+exists per instance (a unique index over a constant, a second create of
+either is 409). To switch trackers the page confirms, deletes the connected one,
+then creates the other; a failed delete leaves the old one in place. Replacing the key is a
 patch; there is no reading it back, since the API returns only that an
 `api_key` is configured. Removing the connection (200 even if it is already
-gone) makes the lookup answer 404 and the page fall back to Create in Linear.
+gone) makes the lookup answer 404 and the page show no tracker button until one is connected.
 
 The key is stored sealed, not as text: AES-256-GCM with a fresh random IV per
 write, as `v1:<iv>:<tag>:<data>` (`db/secret-box.ts`). The connections DAO seals
-on create and update and opens it only in `linearKeyForIssue`. The master key is
+on create and update and opens it only in `trackerForIssue`. The master key is
 `SECRETS_ENCRYPTION_KEY` (32 random bytes, base64: `openssl rand -base64 32`);
 without it, creating a connection and the lookup fail. Changing the key makes
 the stored one unreadable, so replace the key in Settings → Integrations after.

@@ -87,6 +87,10 @@ not hold back the rest.
 - `GET /api/projects`: a page of the projects in the caller's scope,
   newest first (`cursor`, `limit`), each with `canWrite`.
 - `GET /api/projects/:id`: one project, with `canWrite`.
+- `GET`/`PUT`/`DELETE /api/projects/:id/tracker-link` and
+  `GET /api/projects/:id/tracker-options`: the project's link to a Jira project
+  or Linear team (`docs/features/jira.md#the-project-link`). The page shows the
+  select to writers when a tracker is connected.
 - `GET /api/projects/:id/apps`: a page of the project's apps, oldest first
   (`cursor`, `limit`), each with its unresolved issues as `openIssues`.
 - `GET /api/projects/:id/events/count?since=`: `{ count }`, the project's

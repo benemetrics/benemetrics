@@ -27,6 +27,12 @@ export {
 export { sourceMaps } from "./source-maps";
 export { jobs } from "./jobs";
 export { metricCards } from "./metric-cards";
-export { connections, connectionLinearSecrets } from "./connections";
+export {
+  connections,
+  projectTrackerLinks,
+  connectionLinearSecrets,
+  connectionJiraConfig,
+  connectionJiraSecrets,
+} from "./connections";
 
 export * from "./alert-channel-types";

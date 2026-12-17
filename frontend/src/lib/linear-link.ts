@@ -1,27 +1,5 @@
 import type { Issue } from "@/lib/data";
-import type { Platform } from "shared/origin";
-
-export type TagBreakdown = {
-  title: string;
-  column: string;
-  rows: { value: string; events: number; users: number }[];
-};
-
-export const LINEAR_BREAKDOWNS: Record<Platform, { key: string; title: string; column: string }[]> = {
-  frontend: [
-    { key: "browser", title: "Top browsers", column: "Browser" },
-    { key: "os", title: "Top operating systems", column: "OS" },
-  ],
-  mobile: [
-    { key: "device", title: "Top devices", column: "Device" },
-    { key: "os", title: "Top OS versions", column: "OS version" },
-  ],
-  backend: [
-    { key: "server_name", title: "Top servers", column: "Server" },
-    { key: "runtime", title: "Top runtimes", column: "Runtime" },
-  ],
-  service: [],
-};
+import type { TagBreakdown } from "@/lib/tracker-breakdowns";
 
 const cell = (value: string) =>
   Array.from(value.replace(/\s+/g, " ").trim()).slice(0, 120).join("").replaceAll("|", "\\|");
@@ -32,6 +10,7 @@ export function linearNewIssueUrl(
   issue: Issue,
   issueUrl: string,
   breakdowns: TagBreakdown[] = [],
+  teamKey?: string,
 ): string {
   const facts = [
     ["Events", String(issue.events)],
@@ -65,7 +44,7 @@ export function linearNewIssueUrl(
   ];
   const title = Array.from(`${issue.type}: ${issue.message}`).slice(0, 200);
   const build = () =>
-    `https://linear.new?${new URLSearchParams({ title: title.join(""), description: blocks.join("\n\n") })}`;
+    `${teamKey ? `https://linear.app/team/${encodeURIComponent(teamKey)}/new` : "https://linear.new"}?${new URLSearchParams({ title: title.join(""), description: blocks.join("\n\n") })}`;
   while (build().length > 2000 && blocks.length > 1) blocks.pop();
   while (build().length > 2000 && title.length > 0) title.pop();
   return build();

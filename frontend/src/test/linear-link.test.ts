@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { Issue } from "../lib/data";
-import { linearNewIssueUrl, LINEAR_BREAKDOWNS, type TagBreakdown } from "../lib/linear-link";
+import { linearNewIssueUrl } from "../lib/linear-link";
+import { BREAKDOWNS as LINEAR_BREAKDOWNS, type TagBreakdown } from "../lib/tracker-breakdowns";
 
 const id = "2f1c7d1e-0000-7000-8000-000000000001";
 const issueUrl = `https://bene.example/projects/p/apps/a/issues/${id}`;
@@ -41,6 +42,23 @@ describe("Linear new-issue link", () => {
     const url = parsed(issue);
     expect(url.origin + url.pathname).toBe("https://linear.new/");
     expect([...url.searchParams.keys()]).toEqual(["title", "description"]);
+  });
+
+  it("opens the team's form when the project is linked to a team", () => {
+    const url = new URL(linearNewIssueUrl(issue, issueUrl, [], "ENG"));
+    expect(url.origin + url.pathname).toBe("https://linear.app/team/ENG/new");
+    expect([...url.searchParams.keys()]).toEqual(["title", "description"]);
+  });
+
+  it("encodes a team key that is not a plain word", () => {
+    expect(new URL(linearNewIssueUrl(issue, issueUrl, [], "A/B?c")).pathname).toBe("/team/A%2FB%3Fc/new");
+  });
+
+  it("stays under 2000 characters with a team key", () => {
+    const huge = "x".repeat(5000);
+    const result = linearNewIssueUrl({ ...issue, message: huge, culprit: huge }, issueUrl, [], "ENG");
+    expect(result.length).toBeLessThanOrEqual(2000);
+    expect(new URL(result).searchParams.get("description")).toContain(issueUrl);
   });
 
   it("titles the ticket with the issue type and message", () => {

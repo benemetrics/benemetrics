@@ -202,6 +202,27 @@ it("disables or hides write actions for a read-only user", async () => {
   }
 });
 
+it("offers the tracker link to writers of a project when a tracker is connected", async () => {
+  signIn(["dev"]);
+  for (const canWrite of [true, false]) {
+    routes = {
+      ...projectRoutes(canWrite),
+      "GET /api/tracker": { type: "jira", siteUrl: "https://acme.atlassian.net" },
+      "GET /api/projects/p/tracker-link": Response.json("", { status: 404 }),
+      "GET /api/projects/p/tracker-options": [{ id: "10000", key: "OPS", name: "Ops" }],
+    };
+    show("/projects/p", "/projects/:projectId", <ProjectPage />);
+    await screen.findByLabelText("Edit hook");
+    if (canWrite) expect(await screen.findByLabelText("Jira project")).toBeTruthy();
+    else {
+      await waitFor(() => expect(calls).toContain("GET /api/tracker"));
+      expect(screen.queryByLabelText("Jira project")).toBeNull();
+    }
+    cleanup();
+    calls.length = 0;
+  }
+});
+
 it("duplicates once on a double click", async () => {
   signIn(["admin"]);
   routes = { ...projectRoutes(true), "POST /api/projects/p/duplicate": { id: "copy" } };

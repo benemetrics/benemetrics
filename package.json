@@ -9,7 +9,7 @@
     "test:unit": "bun run build:frontend && bun test --parallel --preload ./backend/unit/preload.ts backend/unit/",
     "test:dao": "bun test --parallel --preload ./db/tests/preload.ts db/tests/",
     "test:integration": "bun test --parallel=1 --timeout=30000 --preload ./e2e/preload.ts backend/tests/",
-    "test:e2e": "NODE_ENV=production bun run build:frontend && bun test --parallel=1 --timeout=30000 --preload ./e2e/preload.ts e2e/",
+    "test:e2e": "NODE_ENV=production bun run build:frontend && bun test --parallel=1 --timeout=30000 --preload ./e2e/self-tracking.ts --preload ./e2e/preload.ts e2e/; code=$?; bun e2e/self-tracking-report.ts; exit $code",
     "dev": "bun frontend/build.ts && (bun frontend/build.ts --watch & frontend_watcher=$!; trap \"kill $frontend_watcher\" EXIT; bun --hot backend/index.ts)",
     "start": "bun run build:frontend && bun backend/index.ts",
     "demo:seed": "bun scripts/demo/seed.ts",

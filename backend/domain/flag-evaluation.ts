@@ -8,6 +8,7 @@ import {
 import { cached, forget, keys } from "../cache";
 import { metrics, nats, TOPICS } from "../nats";
 import { assertFound } from "./route-schemas";
+import { observability } from "../observability";
 
 type EvaluationResult = {
   variantKey: string;
@@ -223,9 +224,10 @@ export function evaluateMany(
     });
   }
   if (exposures.length > 0)
-    void Promise.resolve(metrics.push(TOPICS.FLAG_EXPOSURES, exposures)).catch((error) =>
-      console.error("[flags] exposure publish failed:", error),
-    );
+    void Promise.resolve(metrics.push(TOPICS.FLAG_EXPOSURES, exposures)).catch((error) => {
+      console.error("[flags] exposure publish failed:", error);
+      observability.report(error);
+    });
   return entries;
 }
 

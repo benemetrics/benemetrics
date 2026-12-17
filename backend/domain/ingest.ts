@@ -14,6 +14,7 @@ import {
 import { extractIssueDigests } from "./issue-digest";
 import { symbolicateFrames } from "../source-maps";
 import { deleteObjects, objectStore } from "../object-store";
+import { observability } from "../observability";
 
 interface SpanV2 {
   span_id?: string;
@@ -237,6 +238,7 @@ async function offloadReplayItems(
           `[storage] Keeping "${key}" inline after write failure:`,
           err instanceof Error ? err.message : String(err),
         );
+        observability.report(err);
         return item;
       }
     }),
@@ -261,7 +263,10 @@ export async function sdkItems(
     await symbolicateFrames(
       app.id,
       item.payload as Record<string, unknown>,
-    ).catch((e) => console.error("[source-maps] symbolication failed:", e));
+    ).catch((e) => {
+      console.error("[source-maps] symbolication failed:", e);
+      observability.report(e);
+    });
   }
   const eventId = extractEventId(parsed);
   return {

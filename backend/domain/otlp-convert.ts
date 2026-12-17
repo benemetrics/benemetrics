@@ -52,7 +52,7 @@ function unwrapValue(value: OtlpAnyValue | undefined): unknown {
   return undefined;
 }
 
-function toTags(
+export function toTags(
   attributes: OtlpKeyValue[] | undefined,
   out: Record<string, string> = {},
 ): Record<string, string> {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { appDAO } from "db/dao/apps";
-import type { Platform, ScrapeConfig } from "shared/apps";
+import type { Platform } from "shared/apps";
 import { events, metrics, TOPICS } from "../nats";
 import { api } from "../api";
 import type { BenemetricsEventMessage } from "../protocol/events";
@@ -14,10 +14,7 @@ const appId = "0190f5a0-0000-7000-8000-00000000000a";
 const publicKey = "0".repeat(32);
 
 /** An app behind the key (a service app by default), with the NATS pushes captured. */
-function sdkApp(
-  platform: Platform = "service",
-  scrapeConfig: ScrapeConfig | null = null,
-) {
+function sdkApp(platform: Platform = "service") {
   spyOn(appDAO, "findByPublicKey").mockResolvedValue({
     id: appId,
     projectId,
@@ -25,7 +22,6 @@ function sdkApp(
     allowedOrigins: [],
     publicKey,
     logConfig: null,
-    scrapeConfig,
   });
   const pushed = spyOn(events, "push").mockReturnValue(undefined as never);
   const samples = spyOn(metrics, "push").mockReturnValue(undefined as never);
@@ -507,13 +503,6 @@ describe("pushed Prometheus metrics", () => {
     expect(pushed.every((sample) => sample.appId === appId && sample.projectId === projectId)).toBe(true);
   });
 
-  it("keeps only the names under the saved scrape prefixes", async () => {
-    const { samples } = sdkApp("service", { url: "http://h/metrics", frequency: 60, prefixes: ["queue_"] });
-    await ingest("metrics", body);
-    const pushed = samples.mock.calls[0]![1] as unknown as { metric: string }[];
-    expect(pushed.map((sample) => sample.metric)).toEqual(["queue_depth", "queue_depth"]);
-  });
-
   it("refuses an app that is not a service (400) and a body without samples (400)", async () => {
     const { samples } = sdkApp("backend");
     expect((await ingest("metrics", body)).status).toBe(400);
@@ -534,5 +523,88 @@ describe("pushed Prometheus metrics", () => {
   it("refuses a request without a known key (401)", async () => {
     spyOn(appDAO, "findByPublicKey").mockResolvedValue(undefined);
     expect((await ingest("metrics", body, "sentry_key=nope")).status).toBe(401);
+  });
+});
+
+describe("OTLP metrics", () => {
+  const attrs = (record: Record<string, string | number>) =>
+    Object.entries(record).map(([key, value]) => ({
+      key,
+      value: typeof value === "number" ? { intValue: String(value) } : { stringValue: value },
+    }));
+  const request = (metrics: unknown[]) =>
+    JSON.stringify({ resourceMetrics: [{ scopeMetrics: [{ metrics }] }] });
+  const stored = (samples: ReturnType<typeof sdkApp>["samples"]) =>
+    (samples.mock.calls[0]?.[1] ?? []) as unknown as {
+      metric: string;
+      value: number;
+      dimension: string;
+      tags: Record<string, string>;
+      eventId: string;
+    }[];
+
+  it("stores gauges and cumulative sums per attribute set, and a histogram's sum and count", async () => {
+    const { samples } = sdkApp("backend");
+    const response = await ingest(
+      "otlp/v1/metrics",
+      request([
+        {
+          name: "queue.depth",
+          gauge: {
+            dataPoints: [
+              { attributes: attrs({ queue: "emails" }), asInt: "4" },
+              { attributes: attrs({ queue: "sms" }), asDouble: 1.5 },
+            ],
+          },
+        },
+        {
+          name: "orders.total",
+          sum: {
+            aggregationTemporality: 2,
+            isMonotonic: true,
+            dataPoints: [{ asInt: "42" }],
+          },
+        },
+        {
+          name: "http.duration",
+          histogram: {
+            aggregationTemporality: "AGGREGATION_TEMPORALITY_CUMULATIVE",
+            dataPoints: [{ attributes: attrs({ route: "/pay" }), count: "5", sum: 12.5 }],
+          },
+        },
+        { name: "duration", gauge: { dataPoints: [{ asInt: "9" }] } },
+      ]),
+    );
+    expect(response.status).toBe(200);
+    expect(stored(samples).map(({ metric, value, dimension }) => [metric, value, dimension])).toEqual([
+      ["queue.depth", 4, 'queue="emails"'],
+      ["queue.depth", 1.5, 'queue="sms"'],
+      ["orders.total", 42, ""],
+      ["http.duration_sum", 12.5, 'route="/pay"'],
+      ["http.duration_count", 5, 'route="/pay"'],
+    ]);
+    expect(stored(samples)[0]!.tags).toEqual({ queue: "emails" });
+    expect(new Set(stored(samples).map((sample) => sample.eventId)).size).toBe(1);
+  });
+
+  it("refuses delta temporality (400), a payload that is not OTLP/JSON (400), and more than 1000 samples (413)", async () => {
+    const { samples } = sdkApp("backend");
+    const delta = request([
+      { name: "orders", sum: { aggregationTemporality: 1, dataPoints: [{ asInt: "1" }] } },
+    ]);
+    expect((await ingest("otlp/v1/metrics", delta)).status).toBe(400);
+    for (const body of ['{"foo":"bar"}', "0a120a08011200"])
+      expect((await ingest("otlp/v1/metrics", body)).status).toBe(400);
+    const many = request([
+      { name: "m", gauge: { dataPoints: Array.from({ length: 1001 }, (_, i) => ({ attributes: attrs({ i }), asInt: "1" })) } },
+    ]);
+    expect((await ingest("otlp/v1/metrics", many)).status).toBe(413);
+    expect(samples).not.toHaveBeenCalled();
+  });
+
+  it("accepts an empty batch", async () => {
+    const { samples } = sdkApp();
+    expect((await ingest("otlp/v1/metrics", '{"resourceMetrics":[]}')).status).toBe(200);
+    expect(samples).not.toHaveBeenCalled();
   });
 });

@@ -13,7 +13,6 @@ import { chLimit } from "clickhouse/cursor";
 import { summarizeReleases } from "../../domain/releases";
 import { replayObjectPrefix } from "../../domain/ingest";
 import { objectStore } from "../../object-store";
-import { isDisallowedLiteral } from "../../domain/egress";
 import { checkLogRegex } from "shared/log-pipeline";
 import { forget, keys } from "../../cache";
 import { isMutation } from "../../auth";
@@ -23,7 +22,7 @@ import {
   cursorQuery,
   idCursorQuery,
 } from "../../domain/route-schemas";
-import { allowedOriginsSchema, logConfigSchema, scrapeConfigSchema } from "shared/apps";
+import { allowedOriginsSchema, logConfigSchema } from "shared/apps";
 import { live, TOPICS } from "../../nats";
 import type { Authenticated } from ".";
 import { issueRoutes } from "./issues";
@@ -204,26 +203,6 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
     },
     { body: logConfigSchema },
   )
-  .put(
-    "/scrape-config",
-    async ({ app, body: scrapeConfig }) => {
-      if (isDisallowedLiteral(scrapeConfig.url))
-        return status(400, {
-          error: "Scrape URLs must not target disallowed addresses",
-        });
-      const { publicKey, ...saved } = await appServiceDAO.set(app.id, {
-        scrapeConfig,
-        scrapedAt: null,
-      });
-      await forget(keys.apps.byPublicKey(publicKey));
-      return saved;
-    },
-    { body: scrapeConfigSchema },
-  )
-  .delete("/scrape-config", async ({ app }) => {
-    for (const { publicKey } of await appServiceDAO.clearScrapeConfig(app.id))
-      await forget(keys.apps.byPublicKey(publicKey));
-  })
   .get(
     "/events",
     async ({ app, query: { cursor, before, ...query } }) => {

@@ -1,6 +1,7 @@
 import type { ParsedEnvelope } from "./envelope";
 import { normalizeTransactionPayload, validRelease } from "./envelope";
 import type { MetricSample } from "clickhouse";
+import { metrics, TOPICS } from "../nats";
 
 type ParsedItem = ParsedEnvelope["items"][number];
 
@@ -16,6 +17,47 @@ export const derivedCounters = [
   "session_started_unique",
   "session_crashed_unique",
 ];
+
+export const reservedMetrics = [...derivedCounters, "duration", "failure_rate"];
+
+export function labelSet(labels: [string, string][]): Pick<ParsedSample, "dimension" | "tags"> {
+  const sorted = labels.toSorted(([a], [b]) => (a < b ? -1 : 1));
+  return {
+    dimension: sorted
+      .map(([key, label]) => `${key}=${JSON.stringify(label)}`)
+      .join(","),
+    tags: Object.fromEntries(sorted),
+  };
+}
+
+export interface ParsedSample {
+  metric: string;
+  value: number;
+  dimension: string;
+  tags: Record<string, string>;
+}
+
+export async function pushSamples(
+  target: { projectId: string; id: string },
+  samples: ParsedSample[],
+): Promise<void> {
+  if (samples.length === 0) return;
+  const receivedAt = new Date().toISOString();
+  const eventId = crypto.randomUUID();
+  await metrics.push(
+    TOPICS.METRICS,
+    samples.map((sample): MetricSample => ({
+      projectId: target.projectId,
+      appId: target.id,
+      eventId,
+      metric: sample.metric,
+      value: sample.value,
+      dimension: sample.dimension,
+      tags: sample.tags,
+      receivedAt,
+    })),
+  );
+}
 
 function toRecord(payload: unknown): Record<string, unknown> {
   return payload && typeof payload === "object"

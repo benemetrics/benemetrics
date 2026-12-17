@@ -47,7 +47,34 @@ interface OtlpExportTraceServiceRequest {
   resourceSpans?: OtlpResourceSpans[];
 }
 
+interface OtlpDataPoint {
+  attributes?: OtlpKeyValue[];
+  asInt?: string;
+  asDouble?: number;
+  count?: string | number;
+  sum?: number;
+}
+
+interface OtlpMetric {
+  name?: string;
+  gauge?: { dataPoints?: OtlpDataPoint[] };
+  sum?: { dataPoints?: OtlpDataPoint[]; aggregationTemporality?: number | string };
+  histogram?: { dataPoints?: OtlpDataPoint[]; aggregationTemporality?: number | string };
+  exponentialHistogram?: { dataPoints?: OtlpDataPoint[]; aggregationTemporality?: number | string };
+  summary?: { dataPoints?: OtlpDataPoint[] };
+}
+
+interface OtlpExportMetricsServiceRequest {
+  resourceMetrics?: Array<{
+    resource?: OtlpResource;
+    scopeMetrics?: Array<{ scope?: OtlpInstrumentationScope; metrics?: OtlpMetric[] }>;
+  }>;
+}
+
 export type {
+  OtlpDataPoint,
+  OtlpMetric,
+  OtlpExportMetricsServiceRequest,
   OtlpAnyValue,
   OtlpKeyValue,
   OtlpResource,

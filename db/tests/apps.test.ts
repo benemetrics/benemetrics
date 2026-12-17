@@ -25,12 +25,6 @@ const issueOf = (appId: string, fingerprint = crypto.randomUUID()) =>
     receivedAt: new Date().toISOString(),
   });
 
-const scrape = {
-  url: "http://metrics.local/metrics",
-  frequency: 60,
-  prefixes: [],
-};
-
 const logConfig = {
   format: "json" as const,
   regex: "",
@@ -138,7 +132,6 @@ describe("appDAO", () => {
     expect(await appDAO.findById(app.id)).toMatchObject({
       ...app,
       logConfig: null,
-      scrapeConfig: null,
     });
     expect(await appDAO.update(app.id, { name: "b" })).toMatchObject({
       name: "b",
@@ -401,18 +394,16 @@ describe("appServiceDAO", () => {
       connection.release();
     }
   });
-  it("keeps log and scrape setups to service apps", async () => {
+  it("keeps log setups to service apps", async () => {
     const project = await projectId();
     const service = await appOf(project);
     const saved = await appServiceDAO.set(service.id, { logConfig });
     expect(saved).toMatchObject({
       logConfig,
-      scrapeConfig: null,
       publicKey: service.publicKey,
     });
     expect(await appDAO.findByPublicKey(service.publicKey)).toMatchObject({
       logConfig,
-      scrapeConfig: null,
     });
 
     const sdk = await appOf(project, "backend");
@@ -420,57 +411,6 @@ describe("appServiceDAO", () => {
     await expect(
       appServiceDAO.set(crypto.randomUUID(), { logConfig }),
     ).rejects.toThrow();
-  });
-
-  it("clears a scrape target, and nothing on an app without one", async () => {
-    const project = await projectId();
-    const app = await appOf(project);
-    await appServiceDAO.set(app.id, {
-      scrapeConfig: {
-        url: "http://metrics.local/metrics",
-        frequency: 60,
-        prefixes: [],
-      },
-    });
-    expect(await appServiceDAO.clearScrapeConfig(app.id)).toEqual([
-      { publicKey: app.publicKey },
-    ]);
-    expect(await appDAO.findById(app.id)).toMatchObject({
-      logConfig: null,
-      scrapeConfig: null,
-    });
-    expect(
-      await appServiceDAO.clearScrapeConfig((await appOf(project, "backend")).id),
-    ).toEqual([]);
-  });
-
-  it("claims due scrapes 200 at a time, never a deleted project's", async () => {
-    const project = await projectId();
-    const targets = await db
-      .insert(apps)
-      .values(
-        Array.from({ length: 201 }, (_, i) => ({
-          projectId: project,
-          name: `s${i}`,
-          platform: "service" as const,
-        })),
-      )
-      .returning({ id: apps.id });
-    for (const { id } of targets)
-      await appServiceDAO.set(id, { scrapeConfig: scrape });
-    const gone = await projectId();
-    await appServiceDAO.set((await appOf(gone)).id, { scrapeConfig: scrape });
-    await projectDAO.delete(gone);
-
-    const first = await appServiceDAO.claimDueScrapes();
-    expect(first).toHaveLength(200);
-    expect(first[0]).toMatchObject({ projectId: project, config: scrape });
-    const second = await appServiceDAO.claimDueScrapes();
-    expect([...first, ...second].map(({ id }) => id).sort()).toEqual(
-      targets.map(({ id }) => id).sort(),
-    );
-    // Claimed: not due again until their frequency passes.
-    expect(await appServiceDAO.claimDueScrapes()).toEqual([]);
   });
 });
 

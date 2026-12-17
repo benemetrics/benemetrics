@@ -12,7 +12,6 @@ import {
   bodyText,
   clickText,
   fillPlaceholder,
-  setControlValue,
   waitForTextInUI,
 } from "./ui-helpers";
 
@@ -155,42 +154,9 @@ describe("Service app UI", () => {
     expect(body).not.toContain(INFO_MESSAGE);
   }, 30000);
 
-  it("saves the metrics target from the UI and keeps it", async () => {
+  it("shows how to push metrics", async () => {
     await view.navigate(`${appUrl}/metrics-setup`);
-    await waitForTextInUI(view, "Scrape target");
-    expect(
-      await fillPlaceholder(
-        view,
-        "http://host:9090/metrics",
-        "http://localhost:9/metrics",
-      ),
-    ).toBe(true);
-    expect(
-      await setControlValue(
-        view,
-        'input[aria-label="Scrape frequency in seconds"]',
-        "60",
-      ),
-    ).toBe(true);
-    expect(
-      await setControlValue(
-        view,
-        'textarea[aria-label="Metric name prefixes"]',
-        "checkout_",
-      ),
-    ).toBe(true);
-    expect(await clickText(view, "Save")).toBe(true);
-    await waitForTextInUI(view, "Scrape target saved");
-
-    await view.navigate(`${appUrl}/metrics-setup`);
-    await waitForTextInUI(view, "Scrape target");
-    const saved = await view.evaluate(`(() => ({
-      url: document.querySelector('input[aria-label="Scrape URL"]')?.value ?? "",
-      frequency: document.querySelector('input[aria-label="Scrape frequency in seconds"]')?.value ?? "",
-    }))()`);
-    expect(saved).toEqual({
-      url: "http://localhost:9/metrics",
-      frequency: "60",
-    });
+    const body = await waitForTextInUI(view, "Push metrics");
+    expect(body).toContain(`/api/1/metrics?sentry_key=${publicKey}`);
   }, 60000);
 });

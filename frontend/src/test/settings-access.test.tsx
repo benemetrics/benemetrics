@@ -58,4 +58,5 @@ it("lets the settings tabs scroll sideways when they overflow", async () => {
   await screen.findByText("permissions tab");
   const tabs = screen.getByRole("link", { name: "Permissions" }).closest("nav");
   expect(tabs?.className).toContain("overflow-x-auto");
+  expect(tabs?.querySelector(".-mb-px")).toBeNull();
 });

@@ -10,6 +10,7 @@ import { forgetApps, isMutation } from "../../auth";
 import { purgeDelayMs } from "../../domain/app-purge";
 import type { Authenticated } from ".";
 import { featureFlagRoutes, segmentRoutes } from "./feature-flags";
+import { projectTrackerLinkRoutes } from "./project-tracker-link";
 import {
   displayName,
   assertFound,
@@ -48,6 +49,7 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
   })
   .use(featureFlagRoutes)
   .use(segmentRoutes)
+  .use(projectTrackerLinkRoutes)
   .get(
     "/apps",
     ({ params: { projectId: id }, query }) => appDAO.listByProject(id, query),

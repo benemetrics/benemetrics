@@ -11,7 +11,7 @@ const connectionType =
 const fields = {
   "config?": "Record<string, unknown>",
   "secrets?": "Record<string, unknown>",
-};
+} as const;
 const rejected = { error: "Missing or unknown connection fields" };
 
 const knownKeys = (type: AlertChannelType, config = {}, secrets = {}) =>

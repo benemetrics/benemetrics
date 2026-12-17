@@ -16,6 +16,7 @@ import { eq, sql } from "drizzle-orm";
 import { featureFlagDAO } from "db/dao/feature-flags";
 import { segmentDAO } from "db/dao/feature-flags/segments";
 import { alertChannelDAO } from "db/dao/alerts/channels";
+import { alertConnectionDAO } from "db/dao/alerts/connections";
 import { requiredRow } from "db/utils";
 
 // The admin rule's group, as the migration seeds it.
@@ -248,8 +249,10 @@ describe("projectDAO", () => {
     const app = await appOf(id);
     await db.insert(featureFlags).values({ projectId: id, key: "a", type: "boolean" });
     await segmentDAO.create({ projectId: id, name: "s", rules: [] });
+    process.env.SECRETS_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
+    const connection = await alertConnectionDAO.create({ name: "w", type: "webhook", config: {}, secrets: { url: "http://h/1" } });
     const channel = requiredRow(
-      await alertChannelDAO.create({ name: "c", type: "webhook", projectId: id }),
+      await alertChannelDAO.create({ name: "c", connectionId: connection.id, projectId: id }),
     );
     expect(
       (await featureFlagDAO.servingConfig(id))?.segments,

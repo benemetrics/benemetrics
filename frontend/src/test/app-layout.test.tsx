@@ -192,3 +192,34 @@ it("hands the project it already loaded to the project page through the breadcru
   await screen.findByText("project page");
   expect(router.state.location.state).toEqual(routes["GET /api/projects/p"]);
 });
+
+it("switches an SDK app's ingest line between the Sentry DSN and the OpenTelemetry URL", async () => {
+  const router = createMemoryRouter(
+    [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
+    { initialEntries: ["/projects/p/apps/a1"] },
+  );
+  render(<RouterProvider router={router} />);
+  await screen.findByRole("heading", { name: "app a1" });
+  expect(screen.getByLabelText("Copy DSN").textContent).toContain("http://k@localhost/1");
+
+  fireEvent.click(screen.getByRole("tab", { name: "OpenTelemetry" }));
+  expect(screen.getByLabelText("Copy OTLP traces URL").textContent).toContain(
+    "http://localhost/api/1/otlp/v1/traces?sentry_key=k",
+  );
+  expect(screen.queryByLabelText("Copy DSN")).toBeNull();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Sentry DSN" }));
+  expect(screen.getByLabelText("Copy DSN")).toBeTruthy();
+});
+
+it("gives a service app no ingest tabs", async () => {
+  routes["GET /api/apps/s1"] = { ...app("s1"), platform: "service" };
+  const router = createMemoryRouter(
+    [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
+    { initialEntries: ["/projects/p/apps/s1"] },
+  );
+  render(<RouterProvider router={router} />);
+  await screen.findByRole("heading", { name: "app s1" });
+  expect(screen.getByLabelText("Copy Log ingest URL")).toBeTruthy();
+  expect(screen.queryByRole("tab")).toBeNull();
+});

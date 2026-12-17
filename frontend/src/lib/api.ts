@@ -131,3 +131,7 @@ export async function authorizedFetch(path: string, init: RequestInit = {}): Pro
 export function appDsn(app: { publicKey: string }): string {
   return `${window.location.protocol}//${app.publicKey}@${window.location.host}/1`;
 }
+
+export function appOtlpUrl(app: { publicKey: string }): string {
+  return `${window.location.origin}/api/1/otlp/v1/traces?sentry_key=${app.publicKey}`;
+}

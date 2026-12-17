@@ -6,7 +6,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useCurrentUser } from "@/lib/oidc";
-import { appDsn } from "@/lib/api";
+import { appDsn, appOtlpUrl } from "@/lib/api";
 import { call, client } from "@/lib/client";
 import { appTabs, dsnLabel, visibleAppTabs } from "@/lib/app-tabs";
 import { timeAgoReal } from "@/lib/time";
@@ -59,6 +59,7 @@ export default function AppLayout() {
   const [action, setAction] = useState<"rotate" | "delete" | "token" | null>(null);
   const [editing, setEditing] = useState(false);
   const [purge, setPurge] = useState(false);
+  const [otlp, setOtlp] = useState(false);
   const [revealed, setRevealed] = useState<{ appId: string; token: string } | null>(null);
   // Service apps send no sessions.
   const { data: sessions } = useCrashFree(
@@ -116,8 +117,11 @@ export default function AppLayout() {
   }
   const revealedToken = revealed?.appId === app.id ? revealed.token : null;
   const appSessions = sessions?.appId === app.id ? sessions : null;
-  const dsn = appDsn(app);
-  const ingestLabel = dsnLabel(app);
+  const sdk = app.platform !== "service";
+  const shownOtlp = sdk && otlp;
+  const dsn = shownOtlp ? appOtlpUrl(app) : appDsn(app);
+  const keyLabel = dsnLabel(app);
+  const ingestLabel = shownOtlp ? "OTLP traces URL" : keyLabel;
 
   const rotateToken = async () => {
     try {
@@ -179,7 +183,26 @@ export default function AppLayout() {
             </Pill>
           )}
         </div>
-        <div className="mt-2 grid max-w-3xl grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+        {sdk && (
+          <div role="tablist" className="mt-2 flex gap-1 font-mono text-[11px]">
+            {[
+              ["Sentry DSN", false],
+              ["OpenTelemetry", true],
+            ].map(([label, value]) => (
+              <button
+                key={String(label)}
+                type="button"
+                role="tab"
+                aria-selected={otlp === value}
+                onClick={() => setOtlp(value as boolean)}
+                className={`rounded-sm px-2 py-0.5 ${otlp === value ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="mt-1 grid max-w-3xl grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
           <Btn
             onClick={() => copyToClipboard(dsn, ingestLabel)}
             className="min-w-0 bg-code px-2 py-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
@@ -192,8 +215,8 @@ export default function AppLayout() {
           </Btn>
           {canWrite && (
             <Btn
-              title={`Rotate ${ingestLabel} public key`}
-              aria-label={`Rotate ${ingestLabel} public key`}
+              title={`Rotate ${keyLabel} public key`}
+              aria-label={`Rotate ${keyLabel} public key`}
               onClick={() => setAction("rotate")}
             >
               <RotateCw className="h-4 w-4" />
@@ -299,15 +322,15 @@ export default function AppLayout() {
       <ConfirmAction
         open={action === "rotate"}
         onClose={() => setAction(null)}
-        title={`Rotate ${ingestLabel} public key?`}
-        description={`Replace the public key. Update your app's ${ingestLabel} after rotation.`}
+        title={`Rotate ${keyLabel} public key?`}
+        description={`Replace the public key. Update your app's ${keyLabel} after rotation.`}
         label="Rotate key"
         onConfirm={async () => {
           setAction(null);
           try {
             const rotated = await call(client.api.apps({ appId: app.id })["rotate-key"].post());
             mutateApp((d) => ({ ...d, app: { ...d.app, ...rotated } }));
-            toast.success(`${ingestLabel} public key rotated`);
+            toast.success(`${keyLabel} public key rotated`);
           } catch (cause) {
             toast.error(cause instanceof Error ? cause.message : "Could not rotate the key");
           }

@@ -14,9 +14,13 @@ A plain link to Jira's create form, prefilled from the issue. It needs no
 credential and makes no request: the browser builds it
 (`frontend/src/lib/jira-link.ts`).
 
-`<site>/secure/CreateIssueDetails!init.jspa?summary=…&description=…`, encoded
-with `URLSearchParams`. There is no project or issue type in the link: Jira asks
-for them in its own form each time, so the connection holds none.
+`<site>/secure/CreateIssueDetails!init.jspa?pid=…&summary=…&description=…`,
+encoded with `URLSearchParams`. `pid` is the numeric id of the Jira project the
+Benemetrics project is linked to (see below). Jira refuses the form without it
+("You have not selected a valid project to create an issue in"). No issue type
+is sent; whether Jira then picks the project's default is not verified on a
+real site. A project with no link gets no create link, and the issue page says
+"Link a Jira project on the project page"; a ticket already found still shows.
 
 Atlassian documents this link only in old, unsupported articles and disabled it
 in Data Center 9.0+; Jira Cloud behaviour is not guaranteed. If Jira ignores
@@ -35,6 +39,25 @@ from the backend with the token (not built).
   values are capped at 120 characters with newlines turned into spaces.
 - **Length:** capped at 2000 characters like Linear's link: whole blocks are
   dropped from the end, never the link, then the summary is shortened.
+
+## The project link
+
+Each Benemetrics project is linked to one Jira project from its page: a
+"Jira project" select, shown to writers of the project when Jira is connected,
+saved on change. The link lives in `project_tracker_links` (project id, the
+connection id, the tracker's id and key), with `ON DELETE CASCADE` on the
+connection and the project: removing the connection, or replacing Jira with
+Linear, drops every link, so no id outlives its tracker.
+
+| Route (under `/api/projects/:projectId`) | Who | Does |
+| --- | --- | --- |
+| `GET /tracker-link` | readers | `{ externalId, externalKey }`, or 404 with an empty body |
+| `PUT /tracker-link` | writers | links to the connected tracker (404 when none); repeating gives the same answer |
+| `DELETE /tracker-link` | writers | unlinks; 200 even when there was no link |
+| `GET /tracker-options` | writers | `[{ id, key, name }]`: the Jira projects (paged, at most 1000), read with the stored token; 404 when no tracker is connected, 502 `Jira could not be reached` on failure |
+
+The ticket lookup below is not scoped to the linked project: it searches the
+whole site.
 
 ## The ticket lookup
 
@@ -74,7 +97,9 @@ key `SECRETS_ENCRYPTION_KEY`).
 
 - The site must match `^https://[a-z0-9-]+\.atlassian\.net$` exactly (no path,
   port, credentials or other host), on create and on edit, because the server
-  calls it.
+  calls it. Once connected the Site field is read-only: a link holds ids of
+  that site's projects, so changing the site means removing the connection and
+  connecting again.
 - Editing a connected Jira replaces the whole configuration in place
   (`PUT /api/settings/connections/:id/jira`): the form opens with the saved site
   and email, and the token is never shown, so a change needs a new token. Jira must accept the new

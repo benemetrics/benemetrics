@@ -16,8 +16,12 @@ no key and makes no request: the browser builds it
 (`frontend/src/lib/linear-link.ts`).
 
 `https://linear.new?title=…&description=…`, encoded with `URLSearchParams`.
-Linear documents only `+` for spaces; it documents no `links` or `team` query
-parameter, so neither is sent, and no team is preselected.
+When the Benemetrics project is linked to a Linear team (project page, "Linear
+team" select, see `docs/features/jira.md#the-project-link` for the routes) it is
+`https://linear.app/team/<team key>/new?title=…&description=…`, the form Linear
+documents for a team. Without a link no team is preselected. The link holds the
+team's id and key; deleting the connection drops it. An unknown team key in the
+path is untested.
 
 - **Title:** `<type>: <message>`, cut to 200 characters (never through an
   emoji). An issue whose title had no `Type: ` prefix reads `Error: <title>`.

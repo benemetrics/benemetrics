@@ -2,7 +2,7 @@ import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
 import { alertConnectionDAO } from "db/dao/alerts/connections";
 import { violatedConstraint } from "db/pg-errors";
-import { alertConnectionKeys, connectionComplete } from "shared/alert-connections";
+import { alertConnectionKeys, connectionComplete, requiredConnection } from "shared/alert-connections";
 import type { AlertChannelType } from "../../protocol/alerting";
 import { assertFound, cursorQuery, displayName, idParams } from "../../domain/route-schemas";
 
@@ -33,10 +33,11 @@ export const alertConnectionRoutes = new Elysia({ prefix: "/settings/alert-conne
   .patch(
     "/:id",
     ({ params: { id }, body: { type, ...data } }) => {
-      const keys = alertConnectionKeys[type];
-      const stored = Object.fromEntries([...keys.config, ...keys.secrets].map((key) => [key, "x"]));
       const cleared = Object.entries({ ...data.config, ...data.secrets }).filter(([, value]) => value === "");
-      if (!knownKeys(type, data.config, data.secrets) || !connectionComplete(type, { ...stored, ...Object.fromEntries(cleared) }))
+      if (
+        !knownKeys(type, data.config, data.secrets) ||
+        cleared.some(([key]) => requiredConnection[type].flat().includes(key))
+      )
         return status(400, rejected);
       return assertFound(alertConnectionDAO.update(id, type, data));
     },

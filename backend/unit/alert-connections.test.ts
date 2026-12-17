@@ -90,6 +90,8 @@ describe("alert connection routes", () => {
 
     for (const body of [
       { type: "victorops", secrets: { api_key: "" } },
+      { type: "slack", secrets: { token: "" } },
+      { type: "email", config: { host: "" } },
       { type: "email", config: { foo: "x" } },
     ])
       expect((await call("PATCH", `${base}/${id}`, body)).status).toBe(400);

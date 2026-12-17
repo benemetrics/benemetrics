@@ -86,7 +86,7 @@ it("adds a channel on a chosen connection with only its own fields", async () =>
 
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Ops" } });
   fireEvent.change(screen.getByLabelText("Connection"), { target: { value: slackConnection.id } });
-  fireEvent.change(screen.getByLabelText("Channel"), { target: { value: "#ops" } });
+  fireEvent.change(screen.getByLabelText("Channel (optional)"), { target: { value: "#ops" } });
   fireEvent.click(screen.getByText("Add channel", { selector: "button[type=submit]" }));
 
   await waitFor(() => expect(bodies["POST /api/projects/p/channels"]).toEqual({

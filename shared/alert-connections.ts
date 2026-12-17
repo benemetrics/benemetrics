@@ -25,7 +25,7 @@ export const alertChannelKeys: Record<AlertChannelType, readonly string[]> = {
   victorops: ["message_type", "entity_display_name"],
 };
 
-const requiredConnection: Record<AlertChannelType, string[][]> = {
+export const requiredConnection: Record<AlertChannelType, string[][]> = {
   email: [["host"]],
   slack: [["token", "webhookUrl"]],
   pagerduty: [["routing_key"]],

@@ -49,7 +49,7 @@ export const connectionFields: Record<ChannelType, ChannelField[]> = {
 };
 
 export const channelFields: Record<ChannelType, ChannelField[]> = {
-  slack: [{ key: "channel", label: "Channel", placeholder: "#alerts" }],
+  slack: [{ key: "channel", label: "Channel", placeholder: "#alerts (needed with a bot token)", optional: true }],
   email: [
     { key: "from", label: "From", placeholder: "alerts@example.com" },
     { key: "to", label: "To", placeholder: "oncall@example.com" },

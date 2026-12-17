@@ -10,6 +10,7 @@ import { linearNewIssueUrl } from "@/lib/linear-link";
 import { jiraNewIssueUrl } from "@/lib/jira-link";
 import { BREAKDOWNS } from "@/lib/tracker-breakdowns";
 import { useIssueTagBreakdown, useIssueTicket, useTracker } from "@/hooks/use-issues";
+import { useProjectTrackerLink } from "@/hooks/use-projects";
 import type { Platform } from "shared/origin";
 import { cn } from "@/lib/utils";
 
@@ -45,6 +46,7 @@ export function IssueDetail({
   const { projectId } = useParams();
   const { tracker, loading: trackerLoading } = useTracker();
   const { ticket, failed: ticketFailed, loading: ticketLoading } = useIssueTicket(appId, issue.id, !!tracker);
+  const { link, loading: linkLoading } = useProjectTrackerLink(projectId, !!tracker);
   const breakdowns = platform && tracker ? BREAKDOWNS[platform] : [];
   const firstRows = useIssueTagBreakdown(appId, issue.id, breakdowns[0]?.key);
   const secondRows = useIssueTagBreakdown(appId, issue.id, breakdowns[1]?.key);
@@ -113,17 +115,23 @@ export function IssueDetail({
               Reopen
             </Btn>
           ))}
-        {trackerLoading || ticketLoading ? (
+        {trackerLoading || ticketLoading || linkLoading ? (
           <Skeleton className="h-8 w-36" />
         ) : (
-          tracker && (
+          tracker &&
+          (ticket || tracker.type === "linear" || link) && (
             <a
               href={
                 ticket
                   ? ticket.url
                   : tracker.type === "jira"
-                    ? jiraNewIssueUrl(issue, issueUrl, tracker, tagBreakdowns)
-                    : linearNewIssueUrl(issue, issueUrl, tagBreakdowns)
+                    ? jiraNewIssueUrl(
+                        issue,
+                        issueUrl,
+                        { siteUrl: tracker.siteUrl, projectId: link!.externalId },
+                        tagBreakdowns,
+                      )
+                    : linearNewIssueUrl(issue, issueUrl, tagBreakdowns, link?.externalKey)
               }
               target="_blank"
               rel="noopener noreferrer"
@@ -133,6 +141,11 @@ export function IssueDetail({
               {ticket ? ticket.identifier : tracker.type === "jira" ? "Create in Jira" : "Create in Linear"}
             </a>
           )
+        )}
+        {tracker?.type === "jira" && !ticket && !link && !linkLoading && !trackerLoading && !ticketLoading && (
+          <span className="self-center text-xs text-muted-foreground">
+            Link a Jira project on the project page
+          </span>
         )}
         {tracker && ticketFailed && !ticket && (
           <span className="self-center text-xs text-muted-foreground">

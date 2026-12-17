@@ -110,6 +110,7 @@ export function JiraConnectionForm({
           id="jira-site"
           placeholder="yourteam.atlassian.net"
           value={site}
+          readOnly={!!connection}
           onChange={(e) => setSite(e.target.value)}
           className={inputClass}
         />

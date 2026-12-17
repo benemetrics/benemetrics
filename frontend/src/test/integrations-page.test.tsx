@@ -150,6 +150,7 @@ it("opens on the Jira tab with the saved site and account, and never the token",
   expect(await screen.findByText("ops@acme.com")).toBeTruthy();
   expect((screen.getByLabelText("Site") as HTMLInputElement).value).toBe("https://acme.atlassian.net");
   expect((screen.getByLabelText("Account email") as HTMLInputElement).value).toBe("ops@acme.com");
+  expect((screen.getByLabelText("Site") as HTMLInputElement).readOnly).toBe(true);
   expect((screen.getByLabelText("New API token") as HTMLInputElement).value).toBe("");
   expect(screen.getByRole("button", { name: "Remove connection" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
@@ -205,6 +206,7 @@ it("connects Jira with the normalised site, the email and the token", async () =
 it("asks for nothing but the site, the email and the token", async () => {
   show();
   fireEvent.click(await screen.findByRole("tab", { name: /^Jira/ }));
+  expect(((await screen.findByLabelText("Site")) as HTMLInputElement).readOnly).toBe(false);
   expect((await screen.findByRole("button", { name: "Connect" })) as HTMLButtonElement).toHaveProperty("disabled", true);
   expect(screen.queryByRole("button", { name: "Load projects" })).toBeNull();
   expect(screen.queryByLabelText("Project")).toBeNull();

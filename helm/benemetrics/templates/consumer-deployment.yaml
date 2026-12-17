@@ -195,6 +195,16 @@ spec:
             - name: SENTRY_DSN
               value: {{ . | quote }}
             {{- end }}
+            - name: SECRETS_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  {{- if .Values.encryption.existingSecret }}
+                  name: {{ .Values.encryption.existingSecret | quote }}
+                  key: {{ .Values.encryption.existingSecretKey | quote }}
+                  {{- else }}
+                  name: {{ include "benemetrics.secretName" . }}
+                  key: encryption-key
+                  {{- end }}
             {{- with .Values.consumer.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

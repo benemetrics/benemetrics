@@ -61,6 +61,7 @@ jobs:
           bash helm/benemetrics/tests/consumer-probes.sh
           bash helm/benemetrics/tests/backend-probes.sh
           bash helm/benemetrics/tests/init-retry.sh
+          bash helm/benemetrics/tests/encryption-key.sh
 
       - name: Render the chart
         run: |

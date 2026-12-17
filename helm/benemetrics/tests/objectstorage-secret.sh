@@ -45,11 +45,11 @@ replacement = '(dict "data" (dict "object-storage-access-key-id" "cnVzdGZzYWRtaW
 assert part.count(lookup) == 2
 path.write_text(source[:start] + part.replace(lookup, replacement) + source[end:])
 PY
-upgrade="$(helm template test "$tmp_dir/chart" --is-upgrade --set nats.auth.password=existing-app-password --set clickhouse.password=existing-clickhouse-password --set oidc.issuer=https://idp.example.com --set oidc.clientId=test --set clickhouse.natsPassword=existing-password)"
+upgrade="$(helm template test "$tmp_dir/chart" --is-upgrade --set encryption.key=existing-key --set nats.auth.password=existing-app-password --set clickhouse.password=existing-clickhouse-password --set oidc.issuer=https://idp.example.com --set oidc.clientId=test --set clickhouse.natsPassword=existing-password)"
 grep -q 'object-storage-access-key-id: "rustfsadmin"' <<<"$upgrade"
 grep -q 'object-storage-secret-access-key: "rustfsadmin"' <<<"$upgrade"
 
-if helm template test "$chart" --is-upgrade --set nats.auth.password=existing-app-password --set clickhouse.password=existing-clickhouse-password --set oidc.issuer=https://idp.example.com --set oidc.clientId=test --set clickhouse.natsPassword=existing-password >/dev/null 2>&1; then
+if helm template test "$chart" --is-upgrade --set encryption.key=existing-key --set nats.auth.password=existing-app-password --set clickhouse.password=existing-clickhouse-password --set oidc.issuer=https://idp.example.com --set oidc.clientId=test --set clickhouse.natsPassword=existing-password >/dev/null 2>&1; then
   echo 'Upgrade must not generate replacement object storage credentials if the Secret is unavailable' >&2
   exit 1
 fi

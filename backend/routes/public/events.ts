@@ -14,6 +14,7 @@ import {
   type ParsedEnvelope,
 } from "../../domain/envelope";
 import { mapRecord } from "shared/log-pipeline";
+import { parsePrometheusText, pushSamples } from "../../domain/prometheus";
 
 /** One event as an envelope of its own. */
 const envelopeOf = (
@@ -64,6 +65,21 @@ export const ingestionRoutes = new Elysia()
       if (stored.length === 0)
         return status(400, { error: "No log message found" });
       return { ids: (await Promise.all(stored)).map(({ id }) => id) };
+    },
+    { parse: "none" },
+  )
+  .post(
+    "/:projectId/metrics",
+    async ({ app, request }) => {
+      if (app.platform !== "service")
+        return status(400, { error: "Metrics need a service app" });
+      const samples = await parsePrometheusText(
+        (await readIngestBody(request, { growsWhenLarge: false })).split("\n"),
+        app.scrapeConfig?.prefixes,
+      );
+      if (samples.length === 0)
+        return status(400, { error: "No metric samples found" });
+      await pushSamples(app, samples);
     },
     { parse: "none" },
   )

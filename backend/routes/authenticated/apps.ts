@@ -211,16 +211,18 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
         return status(400, {
           error: "Scrape URLs must not target disallowed addresses",
         });
-      const { publicKey: _, ...saved } = await appServiceDAO.set(app.id, {
+      const { publicKey, ...saved } = await appServiceDAO.set(app.id, {
         scrapeConfig,
         scrapedAt: null,
       });
+      await forget(keys.apps.byPublicKey(publicKey));
       return saved;
     },
     { body: scrapeConfigSchema },
   )
   .delete("/scrape-config", async ({ app }) => {
-    await appServiceDAO.clearScrapeConfig(app.id);
+    for (const { publicKey } of await appServiceDAO.clearScrapeConfig(app.id))
+      await forget(keys.apps.byPublicKey(publicKey));
   })
   .get(
     "/events",

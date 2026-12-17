@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { appDAO } from "db/dao/apps";
-import type { Platform } from "shared/apps";
+import type { Platform, ScrapeConfig } from "shared/apps";
 import { events, metrics, TOPICS } from "../nats";
 import { api } from "../api";
 import type { BenemetricsEventMessage } from "../protocol/events";
@@ -14,7 +14,10 @@ const appId = "0190f5a0-0000-7000-8000-00000000000a";
 const publicKey = "0".repeat(32);
 
 /** An app behind the key (a service app by default), with the NATS pushes captured. */
-function sdkApp(platform: Platform = "service") {
+function sdkApp(
+  platform: Platform = "service",
+  scrapeConfig: ScrapeConfig | null = null,
+) {
   spyOn(appDAO, "findByPublicKey").mockResolvedValue({
     id: appId,
     projectId,
@@ -22,6 +25,7 @@ function sdkApp(platform: Platform = "service") {
     allowedOrigins: [],
     publicKey,
     logConfig: null,
+    scrapeConfig,
   });
   const pushed = spyOn(events, "push").mockReturnValue(undefined as never);
   const samples = spyOn(metrics, "push").mockReturnValue(undefined as never);
@@ -472,5 +476,54 @@ describe("replay offload", () => {
       ),
     ).toEqual(["event"]);
     expect(store).not.toHaveBeenCalled();
+  });
+});
+
+describe("pushed Prometheus metrics", () => {
+  const body = [
+    "# HELP queue_depth jobs waiting",
+    'queue_depth{queue="emails"} 4',
+    'queue_depth{queue="sms"} 1',
+    "duration 9",
+    "event_count 2",
+    "unrelated_total 7",
+  ].join("\n");
+
+  it("stores each series as a sample of the app under one event id", async () => {
+    const { samples } = sdkApp();
+    const response = await ingest("metrics", body);
+    expect(response.status).toBe(200);
+    const [subject, pushed] = samples.mock.calls[0]! as unknown as [
+      string,
+      { projectId: string; appId: string; eventId: string; metric: string; value: number; dimension: string }[],
+    ];
+    expect(subject).toBe(TOPICS.METRICS);
+    expect(pushed.map(({ metric, value, dimension }) => [metric, value, dimension])).toEqual([
+      ["queue_depth", 4, 'queue="emails"'],
+      ["queue_depth", 1, 'queue="sms"'],
+      ["unrelated_total", 7, ""],
+    ]);
+    expect(new Set(pushed.map((sample) => sample.eventId)).size).toBe(1);
+    expect(pushed.every((sample) => sample.appId === appId && sample.projectId === projectId)).toBe(true);
+  });
+
+  it("keeps only the names under the saved scrape prefixes", async () => {
+    const { samples } = sdkApp("service", { url: "http://h/metrics", frequency: 60, prefixes: ["queue_"] });
+    await ingest("metrics", body);
+    const pushed = samples.mock.calls[0]![1] as unknown as { metric: string }[];
+    expect(pushed.map((sample) => sample.metric)).toEqual(["queue_depth", "queue_depth"]);
+  });
+
+  it("refuses an app that is not a service (400) and a body without samples (400)", async () => {
+    const { samples } = sdkApp("backend");
+    expect((await ingest("metrics", body)).status).toBe(400);
+    sdkApp();
+    expect((await ingest("metrics", "# only a comment\nduration 3")).status).toBe(400);
+    expect(samples).not.toHaveBeenCalled();
+  });
+
+  it("refuses a request without a known key (401)", async () => {
+    spyOn(appDAO, "findByPublicKey").mockResolvedValue(undefined);
+    expect((await ingest("metrics", body, "sentry_key=nope")).status).toBe(401);
   });
 });

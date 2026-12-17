@@ -86,20 +86,10 @@ export async function* linesOf(body: ReadableStream<Uint8Array>) {
   yield pending + decoder.decode();
 }
 
-async function scrapeTarget(target: {
-  projectId: string;
-  id: string;
-  config: ScrapeConfig;
-}): Promise<void> {
-  const response = await fetchEgress(target.config.url, {
-    signal: AbortSignal.timeout(5000),
-  });
-  if (!response.ok || !response.body)
-    throw new Error(`HTTP ${response.status}`);
-  const samples = await parsePrometheusText(
-    linesOf(response.body),
-    target.config.prefixes,
-  );
+export async function pushSamples(
+  target: { projectId: string; id: string },
+  samples: ScrapedSample[],
+): Promise<void> {
   if (samples.length === 0) return;
   const receivedAt = new Date().toISOString();
   const eventId = crypto.randomUUID();
@@ -116,6 +106,23 @@ async function scrapeTarget(target: {
       receivedAt,
     })),
   );
+}
+
+async function scrapeTarget(target: {
+  projectId: string;
+  id: string;
+  config: ScrapeConfig;
+}): Promise<void> {
+  const response = await fetchEgress(target.config.url, {
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok || !response.body)
+    throw new Error(`HTTP ${response.status}`);
+  const samples = await parsePrometheusText(
+    linesOf(response.body),
+    target.config.prefixes,
+  );
+  await pushSamples(target, samples);
 }
 
 export async function scrapeDueTargets(): Promise<void> {

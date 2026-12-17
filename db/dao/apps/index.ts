@@ -102,6 +102,7 @@ export const appDAO = {
         allowedOrigins: activeApps.allowedOrigins,
         publicKey: hexKey(activeApps.publicKey),
         logConfig: appServices.logConfig,
+        scrapeConfig: appServices.scrapeConfig,
       })
       .from(activeApps)
       .innerJoin(activeProjects, eq(activeProjects.id, activeApps.projectId))
@@ -304,7 +305,9 @@ export const appServiceDAO = {
     db
       .update(appServices)
       .set({ scrapeConfig: null })
-      .where(and(eq(appServices.appId, appId), sql`exists (select 1 from active_apps where id = ${appId}::uuid)`)),
+      .from(apps)
+      .where(and(eq(apps.id, appServices.appId), eq(apps.id, appId), eq(apps.active, true)))
+      .returning({ publicKey: hexKey(apps.publicKey) }),
 
   set: (
     appId: string,

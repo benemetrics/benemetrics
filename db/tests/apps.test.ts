@@ -412,6 +412,7 @@ describe("appServiceDAO", () => {
     });
     expect(await appDAO.findByPublicKey(service.publicKey)).toMatchObject({
       logConfig,
+      scrapeConfig: null,
     });
 
     const sdk = await appOf(project, "backend");
@@ -431,12 +432,16 @@ describe("appServiceDAO", () => {
         prefixes: [],
       },
     });
-    await appServiceDAO.clearScrapeConfig(app.id);
+    expect(await appServiceDAO.clearScrapeConfig(app.id)).toEqual([
+      { publicKey: app.publicKey },
+    ]);
     expect(await appDAO.findById(app.id)).toMatchObject({
       logConfig: null,
       scrapeConfig: null,
     });
-    await appServiceDAO.clearScrapeConfig((await appOf(project, "backend")).id);
+    expect(
+      await appServiceDAO.clearScrapeConfig((await appOf(project, "backend")).id),
+    ).toEqual([]);
   });
 
   it("claims due scrapes 200 at a time, never a deleted project's", async () => {

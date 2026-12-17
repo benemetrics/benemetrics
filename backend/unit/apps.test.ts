@@ -322,9 +322,10 @@ describe("app routes", () => {
       scrapeConfig,
       publicKey,
     } as never);
-    const clear = spyOn(appServiceDAO, "clearScrapeConfig").mockResolvedValue(
-      [] as never,
-    );
+    const clear = spyOn(appServiceDAO, "clearScrapeConfig").mockResolvedValue([
+      { publicKey },
+    ] as never);
+    const forget = spyOn(cache, "forget");
 
     const saved = await call(
       "PUT",
@@ -337,6 +338,8 @@ describe("app routes", () => {
       (await call("DELETE", `/api/apps/${appId}/scrape-config`)).status,
     ).toBe(200);
     expect(clear).toHaveBeenCalledWith(appId);
+    expect(forget).toHaveBeenCalledTimes(2);
+    expect(forget).toHaveBeenCalledWith(cache.keys.apps.byPublicKey(publicKey));
   });
 
   it("rejects a malformed or disallowed scrape target (400)", async () => {
@@ -425,6 +428,7 @@ describe("app routes", () => {
       ...app,
       platform: "backend",
       logConfig: null,
+      scrapeConfig: null,
     });
 
     const response = await call(

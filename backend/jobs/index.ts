@@ -147,15 +147,13 @@ export class JobQueue {
           .update(jobRows)
           .set({ runAfter: sql`now() + interval '60 seconds'` })
           .where(claimed)
-          .catch((err) =>
-            {
-              console.error(
-                `[jobs] Lease of ${job.name} ${job.id} not renewed:`,
-                err instanceof Error ? err.message : err,
-              );
-              observability.report(err);
-            },
-          ),
+          .catch((err) => {
+            console.error(
+              `[jobs] Lease of ${job.name} ${job.id} not renewed:`,
+              err instanceof Error ? err.message : err,
+            );
+            observability.report(err);
+          }),
       20_000,
     );
     try {

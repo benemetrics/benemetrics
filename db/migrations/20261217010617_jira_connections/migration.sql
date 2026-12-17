@@ -1,10 +1,7 @@
 CREATE TABLE "connection_jira_config" (
 	"connection_id" uuid PRIMARY KEY,
 	"site_url" text NOT NULL,
-	"email" text NOT NULL,
-	"project_id" text NOT NULL,
-	"project_key" text NOT NULL,
-	"issue_type_id" text NOT NULL
+	"email" text NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "connection_jira_secrets" (

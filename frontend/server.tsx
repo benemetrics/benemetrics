@@ -27,7 +27,7 @@ export async function renderPage(url: string, env: Record<string, string | undef
             <noscript><style>{"html{visibility:visible!important}"}</style></noscript>
             <script
               dangerouslySetInnerHTML={{
-                __html: `try{if(!sessionStorage.getItem("benemetrics.credential"))document.documentElement.style.visibility="hidden"}catch(e){}`,
+                __html: `try{var x=Number(sessionStorage.getItem("benemetrics.expires"));if(!sessionStorage.getItem("benemetrics.credential")||x&&Date.now()>=x-3e4)document.documentElement.style.visibility="hidden"}catch(e){}`,
               }}
             />
           </>

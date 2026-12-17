@@ -587,6 +587,24 @@ describe("OTLP metrics", () => {
     expect(new Set(stored(samples).map((sample) => sample.eventId)).size).toBe(1);
   });
 
+  it("keeps the same series of two service instances apart", async () => {
+    const { samples } = sdkApp("backend");
+    const resource = (instance: string, value: string) => ({
+      resource: { attributes: attrs({ "service.instance.id": instance, "host.name": "h" }) },
+      scopeMetrics: [
+        { metrics: [{ name: "queue.depth", gauge: { dataPoints: [{ asInt: value }] } }] },
+      ],
+    });
+    await ingest(
+      "otlp/v1/metrics",
+      JSON.stringify({ resourceMetrics: [resource("pod-a", "4"), resource("pod-b", "6")] }),
+    );
+    expect(stored(samples).map(({ value, dimension }) => [value, dimension])).toEqual([
+      [4, 'service.instance.id="pod-a"'],
+      [6, 'service.instance.id="pod-b"'],
+    ]);
+  });
+
   it("refuses delta temporality (400), a payload that is not OTLP/JSON (400), and more than 1000 samples (413)", async () => {
     const { samples } = sdkApp("backend");
     const delta = request([

@@ -51,7 +51,7 @@ Metrics setup tab of a service app show the URL. A gauge or a cumulative sum
 data point is one sample of the metric's name. A histogram, exponential
 histogram or summary data point is two: `<name>_sum` and `<name>_count`; the
 buckets and quantiles are dropped. A data point's attributes are its label set
-(the `dimension` and the tags). A delta sum or histogram is a 400 ("export
+(the `dimension` and the tags), plus the resource's `service.instance.id`, so two instances stay apart. A delta sum or histogram is a 400 ("export
 cumulative"), since the counter summaries read cumulative values. The same
 reserved names are skipped, the body is capped at `INGEST_MAX_OTLP_BYTES`, and
 more than 1000 samples in a request is a 413. An empty export is a 200.

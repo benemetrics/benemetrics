@@ -33,7 +33,9 @@ const ctx = (): Ctx => ({
 let tick = 0;
 const metricsTimer = setInterval(() => {
   tick += 1;
-  void send(base, service, { metrics: metricsText({ ctx: ctx(), tick }) }).catch(() => {});
+  void send(base, service, { metrics: metricsText({ ctx: ctx(), tick }) }).catch((cause: unknown) => {
+    console.error(cause instanceof Error ? cause.message : cause);
+  });
 }, 10_000);
 
 const sent = new Map<string, number>();

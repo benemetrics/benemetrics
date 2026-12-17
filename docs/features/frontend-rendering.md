@@ -19,7 +19,7 @@ first client render differ from the server's HTML.
 
 The server cannot know the session, so with sign-in configured an inline
 script in the `<head>` (`frontend/server.tsx`) sets the page `visibility:
-hidden` when session storage holds no token, and `main.tsx` shows it again
+hidden` when session storage holds no token or one that expires within 30 s, and `main.tsx` shows it again
 once `bootstrapOidc()` settles. When that call answers `null` the browser is
 leaving for the provider: nothing hydrates and the page is never shown. A
 provider error (`?auth_error=1`) answers `undefined`, so the app renders

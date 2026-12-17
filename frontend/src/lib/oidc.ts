@@ -162,8 +162,7 @@ async function refresh(configuration: client.Configuration): Promise<boolean> {
 /**
  * Starts the session. After a provider callback it returns where the page
  * goes next, without moving there: the server rendered the callback URL, so
- * the page hydrates at that URL first and the caller moves on after. It
- * returns null when the page is leaving for the provider: nothing renders.
+ * the page hydrates at that URL first and the caller moves on after.
  */
 export async function bootstrapOidc(): Promise<string | null | undefined> {
   if (!configuration) return;

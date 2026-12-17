@@ -1,5 +1,6 @@
 import type {
   OtlpDataPoint,
+  OtlpKeyValue,
   OtlpExportMetricsServiceRequest,
   OtlpMetric,
 } from "../protocol/otlp";
@@ -13,6 +14,7 @@ function sampleOf(
   metric: string,
   value: number,
   point: OtlpDataPoint,
+  instance: OtlpKeyValue[],
 ): ParsedSample[] {
   return reservedMetrics.includes(metric) || !Number.isFinite(value)
     ? []
@@ -20,7 +22,9 @@ function sampleOf(
         {
           metric,
           value,
-          ...labelSet(Object.entries(toTags(point.attributes))),
+          ...labelSet(
+            Object.entries(toTags([...instance, ...(point.attributes ?? [])])),
+          ),
         },
       ];
 }
@@ -35,11 +39,15 @@ export function convertOtlpMetrics(
   limit = 1000,
 ): ParsedSample[] | "delta" {
   const samples: ParsedSample[] = [];
-  const metrics: OtlpMetric[] = (request.resourceMetrics ?? []).flatMap(
-    (resource) =>
-      (resource?.scopeMetrics ?? []).flatMap((scope) => scope?.metrics ?? []),
-  );
-  for (const metric of metrics) {
+  const metrics = (request.resourceMetrics ?? []).flatMap((resource) => {
+    const instance = (resource?.resource?.attributes ?? []).filter(
+      ({ key }) => key === "service.instance.id",
+    );
+    return (resource?.scopeMetrics ?? [])
+      .flatMap((scope) => scope?.metrics ?? [])
+      .map((metric): [OtlpMetric, OtlpKeyValue[]] => [metric, instance]);
+  });
+  for (const [metric, instance] of metrics) {
     const name = metric?.name;
     if (!name) continue;
     const histogram =
@@ -53,12 +61,12 @@ export function convertOtlpMetrics(
       return "delta";
     for (const point of (metric.gauge ?? metric.sum)?.dataPoints ?? [])
       samples.push(
-        ...sampleOf(name, point.asDouble ?? Number(point.asInt), point),
+        ...sampleOf(name, point.asDouble ?? Number(point.asInt), point, instance),
       );
     for (const point of histogram?.dataPoints ?? [])
       samples.push(
-        ...sampleOf(`${name}_sum`, Number(point.sum), point),
-        ...sampleOf(`${name}_count`, Number(point.count), point),
+        ...sampleOf(`${name}_sum`, Number(point.sum), point, instance),
+        ...sampleOf(`${name}_count`, Number(point.count), point, instance),
       );
     if (samples.length >= limit) break;
   }

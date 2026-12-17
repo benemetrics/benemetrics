@@ -23,6 +23,7 @@ export type Observability = {
   span<T>(options: SpanOptions, run: () => T): T;
   traceRequest(request: Request, run: () => Promise<Response>): Promise<Response>;
   nameRequest(name: string): void;
+  annotate(attributes: Record<string, string | number | boolean>): void;
   flush(timeoutMs?: number): Promise<boolean>;
 };
 
@@ -32,6 +33,7 @@ const disabled: Observability = {
   span: (_options, run) => run(),
   traceRequest: (_request, run) => run(),
   nameRequest: () => {},
+  annotate: () => {},
   flush: async () => true,
 };
 
@@ -85,6 +87,9 @@ export function createObservability(dsn: string | undefined): Observability {
       const root = getRootSpan(active);
       root.updateName(name);
       root.setAttribute("sentry.source", "route");
+    },
+    annotate: (attributes) => {
+      if (getCurrentScope().getClient() === client) getActiveSpan()?.setAttributes(attributes);
     },
     flush: async (timeoutMs = 2000) => client.flush(timeoutMs),
   };

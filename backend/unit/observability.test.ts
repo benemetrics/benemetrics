@@ -24,6 +24,7 @@ it("runs the callback and sends nothing when disabled", async () => {
   expect(await obs.traceRequest(request(), async () => response)).toBe(response);
   expect(() => obs.report(new Error("x"))).not.toThrow();
   expect(() => obs.nameRequest("GET /x")).not.toThrow();
+  expect(() => obs.annotate({ a: 1 })).not.toThrow();
 });
 
 it("creates no transaction for a span outside a request", async () => {
@@ -46,6 +47,26 @@ it("nests child spans under one transaction with their ops", async () => {
   expect(listener.transactions()).toHaveLength(1);
   expect(transaction?.spans.map((span) => span.op).sort()).toEqual(["cache.get", "db"]);
   expect(transaction?.spans.every((span) => span.traceId === transaction.traceId)).toBe(true);
+});
+
+it("annotates the innermost active span", async () => {
+  const { listener, obs } = enabled();
+  await obs.traceRequest(request(), async () => {
+    await obs.span({ name: "cached", op: "cache.get" }, async () => {
+      obs.annotate({ "cache.hit": true });
+    });
+    return new Response("ok");
+  });
+  await obs.flush();
+  expect(listener.transactions()[0]?.spans[0]?.data["cache.hit"]).toBe(true);
+});
+
+it("ignores an annotation outside a request or when disabled", async () => {
+  const { listener, obs } = enabled();
+  obs.annotate({ "cache.hit": true });
+  createObservability(undefined).annotate({ "cache.hit": true });
+  await obs.flush();
+  expect(listener.transactions()).toEqual([]);
 });
 
 it("renames the request transaction by pattern", async () => {

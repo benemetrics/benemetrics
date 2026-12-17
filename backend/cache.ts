@@ -1,4 +1,5 @@
 import { redis } from "bun";
+import { observability } from "./observability";
 
 // Every cached tree has a root. Its values live at `<root>:<version>:<field>`
 // and its counter at `<root>:v`. A writer bumps the counter after its commit,
@@ -27,31 +28,34 @@ export async function cached<T extends Record<string, unknown>>(
   root: string,
   loads: { [K in keyof T]: () => Promise<T[K]> },
 ): Promise<{ [K in keyof T]: Exclude<T[K], undefined> | null }> {
-  const fields = Object.keys(loads) as (keyof T & string)[];
-  const prefix = `${root}:${await version(root)}`;
-  const hits = (await redis.send(
-    "MGET",
-    fields.map((field) => `${prefix}:${field}`),
-  )) as (string | null)[];
-  return Object.fromEntries(
-    await Promise.all(
-      fields.map(async (field, i) => {
-        const hit = hits[i];
-        if (hit != null) return [field, JSON.parse(hit)];
-        // A miss is never stored: keys come from callers, so storing them
-        // would let anyone fill Redis with arbitrary ones.
-        const value = (await loads[field]()) ?? null;
-        if (value !== null)
-          await redis.send("SET", [
-            `${prefix}:${field}`,
-            JSON.stringify(value),
-            "EX",
-            "300",
-          ]);
-        return [field, value];
-      }),
-    ),
-  ) as { [K in keyof T]: Exclude<T[K], undefined> | null };
+  return observability.span({ name: "cached", op: "cache.get", attributes: { "cache.key": root } }, async () => {
+    const fields = Object.keys(loads) as (keyof T & string)[];
+    const prefix = `${root}:${await version(root)}`;
+    const hits = (await redis.send(
+      "MGET",
+      fields.map((field) => `${prefix}:${field}`),
+    )) as (string | null)[];
+    observability.annotate({ "cache.hit": hits.every((hit) => hit != null) });
+    return Object.fromEntries(
+      await Promise.all(
+        fields.map(async (field, i) => {
+          const hit = hits[i];
+          if (hit != null) return [field, JSON.parse(hit)];
+          // A miss is never stored: keys come from callers, so storing them
+          // would let anyone fill Redis with arbitrary ones.
+          const value = (await loads[field]()) ?? null;
+          if (value !== null)
+            await redis.send("SET", [
+              `${prefix}:${field}`,
+              JSON.stringify(value),
+              "EX",
+              "300",
+            ]);
+          return [field, value];
+        }),
+      ),
+    ) as { [K in keyof T]: Exclude<T[K], undefined> | null };
+  });
 }
 
 /**

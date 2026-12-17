@@ -17,6 +17,14 @@ the tokens and returns where the page goes next, and `main.tsx` moves there
 after the first commit. Replacing the URL before hydration would make the
 first client render differ from the server's HTML.
 
+The server cannot know the session, so with sign-in configured an inline
+script in the `<head>` (`frontend/server.tsx`) sets the page `visibility:
+hidden` when session storage holds no token, and `main.tsx` shows it again
+once `bootstrapOidc()` settles. When that call answers `null` the browser is
+leaving for the provider: nothing hydrates and the page is never shown. A
+provider error (`?auth_error=1`) answers `undefined`, so the app renders
+instead of looping.
+
 Signing out clears those tokens and sends the browser to the provider's
 `end_session_endpoint` with the ID token as `id_token_hint` and the app's root
 as `post_logout_redirect_uri`, so the provider's own session ends too; the OIDC

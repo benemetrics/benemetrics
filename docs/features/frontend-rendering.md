@@ -11,6 +11,12 @@ Browser session tokens stay in session storage; the server renders the initial
 page without user-specific permissions and the browser applies them after
 hydration and OIDC startup.
 
+A provider's redirect back to `/auth/callback` is rendered by the server as an
+empty page, so the browser hydrates at that URL first: `bootstrapOidc()` stores
+the tokens and returns where the page goes next, and `main.tsx` moves there
+after the first commit. Replacing the URL before hydration would make the
+first client render differ from the server's HTML.
+
 Signing out clears those tokens and sends the browser to the provider's
 `end_session_endpoint` with the ID token as `id_token_hint` and the app's root
 as `post_logout_redirect_uri`, so the provider's own session ends too; the OIDC

@@ -24,3 +24,15 @@ test("server renders deep links and the login callback", async () => {
     expect(await response.text()).toContain('id="root"');
   }
 });
+
+test("renders the frontend self-tracking DSN as runtime configuration", async () => {
+  const html = await (
+    await renderPage("http://localhost/overview", { SENTRY_DSN_FRONTEND: "http://k@h/1" })
+  ).text();
+  expect(html).toContain('<meta data-oidc="" name="SENTRY_DSN_FRONTEND" content="http://k@h/1"/>');
+});
+
+test("renders no self-tracking tag when the DSN is unset", async () => {
+  const html = await (await renderPage("http://localhost/overview", {})).text();
+  expect(html).not.toContain("SENTRY_DSN_FRONTEND");
+});

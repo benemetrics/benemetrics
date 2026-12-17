@@ -4,6 +4,7 @@ import type { MetricSample } from "clickhouse";
 import type { ScrapeConfig } from "shared/apps";
 import { fetchEgress } from "./egress";
 import { derivedCounters } from "./metrics-samples";
+import { observability } from "../observability";
 
 export interface ScrapedSample {
   metric: string;
@@ -142,6 +143,7 @@ export async function scrapeDueTargets(): Promise<void> {
       "[metrics] scrape sweep failed:",
       err instanceof Error ? err.message : err,
     );
+    observability.report(err);
   }
 }
 

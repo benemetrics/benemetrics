@@ -7,6 +7,7 @@ import type { BenemetricsEventMessage } from "./protocol/events";
 import { notifiers } from "./alert-channels";
 import type { NotificationDelivery } from "./protocol/notifications";
 import type { ConsumerMessages, JsMsg } from "@nats-io/jetstream";
+import { observability } from "./observability";
 
 // Each job takes a message and acks or naks it. They are exported so unit
 // tests run them on a stub message; `startConsumers` runs them on the
@@ -50,6 +51,7 @@ export async function handleEvents(message: JsMsg): Promise<void> {
       "[consumer] Failed to apply event side effects:",
       err instanceof Error ? err.message : err,
     );
+    observability.report(err);
     // Not acknowledged: the message is redelivered.
   }
 }

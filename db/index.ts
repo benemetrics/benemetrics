@@ -1,11 +1,15 @@
+import { SQL } from "bun";
 import { drizzle } from "drizzle-orm/bun-sql";
 import { migrate } from "drizzle-orm/bun-sql/migrator";
+import { observability } from "../backend/observability";
 import { cleanupLegacyOrphans } from "./upgrade-cleanup";
+import { traceSql } from "./trace-sql";
 
 // The Postgres at DATABASE_URL, migrated at boot. Each test file points it at
 // a database of its own (db/test-database.ts).
 if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
-export const db = drizzle(process.env.DATABASE_URL);
+const client = new SQL(process.env.DATABASE_URL);
+export const db = drizzle({ client: observability.enabled ? traceSql(client, observability.span) : client });
 const attempts = Number(process.env.INIT_RETRY_ATTEMPTS) || 5;
 const delayMs = Number(process.env.INIT_RETRY_DELAY_MS) || 1000;
 let migrationConnection: Awaited<ReturnType<typeof db.$client.reserve>>;

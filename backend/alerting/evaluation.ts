@@ -11,6 +11,7 @@ import {
   buildAlertNotification,
   buildIssueAlertNotification,
 } from "../domain/alerting/notifications";
+import { observability } from "../observability";
 
 const COOLDOWN_MS = 3_600_000;
 
@@ -150,12 +151,13 @@ export async function evaluateThresholdRules(
     alertRuleDAO.listEnabled(appId, "threshold", after),
   ))
     for (const rule of rules)
-      await evaluateThresholdRule(rule, appId, projectId).catch((err) =>
+      await evaluateThresholdRule(rule, appId, projectId).catch((err) => {
         console.error(
           `[alerting] threshold rule "${rule.name}" (${rule.id}) failed:`,
           err instanceof Error ? err.message : err,
-        ),
-      );
+        );
+        observability.report(err);
+      });
 }
 
 /**

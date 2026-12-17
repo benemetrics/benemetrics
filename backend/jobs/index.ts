@@ -2,6 +2,7 @@ import { db } from "db";
 import { jobs as jobRows } from "db/schema/jobs";
 import { and, eq, inArray, lte, sql } from "drizzle-orm";
 import type { JobName, JobPayloads } from "../protocol/jobs";
+import { observability } from "../observability";
 
 /**
  * A claimed job: its row, this claim's number, and how far it got. A step
@@ -122,6 +123,7 @@ export class JobQueue {
           "[jobs] Worker failed, retrying in 5 s:",
           err instanceof Error ? err.message : err,
         );
+        observability.report(err);
         await Bun.sleep(5_000);
       } finally {
         idle.abort();
@@ -145,12 +147,13 @@ export class JobQueue {
           .update(jobRows)
           .set({ runAfter: sql`now() + interval '60 seconds'` })
           .where(claimed)
-          .catch((err) =>
+          .catch((err) => {
             console.error(
               `[jobs] Lease of ${job.name} ${job.id} not renewed:`,
               err instanceof Error ? err.message : err,
-            ),
-          ),
+            );
+            observability.report(err);
+          }),
       20_000,
     );
     try {
@@ -161,6 +164,7 @@ export class JobQueue {
         `[jobs] ${job.name} ${job.id} failed (attempt ${job.attempts}):`,
         err instanceof Error ? err.message : err,
       );
+      observability.report(err);
       await db
         .update(jobRows)
         .set({

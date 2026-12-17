@@ -11,6 +11,7 @@ import { startMetricsScraper } from "./domain/prometheus";
 import { issueDAO } from "db/dao/issues";
 import { permissionRuleDAO } from "db/dao/permissions/rules";
 import { forget, keys } from "./cache";
+import { observability } from "./observability";
 
 // The side-effects consumers live in `backend/consumer-entry.ts` and never
 // start here: every API replica importing them would duplicate each durable
@@ -60,6 +61,8 @@ if (import.meta.main) {
       "[Server] Failed to initialize required services:",
       err instanceof Error ? err.message : err,
     );
+    observability.report(err);
+    await observability.flush();
     process.exit(1);
   }
   app.listen(SERVER_PORT, async () => {
@@ -95,6 +98,7 @@ if (import.meta.main) {
           "[issues] cleanup failed:",
           err instanceof Error ? err.message : err,
         );
+        observability.report(err);
       }
     }).unref();
   });

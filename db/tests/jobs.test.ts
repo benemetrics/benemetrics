@@ -1,7 +1,8 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { db } from "db";
 import { jobs as jobRows } from "db/schema/jobs";
 import { JobQueue, type JobHandlers } from "backend/jobs";
+import { observability } from "backend/observability";
 import { jobDAO } from "db/dao/jobs";
 import { requiredRow } from "db/utils";
 import { eq, sql } from "drizzle-orm";
@@ -85,6 +86,23 @@ describe("JobQueue", () => {
     } finally {
       await queue.stop();
       await db.delete(jobRows);
+    }
+  });
+
+  it("reports a failed job's error once per attempt", async () => {
+    const failure = new Error("down");
+    const report = spyOn(observability, "report").mockReturnValue();
+    const queue = await workers(() => Promise.reject(failure));
+    try {
+      const appId = crypto.randomUUID();
+      await enqueue(appId);
+      await until(async () => (await rowOf(appId))?.lastError === "down");
+      expect(report).toHaveBeenCalledTimes(1);
+      expect(report).toHaveBeenCalledWith(failure);
+    } finally {
+      await queue.stop();
+      await db.delete(jobRows);
+      report.mockRestore();
     }
   });
 

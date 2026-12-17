@@ -94,14 +94,9 @@ async function startLogin(configuration: client.Configuration): Promise<void> {
   window.location.assign(url.href);
 }
 
-async function completeLogin(configuration: client.Configuration): Promise<boolean> {
+async function completeLogin(configuration: client.Configuration): Promise<string | undefined> {
   const params = new URLSearchParams(window.location.search);
-  if (params.has("error")) {
-    params.delete("error");
-    params.delete("error_description");
-    history.replaceState(null, "", `${LOGIN_PATH}?auth_error=1`);
-    return false;
-  }
+  if (params.has("error")) return `${LOGIN_PATH}?auth_error=1`;
 
   const code = params.get("code");
   const state = params.get("state");
@@ -110,7 +105,7 @@ async function completeLogin(configuration: client.Configuration): Promise<boole
   sessionRemove(STATE_KEY);
   sessionRemove(VERIFIER_KEY);
 
-  if (!code || !state || !verifier || state !== expectedState) return false;
+  if (!code || !state || !verifier || state !== expectedState) return;
 
   const tokens = await client.authorizationCodeGrant(configuration, new URL(window.location.href), {
     expectedState,
@@ -131,12 +126,7 @@ async function completeLogin(configuration: client.Configuration): Promise<boole
   const returnTo = sessionGet(RETURN_KEY);
   sessionRemove(RETURN_KEY);
   // Only same-origin paths: reject protocol-relative URLs (`//host`).
-  history.replaceState(
-    null,
-    "",
-    returnTo?.startsWith("/") && !returnTo.startsWith("//") ? returnTo : LOGIN_PATH,
-  );
-  return true;
+  return returnTo?.startsWith("/") && !returnTo.startsWith("//") ? returnTo : LOGIN_PATH;
 }
 
 let refreshPromise: Promise<boolean> | null = null;
@@ -168,14 +158,16 @@ async function refresh(configuration: client.Configuration): Promise<boolean> {
   return refreshPromise;
 }
 
-export async function bootstrapOidc(): Promise<void> {
+/**
+ * Starts the session. After a provider callback it returns where the page
+ * goes next, without moving there: the server rendered the callback URL, so
+ * the page hydrates at that URL first and the caller moves on after.
+ */
+export async function bootstrapOidc(): Promise<string | undefined> {
   if (!configuration) return;
 
   try {
-    if (isCallback()) {
-      await completeLogin(configuration);
-      return;
-    }
+    if (isCallback()) return await completeLogin(configuration);
 
     const token = getToken();
     if (token) {
@@ -188,11 +180,8 @@ export async function bootstrapOidc(): Promise<void> {
   } catch (error) {
     console.error("[auth] OIDC bootstrap failed:", error);
     clearSession();
-    // Drop the callback query before rendering so a failed exchange does not
-    // leave the stale code in the URL.
-    if (isCallback()) {
-      history.replaceState(null, "", `${LOGIN_PATH}?auth_error=1`);
-    }
+    // A failed exchange must not leave the stale code in the URL.
+    if (isCallback()) return `${LOGIN_PATH}?auth_error=1`;
   }
 }
 

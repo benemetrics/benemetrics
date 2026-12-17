@@ -1,3 +1,5 @@
+import { observability } from "./observability";
+
 export class NatsPublishError extends Error {
   constructor(cause: unknown) {
     super("Failed to publish to NATS", { cause });
@@ -37,7 +39,10 @@ export class Bucket {
       this.buffers.set(subject, batch);
     }
     batch.values.push(...lines);
-    return batch.promise;
+    return observability.span(
+      { name: `publish ${subject.split(".")[0]}`, op: "queue.publish", attributes: { "messaging.system": "nats" } },
+      () => batch.promise,
+    );
   }
 
   private async flush(): Promise<void> {

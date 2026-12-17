@@ -26,7 +26,7 @@ On the app's page, admins see a **API key** panel for every app (any platform),
 below the source map token: the key's prefix and when it was last used, **Create
 key** when there is none, and rotate and revoke buttons (each asks first). A new
 key is shown once, with a copy button, and disappears when dismissed or when
-another app is opened. Non-admins never see the panel or request the key.
+another app is opened. Non-admins never see the panel or request the key. With a key it also shows an example `curl` (the app's own URL, the key itself right after it is created) and the list of routes below.
 
 ## Reading metrics
 

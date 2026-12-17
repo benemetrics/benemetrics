@@ -48,6 +48,9 @@ export function QueryKeyPanel({ appId }: { appId: string }) {
     }
   };
 
+  const example = `curl "${window.location.origin}/api/apps/${appId}/metrics/stats?metric=duration" \\
+  -H "Authorization: ApiKey ${revealed ?? "YOUR_API_KEY"}"`;
+
   return (
     <div className="panel flex flex-wrap items-center gap-3 p-3 text-xs">
       <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
@@ -107,6 +110,30 @@ export function QueryKeyPanel({ appId }: { appId: string }) {
             </Btn>
             <Btn onClick={() => setRevealed(null)}>Done</Btn>
           </div>
+        </div>
+      )}
+      {key && (
+        <div className="w-full space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+              Example
+            </span>
+            <Btn onClick={() => copyToClipboard(example, "Example")}>
+              <Copy className="h-4 w-4" />
+              Copy
+            </Btn>
+          </div>
+          <pre
+            data-testid="api-key-example"
+            className="overflow-x-auto rounded-sm bg-code px-2 py-1.5 font-mono"
+          >
+            {example}
+          </pre>
+          <p className="text-muted-foreground">
+            Under <code className="font-mono">/api/apps/{appId}/</code>: metrics/stats,
+            metrics/series, metrics/breakdown (p50–p99 of any metric), crash-free, releases,
+            releases/totals, measurements.
+          </p>
         </div>
       )}
       <ConfirmAction

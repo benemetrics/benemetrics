@@ -11,14 +11,20 @@ export function signIn(user: { id?: string; groups?: string[] } = {}) {
 }
 
 /** A request through every route and the error mapping, with no server. */
-export function call(method: string, path: string, body?: unknown) {
+export function call(
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+) {
   return api.handle(
     new Request(`http://unit${path}`, {
       method,
-      ...(body !== undefined && {
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      }),
+      headers: {
+        ...(body !== undefined && { "content-type": "application/json" }),
+        ...headers,
+      },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
     }),
   );
 }

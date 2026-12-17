@@ -17,6 +17,7 @@ import {
   UserSqlError,
 } from "clickhouse";
 import { chQuery } from "clickhouse/client";
+import { forget, keys } from "../cache";
 import { clickhouseConfig, queryConfig } from "clickhouse/config";
 import { raw } from "clickhouse/params";
 import {
@@ -261,5 +262,74 @@ describe("SQL isolation", () => {
   it("the reconcile is repeatable", async () => {
     await initClickHouse();
     expect((await run("SELECT 1 AS one")).rows).toEqual([{ one: 1 }]);
+  });
+});
+
+describe("POST /api/query", () => {
+  const rotate = async (appId: string) =>
+    ((await (
+      await handleFetch(`${TEST_ORIGIN}/api/apps/${appId}/query-key/rotate`, {
+        method: "POST",
+        headers: ADMIN_HEADERS,
+      })
+    ).json()) as { token: string }).token;
+  const ask = (token: string | null, sql: string, scheme = "ApiKey") =>
+    handleFetch(`${TEST_ORIGIN}/api/query`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(token !== null && { authorization: `${scheme} ${token}` }),
+      },
+      body: JSON.stringify({ sql }),
+    });
+
+  it("a key reads its own app and never a sibling's or another project's", async () => {
+    const response = await ask(
+      await rotate(a1.appId),
+      "SELECT DISTINCT appId, projectId FROM benemetrics_metrics",
+    );
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { rows: unknown[] }).rows).toEqual([
+      { appId: a1.appId, projectId: a1.projectId },
+    ]);
+  });
+
+  it("a rotated or revoked key stops at once, and a deleted app's once its cache is gone", async () => {
+    const app = await startTestApp();
+    const first = await rotate(app.appId);
+    expect((await ask(first, "SELECT 1")).status).toBe(200);
+
+    const second = await rotate(app.appId);
+    expect((await ask(first, "SELECT 1")).status).toBe(401);
+    expect((await ask(second, "SELECT 1")).status).toBe(200);
+
+    await handleFetch(`${TEST_ORIGIN}/api/apps/${app.appId}/query-key`, {
+      method: "DELETE",
+      headers: ADMIN_HEADERS,
+    });
+    expect((await ask(second, "SELECT 1")).status).toBe(401);
+
+    const third = await rotate(app.appId);
+    expect((await ask(third, "SELECT 1")).status).toBe(200);
+    await handleFetch(
+      `${TEST_ORIGIN}/api/projects/${app.projectId}/apps/${app.appId}`,
+      { method: "DELETE", headers: ADMIN_HEADERS },
+    );
+    await forget(keys.apps.byQueryKey(Bun.SHA256.hash(third, "hex")));
+    expect((await ask(third, "SELECT 1")).status).toBe(401);
+  });
+
+  it("a session JWT or another scheme is not a key", async () => {
+    const token = await rotate(a1.appId);
+    expect((await ask(token, "SELECT 1", "Bearer")).status).toBe(401);
+    expect((await ask(null, "SELECT 1")).status).toBe(401);
+    const jwt = ADMIN_HEADERS.Authorization;
+    expect(jwt).toStartWith("Bearer ");
+    const response = await handleFetch(`${TEST_ORIGIN}/api/query`, {
+      method: "POST",
+      headers: { authorization: jwt, "content-type": "application/json" },
+      body: JSON.stringify({ sql: "SELECT 1" }),
+    });
+    expect(response.status).toBe(401);
   });
 });

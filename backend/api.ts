@@ -9,6 +9,7 @@ import { adminRoutes } from "./routes/admin";
 import { openFeatureRoutes } from "./routes/public/ofrep";
 import { ChannelInputError } from "db/dao/alerts/rules";
 import { NatsPayloadTooLargeError, NatsPublishError } from "./nats-bucket";
+import { UserSqlError } from "clickhouse";
 
 // Every route and the error mapping, apart from the server (index.ts: the
 // UI, the boot work, the listener), so unit tests drive it with
@@ -32,6 +33,10 @@ export const api = new Elysia({ name: "api" })
       if (Number(error.code) >= 500) observability.report(error);
       set.status = error.code;
       return error.response;
+    }
+    if (error instanceof UserSqlError) {
+      set.status = 400;
+      return { error: error.message };
     }
     if (error instanceof ChannelInputError) {
       set.status = 400;

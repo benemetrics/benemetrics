@@ -19,7 +19,8 @@ Benemetrics can report its own errors to one of its apps: see [self-tracking.md]
 
 The platform decides what the UI shows: `service` apps get **Log setup** and
 **Metrics setup** tabs and a "Log ingest URL"; the others get **Releases**, a
-"DSN" and, for admins only, a source map token (non-admins never request it).
+"DSN" and, for admins only, a source map token and, on every platform, a query key (non-admins never
+request either).
 A tab the platform lacks, opened by URL (say
 `/log-setup` on a frontend app), redirects to the app's issues.
 

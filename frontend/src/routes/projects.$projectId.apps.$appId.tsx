@@ -16,6 +16,7 @@ import {
 } from "@/hooks/use-apps";
 import { AppForm } from "@/components/create-forms";
 import { ConfirmAction } from "@/components/confirm-action";
+import { QueryKeyPanel } from "@/components/query-key";
 import { Btn, Crumbs, Pending, Pill } from "@/components/ui-kit";
 import { useKnown } from "@/hooks/use-known";
 import type { KnownApp } from "@/hooks/use-projects";
@@ -272,6 +273,8 @@ export default function AppLayout() {
           )}
         </div>
       )}
+
+      {user.isAdmin && <QueryKeyPanel key={app.id} appId={app.id} />}
 
       <AppTabs tabs={tabs} />
       <Outlet

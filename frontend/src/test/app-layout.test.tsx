@@ -37,6 +37,8 @@ const routes: Record<string, unknown> = {
     lastUsedAt: null,
   },
   "POST /api/apps/a1/source-map-token/rotate": { token: "smt_secret_of_a1" },
+  "GET /api/apps/a1/query-key": { tokenPrefix: "bmq_1234", lastUsedAt: null },
+  "GET /api/apps/s1/query-key": { tokenPrefix: "bmq_5678", lastUsedAt: null },
 };
 
 const requested: string[] = [];
@@ -130,6 +132,31 @@ it("skips the source map token for non-admins", async () => {
   await screen.findByRole("heading", { name: "app a1" });
   expect(screen.queryByText("Source map token")).toBeNull();
   expect(requested).not.toContain("/api/apps/a1/source-map-token");
+});
+
+it("manages the query key of any app for admins only", async () => {
+  routes["GET /api/apps/s1"] = { ...app("s1"), platform: "service" };
+  routes["GET /api/apps/s1/source-map-token"] = null;
+  const open = (id: string) => {
+    const router = createMemoryRouter(
+      [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
+      { initialEntries: [`/projects/p/apps/${id}`] },
+    );
+    render(<RouterProvider router={router} />);
+  };
+
+  signIn(["admin"]);
+  open("s1");
+  await screen.findByText("bmq_5678…");
+  expect(screen.queryByText("Source map token")).toBeNull();
+  cleanup();
+
+  signIn(["dev"]);
+  requested.length = 0;
+  open("a1");
+  await screen.findByRole("heading", { name: "app a1" });
+  expect(screen.queryByText("Query key")).toBeNull();
+  expect(requested).not.toContain("/api/apps/a1/query-key");
 });
 
 it("keeps a late rotate-key response off the app navigated to", async () => {

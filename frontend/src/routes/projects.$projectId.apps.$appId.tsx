@@ -306,7 +306,7 @@ export default function AppLayout() {
         </div>
       )}
 
-      {user.isAdmin && <QueryKeyPanel key={app.id} appId={app.id} />}
+      {user.isAdmin && <QueryKeyPanel key={`api-key-${app.id}`} appId={app.id} />}
 
       <AppTabs tabs={tabs} />
       <Outlet

@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "bun:test";
+import { afterEach, expect, it, spyOn } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
@@ -63,6 +63,21 @@ it("does not show an app's freshly rotated token on another app", async () => {
   await act(() => router.navigate("/projects/p/apps/a2"));
   await screen.findByText("smt_5678…");
   expect(screen.queryByText("smt_secret_of_a1")).toBeNull();
+});
+
+it("gives no two siblings of the app page the same key", async () => {
+  signIn(["admin"]);
+  const errors = spyOn(console, "error");
+  const router = createMemoryRouter(
+    [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
+    { initialEntries: ["/projects/p/apps/a1"] },
+  );
+  render(<RouterProvider router={router} />);
+  await screen.findByText("bmq_1234…");
+
+  expect(errors.mock.calls.filter(([message]) => String(message).includes("same key"))).toEqual([]);
+  expect(screen.getAllByText("API key")).toHaveLength(1);
+  errors.mockRestore();
 });
 
 it("redirects a tab the app's platform lacks to the app's issues", async () => {

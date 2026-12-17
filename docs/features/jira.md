@@ -100,6 +100,9 @@ key `SECRETS_ENCRYPTION_KEY`).
   calls it. Once connected the Site field is read-only: a link holds ids of
   that site's projects, so changing the site means removing the connection and
   connecting again.
+- Replacing Linear with Jira first checks the Jira credentials
+  (`POST /api/settings/connections/jira/check`, 200 or 400) and only then
+  removes Linear, so a mistyped token leaves Linear connected.
 - Editing a connected Jira replaces the whole configuration in place
   (`PUT /api/settings/connections/:id/jira`): the form opens with the saved site
   and email, and the token is never shown, so a change needs a new token. Jira must accept the new

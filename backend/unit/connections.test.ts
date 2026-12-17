@@ -41,6 +41,7 @@ describe("connection routes", () => {
       ["POST", "/api/settings/connections", { name: "Linear", type: "linear", apiKey: "k" }],
       ["PATCH", `/api/settings/connections/${id}`, { name: "x" }],
       ["PUT", `/api/settings/connections/${id}/jira`, jira],
+      ["POST", "/api/settings/connections/jira/check", jira],
       ["DELETE", `/api/settings/connections/${id}`, undefined],
     ] as const)
       expect((await call(method, path, body)).status).toBe(403);
@@ -218,6 +219,22 @@ describe("connection routes", () => {
     expect((await call("POST", "/api/settings/connections", jira)).status).toBe(409);
   });
 
+  it("checks Jira's site, email and token without storing anything", async () => {
+    signIn({ groups: ["admin"] });
+    const check = spyOn(jiraClient, "checkJiraAccess").mockResolvedValueOnce(undefined);
+    const { name: _name, type: _type, ...access } = jira;
+
+    const accepted = await call("POST", "/api/settings/connections/jira/check", { ...access, apiToken: " jira-token\n" });
+    expect(accepted.status).toBe(200);
+    expect(await accepted.text()).toBe("");
+    expect(check).toHaveBeenCalledWith(access);
+
+    check.mockRejectedValueOnce(new Error("Jira responded with status 401"));
+    const refused = await call("POST", "/api/settings/connections/jira/check", access);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ error: "Jira did not accept the site, email and token" });
+  });
+
   it("only takes a plain https atlassian.net site, on create and on edit", async () => {
     signIn({ groups: ["admin"] });
     const check = spyOn(jiraClient, "checkJiraAccess");
@@ -239,6 +256,7 @@ describe("connection routes", () => {
     ]) {
       expect((await call("POST", "/api/settings/connections", { ...jira, siteUrl })).status).toBe(400);
       expect((await call("PUT", `/api/settings/connections/${id}/jira`, { ...config, siteUrl })).status).toBe(400);
+      expect((await call("POST", "/api/settings/connections/jira/check", { ...config, siteUrl })).status).toBe(400);
     }
     for (const spy of [check, create, update]) expect(spy).not.toHaveBeenCalled();
   });

@@ -42,6 +42,17 @@ export const connectionRoutes = new Elysia({ prefix: "/settings/connections" })
       }),
     },
   )
+  .post(
+    "/jira/check",
+    async ({ body }) => {
+      try {
+        await checkJiraAccess(body);
+      } catch {
+        return status(400, jiraRejected);
+      }
+    },
+    { body: arktype(jiraAccess) },
+  )
   .patch(
     "/:id",
     ({ params: { id }, body }) => assertFound(connectionDAO.update(id, body)),

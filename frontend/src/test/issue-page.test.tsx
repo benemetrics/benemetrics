@@ -263,6 +263,13 @@ it("offers no Jira create link until the project is linked to a Jira project", a
   expect(screen.queryByRole("link", { name: "Create in Jira" })).toBeNull();
 });
 
+it("tells someone who cannot write the project that none is linked, not to link one", async () => {
+  trackerAnswer = () => Response.json(jiraTracker);
+  show("", false);
+  expect(await screen.findByText("No Jira project is linked to this project")).toBeTruthy();
+  expect(screen.queryByText("Link a Jira project on the project page")).toBeNull();
+});
+
 it("opens the linked team's form in Linear", async () => {
   linkAnswer = () => Response.json({ externalId: "t1", externalKey: "ENG" });
   show("");

@@ -48,7 +48,10 @@ export function JiraConnectionForm({
     attempt(async () => {
       if (connection) await call(client.api.settings.connections({ id: connection.id }).jira.put(access));
       else {
-        if (other) await call(client.api.settings.connections({ id: other.id }).delete());
+        if (other) {
+          await call(client.api.settings.connections.jira.check.post(access));
+          await call(client.api.settings.connections({ id: other.id }).delete());
+        }
         await call(client.api.settings.connections.post({ name: "Jira", type: "jira", ...access })).catch((cause) => {
           if (other) reload();
           throw cause;
@@ -74,7 +77,7 @@ export function JiraConnectionForm({
     <div className="space-y-6">
       <p className="max-w-lg text-sm text-muted-foreground">
         With a Jira Cloud site and an API token, an issue page offers Create in Jira, prefilled with the
-        issue, and finds the ticket already created for it. You choose the Jira project when you create it. The token is never shown again.
+        issue, and finds the ticket already created for it. Each project picks its Jira project on its own page. The token is never shown again.
         Create it from a dedicated Atlassian account: a token acts as the person who made it.
       </p>
       <dl className="max-w-lg space-y-3 border-y py-4 text-sm">

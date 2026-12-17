@@ -144,7 +144,7 @@ export function IssueDetail({
         )}
         {tracker?.type === "jira" && !ticket && !link && !linkLoading && !trackerLoading && !ticketLoading && (
           <span className="self-center text-xs text-muted-foreground">
-            Link a Jira project on the project page
+            {canWrite ? "Link a Jira project on the project page" : "No Jira project is linked to this project"}
           </span>
         )}
         {tracker && ticketFailed && !ticket && (

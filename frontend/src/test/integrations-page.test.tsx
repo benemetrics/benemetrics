@@ -27,10 +27,12 @@ const jiraRow = {
 let rows: unknown[] = [];
 let refuse: Response | undefined;
 let refuseDelete: Response | undefined;
+let refuseCheck: Response | undefined;
 const calls: { request: string; body: unknown }[] = [];
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
   const method = init?.method ?? "GET";
   calls.push({ request: `${method} ${path}`, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+  if (/\/jira\/check$/.test(path)) return refuseCheck ?? Response.json(null);
   if (method === "GET") return Response.json(rows);
   if (method === "DELETE") {
     if (refuseDelete) return refuseDelete;
@@ -50,6 +52,7 @@ afterEach(() => {
   rows = [];
   refuse = undefined;
   refuseDelete = undefined;
+  refuseCheck = undefined;
 });
 
 function show() {
@@ -231,8 +234,26 @@ it("asks before replacing the connected tracker, then removes it and connects th
   fireEvent.click(await screen.findByRole("button", { name: "Replace" }));
 
   await waitFor(() => expect(calls.some((call) => call.request === "POST /api/settings/connections")).toBe(true));
-  const writes = calls.map((call) => call.request).filter((request) => !request.startsWith("GET") && !request.includes("/jira/"));
-  expect(writes).toEqual([`DELETE /api/settings/connections/${id}`, "POST /api/settings/connections"]);
+  const writes = calls.map((call) => call.request).filter((request) => !request.startsWith("GET"));
+  expect(writes).toEqual([
+    "POST /api/settings/connections/jira/check",
+    `DELETE /api/settings/connections/${id}`,
+    "POST /api/settings/connections",
+  ]);
+});
+
+it("keeps the connected tracker when Jira refuses the credentials, before removing anything", async () => {
+  rows = [row];
+  refuseCheck = Response.json({ error: "Jira did not accept the site, email and token" }, { status: 400 });
+  show();
+  await fillJira();
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Replace" }));
+
+  expect((await screen.findByRole("alert")).textContent).toContain("Jira did not accept");
+  expect(calls.some((call) => call.request.startsWith("DELETE"))).toBe(false);
+  expect(calls.some((call) => call.request === "POST /api/settings/connections")).toBe(false);
+  expect(rows).toEqual([row]);
 });
 
 it("keeps the connected tracker when removing it fails", async () => {

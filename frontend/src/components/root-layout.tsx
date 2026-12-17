@@ -88,7 +88,7 @@ export function RootLayout() {
                 onClick={signOut}
                 title={label ? `Sign out ${label}` : "Sign out"}
                 aria-label="Sign out"
-                className={`flex h-7 shrink-0 items-center justify-center overflow-hidden transition-[width] duration-200 hover:bg-destructive hover:text-destructive-foreground focus-visible:w-7 group-hover:w-7 ${open ? "w-7" : "w-0"}`}
+                className={`flex h-7 shrink-0 items-center justify-center overflow-hidden transition-[width] duration-200 hover:bg-primary hover:text-primary-foreground focus-visible:w-7 group-hover:w-7 ${open ? "w-7" : "w-0"}`}
               >
                 <LogOut className="h-4 w-4 shrink-0" />
               </button>

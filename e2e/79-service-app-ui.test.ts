@@ -77,17 +77,16 @@ describe("Service app UI", () => {
       (href) => href.includes("/apps/"),
       20000,
     );
-    await waitForTextInUI(view, "Log ingest URL");
+    await waitForTextInUI(view, "OTLP logs URL");
 
     const ingestUrl = (await view.evaluate(`(() => {
       const button = Array.from(document.querySelectorAll("button"))
-        .find((el) => (el.innerText || "").includes("Log ingest URL"));
+        .find((el) => (el.innerText || "").includes("OTLP logs URL"));
       const match = (button?.innerText || "").match(/https?:\\/\\/\\S+/);
       return match ? match[0] : "";
     })()`)) as string;
-    expect(ingestUrl).toContain("@");
-    const dsn = new URL(ingestUrl);
-    publicKey = decodeURIComponent(dsn.username);
+    publicKey = new URL(ingestUrl).searchParams.get("sentry_key") ?? "";
+    expect(publicKey).not.toBe("");
     appUrl = navigated;
     appId = new URL(appUrl).pathname.split("/").pop()!;
 
@@ -133,7 +132,7 @@ describe("Service app UI", () => {
 
   it("shows the service-only setup tabs and hides Releases", async () => {
     await view.navigate(appUrl);
-    const body = await waitForTextInUI(view, "Log ingest URL");
+    const body = await waitForTextInUI(view, "OTLP logs URL");
     expect(body).toContain("Log setup");
     expect(body).toContain("Metrics setup");
     expect(body).not.toContain("Releases");

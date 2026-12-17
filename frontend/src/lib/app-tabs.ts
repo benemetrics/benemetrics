@@ -20,4 +20,4 @@ export const visibleAppTabs = ({ platform }: { platform: Platform }) =>
   );
 
 export const dsnLabel = ({ platform }: { platform: Platform }) =>
-  platform === "service" ? "Log ingest URL" : "DSN";
+  platform === "service" ? "service key" : "DSN";

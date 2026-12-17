@@ -136,6 +136,3 @@ export function appOtlpUrl(app: { publicKey: string }, signal: "traces" | "metri
   return `${window.location.origin}/api/1/otlp/v1/${signal}?sentry_key=${app.publicKey}`;
 }
 
-export function appLogUrl(app: { publicKey: string }): string {
-  return `${window.location.origin}/api/1/logs?sentry_key=${app.publicKey}`;
-}

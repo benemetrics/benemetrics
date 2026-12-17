@@ -6,7 +6,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useCurrentUser } from "@/lib/oidc";
-import { appDsn, appLogUrl, appOtlpUrl } from "@/lib/api";
+import { appDsn, appOtlpUrl } from "@/lib/api";
 import { call, client } from "@/lib/client";
 import { appTabs, dsnLabel, visibleAppTabs } from "@/lib/app-tabs";
 import { timeAgoReal } from "@/lib/time";
@@ -118,13 +118,14 @@ export default function AppLayout() {
   const revealedToken = revealed?.appId === app.id ? revealed.token : null;
   const appSessions = sessions?.appId === app.id ? sessions : null;
   const service = app.platform === "service";
-  const shownOtlp = otlpAppId === app.id;
+  const shownOtlp = service || otlpAppId === app.id;
   const keyLabel = dsnLabel(app);
+  const rotation = service ? keyLabel : `${keyLabel} public key`;
   const ingestLines = shownOtlp
     ? (service ? (["traces", "metrics", "logs"] as const) : (["traces", "metrics"] as const)).map(
         (signal) => [`OTLP ${signal} URL`, appOtlpUrl(app, signal)],
       )
-    : [[keyLabel, service ? appLogUrl(app) : appDsn(app)]];
+    : [[keyLabel, appDsn(app)]];
 
   const rotateToken = async () => {
     try {
@@ -186,23 +187,25 @@ export default function AppLayout() {
             </Pill>
           )}
         </div>
-        <div role="tablist" className="mt-2 flex gap-1 font-mono text-[11px]">
-          {[
-            [service ? keyLabel : "Sentry DSN", false],
-            ["OpenTelemetry", true],
-          ].map(([label, value]) => (
-            <button
-              key={String(label)}
-              type="button"
-              role="tab"
-              aria-selected={shownOtlp === value}
-              onClick={() => setOtlpAppId(value ? app.id : null)}
-              className={`rounded-sm px-2 py-0.5 ${shownOtlp === value ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        {!service && (
+          <div role="tablist" className="mt-2 flex gap-1 font-mono text-[11px]">
+            {[
+              ["Sentry DSN", false],
+              ["OpenTelemetry", true],
+            ].map(([label, value]) => (
+              <button
+                key={String(label)}
+                type="button"
+                role="tab"
+                aria-selected={shownOtlp === value}
+                onClick={() => setOtlpAppId(value ? app.id : null)}
+                className={`rounded-sm px-2 py-0.5 ${shownOtlp === value ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         {ingestLines.map(([label, url], index) => (
           <div
             key={label}
@@ -220,8 +223,8 @@ export default function AppLayout() {
             </Btn>
             {canWrite && index === 0 && (
               <Btn
-                title={`Rotate ${keyLabel} public key`}
-                aria-label={`Rotate ${keyLabel} public key`}
+                title={`Rotate ${rotation}`}
+                aria-label={`Rotate ${rotation}`}
                 onClick={() => setAction("rotate")}
               >
                 <RotateCw className="h-4 w-4" />
@@ -328,7 +331,7 @@ export default function AppLayout() {
       <ConfirmAction
         open={action === "rotate"}
         onClose={() => setAction(null)}
-        title={`Rotate ${keyLabel} public key?`}
+        title={`Rotate ${rotation}?`}
         description={`Replace the public key. Update your app's ${keyLabel} after rotation.`}
         label="Rotate key"
         onConfirm={async () => {
@@ -336,7 +339,7 @@ export default function AppLayout() {
           try {
             const rotated = await call(client.api.apps({ appId: app.id })["rotate-key"].post());
             mutateApp((d) => ({ ...d, app: { ...d.app, ...rotated } }));
-            toast.success(`${keyLabel} public key rotated`);
+            toast.success(`${rotation} rotated`);
           } catch (cause) {
             toast.error(cause instanceof Error ? cause.message : "Could not rotate the key");
           }

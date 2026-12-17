@@ -31,8 +31,8 @@ describe("App tab bar by platform", () => {
     }
   });
 
-  it("calls the ingest address a log ingest URL only for service apps", () => {
-    expect(dsnLabel({ platform: "service" })).toBe("Log ingest URL");
+  it("calls the ingest credential a service key only for service apps", () => {
+    expect(dsnLabel({ platform: "service" })).toBe("service key");
     for (const platform of ["frontend", "backend", "mobile"] as const) {
       expect(dsnLabel({ platform })).toBe("DSN");
     }

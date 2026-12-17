@@ -9,22 +9,25 @@ import type { ChannelType } from "@/lib/data";
 import { channelTarget, channelTypes, channelVerified } from "@/lib/channels";
 import { call, client } from "@/lib/client";
 import { useProjectChannels, type ChannelRecord } from "@/hooks/use-channels";
+import { useAlertConnectionOptions } from "@/hooks/use-alert-connections";
 
-function channelView(channel: ChannelRecord) {
+function channelView(channel: ChannelRecord, connectionName?: string) {
   const type = (
     channelTypes.includes(channel.type as ChannelType) ? channel.type : "webhook"
   ) as ChannelType;
   return {
     ...channel,
     type,
-    target: channelTarget(type, channel.config, channel.secretsConfigured),
-    verified: channelVerified(type, channel.config, channel.secretsConfigured),
+    target: channelTarget(type, channel.config, connectionName),
+    verified: channelVerified(type, channel.config, !!channel.connectionId),
   };
 }
 
 export function ProjectChannels({ projectId, canWrite }: { projectId: string; canWrite: boolean }) {
   const { data, error: channelsError, loadMore, mutate } = useProjectChannels(projectId);
   const channels = data?.channels;
+  const { data: connections } = useAlertConnectionOptions();
+  const connectionName = (id: string | null) => connections?.find((connection) => connection.id === id)?.name;
   const [adding, setAdding] = useState(false);
   const [editingChannel, setEditingChannel] = useState<ReturnType<typeof channelView> | null>(null);
   const [deletingChannel, setDeletingChannel] = useState<ChannelRecord | null>(null);
@@ -51,6 +54,7 @@ export function ProjectChannels({ projectId, canWrite }: { projectId: string; ca
             <ChannelForm
               key={editingChannel?.id ?? "new"}
               initial={editingChannel ?? undefined}
+              connections={connections ?? undefined}
               onCancel={() => {
                 setAdding(false);
                 setEditingChannel(null);
@@ -94,7 +98,7 @@ export function ProjectChannels({ projectId, canWrite }: { projectId: string; ca
         )}
         <div className="panel divide-y">
           {channels?.map((raw) => {
-            const c = channelView(raw);
+            const c = channelView(raw, connectionName(raw.connectionId));
             return (
               <div
                 key={c.id}

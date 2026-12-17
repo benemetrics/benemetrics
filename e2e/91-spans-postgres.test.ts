@@ -28,10 +28,17 @@ it("puts a Postgres query in the request's trace", async () => {
 });
 
 it("nests a Postgres transaction's queries under its span", async () => {
+  const connection = (await (
+    await fetch(`${server.baseUrl}/api/settings/alert-connections`, {
+      method: "POST",
+      headers: ADMIN_HEADERS,
+      body: JSON.stringify({ name: "spans", type: "webhook", secrets: { url: "http://localhost:9999/hook" } }),
+    })
+  ).json()) as { id: string };
   const created = await fetch(`${server.baseUrl}/api/projects/${server.projectId}/channels`, {
     method: "POST",
     headers: ADMIN_HEADERS,
-    body: JSON.stringify({ name: "spans", type: "webhook", config: { url: "http://localhost:9999/hook" } }),
+    body: JSON.stringify({ name: "spans", connectionId: connection.id }),
   });
   const { id } = (await created.json()) as { id: string };
   const { transaction } = await traced("DELETE /api/projects/:projectId/channels/:channelId", () =>

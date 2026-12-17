@@ -113,7 +113,7 @@ on create and update and opens it only in `trackerForIssue`. The master key is
 without it, creating a connection and the lookup fail. Changing the key makes
 the stored one unreadable, so replace the key in Settings → Integrations after.
 The Helm chart does not carry the variable yet: set it with `backend.extraEnv`.
-Only this key is sealed so far; the alert-channel secrets are still plain.
+Alert connections (`docs/features/alert-connections.md`) are sealed the same way.
 
 A personal key acts as the person who created it and reads everything that
 person can, so create it from a dedicated "Benemetrics" Linear user.

@@ -56,10 +56,16 @@ describe("Project detail UI", () => {
         id: string;
       }
     ).id;
+    const connection = (await (
+      await admin("POST", "/api/settings/alert-connections", {
+        name: CHANNEL_NAME,
+        type: "webhook",
+        secrets: { url: "http://localhost:9999/hook" },
+      })
+    ).json()) as { id: string };
     const channel = await admin("POST", `/api/projects/${projectId}/channels`, {
       name: CHANNEL_NAME,
-      type: "webhook",
-      config: { url: "http://localhost:9999/hook" },
+      connectionId: connection.id,
     });
     expect(channel.status).toBe(200);
 

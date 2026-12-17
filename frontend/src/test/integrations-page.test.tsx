@@ -24,6 +24,17 @@ const jiraRow = {
   siteUrl: "https://acme.atlassian.net",
   email: "ops@acme.com",
 };
+const alertId = "0190f5a0-0000-7000-8000-00000000000f";
+const alertRow = {
+  id: alertId,
+  name: "Company SMTP",
+  type: "email",
+  config: { host: "smtp.acme.com", port: 587 },
+  secretsConfigured: ["password"],
+  updatedAt: "2026-12-17T10:00:00.000Z",
+};
+let alertRows: unknown[] = [];
+let refuseAlertDelete: Response | undefined;
 let rows: unknown[] = [];
 let refuse: Response | undefined;
 let refuseDelete: Response | undefined;
@@ -32,6 +43,11 @@ const calls: { request: string; body: unknown }[] = [];
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
   const method = init?.method ?? "GET";
   calls.push({ request: `${method} ${path}`, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+  if (path.includes("/alert-connections")) {
+    if (method === "GET") return Response.json(alertRows);
+    if (method === "DELETE") return refuseAlertDelete ?? Response.json(null);
+    return Response.json(alertRow);
+  }
   if (/\/jira\/check$/.test(path)) return refuseCheck ?? Response.json(null);
   if (method === "GET") return Response.json(rows);
   if (method === "DELETE") {
@@ -53,6 +69,8 @@ afterEach(() => {
   refuse = undefined;
   refuseDelete = undefined;
   refuseCheck = undefined;
+  alertRows = [];
+  refuseAlertDelete = undefined;
 });
 
 function show() {
@@ -293,4 +311,61 @@ it("shows the real state when the new tracker is refused after the old one was r
   await waitFor(() => expect(screen.getByRole("tab", { name: "Linear" })).toBeTruthy());
   expect(screen.queryByRole("tab", { name: "Linear (connected)" })).toBeNull();
   expect((await screen.findByRole("alert")).textContent).toContain("Jira did not accept");
+});
+
+const alertCall = (request: string) => calls.find((call) => call.request === request);
+
+it("lists alert connections with their host, and never a secret value", async () => {
+  alertRows = [alertRow];
+  show();
+
+  expect(await screen.findByText("Company SMTP")).toBeTruthy();
+  expect(screen.getByText(/smtp\.acme\.com/)).toBeTruthy();
+  expect(screen.getByText(/password set/)).toBeTruthy();
+});
+
+it("adds an email connection with its config and its password as a secret", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Add connection" }));
+  fireEvent.click(screen.getByRole("button", { name: "email" }));
+  fireEvent.change(screen.getByLabelText("Connection name"), { target: { value: "Company SMTP" } });
+  fireEvent.change(screen.getByLabelText("SMTP host"), { target: { value: "smtp.acme.com" } });
+  fireEvent.change(screen.getByLabelText(/SMTP password/), { target: { value: "pw-secret" } });
+  expect((screen.getByLabelText(/SMTP password/) as HTMLInputElement).type).toBe("password");
+  fireEvent.click(screen.getByRole("button", { name: "Save connection" }));
+
+  await waitFor(() => expect(alertCall("POST /api/settings/alert-connections")).toBeTruthy());
+  expect(alertCall("POST /api/settings/alert-connections")?.body).toEqual({
+    name: "Company SMTP",
+    type: "email",
+    config: { host: "smtp.acme.com" },
+    secrets: { password: "pw-secret" },
+  });
+  expect(document.body.textContent).not.toContain("pw-secret");
+});
+
+it("edits a connection without resending a secret the admin did not type", async () => {
+  alertRows = [alertRow];
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Company SMTP" }));
+  fireEvent.change(screen.getByLabelText("SMTP host"), { target: { value: "smtp2.acme.com" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save connection" }));
+
+  await waitFor(() => expect(alertCall(`PATCH /api/settings/alert-connections/${alertId}`)).toBeTruthy());
+  expect(alertCall(`PATCH /api/settings/alert-connections/${alertId}`)?.body).toEqual({
+    type: "email",
+    name: "Company SMTP",
+    config: { host: "smtp2.acme.com", port: "587" },
+  });
+});
+
+it("removes a connection after confirming, and shows why when channels use it", async () => {
+  alertRows = [alertRow];
+  refuseAlertDelete = Response.json({ error: "Connection is used by channels" }, { status: 409 });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Remove Company SMTP" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+
+  expect((await screen.findByRole("alert")).textContent).toContain("Connection is used by channels");
+  expect(alertCall(`DELETE /api/settings/alert-connections/${alertId}`)).toBeTruthy();
 });

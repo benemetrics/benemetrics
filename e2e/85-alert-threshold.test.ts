@@ -87,13 +87,19 @@ describe("Alert threshold", () => {
         });
       },
     });
+    const connection = (await (
+      await api("POST", "/api/settings/alert-connections", {
+        name: `threshold-webhook-${Date.now()}`,
+        type: "webhook",
+        secrets: { url: `http://localhost:${webhook.port}/hook` },
+      })
+    ).json()) as { id: string };
     const channel = await api(
       "POST",
       `/api/projects/${testServer.projectId}/channels`,
       {
         name: `threshold-webhook-${Date.now()}`,
-        type: "webhook",
-        config: { url: `http://localhost:${webhook.port}/hook` },
+        connectionId: connection.id,
       },
     );
     expect(channel.status).toBe(200);

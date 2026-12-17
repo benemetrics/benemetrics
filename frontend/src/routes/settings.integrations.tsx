@@ -3,6 +3,7 @@ import { Plug } from "lucide-react";
 import { Btn } from "@/components/ui-kit";
 import { LinearConnectionForm } from "@/components/linear-connection-form";
 import { JiraConnectionForm } from "@/components/jira-connection-form";
+import { AlertConnections } from "@/components/alert-connections";
 import { useConnection } from "@/hooks/use-connections";
 
 const trackers = [
@@ -61,6 +62,7 @@ export default function IntegrationsPage() {
         ))}
       </div>
       {active === "jira" ? <JiraConnectionForm {...form} /> : <LinearConnectionForm {...form} />}
+      <AlertConnections />
     </section>
   );
 }

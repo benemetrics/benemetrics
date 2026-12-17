@@ -74,11 +74,17 @@ async function listIssues(
 }
 
 async function ruleFor(t: TestApp, trigger: "new_issue" | "regression") {
+  const connection = await json<{ id: string }>(
+    await apiRequest("POST", "/api/settings/alert-connections", {
+      name: `issue-web-${uniq()}`,
+      type: "webhook",
+      secrets: { url: webhookUrl },
+    }),
+  );
   const channel = await json<{ id: string }>(
     await apiRequest("POST", `/api/projects/${t.projectId}/channels`, {
       name: `issue-web-${uniq()}`,
-      type: "webhook",
-      config: { url: webhookUrl },
+      connectionId: connection.id,
     }),
   );
   const name = `${trigger} ${uniq()}`;

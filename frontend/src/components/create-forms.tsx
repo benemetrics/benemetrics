@@ -14,7 +14,7 @@ import type { client, Data } from "@/lib/client";
 import type { FlagView } from "@/lib/flag-view";
 import { remainder } from "@/lib/flag-view";
 import { SplitSlider, WeightInput, armColors } from "@/components/traffic-split";
-import { channelFields, channelTarget, channelTypes, channelVerified } from "@/lib/channels";
+import { channelFields, channelTypes, channelVerified } from "@/lib/channels";
 import { Btn } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
 import { dsnLabel } from "@/lib/app-tabs";
@@ -268,8 +268,8 @@ export function AppForm({
 
 export interface ChannelFormInput {
   name: string;
-  type: ChannelType;
-  config: Record<string, unknown>;
+  connectionId: string;
+  config: Record<string, string>;
 }
 
 export function ChannelForm({
@@ -277,6 +277,7 @@ export function ChannelForm({
   onCancel,
   submit,
   initial,
+  connections,
 }: {
   onDone: () => void;
   onCancel: () => void;
@@ -285,55 +286,45 @@ export function ChannelForm({
     | {
         name: string;
         type: ChannelType;
+        connectionId: string | null;
         config: Record<string, unknown>;
-        secretsConfigured?: string[];
       }
     | undefined;
+  connections: { id: string; name: string; type: string }[] | undefined;
 }) {
-  // Secrets the server holds but never sent: blank in the form means "keep".
-  // Typing into one marks it touched, and only touched secrets are submitted.
-  const [touchedSecrets, setTouchedSecrets] = useState<string[]>([]);
   const [f, setF] = useState<{
     type: ChannelType;
     name: string;
+    connectionId: string;
     config: Record<string, string>;
   }>(() => ({
     type: initial?.type ?? "slack",
     name: initial?.name ?? "",
+    connectionId: initial?.connectionId ?? "",
     config: initial
       ? Object.fromEntries(
           channelFields[initial.type].map((field) => {
             const value = initial.config[field.key];
-            return [
-              field.key,
-              typeof value === "string" ? value : value == null ? "" : String(value),
-            ];
+            return [field.key, typeof value === "string" ? value : value == null ? "" : String(value)];
           }),
         )
       : {},
   }));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const fields = channelFields[f.type];
-  const keptSecrets =
-    initial && f.type === initial.type
-      ? (initial.secretsConfigured ?? []).filter((key) => !touchedSecrets.includes(key))
-      : [];
-  const complete = channelVerified(f.type, f.config, keptSecrets);
+  const options = connections?.filter((connection) => connection.type === f.type) ?? [];
+  const complete = !!f.connectionId && channelVerified(f.type, f.config, true);
   const save = async () => {
     setError("");
     setSaving(true);
     try {
-      // Non-secrets are sent as-is ("" clears a field). Untouched secrets are
-      // omitted so the backend keeps the stored value; only typed secrets go.
       const config: Record<string, string> = {};
       for (const field of channelFields[f.type]) {
         const value = f.config[field.key] ?? "";
-        if (field.secret && !touchedSecrets.includes(field.key)) continue;
         if (!initial && value.trim() === "") continue;
         config[field.key] = value;
       }
-      await submit({ name: f.name.trim(), type: f.type, config });
+      await submit({ name: f.name.trim(), connectionId: f.connectionId, config });
       onDone();
     } catch (cause) {
       setError(
@@ -362,10 +353,7 @@ export function ChannelForm({
           <Btn
             type="button"
             key={t}
-            onClick={() => {
-              setTouchedSecrets([]);
-              setF({ ...f, type: t, config: {} });
-            }}
+            onClick={() => setF({ ...f, type: t, connectionId: "", config: {} })}
             className={cn(
               "rounded-sm border px-2 py-1 text-xs capitalize",
               f.type === t ? "border-primary text-primary" : "text-muted-foreground",
@@ -385,40 +373,37 @@ export function ChannelForm({
           className={inputCls}
         />
       </Field>
-      {fields.map((field) => (
+      <Field label="Connection">
+        <select
+          value={f.connectionId}
+          disabled={options.length === 0}
+          onChange={(e) => setF({ ...f, connectionId: e.target.value })}
+          className={inputCls}
+        >
+          <option value="">{connections ? "Choose a connection" : "Loading…"}</option>
+          {options.map((connection) => (
+            <option key={connection.id} value={connection.id}>
+              {connection.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      {connections && options.length === 0 && (
+        <p className="text-xs text-muted-foreground">
+          An admin must add a {f.type} connection under Settings → Integrations.
+        </p>
+      )}
+      {channelFields[f.type].map((field) => (
         <Field key={field.key} label={`${field.label}${field.optional ? " (optional)" : ""}`}>
           <input
-            type={field.secret ? "password" : "text"}
             autoComplete="off"
             value={f.config[field.key] ?? ""}
-            onChange={(e) => {
-              if (field.secret && !touchedSecrets.includes(field.key)) {
-                setTouchedSecrets([...touchedSecrets, field.key]);
-              }
-              setF({
-                ...f,
-                config: { ...f.config, [field.key]: e.target.value },
-              });
-            }}
-            placeholder={
-              field.secret && keptSecrets.includes(field.key)
-                ? "Saved — type to replace, blank keeps it"
-                : field.placeholder
-            }
+            onChange={(e) => setF({ ...f, config: { ...f.config, [field.key]: e.target.value } })}
+            placeholder={field.placeholder}
             className={cn(inputCls, "font-mono text-xs")}
           />
         </Field>
       ))}
-      {initial && keptSecrets.length > 0 && (
-        <p className="text-xs text-muted-foreground">
-          Secrets are saved — leave blank to keep them.
-        </p>
-      )}
-      {complete && (
-        <p className="text-xs text-muted-foreground">
-          Target: <span className="font-mono">{channelTarget(f.type, f.config, keptSecrets)}</span>
-        </p>
-      )}
       {error && (
         <p role="alert" className="text-xs text-destructive">
           {error}

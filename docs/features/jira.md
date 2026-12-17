@@ -92,7 +92,8 @@ takes to index a new one.
 
 ## The connection
 
-Under **Settings → Integrations** (admins only) the Jira tab takes the site
+Under **Settings → Integrations** (admins only; the page also manages
+[alert connections](alert-connections.md)) the Jira tab takes the site
 (`yourteam.atlassian.net`; the page normalises it to `https://…`), the account
 email and an API token. Rows live in `connections`, `connection_jira_config`
 (site and email; readable) and `connection_jira_secrets` (the

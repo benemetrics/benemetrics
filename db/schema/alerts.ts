@@ -12,7 +12,8 @@ import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
 import { apps } from "./apps";
 import { projects } from "./project";
-import { channelConfig, configuredSecrets } from "./channel-config";
+import { channelConfig } from "./channel-config";
+import { alertConnections } from "./alert-connections";
 import type {
   AlertChannelType,
   AlertMetric,
@@ -29,6 +30,7 @@ export const alertChannels = pgTable(
     name: text("name").notNull(),
     type: text("type").notNull(),
     projectId: uuid("project_id").notNull().references(() => projects.id),
+    connectionId: uuid("connection_id").references(() => alertConnections.id, { onDelete: "restrict" }),
     updatedAt: isoTimestamp("updated_at")
       .notNull()
       .default(sql`now()`)
@@ -42,13 +44,13 @@ export const channelPublicFields = {
   name: alertChannels.name,
   type: sql<AlertChannelType>`${alertChannels.type}`,
   projectId: alertChannels.projectId,
+  connectionId: alertChannels.connectionId,
   updatedAt: alertChannels.updatedAt,
 };
 
 export const channelWithConfigFields = {
   ...channelPublicFields,
   config: channelConfig(sql`${alertChannels.id}`, sql`${alertChannels.type}`),
-  secretsConfigured: configuredSecrets(sql`${alertChannels.id}`, sql`${alertChannels.type}`),
 };
 
 export const alertRules = pgTable(

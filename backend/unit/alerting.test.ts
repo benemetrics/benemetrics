@@ -22,8 +22,8 @@ const channel = {
   name: "ops",
   type: "slack" as const,
   projectId,
+  connectionId: "0190f5a0-0000-7000-8000-00000000000e",
   config: { channel: "#alerts" },
-  secretsConfigured: ["token"],
   updatedAt: "2026-12-09T00:00:00.000Z",
 };
 const rule = {
@@ -77,25 +77,22 @@ function storedRule(current: Partial<typeof rule> = {}) {
 }
 
 describe("channel routes", () => {
-  it("creates a channel with an empty config by default, never echoing secrets", async () => {
+  it("creates a channel on a connection with an empty config by default", async () => {
     projectWriter();
     const create = spyOn(alertChannelDAO, "create").mockResolvedValue(channel);
 
     const response = await call("POST", channelsPath, {
       name: "ops",
-      type: "slack",
+      connectionId: channel.connectionId,
     });
     expect(response.status).toBe(200);
     expect(create).toHaveBeenCalledWith({
       name: "ops",
-      type: "slack",
+      connectionId: channel.connectionId,
       config: {},
       projectId,
     });
-    expect(await response.json()).toMatchObject({
-      config: { channel: "#alerts" },
-      secretsConfigured: ["token"],
-    });
+    expect(await response.json()).toMatchObject({ config: { channel: "#alerts" } });
   });
 
   it("returns the public channel fields when reading or listing channels", async () => {
@@ -107,23 +104,29 @@ describe("channel routes", () => {
       await (await call("GET", channelPath)).json(),
       ...((await (await call("GET", `${channelsPath}?limit=5`)).json()) as []),
     ])
-      expect(body).toMatchObject({
-        config: { channel: "#alerts" },
-        secretsConfigured: ["token"],
-      });
+      expect(body).toMatchObject({ config: { channel: "#alerts" }, connectionId: channel.connectionId });
     expect(list).toHaveBeenCalledWith(projectId, { limit: 5 });
   });
 
-  it("refuses a blank name, an unknown type or an undeclared key (400)", async () => {
+  it("refuses a blank name, a missing or malformed connection, a type or an undeclared key (400)", async () => {
     projectWriter();
     const create = spyOn(alertChannelDAO, "create");
     for (const body of [
-      { name: " ", type: "webhook" },
-      { name: "bad", type: "carrier-pigeon" },
-      { name: "ok", type: "webhook", projectId },
+      { name: " ", connectionId: channel.connectionId },
+      { name: "no connection" },
+      { name: "bad", connectionId: "carrier-pigeon" },
+      { name: "typed", connectionId: channel.connectionId, type: "webhook" },
+      { name: "ok", connectionId: channel.connectionId, projectId },
     ])
       expect((await call("POST", channelsPath, body)).status).toBe(400);
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("answers 404 when the connection or the project is not there", async () => {
+    projectWriter();
+    spyOn(alertChannelDAO, "create").mockResolvedValue(undefined);
+
+    expect((await call("POST", channelsPath, { name: "x", connectionId: channel.connectionId })).status).toBe(404);
   });
 
   it("patches a channel in the project, and answers a missing one with 404", async () => {
@@ -133,7 +136,7 @@ describe("channel routes", () => {
       name: "renamed",
     });
 
-    const body = { name: "renamed", config: { channel: "#ops" } };
+    const body = { name: "renamed", connectionId: channel.connectionId, config: { channel: "#ops" } };
     expect((await call("PATCH", channelPath, body)).status).toBe(200);
     expect(update).toHaveBeenCalledWith(projectId, channelId, body);
 

@@ -4,6 +4,7 @@ import { accessFor, type Access } from "../../access";
 import { projectRoutes } from "./projects";
 import { appsRoutes } from "./apps";
 import { trackerRoutes } from "./tracker";
+import { alertConnectionOptionRoutes } from "./alert-connections";
 
 /** The context a child route module receives from this resolver (plus `R`). */
 export type Authenticated<R = {}> = {
@@ -19,4 +20,5 @@ export const authenticatedRoutes = new Elysia({ name: "authenticated-routes" })
   }))
   .use(projectRoutes)
   .use(appsRoutes)
-  .use(trackerRoutes);
+  .use(trackerRoutes)
+  .use(alertConnectionOptionRoutes);

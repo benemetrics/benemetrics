@@ -19,9 +19,11 @@ const { AlertRules } = await import("../components/alert-rules");
 // page computes from the clock is keyed as `since=SINCE`.
 let routes: Record<string, unknown> = {};
 const calls: string[] = [];
+const bodies: Record<string, unknown> = {};
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
   const key = `${init?.method ?? "GET"} ${path}`.replace(/since=[^&]+/, "since=SINCE");
   calls.push(key);
+  if (typeof init?.body === "string") bodies[key] = JSON.parse(init.body);
   if (key.endsWith("/duplication") && !(key in routes))
     return Response.json({}, { status: 404 });
   const out = await routes[key];
@@ -56,11 +58,53 @@ const projectRoutes = (canWrite: boolean) => ({
       name: "hook",
       type: "webhook",
       config: {},
-      secretsConfigured: [],
+      connectionId: null,
       projectId: "p",
       updatedAt: "",
     },
   ],
+});
+
+const slackConnection = { id: "0190f5a0-0000-7000-8000-00000000000e", name: "Ops Slack", type: "slack" };
+
+it("asks for an admin when the channel's type has no connection, and offers no submit", async () => {
+  signIn(["dev"]);
+  routes = projectRoutes(true);
+  show("/projects/p", "/projects/:projectId", <ProjectPage />);
+  fireEvent.click(await screen.findByText("Add channel"));
+
+  expect(await screen.findByText(/An admin must add a slack connection under Settings/)).toBeTruthy();
+  expect((screen.getByText("Add channel", { selector: "button[type=submit]" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("adds a channel on a chosen connection with only its own fields", async () => {
+  signIn(["dev"]);
+  routes = { ...projectRoutes(true), "GET /api/alert-connections?limit=200": [slackConnection] };
+  show("/projects/p", "/projects/:projectId", <ProjectPage />);
+  fireEvent.click(await screen.findByText("Add channel"));
+  await screen.findByRole("option", { name: "Ops Slack" });
+
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Ops" } });
+  fireEvent.change(screen.getByLabelText("Connection"), { target: { value: slackConnection.id } });
+  fireEvent.change(screen.getByLabelText("Channel (optional)"), { target: { value: "#ops" } });
+  fireEvent.click(screen.getByText("Add channel", { selector: "button[type=submit]" }));
+
+  await waitFor(() => expect(bodies["POST /api/projects/p/channels"]).toEqual({
+    name: "Ops",
+    connectionId: slackConnection.id,
+    config: { channel: "#ops" },
+  }));
+});
+
+it("never asks a project writer for a credential", async () => {
+  signIn(["dev"]);
+  routes = projectRoutes(true);
+  show("/projects/p", "/projects/:projectId", <ProjectPage />);
+  fireEvent.click(await screen.findByText("Add channel"));
+  for (const type of ["slack", "email", "pagerduty", "webhook", "rocketchat", "opsgenie", "msteams", "victorops"])
+    fireEvent.click(screen.getByText(type, { selector: "button" }));
+
+  expect(document.querySelector("input[type=password]")).toBeNull();
 });
 
 it("reads admin from the groups claim the way the backend does", () => {

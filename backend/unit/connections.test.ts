@@ -36,7 +36,7 @@ const jiraRow: ConnectionRow = {
 describe("connection routes", () => {
   it("refuses everyone who is not an admin", async () => {
     signIn({ groups: ["writers"] });
-    const spies = (["create", "list", "update", "delete"] as const).map((name) =>
+    const spies = (["create", "list", "update", "updateJira", "delete"] as const).map((name) =>
       spyOn(connectionDAO, name),
     );
 
@@ -44,6 +44,7 @@ describe("connection routes", () => {
       ["GET", "/api/settings/connections", undefined],
       ["POST", "/api/settings/connections", { name: "Linear", type: "linear", apiKey: "k" }],
       ["PATCH", `/api/settings/connections/${id}`, { name: "x" }],
+      ["PUT", `/api/settings/connections/${id}/jira`, jira],
       ["DELETE", `/api/settings/connections/${id}`, undefined],
     ] as const)
       expect((await call(method, path, body)).status).toBe(403);
@@ -132,6 +133,38 @@ describe("connection routes", () => {
     ).toBe(404);
     expect(
       (await call("PATCH", "/api/settings/connections/nope", { name: "x" })).status,
+    ).toBe(400);
+  });
+
+  it("replaces a Jira configuration after Jira accepts it, and never echoes the token", async () => {
+    signIn({ groups: ["admin"] });
+    const check = spyOn(jiraClient, "checkJiraAccess").mockResolvedValue(undefined);
+    const update = spyOn(connectionDAO, "updateJira").mockResolvedValue(jiraRow);
+    const { name: _name, type: _type, ...config } = jira;
+
+    const response = await call("PUT", `/api/settings/connections/${id}/jira`, { ...config, apiToken: " jira-token\n" });
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).not.toContain("jira-token");
+    expect(check).toHaveBeenCalledWith({ siteUrl: jira.siteUrl, email: jira.email, apiToken: "jira-token" });
+    expect(update).toHaveBeenCalledWith(id, config);
+  });
+
+  it("saves nothing when Jira refuses the new configuration (400), and 404 for an unknown connection", async () => {
+    signIn({ groups: ["admin"] });
+    const check = spyOn(jiraClient, "checkJiraAccess").mockRejectedValueOnce(new Error("Jira responded with status 401"));
+    const update = spyOn(connectionDAO, "updateJira").mockResolvedValue(undefined);
+    const { name: _name, type: _type, ...config } = jira;
+
+    const refused = await call("PUT", `/api/settings/connections/${id}/jira`, config);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ error: "Jira did not accept the site, email and token" });
+    expect(update).not.toHaveBeenCalled();
+
+    check.mockResolvedValue(undefined);
+    expect((await call("PUT", `/api/settings/connections/${id}/jira`, config)).status).toBe(404);
+    expect(
+      (await call("PUT", `/api/settings/connections/${id}/jira`, { ...config, siteUrl: "https://evil.example.com" })).status,
     ).toBe(400);
   });
 

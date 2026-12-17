@@ -35,6 +35,15 @@ type NewConnection =
       issueTypeId: string;
     };
 
+type JiraSettings = {
+  siteUrl: string;
+  email: string;
+  apiToken: string;
+  projectId: string;
+  projectKey: string;
+  issueTypeId: string;
+};
+
 export const connectionDAO = {
   create: (data: NewConnection) => {
     const saved = db
@@ -145,6 +154,47 @@ export const connectionDAO = {
       .select()
       .from(saved)
       .then(([row]) => row && { ...row, secretsConfigured: [row.type === "jira" ? "api_token" : "api_key"] });
+  },
+
+  updateJira: (id: string, data: JiraSettings) => {
+    const saved = db
+      .$with("saved")
+      .as(
+        db
+          .update(connections)
+          .set({ name: connections.name })
+          .where(and(eq(connections.id, id), eq(connections.type, "jira")))
+          .returning(),
+      );
+    const config = db
+      .$with("config")
+      .as(
+        db
+          .update(connectionJiraConfig)
+          .set({
+            siteUrl: data.siteUrl,
+            email: data.email,
+            projectId: data.projectId,
+            projectKey: data.projectKey,
+            issueTypeId: data.issueTypeId,
+          })
+          .where(inArray(connectionJiraConfig.connectionId, db.select({ id: saved.id }).from(saved)))
+          .returning(),
+      );
+    const secret = db
+      .$with("secret")
+      .as(
+        db
+          .update(connectionJiraSecrets)
+          .set({ apiToken: sealSecret(data.apiToken) })
+          .where(inArray(connectionJiraSecrets.connectionId, db.select({ id: saved.id }).from(saved)))
+          .returning(),
+      );
+    return db
+      .with(saved, config, secret)
+      .select()
+      .from(saved)
+      .then(([row]) => row && { ...row, secretsConfigured: ["api_token"] });
   },
 
   delete: async (id: string) => {

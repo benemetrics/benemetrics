@@ -78,8 +78,12 @@ key `SECRETS_ENCRYPTION_KEY`).
   port, credentials or other host), on create and on both dropdown routes
   (`POST /api/settings/connections/jira/projects` and `/issue-types`), because
   the server calls it.
-- Jira has no edit: to change the token or the project, remove the connection
-  and connect again. Removing it is 200 even when already gone.
+- Editing a connected Jira replaces the whole configuration in place
+  (`PUT /api/settings/connections/:id/jira`): the form opens with the saved site
+  and email, and the token is never shown, so a change needs a new token, then
+  Load projects and a project and issue type again. Jira must accept the new
+  site, email and token (400 otherwise, nothing saved); 404 for an unknown or a
+  Linear connection. Removing is 200 even when already gone.
 - One tracker per instance: connecting Jira while Linear is connected asks, then
   removes Linear and creates Jira.
 - A token acts as the person who created it, so create it from a dedicated

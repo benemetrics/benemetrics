@@ -121,6 +121,51 @@ describe("connectionDAO", () => {
     expect(JSON.stringify(listed)).not.toContain("jira-token-secret");
   });
 
+  it("replaces the whole Jira configuration and the token", async () => {
+    const { appId, issueId } = await anIssue();
+    const row = (await connectionDAO.create(jira))!;
+    const { name: _name, type: _type, ...next } = {
+      ...jira,
+      siteUrl: "https://other.atlassian.net",
+      email: "dev@other.com",
+      apiToken: "second-token",
+      projectId: "20000",
+      projectKey: "DEV",
+      issueTypeId: "20001",
+    };
+
+    const updated = await connectionDAO.updateJira(row.id, next);
+
+    expect(updated).toMatchObject({ id: row.id, type: "jira", secretsConfigured: ["api_token"] });
+    expect(JSON.stringify(updated)).not.toContain("second-token");
+    expect(await connectionDAO.list()).toMatchObject([
+      { id: row.id, siteUrl: "https://other.atlassian.net", email: "dev@other.com", projectKey: "DEV" },
+    ]);
+    expect(await connectionDAO.tracker()).toEqual({
+      type: "jira",
+      siteUrl: "https://other.atlassian.net",
+      projectId: "20000",
+      issueTypeId: "20001",
+    });
+    expect(await connectionDAO.trackerForIssue(appId, issueId)).toEqual({
+      type: "jira",
+      siteUrl: "https://other.atlassian.net",
+      email: "dev@other.com",
+      apiToken: "second-token",
+    });
+    const [stored] = await db.select().from(connectionJiraSecrets).where(eq(connectionJiraSecrets.connectionId, row.id));
+    expect(stored!.apiToken).not.toContain("second-token");
+  });
+
+  it("does not apply a Jira configuration to a Linear connection or an unknown id", async () => {
+    const linear = (await connectionDAO.create({ name: "Linear", type: "linear", apiKey: "k" }))!;
+    const { name: _name, type: _type, ...next } = jira;
+
+    expect(await connectionDAO.updateJira(linear.id, next)).toBeUndefined();
+    expect(await connectionDAO.updateJira(crypto.randomUUID(), next)).toBeUndefined();
+    expect(await db.select().from(connectionJiraConfig)).toEqual([]);
+  });
+
   it("allows one tracker, whichever type comes first", async () => {
     const linear = (await connectionDAO.create({ name: "Linear", type: "linear", apiKey: "k" }))!;
     expect(await connectionDAO.create(jira)).toBeUndefined();

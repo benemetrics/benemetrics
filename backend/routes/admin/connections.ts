@@ -64,6 +64,22 @@ export const connectionRoutes = new Elysia({ prefix: "/settings/connections" })
       body: arktype({ "name?": displayName, "apiKey?": trimmed }),
     },
   )
+  .put(
+    "/:id/jira",
+    async ({ params: { id }, body }) => {
+      const { siteUrl, email, apiToken } = body;
+      try {
+        await checkJiraAccess({ siteUrl, email, apiToken });
+      } catch {
+        return status(400, jiraRejected);
+      }
+      return assertFound(connectionDAO.updateJira(id, body));
+    },
+    {
+      params: idParams,
+      body: arktype({ ...jiraAccess, projectId: trimmed, projectKey: trimmed, issueTypeId: trimmed }),
+    },
+  )
   .delete(
     "/:id",
     async ({ params: { id } }) => {

@@ -278,6 +278,15 @@ chart sets both from its Secrets. The compose files fall back to development
 passwords for local use; set `CLICKHOUSE_NATS_PASSWORD` (and the other
 passwords) in the environment before using them anywhere reachable.
 
+`SECRETS_ENCRYPTION_KEY` seals the credentials of the issue trackers and the
+alert connections (32 random bytes, base64: `openssl rand -base64 32`). The
+chart sets it on the API and the consumer, from `encryption.key` (kept in the
+chart Secret) or from the key `encryption.existingSecretKey` of the Secret
+`encryption.existingSecret`; setting both is refused. Nothing generates it:
+keep it, because a credential sealed with a lost key cannot be recovered. With
+neither set the variable is absent, and a tracker or alert connection cannot
+store a credential.
+
 ## Releasing
 
 Push a tag `X.Y.Z`, or `X.Y.Z-rcN` for a release candidate, without a `v`;

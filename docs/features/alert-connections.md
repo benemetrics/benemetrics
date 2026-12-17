@@ -63,7 +63,7 @@ webhook's URL, Opsgenie's region, VictorOps' routing key). Existing channels
 keep their name, type, rule links and their own fields, and show "incomplete"
 until a writer picks a connection; an admin adds the connections first.
 Alert delivery now needs `SECRETS_ENCRYPTION_KEY`, as the trackers do (the Helm
-chart does not carry it yet: `backend.extraEnv`).
+chart sets it from `encryption.key` or `encryption.existingSecret`).
 
 ## What it does not do
 

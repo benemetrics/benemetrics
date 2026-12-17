@@ -7,8 +7,8 @@ fullnameOverride: ""
 # The image built from the repository Dockerfile.
 # The CI workflow (.github/workflows/distroless-image.yml) publishes it as
 # `ghcr.io/<owner>/<name>`:
-#   docker build -t ghcr.io/benemetrics/benemetrics:1.0.0 .
-#   docker push ghcr.io/benemetrics/benemetrics:1.0.0
+#   docker build -t ghcr.io/benemetrics/benemetrics:1.1.0 .
+#   docker push ghcr.io/benemetrics/benemetrics:1.1.0
 image:
   repository: ghcr.io/benemetrics/benemetrics
   # Defaults to the chart appVersion when empty.
@@ -34,6 +34,17 @@ oidc:
 selfTracking:
   dsn: ""
   frontendDsn: ""
+
+# Seals the credentials of the issue trackers and the alert connections
+# (AES-256-GCM): 32 random bytes, base64 encoded (`openssl rand -base64 32`).
+# Keep it: a credential sealed with a lost key cannot be recovered, and a
+# changed key leaves the existing ones unreadable. Alternatively, read it from
+# an existing Secret. Empty: trackers and alert connections cannot store a
+# credential.
+encryption:
+  key: ""
+  existingSecret: ""
+  existingSecretKey: "key"
 
 backend:
   replicaCount: 2

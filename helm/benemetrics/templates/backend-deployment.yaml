@@ -185,6 +185,18 @@ spec:
             - name: SENTRY_DSN_FRONTEND
               value: {{ . | quote }}
             {{- end }}
+            {{- if or .Values.encryption.key .Values.encryption.existingSecret }}
+            - name: SECRETS_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  {{- if .Values.encryption.existingSecret }}
+                  name: {{ .Values.encryption.existingSecret | quote }}
+                  key: {{ .Values.encryption.existingSecretKey | quote }}
+                  {{- else }}
+                  name: {{ include "benemetrics.secretName" . }}
+                  key: encryption-key
+                  {{- end }}
+            {{- end }}
             {{- with .Values.backend.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

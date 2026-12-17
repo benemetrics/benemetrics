@@ -106,14 +106,3 @@ export const natsEngineConfig: NatsEngineConfig = {
   ),
   stream: readString("CLICKHOUSE_NATS_STREAM", "CONSUMERS"),
 };
-
-if (
-  process.env.NODE_ENV === "production" &&
-  !process.env.CLICKHOUSE_QUERY_PASSWORD
-)
-  throw new Error("CLICKHOUSE_QUERY_PASSWORD is required in production");
-
-export const queryConfig = {
-  user: "benemetrics_query",
-  password: readString("CLICKHOUSE_QUERY_PASSWORD", "benemetrics-dev-query-pass"),
-};

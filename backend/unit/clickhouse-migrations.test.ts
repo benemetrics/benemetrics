@@ -3,7 +3,7 @@
  * metadata + probe logic; a fake MigrationDb is enough to exercise both
  * branches without a live ClickHouse.
  */
-import { describe, it, expect, spyOn } from "bun:test";
+import { describe, it, expect } from "bun:test";
 import {
   RECEIVED_AT_PARSE,
   chDateTime64,
@@ -31,9 +31,6 @@ import { migration as dropIssueEventsMigration } from "clickhouse/migrations/000
 import { migration as issueEventsMigration } from "clickhouse/migrations/0008_issue_events";
 import { migration as eventsReleaseMigration } from "clickhouse/migrations/0009_events_release";
 import { migration as flagTablesMigration } from "clickhouse/migrations/0014_flag_tables_nats";
-import { reconcileQueryUser } from "clickhouse/migrations/reconcile-query-user";
-import { events, issueEvents } from "clickhouse/schema/events";
-import { metrics } from "clickhouse/schema/metrics";
 import { flagExposures } from "clickhouse/schema/flag-exposures";
 import { flagMetrics } from "clickhouse/schema/flag-metrics";
 import type { MigrationDb } from "clickhouse/migrations/db";
@@ -313,80 +310,5 @@ describe("ClickHouse migrations", () => {
       "DROP",
     ]);
     expect(about(flagMetrics)).toEqual([]);
-  });
-});
-
-describe("the restricted query user", () => {
-  it("is granted only the three app-scoped stores, each scoped by the app policy", async () => {
-    const statements: string[] = [];
-    await reconcileQueryUser({
-      command: async (sql) => {
-        statements.push(sql);
-      },
-      rows: async () => [],
-    });
-    const stores = [events, metrics, issueEvents];
-    const grants = statements.filter((sql) => sql.startsWith("GRANT"));
-    expect(grants).toEqual(
-      stores.map(
-        (store) => `GRANT SELECT ON ${store.qualifiedName} TO benemetrics_query`,
-      ),
-    );
-    const policies = statements.filter((sql) =>
-      sql.startsWith("CREATE ROW POLICY"),
-    );
-    expect(policies).toEqual(
-      stores.map(
-        (store) =>
-          `CREATE ROW POLICY OR REPLACE benemetrics_query_${store.name} ON ${store.qualifiedName} USING projectId = getSetting('SQL_project') AND appId = getSetting('SQL_app') AND getSetting('readonly') = 1 TO benemetrics_query`,
-      ),
-    );
-    const profile = statements.find((sql) =>
-      sql.startsWith("CREATE SETTINGS PROFILE OR REPLACE benemetrics_query"),
-    )!;
-    for (const cap of [
-      "max_execution_time = 10",
-      "max_rows_to_read = 100000000",
-      "max_bytes_to_read = 10000000000",
-      "max_memory_usage = 1000000000",
-      "max_threads = 4",
-      "max_result_rows = 201",
-      "max_result_bytes = 10000000",
-      "result_overflow_mode = 'throw'",
-    ])
-      expect(profile).toContain(cap);
-    expect(profile).not.toContain("readonly");
-    expect(
-      statements.some((sql) =>
-        sql.startsWith("ALTER USER benemetrics_query IDENTIFIED WITH sha256_password BY"),
-      ),
-    ).toBe(true);
-    expect(statements.indexOf("REVOKE ALL ON *.* FROM benemetrics_query")).toBeLessThan(
-      statements.indexOf(grants[0]!),
-    );
-    expect(statements.some((sql) => sql.includes("flag"))).toBe(false);
-    for (const [index, store] of stores.entries())
-      expect(statements.indexOf(policies[index]!)).toBeLessThan(
-        statements.indexOf(grants[index]!),
-      );
-  });
-
-  it("logs and carries on when ClickHouse refuses to manage the user, so ingestion still boots", async () => {
-    const error = spyOn(console, "error").mockImplementation(() => {});
-    const refused = new Error("Not enough privileges: CREATE USER");
-
-    await expect(
-      reconcileQueryUser({
-        command: async () => {
-          throw refused;
-        },
-        rows: async () => [],
-      }),
-    ).resolves.toBeUndefined();
-
-    expect(error).toHaveBeenCalledWith(
-      "[ClickHouse] The query user could not be set up, so SQL queries are unavailable:",
-      refused.message,
-    );
   });
 });

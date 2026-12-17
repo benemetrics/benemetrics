@@ -78,8 +78,6 @@ spec:
                 secretKeyRef:
                   name: {{ default (include "benemetrics.secretName" .) .Values.clickhouse.existingSecret | quote }}
                   key: {{ ternary .Values.clickhouse.existingSecretKey "clickhouse-password" (not (empty .Values.clickhouse.existingSecret)) | quote }}
-            - name: CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT
-              value: "1"
             {{- end }}
             - name: CLICKHOUSE_DB
               value: {{ .Values.clickhouse.database | quote }}

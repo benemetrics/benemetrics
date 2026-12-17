@@ -1,16 +1,10 @@
-import {
-  ClickHouseError,
-  ClickHouseLogLevel,
-  createClient,
-  type ClickHouseClient,
-} from "@clickhouse/client";
+import { createClient, type ClickHouseClient } from "@clickhouse/client";
 import { observability } from "../backend/observability";
-import { clickhouseConfig, queryConfig } from "./config";
+import { clickhouseConfig } from "./config";
 import {
   ClickHouseUnavailableError,
   describeError,
   isTransientChError,
-  UserSqlError,
 } from "./errors";
 import type { Fragment } from "./params";
 
@@ -31,48 +25,10 @@ function getClickHouseClient(): ClickHouseClient {
   return client;
 }
 
-let queryClient: ClickHouseClient | null = null;
-
 export async function closeClickHouse(): Promise<void> {
   const current = client;
-  const currentQuery = queryClient;
   client = null;
-  queryClient = null;
   if (current) await current.close();
-  if (currentQuery) await currentQuery.close();
-}
-
-export async function chUserQuery(
-  scope: { projectId: string; appId: string },
-  sql: string,
-) {
-  queryClient ??= createClient({
-    url: `http://${clickhouseConfig.host}:${clickhouseConfig.port}`,
-    username: queryConfig.user,
-    password: queryConfig.password,
-    request_timeout: 30_000,
-    log: { level: ClickHouseLogLevel.OFF },
-  });
-  try {
-    const result = await queryClient.query({
-      query: `SELECT * FROM (${sql}\n) LIMIT 201`,
-      format: "JSON",
-      query_id: crypto.randomUUID(),
-      clickhouse_settings: {
-        SQL_project: scope.projectId,
-        SQL_app: scope.appId,
-        readonly: "1",
-        wait_end_of_query: 1,
-      },
-    });
-    return await result.json<Record<string, unknown>>();
-  } catch (error) {
-    if (error instanceof ClickHouseError)
-      throw new UserSqlError(
-        error.message.replace(/\s*\(version [^)]*\)\s*$/, ""),
-      );
-    throw error;
-  }
 }
 
 let consecutiveFailures = 0;

@@ -273,29 +273,11 @@ a post-install hook that runs only after the API is ready.
 ## Production secrets
 
 With `NODE_ENV=production` (the image sets it) the API and the consumer refuse
-to start without `CLICKHOUSE_NATS_PASSWORD` and `CLICKHOUSE_QUERY_PASSWORD`, and
-the object store needs explicit credentials: the development defaults in the
-code never apply. The chart sets them from its Secrets (`clickhouse.queryPassword`
-overrides the generated query password). The compose files fall back to
-development passwords for local use; set `CLICKHOUSE_NATS_PASSWORD`,
-`CLICKHOUSE_QUERY_PASSWORD` (and the other passwords) in the environment before
-using them anywhere reachable. The query password protects a ClickHouse user
-whose scope is chosen by the caller, so anyone who knows it and can reach
-ClickHouse can read every app's data: keep ClickHouse off untrusted networks.
-
-### ClickHouse requirements for SQL queries
-
-At every start the backend creates the `benemetrics_query` user, its settings
-profile and row policies in ClickHouse ([queries](queries.md)). The ClickHouse
-user the backend connects as therefore needs access management (`CREATE USER`,
-`ALTER USER`, `CREATE ROW POLICY`, `CREATE SETTINGS PROFILE`, `GRANT`). The
-bundled ClickHouse is started with `CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1` for
-that; the official image does not give it to a `CLICKHOUSE_USER` otherwise. On
-an external or managed ClickHouse, grant it, and check that `SQL_` is a
-registered custom settings prefix (`custom_settings_prefixes`; the official
-image has it). Without them the backend still starts: it logs `The query user
-could not be set up, so SQL queries are unavailable`, and `POST /api/query`
-answers 400 with ClickHouse's authentication error.
+to start without `CLICKHOUSE_NATS_PASSWORD`, and the object store needs
+explicit credentials: the development defaults in the code never apply. The
+chart sets both from its Secrets. The compose files fall back to development
+passwords for local use; set `CLICKHOUSE_NATS_PASSWORD` (and the other
+passwords) in the environment before using them anywhere reachable.
 
 `SECRETS_ENCRYPTION_KEY` seals the credentials of the issue trackers and the
 alert connections (32 random bytes, base64: `openssl rand -base64 32`). The

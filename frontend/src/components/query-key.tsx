@@ -55,8 +55,7 @@ export function QueryKeyPanel({ appId }: { appId: string }) {
           Query key
         </div>
         <div className="mt-0.5 text-muted-foreground">
-          Lets scripts read this app&apos;s metrics (p99, crash-free) and run read-only SQL on its
-          data.
+          Lets scripts read this app&apos;s metrics (p99, crash-free) and releases.
         </div>
       </div>
       {loading && !key ? (

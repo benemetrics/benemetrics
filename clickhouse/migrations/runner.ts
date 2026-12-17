@@ -12,7 +12,6 @@ import { quoteIdentifier } from "../schema/table";
 import { CLICKHOUSE_MIGRATIONS } from "./index";
 import type { MigrationDb } from "./db";
 import { reconcileNatsTables } from "./reconcile-nats";
-import { reconcileQueryUser } from "./reconcile-query-user";
 import { SQL } from "bun";
 
 async function sleep(ms: number): Promise<void> {
@@ -66,7 +65,6 @@ async function runMigrations(): Promise<void> {
     await recordMigration(migration.name);
   }
   await reconcileNatsTables(db, process.env.CLICKHOUSE_NATS_FINGERPRINT_KEY ?? process.env.DATABASE_URL);
-  await reconcileQueryUser(db);
 }
 
 async function retryInit(run: () => Promise<void>): Promise<void> {

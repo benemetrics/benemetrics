@@ -65,8 +65,8 @@ app's token is a 400.
 
 ### Query key
 
-Any app can have one **query key**, which lets a script run SQL over that app's
-data ([queries](queries.md)). It is created, rotated and revoked by
+Any app can have one **query key**, which lets a script read that app's metrics,
+crash-free figures and releases ([query keys](query-keys.md)). It is created, rotated and revoked by
 administrators (`/api/apps/:appId/query-key`); only its SHA-256 hash and prefix
 are stored, and the key itself is shown once. A rotation or revocation applies
 at once; the key of a deleted app may answer until its cache entry expires, up

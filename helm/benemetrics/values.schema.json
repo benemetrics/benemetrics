@@ -206,8 +206,7 @@
         "natsUser": { "type": "string" },
         "natsPassword": { "$ref": "#/definitions/natsPassword" },
         "natsExistingSecret": { "type": "string" },
-        "natsExistingSecretKey": { "type": "string" },
-        "queryPassword": { "type": "string" }
+        "natsExistingSecretKey": { "type": "string" }
       }
     },
     "nats": {

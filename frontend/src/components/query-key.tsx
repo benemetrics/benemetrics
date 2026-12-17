@@ -55,8 +55,8 @@ export function QueryKeyPanel({ appId }: { appId: string }) {
           Query key
         </div>
         <div className="mt-0.5 text-muted-foreground">
-          Lets scripts and notebooks run read-only SQL on this app&apos;s data with{" "}
-          <code className="font-mono">POST /api/query</code>.
+          Lets scripts read this app&apos;s metrics (p99, crash-free) and run read-only SQL on its
+          data.
         </div>
       </div>
       {loading && !key ? (

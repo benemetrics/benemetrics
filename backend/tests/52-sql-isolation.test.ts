@@ -365,4 +365,18 @@ describe("POST /api/query", () => {
     });
     expect(response.status).toBe(401);
   });
+
+  it("a key reads its own app's metrics routes and no other route or app", async () => {
+    const token = await rotate(a1.appId);
+    const read = (appId: string, path: string) =>
+      handleFetch(`${TEST_ORIGIN}/api/apps/${appId}/${path}`, {
+        headers: { authorization: `ApiKey ${token}` },
+      });
+
+    expect((await read(a1.appId, "metrics/stats?metric=duration")).status).toBe(200);
+    expect((await read(a1.appId, "crash-free")).status).toBe(200);
+    expect((await read(a1.appId, "releases")).status).toBe(200);
+    expect((await read(a1.appId, "rules")).status).toBe(403);
+    expect((await read(a2.appId, "metrics/stats?metric=duration")).status).toBe(404);
+  });
 });

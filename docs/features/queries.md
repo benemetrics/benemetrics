@@ -1,8 +1,9 @@
-# SQL queries
+# Query key: metrics and SQL
 
-`POST /api/query` runs one read-only SQL statement over the data of one app and
-returns the rows. It is for scripts, notebooks and other tools: it takes an app's
-**query key**, not a signed-in user. Admins manage the key on the app's page
+An app's **query key** lets scripts, notebooks and other tools read that app's
+data without a signed-in user, in two ways: the metric routes ([reading
+metrics](#reading-metrics)) and `POST /api/query`, which runs one read-only SQL
+statement and returns the rows. Admins manage the key on the app's page
 (below).
 
 ## Query keys
@@ -29,6 +30,29 @@ below the source map token: the key's prefix and when it was last used, **Create
 key** when there is none, and rotate and revoke buttons (each asks first). A new
 key is shown once, with a copy button, and disappears when dismissed or when
 another app is opened. Non-admins never see the panel or request the key.
+
+## Reading metrics
+
+The key, as `Authorization: ApiKey <key>`, is accepted by the same routes the
+UI reads, for its own app only (any other app is a 404):
+
+| Route (under `/api/apps/:appId`)         | Gives                                                              |
+| ---------------------------------------- | ------------------------------------------------------------------ |
+| `GET /metrics/stats?metric=duration`     | `count`, `mean`, `p50`–`p99`, `latest` over the window             |
+| `GET /metrics/series?metric=duration`    | Bucketed points of one metric                                      |
+| `GET /metrics/breakdown?metric=duration` | One row per dimension (say per transaction)                        |
+| `GET /crash-free`                        | `{ sessionCount, crashedSessionCount }` over the app's active releases |
+| `GET /releases`, `GET /releases/totals`  | The releases, with their sessions and crashes, and their totals     |
+| `GET /measurements`                      | The measurement names (`lcp`, `inp`, …) the app has samples of     |
+
+Their parameters and answers are those of [performance metrics](performance-metrics.md)
+and [releases](releases.md). Every other route is a 403 for a key, the project
+routes included, and a key never writes.
+
+```
+curl "https://benemetrics.example.com/api/apps/$APP_ID/metrics/stats?metric=duration&from=2026-12-16T00:00:00Z" \
+  -H "Authorization: ApiKey bmq_0123456789abcdef0123456789abcdef"
+```
 
 ## Running a query
 

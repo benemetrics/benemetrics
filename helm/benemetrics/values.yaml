@@ -38,9 +38,10 @@ selfTracking:
 # Seals the credentials of the issue trackers and the alert connections
 # (AES-256-GCM): 32 random bytes, base64 encoded (`openssl rand -base64 32`).
 # Keep it: a credential sealed with a lost key cannot be recovered, and a
-# changed key leaves the existing ones unreadable. Alternatively, read it from
-# an existing Secret. Empty: trackers and alert connections cannot store a
-# credential.
+# changed key leaves the existing ones unreadable. Empty: the chart generates
+# one the first time and reads it back from its Secret afterwards. Set `key`
+# yourself, or read it from an existing Secret, when the chart cannot read its
+# Secret back (Argo CD, `helm template`) or to restore a backup.
 encryption:
   key: ""
   existingSecret: ""

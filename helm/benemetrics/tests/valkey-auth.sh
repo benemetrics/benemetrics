@@ -45,7 +45,7 @@ assert source.count(lookup) >= 1
 stored = '(dict "data" (dict "valkey-password" "c3RvcmVkLXZhbGtleQ=="))'
 path.write_text(source.replace(lookup, stored))
 PY
-kept="$(helm template test "$tmp_dir/chart" --is-upgrade "${base[@]}" --set nats.auth.password=a --set clickhouse.natsPassword=b --set clickhouse.password=c --set objectStorage.accessKeyId=d --set objectStorage.secretAccessKey=e --show-only templates/secret.yaml)"
+kept="$(helm template test "$tmp_dir/chart" --is-upgrade --set encryption.key=existing-key "${base[@]}" --set nats.auth.password=a --set clickhouse.natsPassword=b --set clickhouse.password=c --set objectStorage.accessKeyId=d --set objectStorage.secretAccessKey=e --show-only templates/secret.yaml)"
 grep -q 'valkey-password: "stored-valkey"' <<<"$kept" || fail 'An existing Valkey password must be kept on upgrade'
 
 external="$(helm template test "$chart" "${base[@]}" --set dependencies.valkey.enabled=false --set valkey.url=redis://cache.example.com:6379 --show-only templates/backend-deployment.yaml)"

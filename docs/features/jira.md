@@ -117,7 +117,7 @@ key `SECRETS_ENCRYPTION_KEY`).
   removes Linear and creates Jira.
 - A token acts as the person who created it, so create it from a dedicated
   Atlassian account.
-- The Helm chart sets `SECRETS_ENCRYPTION_KEY` from `encryption.key` or
+- The Helm chart generates `SECRETS_ENCRYPTION_KEY`, or takes `encryption.key` or
   `encryption.existingSecret` (`docs/features/deployment.md`).
 
 ## What it does not do

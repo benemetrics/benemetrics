@@ -150,6 +150,7 @@ renders the same output every time (`tests/stable-render.sh` checks it):
 | The API's NATS password | `nats.auth.existingSecret`, `existingSecretKey` |
 | The ClickHouse NATS user's password | `clickhouse.natsExistingSecret`, `natsExistingSecretKey` |
 | Object store keys | `objectStorage.existingSecret`, `existingSecretKeys` |
+| The key that seals tracker and alert credentials | `encryption.existingSecret`, `existingSecretKey` |
 
 The Valkey password is also placed into a URL without encoding, so a managed
 Valkey password follows the same rule as the Postgres one: letters, digits and
@@ -282,10 +283,12 @@ passwords) in the environment before using them anywhere reachable.
 alert connections (32 random bytes, base64: `openssl rand -base64 32`). The
 chart sets it on the API and the consumer, from `encryption.key` (kept in the
 chart Secret) or from the key `encryption.existingSecretKey` of the Secret
-`encryption.existingSecret`; setting both is refused. Nothing generates it:
-keep it, because a credential sealed with a lost key cannot be recovered. With
-neither set the variable is absent, and a tracker or alert connection cannot
-store a credential.
+`encryption.existingSecret`; setting both is refused. With neither set the chart
+generates a key once and reads it back from its own Secret, like its passwords.
+An upgrade that cannot read the Secret back is refused (`encryption.key` for that
+upgrade), because a new key would leave every stored credential unreadable.
+Keep a copy of the key outside the cluster: a credential sealed with a lost key
+cannot be recovered.
 
 ## Releasing
 

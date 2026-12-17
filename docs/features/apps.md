@@ -19,7 +19,9 @@ Benemetrics can report its own errors to one of its apps: see [self-tracking.md]
 
 The platform decides what the UI shows: `service` apps get **Log setup** and
 **Metrics setup** tabs and a "Log ingest URL"; the others get **Releases**, a
-"DSN" and, for admins only, a source map token (non-admins never request it).
+"DSN" (a second tab on the same line shows the OpenTelemetry traces URL,
+`/api/1/otlp/v1/traces?sentry_key=<key>`) and, for admins only, a source map
+token (non-admins never request it).
 A tab the platform lacks, opened by URL (say
 `/log-setup` on a frontend app), redirects to the app's issues.
 
@@ -88,6 +90,7 @@ evaluation:
 | `POST /api/:id/store/`         | A single legacy Sentry event (must be a JSON object)                           |
 | `POST /api/:id/otlp/v1/traces` | OTLP/JSON traces, stored as transactions                                       |
 | `POST /api/:id/logs`           | Newline-separated log lines, run through the app's log setup                   |
+| `POST /api/:id/metrics`        | Prometheus text exposition, service apps only (see Performance metrics)        |
 
 A browser may call the routes a key authenticates (the ingest endpoints above,
 `POST /api/benemetrics/flags/track` and the OFREP routes under `/ofrep/v1/`,

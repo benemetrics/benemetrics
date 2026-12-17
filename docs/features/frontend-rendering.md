@@ -58,6 +58,11 @@ page would wait for the page's own script until the router has rendered. The
 log setup page brings the regex engine (`rregex`, a 1.2 MB wasm file) with it,
 so no other page loads it.
 
+The header's Settings gear shows for admins only, and `/settings/*` sends any
+other signed-in user to the projects page (the guard waits for a signed-in
+user, since the server render and the first hydration pass know none). The
+backend's settings routes are admin-only regardless.
+
 The header has a sun/moon button that switches between the light and dark
 themes. The dark theme is the `.dark` class on `<html>`, which swaps the colour
 variables in `frontend/src/styles.css`. The choice is kept in `localStorage`

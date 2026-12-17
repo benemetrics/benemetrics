@@ -92,7 +92,7 @@ export default function MetricsSetupPage() {
       <title>{`${app.name} · Metrics setup — benemetrics`}</title>
       {!app.scrapeConfig && (
         <p className="mb-4 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-          No metrics target saved yet — metrics need a target. Logs need a mapping:{" "}
+          No metrics target saved yet — metrics need a target or a push. Logs need a mapping:{" "}
           <Link
             to="/projects/$projectId/apps/$appId/log-setup"
             params={params}
@@ -165,14 +165,29 @@ export default function MetricsSetupPage() {
         </div>
       </section>
 
-      <section className="border-t pt-5" aria-labelledby="reads-heading">
-        <h2 id="reads-heading" className="flex items-center gap-3 font-semibold">
-          <span className="font-mono text-xs text-muted-foreground">02</span> What happens next
+      <section className="border-t py-5" aria-labelledby="push-heading">
+        <h2 id="push-heading" className="flex items-center gap-3 font-semibold">
+          <span className="font-mono text-xs text-muted-foreground">02</span> Push metrics
         </h2>
         <p className="mt-3 max-w-2xl text-xs leading-relaxed text-muted-foreground">
-          The backend scrapes the target on your frequency and ingests the series as this app&apos;s
-          metrics. Labels become tags. Scraped series appear on the existing metrics views under
-          their own names.
+          For a service the backend cannot scrape, send the Prometheus text format to this app. The
+          name prefixes above apply to what you push.
+        </p>
+        <pre
+          aria-label="Push example"
+          className="mt-3 overflow-x-auto rounded-md border bg-code p-3 font-mono text-[11px]"
+        >{`curl -X POST --data-binary @metrics.txt \\
+  "${window.location.origin}/api/1/metrics?sentry_key=${app.publicKey}"`}</pre>
+      </section>
+
+      <section className="border-t pt-5" aria-labelledby="reads-heading">
+        <h2 id="reads-heading" className="flex items-center gap-3 font-semibold">
+          <span className="font-mono text-xs text-muted-foreground">03</span> What happens next
+        </h2>
+        <p className="mt-3 max-w-2xl text-xs leading-relaxed text-muted-foreground">
+          The backend scrapes the target on your frequency, or takes what you push, and ingests the
+          series as this app&apos;s metrics. Labels become tags. The series appear on the existing
+          metrics views under their own names.
         </p>
       </section>
     </div>

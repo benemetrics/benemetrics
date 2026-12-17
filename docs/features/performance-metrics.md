@@ -18,7 +18,7 @@ Every sample is one row: `metric`, `value`, `dimension`, `tags`, plus the
 | Transactions with timestamps | `duration` (ms) and `failure_rate` (0 or 1, one per `duration`)       | the transaction name  |
 | `measurements` on an item    | one sample per measurement (`lcp`, `inp`, `cls`, `app_start_cold`, …) | the transaction name  |
 | `session` / `sessions` items | `session_total`, `session_crashed`, summed per release per envelope   | the release           |
-| Prometheus scrape            | one sample per series line                                            | the series' label set |
+| Prometheus scrape or push    | one sample per series line                                            | the series' label set |
 
 `backend/domain/metrics-samples.ts` derives the event and session samples at
 ingest (`dispatchIngestedEvent`); OTLP spans and v2 span items are converted to
@@ -42,6 +42,18 @@ kept per scrape. A scrape's samples share one `eventId` and `receivedAt`. A
 scrape that fails (a refused address, a timeout, a non-2xx status, an aborted
 body) is logged as `[metrics] scrape failed for <appId>: <reason>`, without the
 URL, which may carry a token; the app is tried again at its next due time.
+
+### Prometheus push
+
+A service app can also push: `POST /api/:id/metrics` takes the same text
+exposition format as the body (the app's key authenticates it like the other
+ingest routes, `sentry_key` or the headers). It goes through the same parser as
+a scrape, so the same lines are skipped, the app's scrape prefixes apply when
+it has a scrape config (push works without one), and at most 1000 samples are
+kept per request. The body is capped like other ingest bodies (1 MiB). A
+request's samples share one `eventId` and `receivedAt`, as a scrape's do. A
+non-service app, or a body with no usable sample, is a 400. The Metrics setup
+tab shows the URL and a `curl` example.
 
 Each sample's `dimension` is its label set, sorted by label name
 (`code="500",route="/pay"`). The store collapses rows that share a sort key,

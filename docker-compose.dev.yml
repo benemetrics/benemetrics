@@ -290,6 +290,10 @@ configs:
         },
         "groups": [
           {
+            "name": "admin",
+            "attributes": { "group": ["admin"] }
+          },
+          {
             "name": "backend-team",
             "attributes": { "group": ["backend-team"] },
             "realmRoles": ["backend-team"]
@@ -309,7 +313,7 @@ configs:
             "firstName": "SSO",
             "lastName": "User",
             "credentials": [{ "type": "password", "value": "sentry", "temporary": false }],
-            "groups": ["/backend-team"]
+            "groups": ["/backend-team", "/admin"]
           }
         ],
         "clientScopes": [

@@ -71,6 +71,11 @@ it would make every report create another one.
 - The backend uses its own client and scope (`backend/observability.ts`), never
   the global SDK, so an app that calls `Sentry.init` itself, as the E2E files
   do, does not collide with it.
+- Without `Sentry.init`, the SDK keeps its current scope in one global stack,
+  which concurrent requests overwrite: spans and names land on the wrong
+  request. `createObservability` therefore installs an `AsyncLocalStorage`
+  context strategy (`setAsyncContextStrategy` from `@sentry/core`, also a
+  private API) so each request keeps its own scope.
 - Requests are wrapped with Elysia's `.wrap()` (`backend/request-tracing.ts`),
   which is not documented public API (the official `@elysiajs/opentelemetry`
   uses it too). An Elysia upgrade could change it: the request tracing tests

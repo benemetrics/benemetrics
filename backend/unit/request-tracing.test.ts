@@ -102,3 +102,28 @@ it("reports neither a 400 nor a 404", async () => {
   expect((await server.handle(get("/missing"))).status).toBe(404);
   expect(report).not.toHaveBeenCalled();
 });
+
+it("keeps concurrent requests apart: each is named by its own route and holds its own spans", async () => {
+  const listener = startCaptureListener();
+  listeners.push(listener);
+  const obs = createObservability(listener.dsn);
+  const slow = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const app = new Elysia()
+    .use(requestTracing(obs))
+    .get("/api/slow/:id", async () => {
+      await obs.span({ name: "slow work", op: "db" }, () => slow(60));
+      return "slow";
+    })
+    .get("/api/fast/:id", async () => {
+      await obs.span({ name: "fast work", op: "cache.get" }, () => slow(10));
+      return "fast";
+    });
+
+  await Promise.all([app.handle(get("/api/slow/1")), app.handle(get("/api/fast/2")), app.handle(get("/api/fast/3"))]);
+  await obs.flush();
+
+  const byName = Object.fromEntries(listener.transactions().map((transaction) => [transaction.name, transaction]));
+  expect(Object.keys(byName).sort()).toEqual(["GET /api/fast/:id", "GET /api/slow/:id"]);
+  expect(byName["GET /api/slow/:id"]!.spans.map((span) => span.description)).toEqual(["slow work"]);
+  expect(listener.transactions().filter((transaction) => transaction.name === "GET /api/fast/:id")).toHaveLength(2);
+});

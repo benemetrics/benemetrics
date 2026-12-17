@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { getDefaultCurrentScope, getDefaultIsolationScope, setAsyncContextStrategy } from "@sentry/core";
 import {
   BunClient,
   Scope,
@@ -47,6 +49,23 @@ export function createObservability(dsn: string | undefined): Observability {
     stackParser: defaultStackParser,
   });
   client.init();
+  const contexts = new AsyncLocalStorage<{ scope: Scope; isolationScope: Scope }>();
+  const context = () => contexts.getStore() ?? { scope: getDefaultCurrentScope(), isolationScope: getDefaultIsolationScope() };
+  setAsyncContextStrategy({
+    getCurrentScope: () => context().scope,
+    getIsolationScope: () => context().isolationScope,
+    withScope: (callback) => {
+      const scope = context().scope.clone();
+      return contexts.run({ scope, isolationScope: context().isolationScope }, () => callback(scope));
+    },
+    withSetScope: (scope, callback) => contexts.run({ scope, isolationScope: context().isolationScope }, () => callback(scope)),
+    withIsolationScope: (callback) => {
+      const isolationScope = context().isolationScope.clone();
+      return contexts.run({ scope: context().scope, isolationScope }, () => callback(isolationScope));
+    },
+    withSetIsolationScope: (isolationScope, callback) =>
+      contexts.run({ scope: context().scope, isolationScope }, () => callback(isolationScope)),
+  });
   const scope = new Scope();
   scope.setClient(client);
   return {

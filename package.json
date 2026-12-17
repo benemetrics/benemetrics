@@ -28,6 +28,7 @@
     "@jridgewell/trace-mapping": "^0.3.31",
     "@nats-io/jetstream": "^3.4.0",
     "@nats-io/transport-node": "^3.4.0",
+    "@sentry/core": "8.55.2",
     "arktype": "2.2.8",
     "clsx": "^2.1.1",
     "drizzle-orm": "1.0.0-rc.4",

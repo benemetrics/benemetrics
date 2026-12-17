@@ -19,8 +19,6 @@ import {
 } from "../../domain/route-schemas";
 import { appPlatform } from "shared/apps";
 
-const channelType =
-  "'email' | 'webhook' | 'slack' | 'rocketchat' | 'pagerduty' | 'opsgenie' | 'msteams' | 'victorops'";
 const channelParams = arktype({
   projectId: "string.uuid",
   channelId: "string.uuid",
@@ -75,7 +73,7 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
     {
       body: arktype({
         name: displayName,
-        type: channelType,
+        connectionId: "string.uuid",
         config: "Record<string, unknown>?",
       }).onUndeclaredKey("reject"),
     },
@@ -94,7 +92,7 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
       params: channelParams,
       body: arktype({
         "name?": displayName,
-        type: `${channelType}?`,
+        connectionId: "string.uuid?",
         config: "Record<string, unknown>?",
       }).onUndeclaredKey("reject"),
     },

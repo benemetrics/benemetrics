@@ -1,8 +1,8 @@
 /**
  * Remaining pure-domain branches: flag validation, release validation,
  * metric sample extraction, the OTLP value/kind switches, Prometheus
- * parsing, channel redaction, the egress guard, the log regex gate, the
- * scrape schedule and ClickHouse parameter composition.
+ * parsing, channel redaction, the egress guard, the log regex gate and
+ * ClickHouse parameter composition.
  */
 import { describe, it, expect, spyOn } from "bun:test";
 import {

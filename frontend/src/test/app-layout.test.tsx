@@ -16,7 +16,6 @@ const app = (id: string) => ({
   platform: "frontend",
   publicKey: "k",
   logConfig: null,
-  scrapeConfig: null,
   updatedAt: new Date().toISOString(),
 });
 
@@ -205,6 +204,9 @@ it("switches an SDK app's ingest line between the Sentry DSN and the OpenTelemet
   fireEvent.click(screen.getByRole("tab", { name: "OpenTelemetry" }));
   expect(screen.getByLabelText("Copy OTLP traces URL").textContent).toContain(
     "http://localhost/api/1/otlp/v1/traces?sentry_key=k",
+  );
+  expect(screen.getByLabelText("Copy OTLP metrics URL").textContent).toContain(
+    "http://localhost/api/1/otlp/v1/metrics?sentry_key=k",
   );
   expect(screen.queryByLabelText("Copy DSN")).toBeNull();
 

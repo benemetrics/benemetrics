@@ -38,10 +38,9 @@ in its own table, so platforms grow independently. Service apps have
 | Field          | Notes                                                                                          |
 | -------------- | ---------------------------------------------------------------------------------------------- |
 | `logConfig`    | How log lines are parsed and mapped (log setup). `null`: logs are rejected until one is saved. |
-| `scrapeConfig` | A Prometheus endpoint to pull metrics from (metrics setup). `null` means no scraping.          |
 
 The row is created by the first save. Its foreign key carries the platform,
-and a check pins it to `service`, so the database itself refuses log or scrape
+and a check pins it to `service`, so the database itself refuses a log
 setup for any other app. The API answers such a save with a 409 (foreign
 key violated); the frontend only offers this setup on service apps. And
 `POST /api/:id/logs` rejects the keys of non-service apps with a 400: only
@@ -184,29 +183,15 @@ default:
 The app and its log setup are cached for up to 300 s; saving the log setup,
 rotating the key or deleting the app takes effect at once.
 
-### Metrics setup (Prometheus scraping)
+### Metrics setup (push)
 
-The app's `url` is fetched every `frequency` seconds (60 to 3600). The text
-exposition format is parsed into metric samples tagged with their labels.
-
-The scraper does **not**:
-
-- **Run more often than once a minute:** it ticks once a minute, so a 90s
-  frequency means every 2 minutes.
-- **Keep large or slow responses:** it stops at 1000 samples, times out
-  after 5 s, and refuses lines over 64 KiB.
-- **Keep histogram `_bucket` series.**
-- **Keep series named like a derived metric:** `event_count`,
-  `error_count`, `fatal_count`, `session_total`, `session_crashed`,
-  `session_started_unique`, `session_crashed_unique`, `duration` and `failure_rate`. SDK measurements named like the first five
-  are dropped too.
-- **Reach blocked addresses:** IP literals are rejected when saving, and
-  every fetch and redirect is egress-checked. Loopback is allowed.
-- **Report failures:** a failed scrape is silently retried at the next
-  interval.
-
-Set `prefixes` (at most 100) to keep only series whose names start with one
-of them.
+The tab holds no settings: it shows how a service pushes metrics to the app.
+`POST /api/:id/metrics` takes the Prometheus text exposition format, and
+`POST /api/:id/otlp/v1/metrics` takes OTLP/JSON (any app may use it; an SDK
+app finds both OTLP URLs in the **OpenTelemetry** tab of its header). See
+[Performance metrics](performance-metrics.md) for what each keeps and drops.
+The backend never fetches a metrics URL; the Prometheus scraper of earlier
+versions is gone, and its saved targets were dropped by a migration.
 
 ## Lifecycle
 
@@ -447,26 +432,6 @@ A release's issues are the ones it touched; it introduced those whose
 earliest retained event is in it, and regressed those an event of it reopened
 after they were resolved. See [releases](releases.md).
 
-### Scraping
-
-- The schedule is the `scraped_at` column of `app_services`. Each sweep
-  claims the due targets 200 at a time with an `UPDATE … RETURNING` that
-  stamps them, until a claim comes back short. The claim picks its rows
-  `FOR UPDATE SKIP LOCKED`, so replicas share one schedule without a lock
-  and without waiting on each other: each target goes to exactly one
-  sweeper. A deleted project's apps are never due (the claim joins
-  `projects`), so they stop being scraped at once, before the project
-  delete job reaches them. Saving a scrape setup clears `scraped_at`,
-  so a changed URL is scraped on the next sweep.
-- The sweep runs once a minute, a few milliseconds either side; due checks
-  allow 5 s of slack, or a 60 s target would be scraped every two minutes.
-- Ten targets are scraped at a time, so one slow target (up to its 5 s
-  timeout) cannot push the rest past their interval.
-- The body is streamed line by line and parsing stops at 1000 samples, which
-  cancels the rest of the download. A line over 64 KiB ends the read.
-- Every fetch and redirect is egress-checked, since the URL is writer
-  controlled; saving only checks IP literals (no DNS lookup).
-
 ### Rules and replays
 
 - An alert rule PATCH merges inside `updateMerged`, against the locked row:
@@ -551,5 +516,3 @@ after they were resolved. See [releases](releases.md).
   transaction and `error` for anything else.
 - Performance charts bridge an hour without samples (a null point), and rows
   are selected by name, since a live reload re-sorts them.
-- The metrics setup form checks the server's rules (`scrapeConfigSchema`)
-  before saving, so the user sees the reason, not a bare "Invalid request".

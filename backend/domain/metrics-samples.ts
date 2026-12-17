@@ -6,7 +6,7 @@ import { metrics, TOPICS } from "../nats";
 type ParsedItem = ParsedEnvelope["items"][number];
 
 // Counters derived here from events and sessions. Alerts and stats count
-// their rows, so a same-named SDK measurement or scraped series would inflate
+// their rows, so a same-named SDK measurement or pushed series would inflate
 // them; those are dropped.
 export const derivedCounters = [
   "event_count",

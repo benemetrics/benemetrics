@@ -119,9 +119,13 @@ export default function AppLayout() {
   const appSessions = sessions?.appId === app.id ? sessions : null;
   const sdk = app.platform !== "service";
   const shownOtlp = sdk && otlpAppId === app.id;
-  const dsn = shownOtlp ? appOtlpUrl(app) : appDsn(app);
   const keyLabel = dsnLabel(app);
-  const ingestLabel = shownOtlp ? "OTLP traces URL" : keyLabel;
+  const ingestLines = shownOtlp
+    ? [
+        ["OTLP traces URL", appOtlpUrl(app, "traces")],
+        ["OTLP metrics URL", appOtlpUrl(app, "metrics")],
+      ]
+    : [[keyLabel, appDsn(app)]];
 
   const rotateToken = async () => {
     try {
@@ -202,27 +206,32 @@ export default function AppLayout() {
             ))}
           </div>
         )}
-        <div className="mt-1 grid max-w-3xl grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
-          <Btn
-            onClick={() => copyToClipboard(dsn, ingestLabel)}
-            className="min-w-0 bg-code px-2 py-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
-            title={`Copy ${ingestLabel}`}
-            aria-label={`Copy ${ingestLabel}`}
+        {ingestLines.map(([label, url], index) => (
+          <div
+            key={label}
+            className="mt-1 grid max-w-3xl grid-cols-[minmax(0,1fr)_auto] items-center gap-2"
           >
-            <span className="text-primary">{ingestLabel}</span>
-            <span className="min-w-0 flex-1 truncate">{dsn}</span>
-            <Copy className="h-3 w-3 shrink-0" />
-          </Btn>
-          {canWrite && (
             <Btn
-              title={`Rotate ${keyLabel} public key`}
-              aria-label={`Rotate ${keyLabel} public key`}
-              onClick={() => setAction("rotate")}
+              onClick={() => copyToClipboard(url!, label!)}
+              className="min-w-0 bg-code px-2 py-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
+              title={`Copy ${label}`}
+              aria-label={`Copy ${label}`}
             >
-              <RotateCw className="h-4 w-4" />
+              <span className="text-primary">{label}</span>
+              <span className="min-w-0 flex-1 truncate">{url}</span>
+              <Copy className="h-3 w-3 shrink-0" />
             </Btn>
-          )}
-        </div>
+            {canWrite && index === 0 && (
+              <Btn
+                title={`Rotate ${keyLabel} public key`}
+                aria-label={`Rotate ${keyLabel} public key`}
+                onClick={() => setAction("rotate")}
+              >
+                <RotateCw className="h-4 w-4" />
+              </Btn>
+            )}
+          </div>
+        ))}
       </div>
 
       {editing && (

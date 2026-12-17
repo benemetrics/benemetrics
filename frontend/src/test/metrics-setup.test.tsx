@@ -8,9 +8,9 @@ const { default: MetricsSetupPage } = await import("@/routes/projects.$projectId
 
 afterEach(cleanup);
 
-it("shows the push URL with a curl example next to the scrape target", () => {
+it("shows how to push Prometheus text and OTLP metrics", () => {
   const context = {
-    app: { id: "a1", name: "worker", publicKey: "abc123", scrapeConfig: null },
+    app: { id: "a1", name: "worker", publicKey: "abc123" },
     updateApp: () => {},
     canWrite: true,
   };
@@ -29,4 +29,7 @@ it("shows the push URL with a curl example next to the scrape target", () => {
   const example = screen.getByLabelText("Push example").textContent;
   expect(example).toContain("curl");
   expect(example).toContain("http://localhost/api/1/metrics?sentry_key=abc123");
+  expect(screen.getByLabelText("OTLP metrics URL").textContent).toBe(
+    "http://localhost/api/1/otlp/v1/metrics?sentry_key=abc123",
+  );
 });

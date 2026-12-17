@@ -1,7 +1,7 @@
 # Performance metrics
 
 Numeric samples (transaction durations, failure rates, web vitals, SDK
-measurements, scraped Prometheus series) stored per app in ClickHouse and read
+measurements, pushed Prometheus and OpenTelemetry series) stored per app in ClickHouse and read
 back as time series, breakdowns and stats. The **Performance** tab shows
 each app's own editable metric cards and its transactions for the last 24
 hours; threshold alerts read the same store.
@@ -18,7 +18,7 @@ Every sample is one row: `metric`, `value`, `dimension`, `tags`, plus the
 | Transactions with timestamps | `duration` (ms) and `failure_rate` (0 or 1, one per `duration`)       | the transaction name  |
 | `measurements` on an item    | one sample per measurement (`lcp`, `inp`, `cls`, `app_start_cold`, …) | the transaction name  |
 | `session` / `sessions` items | `session_total`, `session_crashed`, summed per release per envelope   | the release           |
-| Prometheus scrape or push    | one sample per series line                                            | the series' label set |
+| Prometheus text or OTLP push | one sample per series line or data point                              | the series' label set |
 
 `backend/domain/metrics-samples.ts` derives the event and session samples at
 ingest (`dispatchIngestedEvent`); OTLP spans and v2 span items are converted to
@@ -27,38 +27,39 @@ status except `ok`, `cancelled` and `unknown` as a failure, as Sentry does.
 
 The counters derived here (`event_count`, `error_count`, `fatal_count`,
 `session_total`, `session_crashed`), plus `duration` and `failure_rate` on
-timed transactions, are never taken from an SDK measurement or a scraped series
+timed transactions, are never taken from an SDK measurement or a pushed series
 of the same name: alerts and stats count their rows, and a same-named sample
 would inflate them.
 
-### Prometheus scraping
-
-A service app with a scrape config (see [Apps](apps.md)) is pulled by the
-backend's cron (`METRICS_SCRAPER_CRON`, every minute by default) when due. The
-text exposition format is parsed line by line from the stream: comments,
-`_bucket` series, non-finite values and names outside the configured prefixes
-are skipped, a line over 64 KiB aborts the scrape, and at most 1000 samples are
-kept per scrape. A scrape's samples share one `eventId` and `receivedAt`. A
-scrape that fails (a refused address, a timeout, a non-2xx status, an aborted
-body) is logged as `[metrics] scrape failed for <appId>: <reason>`, without the
-URL, which may carry a token; the app is tried again at its next due time.
-
 ### Prometheus push
 
-A service app can also push: `POST /api/:id/metrics` takes the same text
-exposition format as the body (the app's key authenticates it like the other
-ingest routes, `sentry_key` or the headers). It goes through the same parser as
-a scrape, so the same lines are skipped, the app's scrape prefixes apply when
-it has a scrape config (push works without one). More than 1000 samples in a
-request is a 413 (a scrape keeps the first 1000). The body is capped like other ingest bodies (1 MiB). A
-request's samples share one `eventId` and `receivedAt`, as a scrape's do. A
-non-service app, or a body with no usable sample, is a 400. The Metrics setup
-tab shows the URL and a `curl` example.
+A service app pushes with `POST /api/:id/metrics`, the Prometheus text
+exposition format as the body. The app's key authenticates it like the other
+ingest routes (`sentry_key` or the headers). Comments, `_bucket` series,
+non-finite values and malformed lines are skipped, and so are the reserved
+names above. More than 1000 samples in a request is a 413, and the body is
+capped like other ingest bodies (1 MiB). A request's samples share one
+`eventId` and `receivedAt`. A non-service app, or a body with no usable sample,
+is a 400. The backend never fetches a metrics URL; the Metrics setup tab shows
+the URL and a `curl` example.
+
+### OpenTelemetry push
+
+`POST /api/:id/otlp/v1/metrics` takes an OTLP/JSON export (a protobuf body is a
+400, as for traces), for any app; the OpenTelemetry tab of an SDK app and the
+Metrics setup tab of a service app show the URL. A gauge or a cumulative sum
+data point is one sample of the metric's name. A histogram, exponential
+histogram or summary data point is two: `<name>_sum` and `<name>_count`; the
+buckets and quantiles are dropped. A data point's attributes are its label set
+(the `dimension` and the tags). A delta sum or histogram is a 400 ("export
+cumulative"), since the counter summaries read cumulative values. The same
+reserved names are skipped, the body is capped at `INGEST_MAX_OTLP_BYTES`, and
+more than 1000 samples in a request is a 413. An empty export is a 200.
 
 Each sample's `dimension` is its label set, sorted by label name
 (`code="500",route="/pay"`). The store collapses rows that share a sort key,
 so without it every series of a metric would collapse into a single row per
-scrape.
+request.
 
 ## Storage
 
@@ -74,7 +75,7 @@ into `benemetrics_metrics`:
   it.
 - Two samples are kept apart only by that key: two samples from one event
   with the same metric and dimension are one row. That is why sessions are
-  summed per release before they are written, and why scraped series carry
+  summed per release before they are written, and why pushed series carry
   their label set as the dimension.
 - The events TTL (settings → retention) applies to the metrics store too.
 
@@ -122,7 +123,7 @@ a 400): the read scans every sample of the window. Elysia splits a query value
 on commas, so the route joins the pieces of a `dimension` back: a Prometheus
 label set such as `code="500",route="/pay"` arrives whole.
 
-`latest` sums the values at the last `receivedAt` (one scrape of every
+`latest` sums the values at the last `receivedAt` (one push of every
 series). `increase` sums, per series (dimension), the rises between
 consecutive samples; a drop is a counter reset and counts the new value.
 
@@ -145,14 +146,14 @@ browser.
 ### Metric cards
 
 Each card is one number: a metric, optionally one dimension of it (a
-transaction, a release, or a scraped label set like `queue="emails"`), how to
+transaction, a release, or a pushed label set like `queue="emails"`), how to
 summarise it, and how to show it. Cards are rows of `metric_cards` (Postgres),
 one per card, ordered by `position` (ties by id); an app holds at most 12.
 
 | Summary               | Value                                                                                         |
 | --------------------- | --------------------------------------------------------------------------------------------- |
 | `p50` … `p99`, `mean` | over every sample in the window                                                               |
-| `latest`              | the sum of the values at the last `receivedAt`: a gauge's last scrape, summed over its series |
+| `latest`              | the sum of the values at the last `receivedAt`: a gauge's last push, summed over its series |
 | `per_minute`          | samples per minute (throughput for `duration`, events for `event_count`)                      |
 | `increase_per_minute` | a Prometheus counter's increase per minute; a drop is a counter reset                         |
 
@@ -204,9 +205,8 @@ app. A source app with no cards copies none, not the defaults.
 The page reads the app's live events stream (`GET /api/apps/:appId/events/live`)
 and, on each line, refetches every card, the transactions and the series,
 throttled to once per 2 seconds. A refetch keeps the current numbers on screen
-until it lands. A scrape writes no event, so the page also refetches the same
-three every minute (the default scrape interval): a card on scraped metrics is
-at most about a minute behind.
+until it lands. A push writes no event, so the page also refetches the same
+three every minute: a card on pushed metrics is at most about a minute behind.
 
 ## Alerts
 

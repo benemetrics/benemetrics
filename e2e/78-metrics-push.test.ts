@@ -67,4 +67,38 @@ describe("Prometheus text push", () => {
     expect((await push("metrics", "# nothing here\n")).status).toBe(400);
     expect((await push("metrics", EXPOSITION, "0".repeat(32))).status).toBe(401);
   }, 30000);
+
+  it("stores OTLP gauges and a histogram's sum and count in the series", async () => {
+    const body = JSON.stringify({
+      resourceMetrics: [
+        {
+          scopeMetrics: [
+            {
+              metrics: [
+                {
+                  name: "queue.depth",
+                  gauge: {
+                    dataPoints: [
+                      { attributes: [{ key: "queue", value: { stringValue: "emails" } }], asInt: "4" },
+                    ],
+                  },
+                },
+                {
+                  name: "http.latency",
+                  histogram: {
+                    aggregationTemporality: 2,
+                    dataPoints: [{ count: "5", sum: 12.5 }],
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect((await push("otlp/v1/metrics", body)).status).toBe(200);
+    expect((await series(testServer.appId, "queue.depth")).points[0]?.mean).toBe(4);
+    expect((await series(testServer.appId, "http.latency_sum")).points[0]?.mean).toBe(12.5);
+    expect((await series(testServer.appId, "http.latency_count")).points[0]?.mean).toBe(5);
+  }, 40000);
 });

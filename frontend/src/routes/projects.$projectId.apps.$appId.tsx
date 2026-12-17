@@ -6,7 +6,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useCurrentUser } from "@/lib/oidc";
-import { appDsn, appOtlpUrl } from "@/lib/api";
+import { appDsn, appLogUrl, appOtlpUrl } from "@/lib/api";
 import { call, client } from "@/lib/client";
 import { appTabs, dsnLabel, visibleAppTabs } from "@/lib/app-tabs";
 import { timeAgoReal } from "@/lib/time";
@@ -117,15 +117,14 @@ export default function AppLayout() {
   }
   const revealedToken = revealed?.appId === app.id ? revealed.token : null;
   const appSessions = sessions?.appId === app.id ? sessions : null;
-  const sdk = app.platform !== "service";
-  const shownOtlp = sdk && otlpAppId === app.id;
+  const service = app.platform === "service";
+  const shownOtlp = otlpAppId === app.id;
   const keyLabel = dsnLabel(app);
   const ingestLines = shownOtlp
-    ? [
-        ["OTLP traces URL", appOtlpUrl(app, "traces")],
-        ["OTLP metrics URL", appOtlpUrl(app, "metrics")],
-      ]
-    : [[keyLabel, appDsn(app)]];
+    ? (service ? (["traces", "metrics", "logs"] as const) : (["traces", "metrics"] as const)).map(
+        (signal) => [`OTLP ${signal} URL`, appOtlpUrl(app, signal)],
+      )
+    : [[keyLabel, service ? appLogUrl(app) : appDsn(app)]];
 
   const rotateToken = async () => {
     try {
@@ -187,25 +186,23 @@ export default function AppLayout() {
             </Pill>
           )}
         </div>
-        {sdk && (
-          <div role="tablist" className="mt-2 flex gap-1 font-mono text-[11px]">
-            {[
-              ["Sentry DSN", false],
-              ["OpenTelemetry", true],
-            ].map(([label, value]) => (
-              <button
-                key={String(label)}
-                type="button"
-                role="tab"
-                aria-selected={shownOtlp === value}
-                onClick={() => setOtlpAppId(value ? app.id : null)}
-                className={`rounded-sm px-2 py-0.5 ${shownOtlp === value ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
+        <div role="tablist" className="mt-2 flex gap-1 font-mono text-[11px]">
+          {[
+            [service ? keyLabel : "Sentry DSN", false],
+            ["OpenTelemetry", true],
+          ].map(([label, value]) => (
+            <button
+              key={String(label)}
+              type="button"
+              role="tab"
+              aria-selected={shownOtlp === value}
+              onClick={() => setOtlpAppId(value ? app.id : null)}
+              className={`rounded-sm px-2 py-0.5 ${shownOtlp === value ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         {ingestLines.map(([label, url], index) => (
           <div
             key={label}

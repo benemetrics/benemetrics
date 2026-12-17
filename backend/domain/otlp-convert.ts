@@ -23,7 +23,7 @@ function randomHex(length: number): string {
   return crypto.randomUUID().replace(/-/g, "").slice(0, length);
 }
 
-function nanoToSeconds(nano: string | number | undefined): number | undefined {
+export function nanoToSeconds(nano: string | number | undefined): number | undefined {
   if (nano === undefined || nano === null) return undefined;
   const str = String(nano);
   if (!/^\d+$/.test(str)) {
@@ -34,7 +34,7 @@ function nanoToSeconds(nano: string | number | undefined): number | undefined {
   return Number(`${str.slice(0, str.length - 9)}.${str.slice(str.length - 9)}`);
 }
 
-function unwrapValue(value: OtlpAnyValue | undefined): unknown {
+export function unwrapValue(value: OtlpAnyValue | undefined): unknown {
   if (!value) return undefined;
   if ("stringValue" in value) return value.stringValue;
   if ("intValue" in value) return Number(value.intValue);

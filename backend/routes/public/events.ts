@@ -7,8 +7,10 @@ import {
 import { authorizedApp } from "../../auth";
 import { dispatchIngestedEvent, ingest, sdkItems } from "../../domain/ingest";
 import { convertOtlpToEnvelopes } from "../../domain/otlp-convert";
+import { convertOtlpLogs } from "../../domain/otlp-logs";
 import { convertOtlpMetrics } from "../../domain/otlp-metrics";
 import type {
+  OtlpExportLogsServiceRequest,
   OtlpExportMetricsServiceRequest,
   OtlpExportTraceServiceRequest,
 } from "../../protocol/otlp";
@@ -187,6 +189,38 @@ export const ingestionRoutes = new Elysia()
       if (samples.length > 1000)
         return status(413, { error: "At most 1000 metric samples per request" });
       await pushSamples(app, samples);
+    },
+    { parse: "none" },
+  )
+  .post(
+    "/:projectId/otlp/v1/logs",
+    async ({ app, request }) => {
+      if (app.platform !== "service")
+        return status(400, { error: "Logs need a service app" });
+      const parsed = (await Promise.try(
+        JSON.parse,
+        await readIngestBody(request, {
+          maxBytes: ingestLimits().maxOtlpBytes,
+          growsWhenLarge: false,
+        }),
+      ).catch(() => null)) as OtlpExportLogsServiceRequest | null;
+      if (!Array.isArray(parsed?.resourceLogs))
+        return status(400, { error: "Invalid OTLP logs payload" });
+      const records = convertOtlpLogs(parsed, new Date().toISOString());
+      assertItemCount(records.length, "Logs");
+      const stored = records.map((record) => {
+        const eventId = crypto.randomUUID();
+        return ingest(
+          app,
+          envelopeOf(
+            eventId,
+            { ...record, event_id: eventId },
+            JSON.stringify(record).length,
+          ),
+          "log",
+        );
+      });
+      return { ids: (await Promise.all(stored)).map(({ id }) => id) };
     },
     { parse: "none" },
   );

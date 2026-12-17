@@ -18,10 +18,12 @@ Benemetrics can report its own errors to one of its apps: see [self-tracking.md]
 | `service`   | A service app's own state (below); `null` for the other platforms.                     |
 
 The platform decides what the UI shows: `service` apps get **Log setup** and
-**Metrics setup** tabs and a "Log ingest URL"; the others get **Releases**, a
-"DSN" (a second tab on the same line shows the OpenTelemetry traces URL,
-`/api/1/otlp/v1/traces?sentry_key=<key>`) and, for admins only, a source map
-token (non-admins never request it).
+**Metrics setup** tabs; the others get **Releases** and, for admins only, a
+source map token (non-admins never request it). Every app's header has two
+tabs on its ingest line. An SDK app shows its "Sentry DSN" or its
+**OpenTelemetry** URLs (traces and metrics, `/api/1/otlp/v1/<signal>?sentry_key=<key>`).
+A service app shows its "Log ingest URL" (`/api/1/logs?sentry_key=<key>`) or the
+OpenTelemetry URLs for traces, metrics and logs.
 A tab the platform lacks, opened by URL (say
 `/log-setup` on a frontend app), redirects to the app's issues.
 
@@ -88,6 +90,8 @@ evaluation:
 | `POST /api/:id/envelope/`      | Sentry SDK envelopes: events, transactions, spans, sessions, replays, feedback |
 | `POST /api/:id/store/`         | A single legacy Sentry event (must be a JSON object)                           |
 | `POST /api/:id/otlp/v1/traces` | OTLP/JSON traces, stored as transactions                                       |
+| `POST /api/:id/otlp/v1/metrics` | OTLP/JSON metrics (see Performance metrics)                                   |
+| `POST /api/:id/otlp/v1/logs`   | OTLP/JSON logs, service apps only: one log event per record, no log setup needed |
 | `POST /api/:id/logs`           | Newline-separated log lines, run through the app's log setup                   |
 | `POST /api/:id/metrics`        | Prometheus text exposition, service apps only (see Performance metrics)        |
 
@@ -132,7 +136,7 @@ Defaults for the size limits are listed below. Each can be overridden with an
 - Items per envelope or log batch: 100, or 500 with replays.
   The Vector config the Log setup page generates batches within these
   (100 lines, 1,000,000 bytes): a rejected batch is dropped, not retried.
-- OTLP body: 4 MiB, 1000 spans.
+- OTLP body: 4 MiB, 1000 spans, 1000 metric samples, 100 log records.
 
 Every SDK `event` item becomes an issue occurrence whatever its level, as in
 Sentry, grouped by fingerprint into an issue. Fingerprints are capped at 500
@@ -166,7 +170,13 @@ event fields: `message` (required), `level` (defaults to `error`),
 - **No saved setup:** `POST /logs` answers 400 ("Logs need a service app
   with a saved log setup") until
   one is saved; the field names of a log are the app's own, so there is no
-  mapping to fall back on. Saving takes effect on the next push.
+  mapping to fall back on. Saving takes effect on the next push. OTLP logs
+  need no setup: the severity number picks the level (1-8 `debug`, 9-12
+  `info`, 13-16 `warning`, 17-20 `error`, 21-24 `fatal`; none is `info`), the
+  body is the message (a non-string body is its JSON), the time is
+  `timeUnixNano`, and resource and record attributes are tags (`service.name`
+  and `host.name` also fill `service` and `host`). A record with no body is
+  skipped.
 - **Bad lines:** a line that fails to parse or map is skipped. The batch is
   rejected (400) only when no line survives.
 

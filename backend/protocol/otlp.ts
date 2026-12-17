@@ -71,7 +71,26 @@ interface OtlpExportMetricsServiceRequest {
   }>;
 }
 
+interface OtlpLogRecord {
+  timeUnixNano?: string | number;
+  observedTimeUnixNano?: string | number;
+  severityNumber?: number;
+  body?: OtlpAnyValue;
+  attributes?: OtlpKeyValue[];
+  traceId?: string;
+  spanId?: string;
+}
+
+interface OtlpExportLogsServiceRequest {
+  resourceLogs?: Array<{
+    resource?: OtlpResource;
+    scopeLogs?: Array<{ scope?: OtlpInstrumentationScope; logRecords?: OtlpLogRecord[] }>;
+  }>;
+}
+
 export type {
+  OtlpLogRecord,
+  OtlpExportLogsServiceRequest,
   OtlpDataPoint,
   OtlpMetric,
   OtlpExportMetricsServiceRequest,

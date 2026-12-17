@@ -345,6 +345,80 @@ describe("OTLP traces", () => {
   });
 });
 
+describe("OTLP logs", () => {
+  const record = (extra: Record<string, unknown>) => ({
+    timeUnixNano: "1700000000000000000",
+    severityNumber: 17,
+    body: { stringValue: "payment failed" },
+    ...extra,
+  });
+  const body = (records: unknown[], resourceAttributes: unknown[] = []) =>
+    JSON.stringify({
+      resourceLogs: [
+        {
+          resource: { attributes: resourceAttributes },
+          scopeLogs: [{ logRecords: records }],
+        },
+      ],
+    });
+
+  it("stores each record as a log event with its level, time, tags and trace ids", async () => {
+    const { pushed } = sdkApp();
+    const response = await ingest(
+      "otlp/v1/logs",
+      body(
+        [
+          record({
+            attributes: [{ key: "order", value: { intValue: "7" } }],
+            traceId: "a".repeat(32),
+            spanId: "b".repeat(16),
+          }),
+          record({ severityNumber: 9, body: { stringValue: "started" } }),
+          record({ severityNumber: 13, body: { kvlistValue: { values: [{ key: "k", value: { stringValue: "v" } }] } } }),
+          record({ body: { stringValue: "" } }),
+        ],
+        [
+          { key: "service.name", value: { stringValue: "checkout" } },
+          { key: "host.name", value: { stringValue: "pod-a" } },
+        ],
+      ),
+    );
+    expect(response.status).toBe(200);
+    const events = stored(pushed).map((message) => {
+      const items = JSON.parse(message.envelopeItems) as { payload: Record<string, unknown> }[];
+      return items[0]!.payload;
+    });
+    expect(events).toHaveLength(3);
+    expect(events[0]).toMatchObject({
+      message: "payment failed",
+      level: "error",
+      timestamp: "2023-11-14T22:13:20.000Z",
+      trace_id: "a".repeat(32),
+      span_id: "b".repeat(16),
+      tags: { order: "7", "service.name": "checkout", service: "checkout", host: "pod-a" },
+    });
+    expect(events.map((event) => event.level)).toEqual(["error", "info", "warning"]);
+    expect(events[2]!.message).toBe('{"k":"v"}');
+  });
+
+  it("refuses an app that is not a service (400), a payload that is not OTLP/JSON (400) and more than 100 records (413)", async () => {
+    const { pushed } = sdkApp("backend");
+    expect((await ingest("otlp/v1/logs", body([record({})]))).status).toBe(400);
+    sdkApp();
+    for (const payload of ['{"foo":"bar"}', "0a120a08011200"])
+      expect((await ingest("otlp/v1/logs", payload)).status).toBe(400);
+    expect(
+      (await ingest("otlp/v1/logs", body(Array.from({ length: 101 }, () => record({}))))).status,
+    ).toBe(413);
+    expect(pushed).not.toHaveBeenCalled();
+  });
+
+  it("accepts an empty export", async () => {
+    sdkApp();
+    expect(await (await ingest("otlp/v1/logs", '{"resourceLogs":[]}')).json()).toEqual({ ids: [] });
+  });
+});
+
 describe("replay offload", () => {
   const start = 1_700_000_000_000;
   const recording = (startMs = start) => [

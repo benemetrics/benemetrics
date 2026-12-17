@@ -132,6 +132,10 @@ export function appDsn(app: { publicKey: string }): string {
   return `${window.location.protocol}//${app.publicKey}@${window.location.host}/1`;
 }
 
-export function appOtlpUrl(app: { publicKey: string }, signal: "traces" | "metrics"): string {
+export function appOtlpUrl(app: { publicKey: string }, signal: "traces" | "metrics" | "logs"): string {
   return `${window.location.origin}/api/1/otlp/v1/${signal}?sentry_key=${app.publicKey}`;
+}
+
+export function appLogUrl(app: { publicKey: string }): string {
+  return `${window.location.origin}/api/1/logs?sentry_key=${app.publicKey}`;
 }

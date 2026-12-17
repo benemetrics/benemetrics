@@ -4,6 +4,7 @@ export type CapturedSpan = {
   traceId: string;
   spanId: string;
   parentSpanId?: string;
+  data: Record<string, unknown>;
   durationMs: number;
 };
 
@@ -59,6 +60,7 @@ export function startCaptureListener(): CaptureListener {
                 traceId: span.trace_id,
                 spanId: span.span_id,
                 parentSpanId: span.parent_span_id,
+                data: span.data ?? {},
                 durationMs: milliseconds(span.start_timestamp, span.timestamp),
               })),
             });

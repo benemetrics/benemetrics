@@ -1,6 +1,7 @@
 import { pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
+import { projects } from "./project";
 
 export const connections = pgTable(
   "connections",
@@ -38,4 +39,15 @@ export const connectionJiraSecrets = pgTable("connection_jira_secrets", {
     .primaryKey()
     .references(() => connections.id, { onDelete: "cascade" }),
   apiToken: text("api_token").notNull(),
+});
+
+export const projectTrackerLinks = pgTable("project_tracker_links", {
+  projectId: uuid("project_id")
+    .primaryKey()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  connectionId: uuid("connection_id")
+    .notNull()
+    .references(() => connections.id, { onDelete: "cascade" }),
+  externalId: text("external_id").notNull(),
+  externalKey: text("external_key").notNull(),
 });

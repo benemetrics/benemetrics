@@ -158,6 +158,22 @@ describe("connectionDAO", () => {
     expect(await db.select().from(connectionJiraConfig)).toEqual([]);
   });
 
+  it("gives the decrypted credential of the connected tracker", async () => {
+    expect(await connectionDAO.trackerSecret()).toBeUndefined();
+
+    const linear = (await connectionDAO.create({ name: "Linear", type: "linear", apiKey: "k" }))!;
+    expect(await connectionDAO.trackerSecret()).toEqual({ type: "linear", apiKey: "k" });
+
+    await connectionDAO.delete(linear.id);
+    await connectionDAO.create(jira);
+    expect(await connectionDAO.trackerSecret()).toEqual({
+      type: "jira",
+      siteUrl: jira.siteUrl,
+      email: jira.email,
+      apiToken: "jira-token-secret",
+    });
+  });
+
   it("allows one tracker, whichever type comes first", async () => {
     const linear = (await connectionDAO.create({ name: "Linear", type: "linear", apiKey: "k" }))!;
     expect(await connectionDAO.create(jira)).toBeUndefined();

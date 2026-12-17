@@ -203,6 +203,32 @@ export const connectionDAO = {
           : { type: "linear" as const }),
       ),
 
+  trackerSecret: () =>
+    db
+      .select({
+        type: connections.type,
+        apiKey: connectionLinearSecrets.apiKey,
+        siteUrl: connectionJiraConfig.siteUrl,
+        email: connectionJiraConfig.email,
+        apiToken: connectionJiraSecrets.apiToken,
+      })
+      .from(connections)
+      .leftJoin(connectionLinearSecrets, eq(connectionLinearSecrets.connectionId, connections.id))
+      .leftJoin(connectionJiraConfig, eq(connectionJiraConfig.connectionId, connections.id))
+      .leftJoin(connectionJiraSecrets, eq(connectionJiraSecrets.connectionId, connections.id))
+      .limit(1)
+      .then(([row]) =>
+        row &&
+        (row.type === "jira"
+          ? {
+              type: "jira" as const,
+              siteUrl: row.siteUrl!,
+              email: row.email!,
+              apiToken: openSecret(row.apiToken!),
+            }
+          : { type: "linear" as const, apiKey: openSecret(row.apiKey!) }),
+      ),
+
   trackerForIssue: (appId: string, issueId: string) =>
     db
       .select({

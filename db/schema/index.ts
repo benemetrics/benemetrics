@@ -29,6 +29,7 @@ export { jobs } from "./jobs";
 export { metricCards } from "./metric-cards";
 export {
   connections,
+  projectTrackerLinks,
   connectionLinearSecrets,
   connectionJiraConfig,
   connectionJiraSecrets,

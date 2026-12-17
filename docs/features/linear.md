@@ -112,7 +112,8 @@ on create and update and opens it only in `trackerForIssue`. The master key is
 `SECRETS_ENCRYPTION_KEY` (32 random bytes, base64: `openssl rand -base64 32`);
 without it, creating a connection and the lookup fail. Changing the key makes
 the stored one unreadable, so replace the key in Settings → Integrations after.
-The Helm chart does not carry the variable yet: set it with `backend.extraEnv`.
+The Helm chart generates it, or takes `encryption.key` or a Secret named by
+`encryption.existingSecret` (`docs/features/deployment.md`).
 Alert connections (`docs/features/alert-connections.md`) are sealed the same way.
 
 A personal key acts as the person who created it and reads everything that

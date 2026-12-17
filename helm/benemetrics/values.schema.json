@@ -29,6 +29,15 @@
       },
       "required": ["issuer", "clientId"]
     },
+    "encryption": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "key": { "type": "string" },
+        "existingSecret": { "type": "string" },
+        "existingSecretKey": { "type": "string" }
+      }
+    },
     "selfTracking": {
       "type": "object",
       "additionalProperties": false,

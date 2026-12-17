@@ -150,6 +150,7 @@ renders the same output every time (`tests/stable-render.sh` checks it):
 | The API's NATS password | `nats.auth.existingSecret`, `existingSecretKey` |
 | The ClickHouse NATS user's password | `clickhouse.natsExistingSecret`, `natsExistingSecretKey` |
 | Object store keys | `objectStorage.existingSecret`, `existingSecretKeys` |
+| The key that seals tracker and alert credentials | `encryption.existingSecret`, `existingSecretKey` |
 
 The Valkey password is also placed into a URL without encoding, so a managed
 Valkey password follows the same rule as the Postgres one: letters, digits and
@@ -296,11 +297,22 @@ image has it). Without them the backend still starts: it logs `The query user
 could not be set up, so SQL queries are unavailable`, and `POST /api/query`
 answers 400 with ClickHouse's authentication error.
 
+`SECRETS_ENCRYPTION_KEY` seals the credentials of the issue trackers and the
+alert connections (32 random bytes, base64: `openssl rand -base64 32`). The
+chart sets it on the API and the consumer, from `encryption.key` (kept in the
+chart Secret) or from the key `encryption.existingSecretKey` of the Secret
+`encryption.existingSecret`; setting both is refused. With neither set the chart
+generates a key once and reads it back from its own Secret, like its passwords.
+An upgrade that cannot read the Secret back is refused (`encryption.key` for that
+upgrade), because a new key would leave every stored credential unreadable.
+Keep a copy of the key outside the cluster: a credential sealed with a lost key
+cannot be recovered.
+
 ## Releasing
 
 Push a tag `X.Y.Z`, or `X.Y.Z-rcN` for a release candidate, without a `v`;
 the chart's `appVersion` must be the tag. Give a release candidate's chart a
-pre-release `version` too (`0.2.1-rc1`): Helm installs a pre-release chart
+pre-release `version` too (`1.1.0-rc1`): Helm installs a pre-release chart
 only when asked for it (`--version`, or `--devel`), so a plain install never
 picks up a candidate. The image workflow then runs, in order: the test suite,
 the multi-arch image build and push (`ghcr.io/<owner>/<name>:<tag>`, and

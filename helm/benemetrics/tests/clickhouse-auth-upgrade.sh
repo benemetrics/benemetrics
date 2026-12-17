@@ -23,7 +23,7 @@ value = {"stored": '(dict "data" (dict "clickhouse-password" "c3RvcmVkLXBhc3N3b3
 assert part.count(lookup) == 1
 path.write_text(source[:start] + part.replace(lookup, value) + source[end:])
 PY
-  args=(--is-upgrade --set nats.auth.password=existing-app-password --set oidc.issuer=https://idp.example.com --set oidc.clientId=test --set clickhouse.natsPassword=existing-nats --set objectStorage.accessKeyId=existing-access --set objectStorage.secretAccessKey=existing-secret)
+  args=(--is-upgrade --set encryption.key=existing-key --set nats.auth.password=existing-app-password --set oidc.issuer=https://idp.example.com --set oidc.clientId=test --set clickhouse.natsPassword=existing-nats --set objectStorage.accessKeyId=existing-access --set objectStorage.secretAccessKey=existing-secret)
   if [[ "$scenario" == missing ]]; then
     if helm template test "$tmp_dir/chart" "${args[@]}" >/dev/null 2>&1; then
       echo 'Upgrade without the old ClickHouse Secret must fail' >&2

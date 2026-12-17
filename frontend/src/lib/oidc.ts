@@ -20,7 +20,7 @@ const STATE_KEY = "benemetrics.oidc.state";
 const VERIFIER_KEY = "benemetrics.oidc.verifier";
 const RETURN_KEY = "benemetrics.oidc.returnTo";
 
-const ISSUER = (authEnv["OIDC_ISSUER"] ?? "").replace(/\/+$/, "");
+const ISSUER = authEnv["OIDC_ISSUER"] ?? "";
 const CLIENT_ID = authEnv["OIDC_CLIENT_ID"] ?? "";
 const SCOPES = ["openid", "groups", ...(authEnv["OIDC_SCOPES"] ?? "").split(/\s+/)]
   .filter((scope, index, all) => scope.length > 0 && all.indexOf(scope) === index)
@@ -67,10 +67,10 @@ function isCallback(): boolean {
   return window.location.pathname.replace(/\/+$/, "") === CALLBACK_PATH.replace(/\/+$/, "");
 }
 
-async function startLogin(configuration: client.Configuration): Promise<void> {
+async function startLogin(configuration: client.Configuration): Promise<boolean> {
   // A provider error already came back once: render the app instead of
   // bouncing into the same failing flow forever.
-  if (new URLSearchParams(window.location.search).has("auth_error")) return;
+  if (new URLSearchParams(window.location.search).has("auth_error")) return false;
 
   const verifier = client.randomPKCECodeVerifier();
   const challenge = await client.calculatePKCECodeChallenge(verifier);
@@ -92,6 +92,7 @@ async function startLogin(configuration: client.Configuration): Promise<void> {
     code_challenge_method: "S256",
   });
   window.location.assign(url.href);
+  return true;
 }
 
 async function completeLogin(configuration: client.Configuration): Promise<string | undefined> {
@@ -163,7 +164,7 @@ async function refresh(configuration: client.Configuration): Promise<boolean> {
  * goes next, without moving there: the server rendered the callback URL, so
  * the page hydrates at that URL first and the caller moves on after.
  */
-export async function bootstrapOidc(): Promise<string | undefined> {
+export async function bootstrapOidc(): Promise<string | null | undefined> {
   if (!configuration) return;
 
   try {
@@ -176,7 +177,7 @@ export async function bootstrapOidc(): Promise<string | undefined> {
       if (await refresh(configuration)) return;
     }
     clearSession();
-    await startLogin(configuration);
+    if (await startLogin(configuration)) return null;
   } catch (error) {
     console.error("[auth] OIDC bootstrap failed:", error);
     clearSession();

@@ -35,14 +35,13 @@ Errors, to the backend app:
   exits as before.
 - Background failures: a job that fails (each attempt), a failed lease
   renewal, a job worker that has to restart, an event the consumer could not
-  apply, a threshold rule or a whole alert sweep that fails, a failed metrics
-  scrape sweep, a failed symbolication, a replay written inline after a storage
-  failure, a failed flag exposure publish, a failed issue cleanup, and a boot
-  failure.
+  apply, a threshold rule or a whole alert sweep that fails, a failed
+  symbolication, a replay written inline after a storage failure, a failed
+  flag exposure publish, a failed issue cleanup, and a boot failure.
 
 Not reported, because it is a condition of the data and not a defect: an
-unparsable event, a notification a channel refused (it is retried), a scrape
-target that is down, 4xx answers, and the retries while NATS is reconnecting.
+unparsable event, a notification a channel refused (it is retried), 4xx
+answers, and the retries while NATS is reconnecting.
 
 Traces, only for the UI-facing `/api` routes: one transaction per request,
 named by its route (`GET /api/apps/:appId/events`, never an id). The browser's

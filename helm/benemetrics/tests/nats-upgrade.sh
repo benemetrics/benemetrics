@@ -32,17 +32,17 @@ assert source.count(secret) == 1 and source.count(deployment) == 0
 path.write_text(source.replace(secret, secret_value))
 PY
   if [[ "$scenario" == missing ]]; then
-    if helm template test "$tmp_dir/chart" --is-upgrade --set nats.auth.password=existing-app-password --set clickhouse.password=existing-clickhouse-password --set oidc.issuer=https://idp.example.com --set oidc.clientId=test --set objectStorage.accessKeyId=existing-access --set objectStorage.secretAccessKey=existing-secret >/dev/null 2>&1; then
+    if helm template test "$tmp_dir/chart" --is-upgrade --set encryption.key=existing-key --set nats.auth.password=existing-app-password --set clickhouse.password=existing-clickhouse-password --set oidc.issuer=https://idp.example.com --set oidc.clientId=test --set objectStorage.accessKeyId=existing-access --set objectStorage.secretAccessKey=existing-secret >/dev/null 2>&1; then
       echo 'Upgrade without the old password must fail' >&2
       exit 1
     fi
   elif [[ "$scenario" == foreign ]]; then
-    helm template test "$tmp_dir/chart" --is-upgrade --set nats.auth.password=existing-app-password --set clickhouse.password=existing-clickhouse-password --set oidc.issuer=https://idp.example.com --set oidc.clientId=test --set objectStorage.accessKeyId=existing-access --set objectStorage.secretAccessKey=existing-secret --set clickhouse.natsPassword=explicit-password --show-only templates/backend-deployment.yaml >/dev/null
+    helm template test "$tmp_dir/chart" --is-upgrade --set encryption.key=existing-key --set nats.auth.password=existing-app-password --set clickhouse.password=existing-clickhouse-password --set oidc.issuer=https://idp.example.com --set oidc.clientId=test --set objectStorage.accessKeyId=existing-access --set objectStorage.secretAccessKey=existing-secret --set clickhouse.natsPassword=explicit-password --show-only templates/backend-deployment.yaml >/dev/null
   elif [[ "$scenario" == rotate ]]; then
-    rendered="$(helm template test "$tmp_dir/chart" --is-upgrade --set nats.auth.password=existing-app-password --set clickhouse.password=existing-clickhouse-password --set oidc.issuer=https://idp.example.com --set oidc.clientId=test --set objectStorage.accessKeyId=existing-access --set objectStorage.secretAccessKey=existing-secret --set clickhouse.natsPassword=rotated-password --show-only templates/backend-deployment.yaml)"
+    rendered="$(helm template test "$tmp_dir/chart" --is-upgrade --set encryption.key=existing-key --set nats.auth.password=existing-app-password --set clickhouse.password=existing-clickhouse-password --set oidc.issuer=https://idp.example.com --set oidc.clientId=test --set objectStorage.accessKeyId=existing-access --set objectStorage.secretAccessKey=existing-secret --set clickhouse.natsPassword=rotated-password --show-only templates/backend-deployment.yaml)"
     grep -q 'type: Recreate' <<<"$rendered"
   else
-    rendered="$(helm template test "$tmp_dir/chart" --is-upgrade --set nats.auth.password=existing-app-password --set clickhouse.password=existing-clickhouse-password --set oidc.issuer=https://idp.example.com --set oidc.clientId=test --set objectStorage.accessKeyId=existing-access --set objectStorage.secretAccessKey=existing-secret)"
+    rendered="$(helm template test "$tmp_dir/chart" --is-upgrade --set encryption.key=existing-key --set nats.auth.password=existing-app-password --set clickhouse.password=existing-clickhouse-password --set oidc.issuer=https://idp.example.com --set oidc.clientId=test --set objectStorage.accessKeyId=existing-access --set objectStorage.secretAccessKey=existing-secret)"
     expected="$scenario-password"
     grep -q "clickhouse-nats-password: \"$expected\"" <<<"$rendered"
     ! grep -q 'type: Recreate' <<<"$rendered"

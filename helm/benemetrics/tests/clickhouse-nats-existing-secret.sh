@@ -69,7 +69,7 @@ source = secret.read_text()
 assert source.count(external_lookup) == 1
 secret.write_text(source.replace(external_lookup, externals.get(scenario, '(dict "immutable" true "data" (dict "token" "dg=="))')))
 PY
-  helm template test "$tmp_dir/chart" --is-upgrade "${base[@]}" "${external[@]}" "$@"
+  helm template test "$tmp_dir/chart" --is-upgrade --set encryption.key=existing-key "${base[@]}" "${external[@]}" "$@"
 }
 
 if render same --show-only templates/backend-deployment.yaml | grep -q 'type: Recreate'; then echo 'The same Secret must not restart the backend' >&2; exit 1; fi
@@ -98,5 +98,5 @@ source = path.read_text()
 assert source.count(lookup) == 1
 path.write_text(source.replace(lookup, value))
 PY
-back="$(helm template test "$tmp_dir/chart" --is-upgrade "${base[@]}" --set clickhouse.natsPassword=own --show-only templates/backend-deployment.yaml)"
+back="$(helm template test "$tmp_dir/chart" --is-upgrade --set encryption.key=existing-key "${base[@]}" --set clickhouse.natsPassword=own --show-only templates/backend-deployment.yaml)"
 grep -q 'type: Recreate' <<<"$back"

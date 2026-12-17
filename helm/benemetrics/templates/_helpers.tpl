@@ -42,6 +42,25 @@ The fully qualified release name.
 {{- end -}}
 
 {{/*
+The key that seals the stored tracker and alert credentials: 32 bytes, base64
+encoded. Generated once and read back from the Secret. A chart that cannot read
+the Secret back on an upgrade must not draw a new one: every sealed credential
+would become unreadable.
+*/}}
+{{- define "benemetrics.encryptionKey" -}}
+{{- if .Values.encryption.key -}}
+{{- .Values.encryption.key -}}
+{{- else -}}
+{{- $secret := lookup "v1" "Secret" .Release.Namespace (include "benemetrics.secretName" .) -}}
+{{- if and .Release.IsUpgrade (not $secret) -}}
+{{- fail "Cannot recover the existing encryption key; set encryption.key for this upgrade" -}}
+{{- end -}}
+{{- $stored := get (default dict (default dict $secret).data) "encryption-key" | default "" | b64dec -}}
+{{- default (include "benemetrics.generated" (dict "context" . "name" "encryption" "length" 32) | b64enc) $stored -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 The NATS password. Generated once and read back from the
 secret, like the Postgres password.
 */}}

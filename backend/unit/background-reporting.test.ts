@@ -1,16 +1,13 @@
 import { expect, it, mock, spyOn } from "bun:test";
-import { appServiceDAO } from "db/dao/apps";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import { metricsDAO } from "clickhouse";
 import { redis } from "bun";
-import * as egress from "../domain/egress";
 import * as sourceMaps from "../source-maps";
 import * as tracking from "../issues/tracking";
 import { handleEvents } from "../consumer";
 import { evaluateThresholdRules } from "../alerting/evaluation";
 import { startAlertSweeper } from "../alerting/sweeper";
-import { scrapeDueTargets } from "../domain/prometheus";
 import { sdkItems } from "../domain/ingest";
 import { observability } from "../observability";
 import type { JsMsg } from "@nats-io/jetstream";
@@ -88,26 +85,4 @@ it("reports a failed symbolication", async () => {
   );
 
   expect(report).toHaveBeenCalledWith(failure);
-});
-
-it("reports a metrics scrape sweep that fails, but not a target that is down", async () => {
-  const report = quiet();
-  const failure = new Error("postgres down");
-  spyOn(appServiceDAO, "claimDueScrapes").mockRejectedValue(failure);
-
-  await scrapeDueTargets();
-
-  expect(report).toHaveBeenCalledWith(failure);
-  report.mockClear();
-
-  spyOn(appServiceDAO, "claimDueScrapes")
-    .mockResolvedValueOnce([
-      { id: "a", projectId: "p", config: { url: "http://x", frequency: 60, prefixes: [] } },
-    ] as never)
-    .mockResolvedValue([]);
-  spyOn(egress, "fetchEgress").mockRejectedValue(new Error("refused"));
-
-  await scrapeDueTargets();
-
-  expect(report).not.toHaveBeenCalled();
 });

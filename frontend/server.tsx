@@ -22,6 +22,16 @@ export async function renderPage(url: string, env: Record<string, string | undef
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
         <link rel="icon" href="/assets/favicon.ico" sizes="48x48" type="image/x-icon" />
         <link rel="stylesheet" href="/assets/main.css" />
+        {env.OIDC_ISSUER && env.OIDC_CLIENT_ID && (
+          <>
+            <noscript><style>{"html{visibility:visible!important}"}</style></noscript>
+            <script
+              dangerouslySetInnerHTML={{
+                __html: `try{var x=Number(sessionStorage.getItem("benemetrics.expires"));if(!sessionStorage.getItem("benemetrics.credential")||x&&Date.now()>=x-3e4)document.documentElement.style.visibility="hidden"}catch(e){}`,
+              }}
+            />
+          </>
+        )}
         <script
           dangerouslySetInnerHTML={{
             __html: `try{var t=localStorage.getItem("theme");if(t?t==="dark":matchMedia("(prefers-color-scheme: dark)").matches)document.documentElement.classList.add("dark")}catch(e){}`,

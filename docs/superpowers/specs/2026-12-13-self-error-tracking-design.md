@@ -18,13 +18,17 @@ Sentry SDK. This work wires SDKs into the app's own processes.
   ClickHouse and the Redis cache visible inside each trace.
 - Frontend and backend traces link through the `sentry-trace` header.
 - With a DSN variable unset, that SDK is never initialised and sends nothing.
+- The E2E suite runs with self-tracking on. A file fails if the app reported an
+  error nobody claimed, and the run prints performance numbers from the traces.
 
 ## Non-goals
 
 - Replay, profiling, logs or metrics of the app itself.
-- Spans for NATS publishes, outgoing webhooks (alert channels) or S3 calls.
-  Each is a small later addition.
-- Instrumenting local PGlite (the dev fallback when `DATABASE_URL` is unset).
+- Spans for outgoing webhooks (alert channels) and for the boot-time S3
+  lifecycle client in `backend/s3-ttl.ts`.
+- Spans for consuming a NATS message. A consumer span would be a transaction
+  whose envelope is consumed in turn: the feedback loop again.
+- Performance thresholds that fail the E2E run. The numbers are reported only.
 - Sampling controls. Both sides sample at 100%: this is an internal app with
   low traffic. Inline the value; do not add an env var.
 - Reporting 4xx. Only server failures are errors.
@@ -129,12 +133,38 @@ Every span below uses `onlyIfParent: true`, so a query outside a traced request
   inside. This depends on Bun's `unsafe` and `begin` being interceptable; the
   first step is a short spike to confirm it. If transactions cannot be
   intercepted, say so and time at a coarser boundary rather than guess. PGlite
-  is left alone.
+  is covered the same way by the PGlite client (`query`, `exec`,
+  `transaction`), because the E2E suite always runs on PGlite. Its timings are
+  WASM timings: good for spotting regressions, not comparable to production.
 - **ClickHouse:** one span in `withChRetry` (`clickhouse/client.ts`), so every
   query is covered. A retry is its own span, so retries and the circuit breaker
   are visible.
 - **Redis cache:** one span around the reads in `cached()` (`backend/cache.ts`),
   with the hit or miss recorded as data.
+- **NATS:** one span per publish through `natsStream` (`backend/nats.ts`).
+- **S3:** one span around the object-store client used for replays and source
+  maps (`objectStore` in `backend/domain/ingest.ts`, Bun's `S3Client`).
+
+### E2E
+
+The suite already runs the API and the consumer in one process against real
+NATS, ClickHouse, Redis and S3, with a fresh bundle per file. Self-tracking
+rides on that, always on, with no opt-in flag:
+
+- The preload starts a small in-process HTTP listener that records Sentry
+  envelopes, and points `SENTRY_DSN` and `SENTRY_DSN_FRONTEND` at it before any
+  backend module loads. The backend and the SPA (in the WebView UI tests) report
+  to it like real SDKs. Nothing goes through ingestion, NATS or ClickHouse, so
+  the suite's shared streams and counts are untouched.
+- **Zero errors.** At the end of each file, any recorded error event that no
+  test claimed fails the file. A test that provokes an error on purpose
+  (several files provoke 5xx or watch `console.error`) claims it with a small
+  helper, naming how many it expects or a matcher. An unclaimed error fails the
+  file; a claim that matches nothing fails it too.
+- **Performance numbers.** At the end of the run, print per transaction name,
+  and per span kind (Postgres, ClickHouse, Redis cache, NATS, S3): count, p50
+  and p95. Report only; no thresholds.
+- The listener and the claim helper live in `e2e/`, not in `backend/`.
 
 ### Frontend
 
@@ -164,16 +194,22 @@ Self-tracking cannot see its own outage. This is inherent and goes in the docs.
 - Two DSNs, two apps.
 - No env var, no sending.
 - Performance traces as well as errors, but not on every endpoint.
-- Option 2 (our own Elysia plugin), with Postgres, ClickHouse and Redis cache
-  spans.
+- Option 2 (our own Elysia plugin), with Postgres, ClickHouse, Redis cache,
+  NATS and S3 spans.
+- E2E runs with self-tracking, through an in-process capture listener (not real
+  self-ingestion), failing a file on unclaimed errors and reporting performance.
 
 ## Calls made on the owner's behalf (to check)
 
 - 5xx only; 409 conflicts and other 4xx are not errors.
 - The frontend DSN is baked in at build time, like the OIDC settings.
 - 100% sampling, no env var.
-- The excluded route list above, and no spans for NATS, webhooks or S3.
-- PGlite is not instrumented.
+- The excluded route list above, and no spans for webhooks, the boot-time S3
+  client or NATS consumption.
+- PGlite is instrumented too, because E2E depends on it.
+- E2E reports performance and never fails on it; always on, no flag.
+- The claim helper fails a file on an unmatched claim as well as an unclaimed
+  error.
 
 ## Left to the builder
 
@@ -181,7 +217,9 @@ Self-tracking cannot see its own outage. This is inherent and goes in the docs.
 - The `environment` and `release` tags on the SDKs.
 - Whether to upgrade `@sentry/bun` past `^8` if a needed API is missing.
 - How to test: the e2e tests already point `@sentry/bun` at a local listener;
-  a unit test can use a capturing transport. Required: an ingestion request
+  a unit test can use a capturing transport. Whether the in-process SDK in the
+  test process conflicts with SDK clients the tests create themselves is for the
+  spike to settle. Required: an ingestion request
   makes no transaction; a traced route's span is named by pattern; a 5xx is
   reported and a 4xx is not; a database query inside a request is a child span
   and one outside is not; an unset DSN sends nothing.

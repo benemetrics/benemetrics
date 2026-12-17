@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { checkJiraAccess, findJiraTicket } from "../jira";
+import { checkJiraAccess, findJiraTicket, listJiraProjects } from "../jira";
 
 const original = globalThis.fetch;
 afterEach(() => {
@@ -28,6 +28,39 @@ describe("Jira requests", () => {
 
     expect(calls[0]?.url).toBe("https://acme.atlassian.net/rest/api/3/myself");
     expect((calls[0]?.init.headers as Record<string, string>)["Authorization"]).toBe(basic);
+  });
+
+  it("lists the projects", async () => {
+    const calls = answer({ values: [{ id: "10000", key: "OPS", name: "Ops", extra: 1 }] });
+
+    expect(await listJiraProjects(access)).toEqual([{ id: "10000", key: "OPS", name: "Ops" }]);
+    expect(calls[0]?.url).toBe("https://acme.atlassian.net/rest/api/3/project/search?maxResults=100&startAt=0");
+  });
+
+  it("walks every page of projects", async () => {
+    const urls: string[] = [];
+    const pages = [
+      { values: [{ id: "1", key: "A", name: "A" }], isLast: false, startAt: 0, maxResults: 50 },
+      { values: [{ id: "2", key: "B", name: "B" }], isLast: true, startAt: 50, maxResults: 50 },
+    ];
+    globalThis.fetch = (async (url: string) => {
+      urls.push(url);
+      return Response.json(pages[urls.length - 1]);
+    }) as unknown as typeof fetch;
+
+    expect((await listJiraProjects(access)).map(({ key }) => key)).toEqual(["A", "B"]);
+    expect(urls[1]).toContain("startAt=50");
+  });
+
+  it("stops after 10 pages of projects", async () => {
+    let asked = 0;
+    globalThis.fetch = (async () => {
+      asked++;
+      return Response.json({ values: [{ id: String(asked), key: "K", name: "N" }], isLast: false, startAt: 0, maxResults: 1 });
+    }) as unknown as typeof fetch;
+
+    expect(await listJiraProjects(access)).toHaveLength(10);
+    expect(asked).toBe(10);
   });
 });
 
@@ -81,6 +114,7 @@ describe("failures", () => {
       fail();
       for (const run of [
         () => checkJiraAccess(access),
+        () => listJiraProjects(access),
         () => findJiraTicket(access, issueId),
       ]) {
         const error = await run().then(

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { findLinearTicket } from "../linear";
+import { findLinearTicket, listLinearTeams } from "../linear";
 
 const original = globalThis.fetch;
 afterEach(() => {
@@ -66,6 +66,51 @@ describe("findLinearTicket", () => {
     for (const arrange of failures) {
       arrange();
       const error = await findLinearTicket(key, issueId).then(
+        () => undefined,
+        (cause: unknown) => cause as Error,
+      );
+      expect(error).toBeInstanceOf(Error);
+      expect(error?.message).not.toContain(key);
+      expect(error?.message).not.toContain("boom");
+      expect(error?.message).not.toContain("denied");
+    }
+  });
+});
+
+describe("listLinearTeams", () => {
+  it("asks for the teams with the key as the authorization and returns id, key and name", async () => {
+    const calls = answer({ data: { teams: { nodes: [{ id: "t1", key: "ENG", name: "Engineering", extra: 1 }] } } });
+
+    expect(await listLinearTeams(key)).toEqual([{ id: "t1", key: "ENG", name: "Engineering" }]);
+
+    const [call] = calls;
+    expect(call?.url).toBe("https://api.linear.app/graphql");
+    expect((call?.init.headers as Record<string, string>)["Authorization"]).toBe(key);
+    expect(JSON.parse(String(call?.init.body)).query).toContain("teams");
+  });
+
+  it("returns no teams when Linear sends none", async () => {
+    answer({ data: { teams: { nodes: [] } } });
+    expect(await listLinearTeams(key)).toEqual([]);
+    answer({ data: {} });
+    expect(await listLinearTeams(key)).toEqual([]);
+  });
+
+  it("throws fixed messages without the key or Linear's text", async () => {
+    const failures: (() => void)[] = [
+      () => answer(`boom ${key}`, 500),
+      () => answer(`denied ${key}`, 401),
+      () => answer(`<html>${key}</html>`),
+      () => answer({ errors: [{ message: `denied ${key}` }] }),
+      () => {
+        globalThis.fetch = (async () => {
+          throw new Error(`network ${key}`);
+        }) as unknown as typeof fetch;
+      },
+    ];
+    for (const arrange of failures) {
+      arrange();
+      const error = await listLinearTeams(key).then(
         () => undefined,
         (cause: unknown) => cause as Error,
       );

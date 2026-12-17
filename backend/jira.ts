@@ -20,6 +20,24 @@ export async function checkJiraAccess(access: JiraAccess) {
   await request(access, "/rest/api/3/myself");
 }
 
+export async function listJiraProjects(access: JiraAccess) {
+  const projects: { id: string; key: string; name: string }[] = [];
+  let startAt = 0;
+  for (let page = 0; page < 10; page++) {
+    const body = (await request(access, `/rest/api/3/project/search?maxResults=100&startAt=${startAt}`)) as {
+      values?: { id: string; key: string; name: string }[];
+      isLast?: boolean;
+      startAt?: number;
+      maxResults?: number;
+    };
+    const values = body.values ?? [];
+    projects.push(...values.map(({ id, key, name }) => ({ id, key, name })));
+    if (body.isLast !== false || values.length === 0) break;
+    startAt = (body.startAt ?? startAt) + (body.maxResults ?? values.length);
+  }
+  return projects;
+}
+
 export async function findJiraTicket(
   access: JiraAccess,
   issueId: string,

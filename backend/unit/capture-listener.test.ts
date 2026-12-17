@@ -21,7 +21,7 @@ it("parses envelopes posted by an SDK", async () => {
           transaction: "GET /api/apps/:id",
           start_timestamp: 100,
           timestamp: 100.25,
-          contexts: { trace: { trace_id: "a".repeat(32), span_id: "b".repeat(16), status: "ok" } },
+          contexts: { trace: { trace_id: "a".repeat(32), span_id: "b".repeat(16), status: "ok", op: "http.server" } },
           spans: [
             {
               op: "db",
@@ -50,6 +50,7 @@ it("parses envelopes posted by an SDK", async () => {
   expect(transaction?.traceId).toBe("a".repeat(32));
   expect(transaction?.durationMs).toBeCloseTo(250, 0);
   expect(transaction?.spanId).toBe("b".repeat(16));
+  expect(transaction?.op).toBe("http.server");
   expect(transaction?.spans[0]).toMatchObject({
     op: "db",
     description: "select 1",

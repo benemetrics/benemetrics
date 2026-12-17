@@ -9,6 +9,7 @@ export async function renderPage(url: string, env: Record<string, string | undef
     OIDC_GROUPS_CLAIM: env.OIDC_GROUPS_CLAIM,
     OIDC_ADMIN_GROUP: env.OIDC_ADMIN_GROUP,
     OIDC_ALLOW_INSECURE_HTTP: env.OIDC_ALLOW_INSECURE_HTTP,
+    SENTRY_DSN_FRONTEND: env.SENTRY_DSN_FRONTEND,
   };
   const location = new URL(url);
   const stream = await renderToReadableStream(

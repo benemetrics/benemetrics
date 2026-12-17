@@ -10,6 +10,7 @@ export type CapturedSpan = {
 
 export type CapturedTransaction = {
   name: string;
+  op?: string;
   traceId: string;
   spanId: string;
   durationMs: number;
@@ -50,6 +51,7 @@ export function startCaptureListener(): CaptureListener {
           if (header.type === "transaction") {
             transactions.push({
               name: payload.transaction,
+              op: trace?.op,
               traceId: trace?.trace_id,
               spanId: trace?.span_id,
               durationMs: milliseconds(payload.start_timestamp, payload.timestamp),

@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/react";
 import { lazy, Suspense, type ComponentType } from "react";
 import { BrowserRouter, Navigate, Outlet, StaticRouter, useParams, useRoutes } from "react-router-dom";
 import { RootLayout } from "./components/root-layout";
@@ -86,8 +87,10 @@ const routes = [
 
 setRoutes(routes);
 
+const useSentryRoutes = Sentry.wrapUseRoutesV7(useRoutes);
+
 function Routes() {
-  return useRoutes(routes);
+  return useSentryRoutes(routes);
 }
 
 export function App({ location }: { location?: string } = {}) {

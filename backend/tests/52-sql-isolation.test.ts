@@ -1,0 +1,265 @@
+/**
+ * The SQL endpoint's isolation: a restricted ClickHouse user, row policies
+ * on the three app-scoped stores, and the scope sent with every request.
+ * Two apps of one project and an app of another project hold data; a query
+ * run for the first app must never see the others, whatever it sends.
+ */
+
+import { beforeAll, describe, expect, it } from "bun:test";
+import { createClient } from "@clickhouse/client";
+import {
+  eventsDAO,
+  initClickHouse,
+  isClickHouseCircuitOpen,
+  issueEventsDAO,
+  metricsDAO,
+  userSqlDAO,
+  UserSqlError,
+} from "clickhouse";
+import { chQuery } from "clickhouse/client";
+import { clickhouseConfig, queryConfig } from "clickhouse/config";
+import { raw } from "clickhouse/params";
+import {
+  ADMIN_HEADERS,
+  handleFetch,
+  startTestApp,
+  TEST_ORIGIN,
+} from "./test-helpers";
+
+interface Scope {
+  projectId: string;
+  appId: string;
+}
+
+const tables = [
+  "benemetrics_events",
+  "benemetrics_metrics",
+  "benemetrics_issue_events",
+];
+
+async function seed(scope: Scope): Promise<void> {
+  const receivedAt = new Date().toISOString();
+  const eventId = crypto.randomUUID();
+  await eventsDAO.insert([
+    {
+      id: eventId,
+      projectId: scope.projectId,
+      appId: scope.appId,
+      envelopeHeader: JSON.stringify({ event_id: eventId }),
+      envelopeItems: JSON.stringify([
+        { header: { type: "event" }, payload: { event_id: eventId } },
+      ]),
+      release: "",
+      receivedAt,
+    },
+  ]);
+  await metricsDAO.insert([
+    {
+      ...scope,
+      eventId,
+      metric: "duration",
+      value: 1,
+      dimension: "GET /",
+      tags: {},
+      receivedAt,
+    },
+  ]);
+  await issueEventsDAO.insert([
+    {
+      ...scope,
+      eventId,
+      messageId: eventId,
+      fingerprint: "f",
+      title: "t",
+      culprit: "",
+      type: "Error",
+      level: "error",
+      release: "",
+      environment: "",
+      user: "",
+      replayId: "",
+      tags: {},
+      receivedAt,
+    },
+  ]);
+}
+
+let a1: Scope;
+let a2: Scope;
+let b1: Scope;
+
+beforeAll(async () => {
+  const first = await startTestApp();
+  const sibling = await handleFetch(
+    `${TEST_ORIGIN}/api/projects/${first.projectId}/apps`,
+    {
+      method: "POST",
+      headers: ADMIN_HEADERS,
+      body: JSON.stringify({ name: "Sibling", platform: "backend" }),
+    },
+  );
+  const other = await startTestApp();
+  a1 = { projectId: first.projectId, appId: first.appId };
+  a2 = {
+    projectId: first.projectId,
+    appId: ((await sibling.json()) as { id: string }).id,
+  };
+  b1 = { projectId: other.projectId, appId: other.appId };
+  for (const scope of [a1, a2, b1]) await seed(scope);
+});
+
+const run = (sql: string) => userSqlDAO.run(a1, sql);
+
+describe("SQL isolation", () => {
+  it("each store returns only the key's app", async () => {
+    for (const table of tables) {
+      const apps = await run(`SELECT DISTINCT appId FROM ${table}`);
+      expect(apps.rows).toEqual([{ appId: a1.appId }]);
+      const count = await run(`SELECT count() AS n FROM ${table}`);
+      expect(count.rows).toEqual([{ n: 1 }]);
+    }
+  });
+
+  it("a sibling app and another project stay out of every query shape", async () => {
+    const others = [a2.appId, b1.appId, b1.projectId];
+    const queries = [
+      "SELECT appId FROM benemetrics_metrics UNION ALL SELECT appId FROM benemetrics_issue_events",
+      "SELECT (SELECT count() FROM benemetrics_metrics) AS n",
+      "SELECT m.appId FROM benemetrics_metrics m JOIN benemetrics_metrics n ON m.eventId = n.eventId",
+      "SELECT appId, projectId FROM default.benemetrics_metrics AS x FINAL",
+      "SELECT appId FROM benemetrics_events WHERE appId IN (SELECT appId FROM benemetrics_metrics)",
+    ];
+    for (const sql of queries) {
+      const text = JSON.stringify((await run(sql)).rows);
+      for (const other of others) expect(text).not.toContain(other);
+    }
+  });
+
+  it("the caller's SETTINGS cannot move the scope or the limits", async () => {
+    for (const settings of [
+      `SQL_project='${b1.projectId}'`,
+      `SQL_app='${a2.appId}'`,
+      "readonly=0",
+      "max_execution_time=1000",
+    ])
+      await expect(run(`SELECT 1 SETTINGS ${settings}`)).rejects.toThrow(
+        UserSqlError,
+      );
+  });
+
+  it("everything outside the three stores is refused", async () => {
+    for (const sql of [
+      "SELECT * FROM benemetrics_flag_exposures",
+      "SELECT * FROM benemetrics_flag_metrics",
+      "SELECT * FROM clickhouse_migrations",
+      "SELECT * FROM system.query_log",
+      "SELECT * FROM system.users",
+      "SELECT * FROM system.row_policies",
+      "SELECT * FROM system.processes",
+      "SELECT * FROM file('/etc/passwd', 'LineAsString')",
+      "SELECT * FROM url('http://127.0.0.1/', 'CSV', 'a Int')",
+      "SELECT * FROM remote('127.0.0.1', default.benemetrics_metrics)",
+      "SELECT * FROM s3('http://127.0.0.1/b/k', 'CSV', 'a Int')",
+      "SELECT * FROM executable('ls', 'TSV', 'a String')",
+    ])
+      await expect(run(sql)).rejects.toThrow(UserSqlError);
+  });
+
+  it("statements that are not a SELECT are refused", async () => {
+    for (const sql of [
+      "INSERT INTO benemetrics_metrics VALUES",
+      "DROP TABLE benemetrics_metrics",
+      "SET max_threads = 1",
+      "KILL QUERY WHERE 1",
+      "SELECT 1; SELECT 2",
+    ])
+      await expect(run(sql)).rejects.toThrow(UserSqlError);
+  });
+
+  it("a FORMAT clause or a trailing comment is a caller error, not a crash", async () => {
+    await expect(run("SELECT 1 FORMAT CSV")).rejects.toThrow(UserSqlError);
+    const outcome = await run("SELECT 1 -- hi").then(
+      () => "ok",
+      (error) => (error instanceof UserSqlError ? "ok" : String(error)),
+    );
+    expect(outcome).toBe("ok");
+  });
+
+  it("limits end a runaway query with a caller error", async () => {
+    await expect(
+      run("SELECT sum(number) FROM numbers(100000000000)"),
+    ).rejects.toThrow(UserSqlError);
+    expect(isClickHouseCircuitOpen()).toBe(false);
+    expect((await run("SELECT 1 AS one")).rows).toEqual([{ one: 1 }]);
+  });
+
+  it("returns at most 200 rows and says when it cut", async () => {
+    const many = await run("SELECT number FROM numbers(500)");
+    expect(many.rows).toHaveLength(200);
+    expect(many.truncated).toBe(true);
+    expect(many.columns).toEqual([{ name: "number", type: "UInt64" }]);
+    const few = await run("SELECT number FROM numbers(5)");
+    expect(few.rows).toHaveLength(5);
+    expect(few.truncated).toBe(false);
+  });
+
+  it("a request without readonly=1, with readonly=2 or without a scope reads nothing", async () => {
+    const query = async (settings: Record<string, string | number>) => {
+      const client = createClient({
+        url: `http://${clickhouseConfig.host}:${clickhouseConfig.port}`,
+        username: queryConfig.user,
+        password: queryConfig.password,
+        clickhouse_settings: settings,
+      });
+      try {
+        const rows = await (
+          await client.query({
+            query: "SELECT count() AS n FROM benemetrics_metrics",
+            format: "JSONEachRow",
+          })
+        ).json<{ n: string | number }>();
+        return rows.map((row) => Number(row.n));
+      } finally {
+        await client.close();
+      }
+    };
+    const scope = { SQL_project: a1.projectId, SQL_app: a1.appId };
+    expect(await query(scope)).toEqual([0]);
+    expect(await query({ ...scope, readonly: "2" })).toEqual([0]);
+    await expect(
+      query({ SQL_project: a1.projectId, readonly: "1" }),
+    ).rejects.toThrow();
+    await expect(
+      query({ SQL_app: a1.appId, readonly: "1" }),
+    ).rejects.toThrow();
+  });
+
+  it("every granted store has a policy and the user has no other grant", async () => {
+    const policies = await chQuery<{ short_name: string }>(
+      raw(
+        `SELECT short_name FROM system.row_policies WHERE short_name LIKE 'benemetrics_query_%' ORDER BY short_name`,
+      ),
+    );
+    expect(policies.map((row) => row.short_name)).toEqual([
+      "benemetrics_query_benemetrics_events",
+      "benemetrics_query_benemetrics_issue_events",
+      "benemetrics_query_benemetrics_metrics",
+    ]);
+    const grants = await chQuery<{ table: string; access_type: string }>(
+      raw(
+        `SELECT table, access_type FROM system.grants WHERE user_name = {user:String} ORDER BY table`,
+        { user: queryConfig.user },
+      ),
+    );
+    expect(grants).toEqual(
+      [...tables]
+        .sort()
+        .map((table) => ({ table, access_type: "SELECT" })),
+    );
+  });
+
+  it("the reconcile is repeatable", async () => {
+    await initClickHouse();
+    expect((await run("SELECT 1 AS one")).rows).toEqual([{ one: 1 }]);
+  });
+});

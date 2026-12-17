@@ -164,10 +164,18 @@ the SPA reads it like the OIDC settings.
   `backend/domain/ingest.ts`). Each `console.error` that means a real failure
   also reports through the private scope. These create no spans.
 
-### Database spans
+### Child spans
 
-Every span below uses `onlyIfParent: true`, so a query outside a traced request
+Every span below is a child of the request's root span, so one request is one
+trace holding the Postgres, ClickHouse, Redis, NATS and S3 work it did, nested
+by who called whom. Each kind has its own `op` (following Sentry's conventions,
+for example `db` with a `db.system` tag, `cache.get`, `queue.publish`), so the
+trace and the E2E report can tell them apart.
+
+Every span uses `onlyIfParent: true`, so a call outside a traced request
 (ingestion, the consumer, the sweeper) creates no span and no transaction.
+Work in the consumer process is a separate process and is not part of the
+request's trace.
 
 - **Postgres:** wrap the Bun SQL client once in `db/index.ts` with the `Proxy`
   the spike proved, so no DAO is touched. One span per query, op `db.query`,
@@ -260,4 +268,9 @@ Self-tracking cannot see its own outage. This is inherent and goes in the docs.
   a unit test can use a capturing transport. Required: an ingestion request
   makes no transaction; a traced route's span is named by pattern; a 5xx is
   reported and a 4xx is not; a database query inside a request is a child span
-  and one outside is not; an unset DSN sends nothing.
+  and one outside is not; an unset DSN sends nothing. And, per span kind
+  (Postgres, a Postgres transaction, ClickHouse, Redis cache, NATS publish,
+  S3), a request that does that work yields one trace whose child spans carry
+  that kind's `op` and share the root span's trace id. The spike proved the
+  mechanism for Postgres only; the other four wrappers use the same context
+  and still need this test.

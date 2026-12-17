@@ -21,7 +21,7 @@ export function QueryKeyPanel({ appId }: { appId: string }) {
         },
       ),
     [appId],
-    { fallbackError: "Failed to load the query key." },
+    { fallbackError: "Failed to load the API key." },
   );
   const [action, setAction] = useState<Action>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
@@ -31,9 +31,9 @@ export function QueryKeyPanel({ appId }: { appId: string }) {
       const rotated = await call(client.api.apps({ appId })["query-key"].rotate.post());
       setRevealed(rotated.token);
       reload();
-      toast.success("Query key rotated");
+      toast.success("API key rotated");
     } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : "Could not rotate the query key");
+      toast.error(cause instanceof Error ? cause.message : "Could not rotate the API key");
     }
   };
 
@@ -42,9 +42,9 @@ export function QueryKeyPanel({ appId }: { appId: string }) {
       await call(client.api.apps({ appId })["query-key"].delete());
       setRevealed(null);
       reload();
-      toast.success("Query key revoked");
+      toast.success("API key revoked");
     } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : "Could not revoke the query key");
+      toast.error(cause instanceof Error ? cause.message : "Could not revoke the API key");
     }
   };
 
@@ -52,7 +52,7 @@ export function QueryKeyPanel({ appId }: { appId: string }) {
     <div className="panel flex flex-wrap items-center gap-3 p-3 text-xs">
       <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
         <div className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-          Query key
+          API key
         </div>
         <div className="mt-0.5 text-muted-foreground">
           Lets scripts read this app&apos;s metrics (p99, crash-free) and releases.
@@ -72,15 +72,15 @@ export function QueryKeyPanel({ appId }: { appId: string }) {
           <code className="rounded-sm border bg-code px-2 py-1 font-mono">{key.tokenPrefix}…</code>
           <span className="text-muted-foreground">last used {timeAgoReal(key.lastUsedAt)}</span>
           <Btn
-            title="Rotate query key"
-            aria-label="Rotate query key"
+            title="Rotate API key"
+            aria-label="Rotate API key"
             onClick={() => setAction("rotate")}
           >
             <RotateCw className="h-4 w-4" />
           </Btn>
           <Btn
-            title="Revoke query key"
-            aria-label="Revoke query key"
+            title="Revoke API key"
+            aria-label="Revoke API key"
             onClick={() => setAction("revoke")}
           >
             <Trash2 className="h-4 w-4" />
@@ -101,7 +101,7 @@ export function QueryKeyPanel({ appId }: { appId: string }) {
             {revealed}
           </code>
           <div className="flex gap-2">
-            <Btn onClick={() => copyToClipboard(revealed, "Query key")}>
+            <Btn onClick={() => copyToClipboard(revealed, "API key")}>
               <Copy className="h-4 w-4" />
               Copy key
             </Btn>
@@ -112,7 +112,7 @@ export function QueryKeyPanel({ appId }: { appId: string }) {
       <ConfirmAction
         open={action === "rotate"}
         onClose={() => setAction(null)}
-        title="Rotate query key?"
+        title="Rotate API key?"
         description="Replace the key and reveal the new value once. Scripts using the old key stop working."
         label="Rotate key"
         onConfirm={() => {
@@ -123,7 +123,7 @@ export function QueryKeyPanel({ appId }: { appId: string }) {
       <ConfirmAction
         open={action === "revoke"}
         onClose={() => setAction(null)}
-        title="Revoke query key?"
+        title="Revoke API key?"
         description="Scripts using this key stop working at once."
         label="Revoke key"
         danger

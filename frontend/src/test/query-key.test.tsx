@@ -49,7 +49,7 @@ it("shows the prefix of an existing key and rotates it after a confirmation", as
   render(<QueryKeyPanel appId="a1" />);
   await screen.findByText("bmq_aaaa…");
 
-  fireEvent.click(screen.getByLabelText("Rotate query key"));
+  fireEvent.click(screen.getByLabelText("Rotate API key"));
   expect(calls).not.toContain("POST /api/apps/a1/query-key/rotate");
   fireEvent.click(await screen.findByRole("button", { name: "Rotate key" }));
 
@@ -62,7 +62,7 @@ it("revokes the key after a confirmation", async () => {
   render(<QueryKeyPanel appId="a1" />);
   await screen.findByText("bmq_aaaa…");
 
-  fireEvent.click(screen.getByLabelText("Revoke query key"));
+  fireEvent.click(screen.getByLabelText("Revoke API key"));
   expect(calls).not.toContain("DELETE /api/apps/a1/query-key");
   fireEvent.click(await screen.findByRole("button", { name: "Revoke key" }));
 

@@ -133,7 +133,7 @@ it("skips the source map token for non-admins", async () => {
   expect(requested).not.toContain("/api/apps/a1/source-map-token");
 });
 
-it("manages the query key of any app for admins only", async () => {
+it("manages the API key of any app for admins only", async () => {
   routes["GET /api/apps/s1"] = { ...app("s1"), platform: "service" };
   routes["GET /api/apps/s1/source-map-token"] = null;
   const open = (id: string) => {
@@ -154,7 +154,7 @@ it("manages the query key of any app for admins only", async () => {
   requested.length = 0;
   open("a1");
   await screen.findByRole("heading", { name: "app a1" });
-  expect(screen.queryByText("Query key")).toBeNull();
+  expect(screen.queryByText("API key")).toBeNull();
   expect(requested).not.toContain("/api/apps/a1/query-key");
 });
 

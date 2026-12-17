@@ -19,7 +19,7 @@ Benemetrics can report its own errors to one of its apps: see [self-tracking.md]
 
 The platform decides what the UI shows: `service` apps get **Log setup** and
 **Metrics setup** tabs; the others get **Releases** and, for admins only, a
-source map token and, on every platform, a query key (non-admins never
+source map token and, on every platform, an API key (non-admins never
 request either). An SDK app's header has two
 tabs on its ingest line: its "Sentry DSN" or its OpenTelemetry URLs (traces and
 metrics, `/api/1/otlp/v1/<signal>?sentry_key=<key>`). A service app's header
@@ -63,10 +63,10 @@ source maps from it. A check pins its platform to the SDK platforms, so a
 service app never has one and takes no source maps; rotating a service
 app's token is a 400.
 
-### Query key
+### API key
 
-Any app can have one **query key**, which lets a script read that app's metrics,
-crash-free figures and releases ([query keys](query-keys.md)). It is created, rotated and revoked by
+Any app can have one **API key**, which lets a script read that app's metrics,
+crash-free figures and releases ([API keys](api-keys.md)). It is created, rotated and revoked by
 administrators (`/api/apps/:appId/query-key`); only its SHA-256 hash and prefix
 are stored, and the key itself is shown once. A rotation or revocation applies
 at once; the key of a deleted app may answer until its cache entry expires, up

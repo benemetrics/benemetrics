@@ -1,11 +1,11 @@
-# Query keys
+# API keys
 
-An app's **query key** lets scripts, notebooks and other tools read that app's
+An app's **API key** lets scripts, notebooks and other tools read that app's
 metrics without a signed-in user. Admins manage the key on the app's page.
 
 ## Managing the key
 
-A query key belongs to one app and can read nothing else. It is created and
+An API key belongs to one app and can read nothing else. It is created and
 revoked by administrators, like the source map upload token ([apps](apps.md)).
 
 | Route                                    | Who    | Does                                                                         |
@@ -22,7 +22,7 @@ the key of a deleted app or project may still answer until that expires, as the
 app's ingest key does ([projects](projects.md)); `lastUsedAt` is current to
 within the same 300 s.
 
-On the app's page, admins see a **Query key** panel for every app (any platform),
+On the app's page, admins see a **API key** panel for every app (any platform),
 below the source map token: the key's prefix and when it was last used, **Create
 key** when there is none, and rotate and revoke buttons (each asks first). A new
 key is shown once, with a copy button, and disappears when dismissed or when

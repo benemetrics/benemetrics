@@ -17,6 +17,14 @@ the tokens and returns where the page goes next, and `main.tsx` moves there
 after the first commit. Replacing the URL before hydration would make the
 first client render differ from the server's HTML.
 
+The server cannot know the session, so with sign-in configured an inline
+script in the `<head>` (`frontend/server.tsx`) sets the page `visibility:
+hidden` when session storage holds no token or one that expires within 30 s, and `main.tsx` shows it again
+once `bootstrapOidc()` settles. When that call answers `null` the browser is
+leaving for the provider: nothing hydrates and the page is never shown. A
+provider error (`?auth_error=1`) answers `undefined`, so the app renders
+instead of looping. A `<noscript>` rule shows the page when scripts are off.
+
 Signing out clears those tokens and sends the browser to the provider's
 `end_session_endpoint` with the ID token as `id_token_hint` and the app's root
 as `post_logout_redirect_uri`, so the provider's own session ends too; the OIDC
@@ -49,6 +57,11 @@ flow (projects, apps, issues, events, performance) stay in the entry: a lazy
 page would wait for the page's own script until the router has rendered. The
 log setup page brings the regex engine (`rregex`, a 1.2 MB wasm file) with it,
 so no other page loads it.
+
+The header's Settings gear shows for admins only, and `/settings/*` sends any
+other signed-in user to the projects page (the guard waits for a signed-in
+user, since the server render and the first hydration pass know none). The
+backend's settings routes are admin-only regardless.
 
 The header has a sun/moon button that switches between the light and dark
 themes. The dark theme is the `.dark` class on `<html>`, which swaps the colour

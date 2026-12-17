@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { BellRing, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { connectionComplete } from "shared/alert-connections";
 import { Btn, Pill } from "@/components/ui-kit";
@@ -132,6 +132,7 @@ export function AlertConnections() {
   return (
     <section className="space-y-4">
       <div className="flex items-center gap-3">
+        <BellRing className="h-5 w-5 text-muted-foreground" />
         <h2 className="font-semibold">Alert connections</h2>
         <Btn
           className="ml-auto"

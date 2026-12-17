@@ -16,7 +16,6 @@ const app = (id: string) => ({
   platform: "frontend",
   publicKey: "k",
   logConfig: null,
-  scrapeConfig: null,
   updatedAt: new Date().toISOString(),
 });
 
@@ -191,4 +190,58 @@ it("hands the project it already loaded to the project page through the breadcru
   fireEvent.click(await screen.findByRole("link", { name: "project" }));
   await screen.findByText("project page");
   expect(router.state.location.state).toEqual(routes["GET /api/projects/p"]);
+});
+
+it("switches an SDK app's ingest line between the Sentry DSN and the OpenTelemetry URL", async () => {
+  const router = createMemoryRouter(
+    [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
+    { initialEntries: ["/projects/p/apps/a1"] },
+  );
+  render(<RouterProvider router={router} />);
+  await screen.findByRole("heading", { name: "app a1" });
+  expect(screen.getByLabelText("Copy DSN").textContent).toContain("http://k@localhost/1");
+
+  fireEvent.click(screen.getByRole("tab", { name: "OpenTelemetry" }));
+  expect(screen.getByLabelText("Copy OTLP traces URL").textContent).toContain(
+    "http://localhost/api/1/otlp/v1/traces?sentry_key=k",
+  );
+  expect(screen.getByLabelText("Copy OTLP metrics URL").textContent).toContain(
+    "http://localhost/api/1/otlp/v1/metrics?sentry_key=k",
+  );
+  expect(screen.queryByLabelText("Copy DSN")).toBeNull();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Sentry DSN" }));
+  expect(screen.getByLabelText("Copy DSN")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("tab", { name: "OpenTelemetry" }));
+  await act(() => router.navigate("/projects/p/apps/a2"));
+  await screen.findByRole("heading", { name: "app a2" });
+  expect(screen.getByLabelText("Copy DSN")).toBeTruthy();
+});
+
+it("shows a service app the three OpenTelemetry URLs, without tabs or a log URL", async () => {
+  routes["GET /api/apps/s1"] = { ...app("s1"), platform: "service" };
+  const router = createMemoryRouter(
+    [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
+    { initialEntries: ["/projects/p/apps/s1"] },
+  );
+  render(<RouterProvider router={router} />);
+  await screen.findByRole("heading", { name: "app s1" });
+  expect(screen.queryByRole("tab")).toBeNull();
+  expect(screen.queryByLabelText("Copy Log ingest URL")).toBeNull();
+  for (const signal of ["traces", "metrics", "logs"])
+    expect(screen.getByLabelText(`Copy OTLP ${signal} URL`).textContent).toContain(
+      `http://localhost/api/1/otlp/v1/${signal}?sentry_key=k`,
+    );
+});
+
+it("gives an SDK app no OTLP logs URL", async () => {
+  const router = createMemoryRouter(
+    [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
+    { initialEntries: ["/projects/p/apps/a1"] },
+  );
+  render(<RouterProvider router={router} />);
+  await screen.findByRole("heading", { name: "app a1" });
+  fireEvent.click(screen.getByRole("tab", { name: "OpenTelemetry" }));
+  expect(screen.queryByLabelText("Copy OTLP logs URL")).toBeNull();
 });

@@ -7,7 +7,6 @@ import { setBucketTtlWhenReady } from "./s3-ttl";
 import { join } from "node:path";
 import { renderPage } from "../frontend/server";
 import { startAlertSweeper } from "./alerting/sweeper";
-import { startMetricsScraper } from "./domain/prometheus";
 import { issueDAO } from "db/dao/issues";
 import { permissionRuleDAO } from "db/dao/permissions/rules";
 import { forget, keys } from "./cache";
@@ -80,7 +79,6 @@ if (import.meta.main) {
           console.error(`[s3] Failed to set the bucket lifecycle: ${error}`);
       });
     startAlertSweeper();
-    startMetricsScraper();
 
     Bun.cron(process.env.ISSUE_CLEANUP_CRON ?? "0 3 * * *", async () => {
       try {

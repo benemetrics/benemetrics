@@ -36,3 +36,38 @@ test("renders no self-tracking tag when the DSN is unset", async () => {
   const html = await (await renderPage("http://localhost/overview", {})).text();
   expect(html).not.toContain("SENTRY_DSN_FRONTEND");
 });
+
+const hideScript = async (env: Record<string, string>) =>
+  /<script>([^<]*benemetrics\.credential[^<]*)<\/script>/.exec(
+    await (await renderPage("http://localhost/overview", env)).text(),
+  )?.[1];
+
+const runHideScript = (script: string, token: string | null, expires: number | null = null) => {
+  const root = { style: { visibility: "" } };
+  new Function("document", "sessionStorage", script)(
+    { documentElement: root },
+    { getItem: (key: string) => (key === "benemetrics.credential" ? token : expires === null ? null : String(expires)) },
+  );
+  return root.style.visibility;
+};
+
+test("hides the page until the session is known when sign-in is configured", async () => {
+  const script = await hideScript({ OIDC_ISSUER: "https://idp.test", OIDC_CLIENT_ID: "client" });
+  expect(script).toBeDefined();
+  expect(runHideScript(script!, null)).toBe("hidden");
+  expect(runHideScript(script!, "h.p.s")).toBe("");
+  expect(runHideScript(script!, "h.p.s", Date.now() + 3_600_000)).toBe("");
+  expect(runHideScript(script!, "h.p.s", Date.now() - 1000)).toBe("hidden");
+});
+
+test("never hides the page when sign-in is not configured", async () => {
+  expect(await hideScript({})).toBeUndefined();
+  expect(await hideScript({ OIDC_ISSUER: "https://idp.test" })).toBeUndefined();
+});
+
+test("shows the page again when scripts are off", async () => {
+  const html = await (
+    await renderPage("http://localhost/overview", { OIDC_ISSUER: "https://idp.test", OIDC_CLIENT_ID: "client" })
+  ).text();
+  expect(html).toContain("<noscript><style>html{visibility:visible!important}</style></noscript>");
+});

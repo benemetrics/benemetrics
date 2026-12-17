@@ -13,7 +13,7 @@ import {
 import { sql, type SQL } from "drizzle-orm/sql";
 import { eq } from "drizzle-orm";
 import { isoTimestamp } from "./timestamps";
-import type { LogConfig, Platform, ScrapeConfig } from "shared/apps";
+import type { LogConfig, Platform } from "shared/apps";
 import { projects } from "./project";
 
 export const apps = pgTable(
@@ -63,8 +63,6 @@ export const appServices = pgTable(
     appId: uuid("app_id").primaryKey(),
     platform: text("platform").notNull().default("service"),
     logConfig: jsonb("log_config").$type<LogConfig>(),
-    scrapeConfig: jsonb("scrape_config").$type<ScrapeConfig>(),
-    scrapedAt: isoTimestamp("scraped_at"),
   },
   (t) => [
     foreignKey({
@@ -119,7 +117,6 @@ export const appKeyFields = {
 
 export const appServiceFields = {
   logConfig: appServices.logConfig,
-  scrapeConfig: appServices.scrapeConfig,
 };
 
 export type AppInsert = typeof apps.$inferInsert;

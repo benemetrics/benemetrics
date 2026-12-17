@@ -26,6 +26,7 @@ it("shows the sign out icon on hover, and a tap on the avatar toggles it", () =>
   expect(avatar.textContent).toBe("AL");
   expect(avatar.getAttribute("aria-expanded")).toBe("false");
   expect(signOut.className).toContain("group-hover:w-7");
+  expect(signOut.className).not.toContain("destructive");
   expect(signOut.className).toContain("w-0");
 
   fireEvent.click(avatar);

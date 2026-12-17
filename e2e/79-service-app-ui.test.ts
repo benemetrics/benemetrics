@@ -12,7 +12,6 @@ import {
   bodyText,
   clickText,
   fillPlaceholder,
-  setControlValue,
   waitForTextInUI,
 } from "./ui-helpers";
 
@@ -78,17 +77,16 @@ describe("Service app UI", () => {
       (href) => href.includes("/apps/"),
       20000,
     );
-    await waitForTextInUI(view, "Log ingest URL");
+    await waitForTextInUI(view, "OTLP logs URL");
 
     const ingestUrl = (await view.evaluate(`(() => {
       const button = Array.from(document.querySelectorAll("button"))
-        .find((el) => (el.innerText || "").includes("Log ingest URL"));
+        .find((el) => (el.innerText || "").includes("OTLP logs URL"));
       const match = (button?.innerText || "").match(/https?:\\/\\/\\S+/);
       return match ? match[0] : "";
     })()`)) as string;
-    expect(ingestUrl).toContain("@");
-    const dsn = new URL(ingestUrl);
-    publicKey = decodeURIComponent(dsn.username);
+    publicKey = new URL(ingestUrl).searchParams.get("sentry_key") ?? "";
+    expect(publicKey).not.toBe("");
     appUrl = navigated;
     appId = new URL(appUrl).pathname.split("/").pop()!;
 
@@ -134,7 +132,7 @@ describe("Service app UI", () => {
 
   it("shows the service-only setup tabs and hides Releases", async () => {
     await view.navigate(appUrl);
-    const body = await waitForTextInUI(view, "Log ingest URL");
+    const body = await waitForTextInUI(view, "OTLP logs URL");
     expect(body).toContain("Log setup");
     expect(body).toContain("Metrics setup");
     expect(body).not.toContain("Releases");
@@ -155,42 +153,9 @@ describe("Service app UI", () => {
     expect(body).not.toContain(INFO_MESSAGE);
   }, 30000);
 
-  it("saves the metrics target from the UI and keeps it", async () => {
+  it("shows how to push metrics", async () => {
     await view.navigate(`${appUrl}/metrics-setup`);
-    await waitForTextInUI(view, "Scrape target");
-    expect(
-      await fillPlaceholder(
-        view,
-        "http://host:9090/metrics",
-        "http://localhost:9/metrics",
-      ),
-    ).toBe(true);
-    expect(
-      await setControlValue(
-        view,
-        'input[aria-label="Scrape frequency in seconds"]',
-        "60",
-      ),
-    ).toBe(true);
-    expect(
-      await setControlValue(
-        view,
-        'textarea[aria-label="Metric name prefixes"]',
-        "checkout_",
-      ),
-    ).toBe(true);
-    expect(await clickText(view, "Save")).toBe(true);
-    await waitForTextInUI(view, "Scrape target saved");
-
-    await view.navigate(`${appUrl}/metrics-setup`);
-    await waitForTextInUI(view, "Scrape target");
-    const saved = await view.evaluate(`(() => ({
-      url: document.querySelector('input[aria-label="Scrape URL"]')?.value ?? "",
-      frequency: document.querySelector('input[aria-label="Scrape frequency in seconds"]')?.value ?? "",
-    }))()`);
-    expect(saved).toEqual({
-      url: "http://localhost:9/metrics",
-      frequency: "60",
-    });
+    const body = await waitForTextInUI(view, "Push metrics");
+    expect(body).toContain(`/api/1/metrics?sentry_key=${publicKey}`);
   }, 60000);
 });

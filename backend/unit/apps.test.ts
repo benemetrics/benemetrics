@@ -27,11 +27,6 @@ const logConfig = {
   unmapped: "drop",
   version: 1,
 };
-const scrapeConfig = {
-  url: "https://metrics.example.com/metrics",
-  frequency: 60,
-  prefixes: [],
-};
 const reach = (writable = true) =>
   spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable });
 const reachProject = () =>
@@ -193,7 +188,7 @@ describe("app routes", () => {
       );
   });
 
-  it("bounds a service setup to 100 log mappings or scrape prefixes (400)", async () => {
+  it("bounds a log setup to 100 mappings (400)", async () => {
     signIn();
     reach();
     spyOn(appServiceDAO, "set").mockResolvedValue({ publicKey } as never);
@@ -205,19 +200,13 @@ describe("app routes", () => {
         source: "msg",
       })),
     });
-    const prefixes = (count: number) => ({
-      ...scrapeConfig,
-      prefixes: Array.from({ length: count }, (_, i) => `p${i}`),
-    });
 
-    for (const [path, body, status] of [
-      ["log-config", mappings(100), 200],
-      ["log-config", mappings(101), 400],
-      ["scrape-config", prefixes(100), 200],
-      ["scrape-config", prefixes(101), 400],
+    for (const [body, status] of [
+      [mappings(100), 200],
+      [mappings(101), 400],
     ] as const)
       expect(
-        (await call("PUT", `/api/apps/${appId}/${path}`, body)).status,
+        (await call("PUT", `/api/apps/${appId}/log-config`, body)).status,
       ).toBe(status);
   });
 
@@ -259,7 +248,6 @@ describe("app routes", () => {
     reach();
     const set = spyOn(appServiceDAO, "set").mockResolvedValue({
       logConfig,
-      scrapeConfig: null,
       publicKey,
     } as never);
     const forget = spyOn(cache, "forget");
@@ -271,7 +259,7 @@ describe("app routes", () => {
     });
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ logConfig, scrapeConfig: null });
+    expect(await response.json()).toEqual({ logConfig });
     expect(set.mock.calls[0]![1].logConfig!.regex).toContain("(?<msg>");
     expect(forget).toHaveBeenCalledWith(cache.keys.apps.byPublicKey(publicKey));
   });
@@ -308,59 +296,6 @@ describe("app routes", () => {
     expect(
       (await call("PUT", `/api/apps/${appId}/log-config`, logConfig)).status,
     ).toBe(409);
-    expect(
-      (await call("PUT", `/api/apps/${appId}/scrape-config`, scrapeConfig))
-        .status,
-    ).toBe(409);
-  });
-
-  it("saves a scrape target as never scraped, and clears it", async () => {
-    signIn();
-    reach();
-    const set = spyOn(appServiceDAO, "set").mockResolvedValue({
-      logConfig: null,
-      scrapeConfig,
-      publicKey,
-    } as never);
-    const clear = spyOn(appServiceDAO, "clearScrapeConfig").mockResolvedValue(
-      [] as never,
-    );
-
-    const saved = await call(
-      "PUT",
-      `/api/apps/${appId}/scrape-config`,
-      scrapeConfig,
-    );
-    expect(await saved.json()).toEqual({ logConfig: null, scrapeConfig });
-    expect(set).toHaveBeenCalledWith(appId, { scrapeConfig, scrapedAt: null });
-    expect(
-      (await call("DELETE", `/api/apps/${appId}/scrape-config`)).status,
-    ).toBe(200);
-    expect(clear).toHaveBeenCalledWith(appId);
-  });
-
-  it("rejects a malformed or disallowed scrape target (400)", async () => {
-    signIn();
-    reach();
-    const set = spyOn(appServiceDAO, "set");
-
-    for (const body of [
-      { url: "http://" },
-      { url: "https:///metrics" },
-      { url: "http://169.254.169.254/latest/meta-data" },
-      { frequency: 30 },
-      { frequency: 7200 },
-      { frequency: 60.5 },
-    ])
-      expect(
-        (
-          await call("PUT", `/api/apps/${appId}/scrape-config`, {
-            ...scrapeConfig,
-            ...body,
-          })
-        ).status,
-      ).toBe(400);
-    expect(set).not.toHaveBeenCalled();
   });
 
   it("deletes an app, its purge due in an hour if asked, forgetting its keys", async () => {

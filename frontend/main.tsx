@@ -18,6 +18,8 @@ function Continue({ to }: { to: string }) {
 }
 
 void bootstrapOidc().then((destination) => {
+  if (destination === null) return;
+  document.documentElement.style.visibility = "";
   hydrateRoot(document.getElementById("root")!,
     <React.StrictMode>
       <Sentry.ErrorBoundary>

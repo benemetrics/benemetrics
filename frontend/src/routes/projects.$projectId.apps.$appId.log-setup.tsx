@@ -71,7 +71,7 @@ export default function LogSetupPage() {
       <title>{`${app.name} · Log setup — benemetrics`}</title>
       {!app.logConfig && (
         <p className="mb-4 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-          No log mapping saved yet — logs need a mapping. Metrics need a target:{" "}
+          No log mapping saved yet — logs need a mapping. Metrics are pushed:{" "}
           <Link
             to="/projects/$projectId/apps/$appId/metrics-setup"
             params={params}

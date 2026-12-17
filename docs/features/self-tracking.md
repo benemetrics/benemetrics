@@ -1,0 +1,90 @@
+# Self-tracking
+
+Benemetrics can report its own errors and performance traces to one of its own
+apps, so a failing deployment shows up in the issues list like any other
+service. It is off until a DSN is set: with no variable, the SDK is never
+initialised and nothing is sent.
+
+## Setup
+
+Create two apps in the UI, a `backend` app and a `frontend` app, and put their
+DSNs in the environment:
+
+| Variable              | Read by                  | Reports                                              |
+| --------------------- | ------------------------ | ---------------------------------------------------- |
+| `SENTRY_DSN`          | The API and the consumer | Backend errors, and traces of UI-facing `/api` calls |
+| `SENTRY_DSN_FRONTEND` | The API, at page request | The browser's errors and traces                      |
+
+The API renders `SENTRY_DSN_FRONTEND` into the page as a `<meta data-oidc>`
+tag, like the OIDC settings, so one image serves any deployment. The browser
+initialises `@sentry/react` only when the tag is present. The server render
+never initialises it. Helm sets them with `selfTracking.dsn` and
+`selfTracking.frontendDsn` (the consumer receives only the first); Docker
+Compose reads the same variable names.
+
+The frontend app's allowed origins must include the UI's own origin, or the
+browser's reports are refused (see Sending data in [apps.md](apps.md)).
+
+## What is reported
+
+Errors, to the backend app:
+
+- A 5xx response of the API (a thrown error, a failed NATS publish, or a
+  handler that answers 500 or more).
+- Uncaught exceptions and unhandled rejections of the process, which then
+  exits as before.
+- Background failures: a job that fails (each attempt), a failed lease
+  renewal, a job worker that has to restart, an event the consumer could not
+  apply, a threshold rule or a whole alert sweep that fails, a failed metrics
+  scrape sweep, a failed symbolication, a replay written inline after a storage
+  failure, a failed flag exposure publish, a failed issue cleanup, and a boot
+  failure.
+
+Not reported, because it is a condition of the data and not a defect: an
+unparsable event, a notification a channel refused (it is retried), a scrape
+target that is down, 4xx answers, and the retries while NATS is reconnecting.
+
+Traces, only for the UI-facing `/api` routes: one transaction per request,
+named by its route (`GET /api/apps/:appId/events`, never an id). The browser's
+pageload and navigations are in the same trace, because the SPA sends
+`sentry-trace` on same-origin `/api` calls only. Inside a transaction, child
+spans:
+
+| Work                         | `op`             | Name and data                                        |
+| ---------------------------- | ---------------- | ---------------------------------------------------- |
+| Postgres query               | `db`             | `db.system=postgresql`                               |
+| Postgres transaction         | `db.transaction` | its queries are nested under it                      |
+| ClickHouse query or insert   | `db`             | `db.system=clickhouse`; each retry attempt           |
+| Redis cache read             | `cache.get`      | `cache.key` (the cached tree), `cache.hit`           |
+| NATS publish                 | `queue.publish`  | `publish <first subject segment>`, `messaging.system=nats` |
+| S3 call                      | `storage`        | `S3 <method>`, `storage.system=s3`                   |
+
+No UI-facing route publishes to NATS today, so a NATS span appears only when a
+request awaits a publish.
+
+Deliberately not traced: ingestion, source-map upload, flag evaluation, assets
+and the consumer. Ingestion is the route that carries the reports, so tracing
+it would make every report create another one.
+
+## Implementation notes
+
+- The backend uses its own client and scope (`backend/observability.ts`), never
+  the global SDK, so an app that calls `Sentry.init` itself, as the E2E files
+  do, does not collide with it.
+- Requests are wrapped with Elysia's `.wrap()` (`backend/request-tracing.ts`),
+  which is not documented public API (the official `@elysiajs/opentelemetry`
+  uses it too). An Elysia upgrade could change it: the request tracing tests
+  and E2E file `90-self-tracking` fail first.
+- Blind spot: reports travel through the same ingestion this reports on. If
+  ingestion is down, the errors that explain why are lost with it. Watch the
+  process logs, which keep every message the reports are made from.
+
+## E2E
+
+`bun run test:e2e` starts an in-process capture listener and points both DSNs at
+it (`e2e/self-tracking.ts`), so nothing depends on a seeded app. Each test file
+fails if the backend reported an error nobody claimed: a test that provokes an
+error on purpose claims it with `claimErrors(/message/, count)`. When the run
+ends, `e2e/self-tracking-report.ts` prints the count, p50 and p95 of the
+transactions and of each span kind. There are no thresholds: the numbers are
+for reading.

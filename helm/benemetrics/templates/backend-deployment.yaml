@@ -177,6 +177,14 @@ spec:
               value: {{ .Values.oidc.adminGroup | quote }}
             - name: OIDC_GROUPS_CLAIM
               value: {{ .Values.oidc.groupsClaim | quote }}
+            {{- with .Values.selfTracking.dsn }}
+            - name: SENTRY_DSN
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.selfTracking.frontendDsn }}
+            - name: SENTRY_DSN_FRONTEND
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.backend.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

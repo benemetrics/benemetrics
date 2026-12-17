@@ -27,6 +27,14 @@ oidc:
   adminGroup: admin
   groupsClaim: groups
 
+# Benemetrics reporting its own errors and traces to one of its apps (see
+# docs/features/self-tracking.md). `dsn` is the DSN of a backend app, for the
+# API and the consumer; `frontendDsn` the DSN of a frontend app, rendered into
+# the pages the API serves. Empty: nothing is sent.
+selfTracking:
+  dsn: ""
+  frontendDsn: ""
+
 backend:
   replicaCount: 2
   port: 31337

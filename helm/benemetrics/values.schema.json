@@ -29,6 +29,14 @@
       },
       "required": ["issuer", "clientId"]
     },
+    "selfTracking": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dsn": { "type": "string" },
+        "frontendDsn": { "type": "string" }
+      }
+    },
     "backend": {
       "type": "object",
       "additionalProperties": false,

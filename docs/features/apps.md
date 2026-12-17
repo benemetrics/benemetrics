@@ -5,6 +5,8 @@ a mobile app, or a log/metrics source. It belongs to exactly one project, and
 everything it sends (events, issues, metrics, replays, alert rules) is scoped
 to it.
 
+Benemetrics can report its own errors to one of its apps: see [self-tracking.md](self-tracking.md).
+
 ## What an app is
 
 | Field       | Notes                                                                                  |

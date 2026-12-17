@@ -55,13 +55,14 @@ export async function chUserQuery(
   });
   try {
     const result = await queryClient.query({
-      query: sql,
+      query: `SELECT * FROM (${sql}\n) LIMIT 201`,
       format: "JSON",
       query_id: crypto.randomUUID(),
       clickhouse_settings: {
         SQL_project: scope.projectId,
         SQL_app: scope.appId,
         readonly: "1",
+        wait_end_of_query: 1,
       },
     });
     return await result.json<Record<string, unknown>>();

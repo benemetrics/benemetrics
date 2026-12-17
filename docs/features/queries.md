@@ -38,13 +38,19 @@ curl -X POST https://benemetrics.example.com/api/query \
 | 400    | `sql` missing, empty or over 8192 characters, or ClickHouse rejected the statement: `{ error }` is its message |
 | 401    | No `Authorization: ApiKey <key>` header (the scheme is case-insensitive), or an unknown or revoked key |
 
-- **One statement, `SELECT` only.** Writes, DDL, `SET`, `KILL` and several
-  statements are refused by ClickHouse (400). A `FORMAT` clause is refused too.
+- **One `SELECT` statement.** The backend runs it as
+  `SELECT * FROM (<your SQL>) LIMIT 201`, so anything that is not a single
+  `SELECT` (writes, DDL, `SET`, `KILL`, `SHOW`, `DESCRIBE`, `EXPLAIN`, a
+  `FORMAT` clause, several statements) is a syntax error (400).
 - **At most 200 rows.** `truncated` is `true` when more existed. 64-bit integers
-  are JSON numbers.
+  are JSON numbers, so a value above 2^53 loses precision: cast it to a string
+  (`toString(x)`) when exactness matters.
 - **Limits.** A query stops after 10 seconds, 100 million rows read, 10 GB read
-  or 1 GB of memory (400 with ClickHouse's message). They are set on the
-  ClickHouse user and the SQL cannot raise them.
+  or 1 GB of memory, and a result over about 10 MB is refused (400 with
+  ClickHouse's message). They are set on the ClickHouse user, and a `SETTINGS`
+  clause in the SQL cannot change them or the scope. The reply is complete
+  before it is sent, so an error that happens after the first rows is a normal
+  400, not a half answer.
 - **What it can read.** Only the rows of the key's app, in three tables:
   - `benemetrics_events`: `id`, `projectId`, `appId`, `envelopeHeader` and
     `envelopeItems` (the stored envelope as JSON text, readable with
@@ -76,9 +82,11 @@ ClickHouse applies the policy to every reference to the table (subqueries,
 `UNION`, joins, aliases, `FINAL`) and uses it to read only that app's part of
 the primary key. With `readonly=1` the SQL cannot change the settings, so
 `SETTINGS SQL_app = '...'` is refused. A request that omits `readonly=1` or a
-scope setting reads no rows or fails. Every other table, `system.*` tables and
-the `file`, `url`, `remote`, `s3` and database table functions are refused to
-that user.
+scope setting reads no rows or fails. Every other table is refused to that user,
+and so are the `file`, `url`, `remote`, `s3` and database table functions and the
+`system` tables that hold queries, users and policies. Server metadata such as
+`system.settings`, `system.functions` and `system.columns` is readable; it holds
+no app's data.
 
 The backend creates and updates the user, its profile (the limits), the grants
 and the policies each time it starts (`clickhouse/migrations/reconcile-query-user.ts`),

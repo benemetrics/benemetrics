@@ -350,9 +350,9 @@ describe("the restricted query user", () => {
       "max_bytes_to_read = 10000000000",
       "max_memory_usage = 1000000000",
       "max_threads = 4",
-      "max_result_rows = 200",
+      "max_result_rows = 201",
       "max_result_bytes = 10000000",
-      "result_overflow_mode = 'break'",
+      "result_overflow_mode = 'throw'",
     ])
       expect(profile).toContain(cap);
     expect(profile).not.toContain("readonly");

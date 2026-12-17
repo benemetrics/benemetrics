@@ -10,7 +10,7 @@ export async function reconcileQueryUser(db: MigrationDb): Promise<void> {
   const identified = `IDENTIFIED WITH sha256_password BY ${sqlString(queryConfig.password)} SETTINGS PROFILE '${user}'`;
   try {
     await db.command(
-      `CREATE SETTINGS PROFILE OR REPLACE ${user} SETTINGS max_execution_time = 10, max_rows_to_read = 100000000, max_bytes_to_read = 10000000000, max_memory_usage = 1000000000, max_threads = 4, max_result_rows = 200, max_result_bytes = 10000000, result_overflow_mode = 'break'`,
+      `CREATE SETTINGS PROFILE OR REPLACE ${user} SETTINGS max_execution_time = 10, max_rows_to_read = 100000000, max_bytes_to_read = 10000000000, max_memory_usage = 1000000000, max_threads = 4, max_result_rows = 201, max_result_bytes = 10000000, result_overflow_mode = 'throw'`,
     );
     await db.command(`CREATE USER IF NOT EXISTS ${user} ${identified}`);
     await db.command(`ALTER USER ${user} ${identified}`);

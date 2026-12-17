@@ -1,10 +1,3 @@
-/**
- * The SQL endpoint's isolation: a restricted ClickHouse user, row policies
- * on the three app-scoped stores, and the scope sent with every request.
- * Two apps of one project and an app of another project hold data; a query
- * run for the first app must never see the others, whatever it sends.
- */
-
 import { beforeAll, describe, expect, it } from "bun:test";
 import { createClient } from "@clickhouse/client";
 import {
@@ -140,12 +133,26 @@ describe("SQL isolation", () => {
     for (const settings of [
       `SQL_project='${b1.projectId}'`,
       `SQL_app='${a2.appId}'`,
-      "readonly=0",
-      "max_execution_time=1000",
-    ])
-      await expect(run(`SELECT 1 SETTINGS ${settings}`)).rejects.toThrow(
-        UserSqlError,
+      `readonly=0, SQL_app='${a2.appId}'`,
+      `readonly=2, SQL_app='${b1.appId}', SQL_project='${b1.projectId}'`,
+    ]) {
+      const outcome = await run(
+        `SELECT DISTINCT appId FROM benemetrics_metrics SETTINGS ${settings}`,
+      ).then(
+        (result) => result.rows,
+        (error) => (error instanceof UserSqlError ? [] : String(error)),
       );
+      expect(["[]", JSON.stringify([{ appId: a1.appId }])]).toContain(
+        JSON.stringify(outcome),
+      );
+    }
+    for (const settings of [
+      "max_rows_to_read=0",
+      "max_execution_time=0, max_rows_to_read=0, max_bytes_to_read=0",
+    ])
+      await expect(
+        run(`SELECT sum(number) FROM numbers(100000000000) SETTINGS ${settings}`),
+      ).rejects.toThrow(UserSqlError);
   });
 
   it("everything outside the three stores is refused", async () => {
@@ -173,6 +180,9 @@ describe("SQL isolation", () => {
       "SET max_threads = 1",
       "KILL QUERY WHERE 1",
       "SELECT 1; SELECT 2",
+      "SHOW TABLES",
+      "DESCRIBE TABLE benemetrics_metrics",
+      "EXPLAIN SELECT 1",
     ])
       await expect(run(sql)).rejects.toThrow(UserSqlError);
   });
@@ -202,6 +212,29 @@ describe("SQL isolation", () => {
     const few = await run("SELECT number FROM numbers(5)");
     expect(few.rows).toHaveLength(5);
     expect(few.truncated).toBe(false);
+  });
+
+  it("cuts at exactly 200 rows", async () => {
+    const exact = await run("SELECT number FROM numbers(200)");
+    expect(exact.rows).toHaveLength(200);
+    expect(exact.truncated).toBe(false);
+    const over = await run("SELECT number FROM numbers(201)");
+    expect(over.rows).toHaveLength(200);
+    expect(over.truncated).toBe(true);
+  });
+
+  it("refuses a result too large to send instead of buffering it", async () => {
+    await expect(
+      run("SELECT repeat('x', 900000 + number) AS x FROM numbers(50)"),
+    ).rejects.toThrow(UserSqlError);
+  });
+
+  it("an error after rows have started streaming is still a caller error", async () => {
+    await expect(
+      run(
+        "SELECT number FROM numbers(10) UNION ALL SELECT throwIf(sleepEachRow(1) = 0, 'boom') FROM numbers(2)",
+      ),
+    ).rejects.toThrow(UserSqlError);
   });
 
   it("a request without readonly=1, with readonly=2 or without a scope reads nothing", async () => {

@@ -26,6 +26,8 @@ it("parses envelopes posted by an SDK", async () => {
             {
               op: "db",
               description: "select 1",
+              span_id: "c".repeat(16),
+              parent_span_id: "b".repeat(16),
               trace_id: "a".repeat(32),
               start_timestamp: 100.05,
               timestamp: 100.1,
@@ -46,7 +48,14 @@ it("parses envelopes posted by an SDK", async () => {
   expect(transaction?.name).toBe("GET /api/apps/:id");
   expect(transaction?.traceId).toBe("a".repeat(32));
   expect(transaction?.durationMs).toBeCloseTo(250, 0);
-  expect(transaction?.spans[0]).toMatchObject({ op: "db", description: "select 1", traceId: "a".repeat(32) });
+  expect(transaction?.spanId).toBe("b".repeat(16));
+  expect(transaction?.spans[0]).toMatchObject({
+    op: "db",
+    description: "select 1",
+    traceId: "a".repeat(32),
+    spanId: "c".repeat(16),
+    parentSpanId: "b".repeat(16),
+  });
   expect(transaction?.spans[0]?.durationMs).toBeCloseTo(50, 0);
   expect(listener.errors()).toEqual([{ message: "boom", traceId: "a".repeat(32) }]);
 });

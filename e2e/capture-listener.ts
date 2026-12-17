@@ -2,12 +2,15 @@ export type CapturedSpan = {
   op: string;
   description: string;
   traceId: string;
+  spanId: string;
+  parentSpanId?: string;
   durationMs: number;
 };
 
 export type CapturedTransaction = {
   name: string;
   traceId: string;
+  spanId: string;
   durationMs: number;
   status?: string;
   spans: CapturedSpan[];
@@ -47,12 +50,15 @@ export function startCaptureListener(): CaptureListener {
             transactions.push({
               name: payload.transaction,
               traceId: trace?.trace_id,
+              spanId: trace?.span_id,
               durationMs: milliseconds(payload.start_timestamp, payload.timestamp),
               status: trace?.status,
               spans: (payload.spans ?? []).map((span: any) => ({
                 op: span.op,
                 description: span.description,
                 traceId: span.trace_id,
+                spanId: span.span_id,
+                parentSpanId: span.parent_span_id,
                 durationMs: milliseconds(span.start_timestamp, span.timestamp),
               })),
             });

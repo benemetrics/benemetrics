@@ -5,7 +5,7 @@ import { call, signIn } from "./helpers";
 describe("tracker route", () => {
   it("tells any signed-in user which tracker is connected", async () => {
     signIn({ groups: [] });
-    const tracker = { type: "jira" as const, siteUrl: "https://acme.atlassian.net", projectId: "1", issueTypeId: "2" };
+    const tracker = { type: "jira" as const, siteUrl: "https://acme.atlassian.net" };
     spyOn(connectionDAO, "tracker").mockResolvedValue(tracker);
 
     const response = await call("GET", "/api/tracker");

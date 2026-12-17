@@ -18,9 +18,6 @@ const jira = {
   siteUrl: "https://acme.atlassian.net",
   email: "ops@acme.com",
   apiToken: "jira-token",
-  projectId: "10000",
-  projectKey: "OPS",
-  issueTypeId: "10001",
 };
 const jiraRow: ConnectionRow = {
   id,
@@ -30,7 +27,6 @@ const jiraRow: ConnectionRow = {
   secretsConfigured: ["api_token"],
   siteUrl: jira.siteUrl,
   email: jira.email,
-  projectKey: "OPS",
 };
 
 describe("connection routes", () => {
@@ -222,12 +218,12 @@ describe("connection routes", () => {
     expect((await call("POST", "/api/settings/connections", jira)).status).toBe(409);
   });
 
-  it("only takes a plain https atlassian.net site, on create and on both dropdown routes", async () => {
+  it("only takes a plain https atlassian.net site, on create and on edit", async () => {
     signIn({ groups: ["admin"] });
     const check = spyOn(jiraClient, "checkJiraAccess");
-    const projects = spyOn(jiraClient, "listJiraProjects");
-    const types = spyOn(jiraClient, "listJiraIssueTypes");
     const create = spyOn(connectionDAO, "create");
+    const update = spyOn(connectionDAO, "updateJira");
+    const { name: _name, type: _type, ...config } = jira;
 
     for (const siteUrl of [
       "https://acme.atlassian.net@evil.com",
@@ -241,55 +237,9 @@ describe("connection routes", () => {
       "https://atlassian.net",
       "",
     ]) {
-      const access = { siteUrl, email: jira.email, apiToken: jira.apiToken };
       expect((await call("POST", "/api/settings/connections", { ...jira, siteUrl })).status).toBe(400);
-      expect((await call("POST", "/api/settings/connections/jira/projects", access)).status).toBe(400);
-      expect(
-        (await call("POST", "/api/settings/connections/jira/issue-types", { ...access, projectId: "1" })).status,
-      ).toBe(400);
+      expect((await call("PUT", `/api/settings/connections/${id}/jira`, { ...config, siteUrl })).status).toBe(400);
     }
-    for (const spy of [check, projects, types, create]) expect(spy).not.toHaveBeenCalled();
-  });
-
-  it("lists Jira projects and issue types for the form", async () => {
-    signIn({ groups: ["admin"] });
-    const access = { siteUrl: jira.siteUrl, email: jira.email, apiToken: jira.apiToken };
-    spyOn(jiraClient, "listJiraProjects").mockResolvedValue([{ id: "10000", key: "OPS", name: "Ops" }]);
-    const types = spyOn(jiraClient, "listJiraIssueTypes").mockResolvedValue([{ id: "1", name: "Bug" }]);
-
-    const projects = await call("POST", "/api/settings/connections/jira/projects", access);
-    expect(await projects.json()).toEqual([{ id: "10000", key: "OPS", name: "Ops" }]);
-    const issueTypes = await call("POST", "/api/settings/connections/jira/issue-types", {
-      ...access,
-      projectId: "10000",
-    });
-    expect(await issueTypes.json()).toEqual([{ id: "1", name: "Bug" }]);
-    expect(types).toHaveBeenCalledWith(access, "10000");
-  });
-
-  it("answers 400 without Jira's text when Jira fails the dropdown calls", async () => {
-    signIn({ groups: ["admin"] });
-    spyOn(jiraClient, "listJiraProjects").mockRejectedValue(new Error("Jira responded with status 401"));
-    spyOn(jiraClient, "listJiraIssueTypes").mockRejectedValue(new Error("Jira request failed"));
-    const access = { siteUrl: jira.siteUrl, email: jira.email, apiToken: jira.apiToken };
-
-    const projects = await call("POST", "/api/settings/connections/jira/projects", access);
-    expect(projects.status).toBe(400);
-    expect(await projects.text()).not.toContain("status 401");
-    expect(
-      (await call("POST", "/api/settings/connections/jira/issue-types", { ...access, projectId: "1" })).status,
-    ).toBe(400);
-  });
-
-  it("refuses non-admins on the Jira dropdown routes", async () => {
-    signIn({ groups: ["writers"] });
-    const projects = spyOn(jiraClient, "listJiraProjects");
-    const access = { siteUrl: jira.siteUrl, email: jira.email, apiToken: jira.apiToken };
-
-    expect((await call("POST", "/api/settings/connections/jira/projects", access)).status).toBe(403);
-    expect(
-      (await call("POST", "/api/settings/connections/jira/issue-types", { ...access, projectId: "1" })).status,
-    ).toBe(403);
-    expect(projects).not.toHaveBeenCalled();
+    for (const spy of [check, create, update]) expect(spy).not.toHaveBeenCalled();
   });
 });

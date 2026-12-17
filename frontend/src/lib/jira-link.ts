@@ -12,7 +12,7 @@ const row = (cells: string[]) => `|${cells.map((cell) => cell || " ").join("|")}
 export function jiraNewIssueUrl(
   issue: Issue,
   issueUrl: string,
-  jira: { siteUrl: string; projectId: string; issueTypeId: string },
+  jira: { siteUrl: string },
   breakdowns: TagBreakdown[] = [],
 ): string {
   const facts = [
@@ -46,8 +46,6 @@ export function jiraNewIssueUrl(
   const summary = Array.from(`${issue.type}: ${issue.message}`).slice(0, 200);
   const build = () =>
     `${jira.siteUrl}/secure/CreateIssueDetails!init.jspa?${new URLSearchParams({
-      pid: jira.projectId,
-      issuetype: jira.issueTypeId,
       summary: summary.join(""),
       description: blocks.join("\n\n"),
     })}`;

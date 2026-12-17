@@ -22,10 +22,6 @@ export function JiraConnectionForm({
   const [site, setSite] = useState(connection?.siteUrl ?? "");
   const [email, setEmail] = useState(connection?.email ?? "");
   const [apiToken, setApiToken] = useState("");
-  const [projects, setProjects] = useState<{ id: string; key: string; name: string }[]>([]);
-  const [issueTypes, setIssueTypes] = useState<{ id: string; name: string }[]>([]);
-  const [projectId, setProjectId] = useState("");
-  const [issueTypeId, setIssueTypeId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [removing, setRemoving] = useState(false);
@@ -35,15 +31,6 @@ export function JiraConnectionForm({
     .toLowerCase()
     .replace(/\/+$/, "");
   const access = { siteUrl, email: email.trim(), apiToken: apiToken.trim() };
-  const project = projects.find((candidate) => candidate.id === projectId);
-
-  const edit = (change: () => void) => {
-    change();
-    setProjects([]);
-    setIssueTypes([]);
-    setProjectId("");
-    setIssueTypeId("");
-  };
 
   const attempt = async (run: () => Promise<void>, fallback: string) => {
     setError("");
@@ -57,30 +44,17 @@ export function JiraConnectionForm({
     }
   };
 
-  const loadProjects = () =>
-    attempt(async () => {
-      setProjects(await call(client.api.settings.connections.jira.projects.post(access)));
-    }, "Unable to load the projects.");
-
-  const chooseProject = (id: string) =>
-    attempt(async () => {
-      setProjectId(id);
-      setIssueTypeId("");
-      setIssueTypes(await call(client.api.settings.connections.jira["issue-types"].post({ ...access, projectId: id })));
-    }, "Unable to load the issue types.");
-
   const save = () =>
     attempt(async () => {
-      const config = { ...access, projectId, projectKey: project!.key, issueTypeId };
-      if (connection) await call(client.api.settings.connections({ id: connection.id }).jira.put(config));
+      if (connection) await call(client.api.settings.connections({ id: connection.id }).jira.put(access));
       else {
         if (other) await call(client.api.settings.connections({ id: other.id }).delete());
-        await call(client.api.settings.connections.post({ name: "Jira", type: "jira", ...config })).catch((cause) => {
+        await call(client.api.settings.connections.post({ name: "Jira", type: "jira", ...access })).catch((cause) => {
           if (other) reload();
           throw cause;
         });
       }
-      edit(() => setApiToken(""));
+      setApiToken("");
       toast.success(connection ? "Jira connection updated" : "Jira connected");
       reload();
     }, "Unable to save the Jira connection.");
@@ -99,8 +73,8 @@ export function JiraConnectionForm({
   return (
     <div className="space-y-6">
       <p className="max-w-lg text-sm text-muted-foreground">
-        With a Jira Cloud site and an API token, an issue page offers Create in Jira, prefilled for the project
-        and issue type you pick, and finds the ticket already created for it. The token is never shown again.
+        With a Jira Cloud site and an API token, an issue page offers Create in Jira, prefilled with the
+        issue, and finds the ticket already created for it. You choose the Jira project when you create it. The token is never shown again.
         Create it from a dedicated Atlassian account: a token acts as the person who made it.
       </p>
       <dl className="max-w-lg space-y-3 border-y py-4 text-sm">
@@ -117,10 +91,6 @@ export function JiraConnectionForm({
             <div className="flex justify-between gap-4">
               <dt className="text-muted-foreground">Account</dt>
               <dd>{connection.email}</dd>
-            </div>
-            <div className="flex justify-between gap-4">
-              <dt className="text-muted-foreground">Project</dt>
-              <dd>{connection.projectKey}</dd>
             </div>
           </>
         )}
@@ -140,7 +110,7 @@ export function JiraConnectionForm({
           id="jira-site"
           placeholder="yourteam.atlassian.net"
           value={site}
-          onChange={(e) => edit(() => setSite(e.target.value))}
+          onChange={(e) => setSite(e.target.value)}
           className={inputClass}
         />
         <label htmlFor="jira-email" className="block text-sm font-medium">
@@ -150,7 +120,7 @@ export function JiraConnectionForm({
           id="jira-email"
           type="email"
           value={email}
-          onChange={(e) => edit(() => setEmail(e.target.value))}
+          onChange={(e) => setEmail(e.target.value)}
           className={inputClass}
         />
         <label htmlFor="jira-token" className="block text-sm font-medium">
@@ -161,67 +131,16 @@ export function JiraConnectionForm({
           type="password"
           autoComplete="off"
           value={apiToken}
-          onChange={(e) => edit(() => setApiToken(e.target.value))}
+          onChange={(e) => setApiToken(e.target.value)}
           className={`${inputClass} font-mono`}
         />
-        <Btn
-          type="button"
-          disabled={busy || !site.trim() || !email.trim() || !apiToken.trim()}
-          onClick={() => void loadProjects()}
-        >
-          Load projects
-        </Btn>
-        {projects.length > 0 && (
-          <>
-            <label htmlFor="jira-project" className="block text-sm font-medium">
-              Project
-            </label>
-            <select
-              id="jira-project"
-              value={projectId}
-              onChange={(e) => void chooseProject(e.target.value)}
-              className={inputClass}
-            >
-              <option value="" disabled>
-                Choose a project
-              </option>
-              {projects.map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>
-                  {candidate.key} — {candidate.name}
-                </option>
-              ))}
-            </select>
-          </>
-        )}
-        {issueTypes.length > 0 && (
-          <>
-            <label htmlFor="jira-issue-type" className="block text-sm font-medium">
-              Issue type
-            </label>
-            <select
-              id="jira-issue-type"
-              value={issueTypeId}
-              onChange={(e) => setIssueTypeId(e.target.value)}
-              className={inputClass}
-            >
-              <option value="" disabled>
-                Choose an issue type
-              </option>
-              {issueTypes.map((type) => (
-                <option key={type.id} value={type.id}>
-                  {type.name}
-                </option>
-              ))}
-            </select>
-          </>
-        )}
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}
           </p>
         )}
         <div className="flex gap-2">
-          <Btn type="submit" variant="primary" disabled={busy || !projectId || !issueTypeId}>
+          <Btn type="submit" variant="primary" disabled={busy || !site.trim() || !email.trim() || !apiToken.trim()}>
             {connection ? "Save changes" : "Connect"}
           </Btn>
           {connection && (

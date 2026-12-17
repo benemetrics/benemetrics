@@ -31,9 +31,6 @@ export const connectionJiraConfig = pgTable("connection_jira_config", {
     .references(() => connections.id, { onDelete: "cascade" }),
   siteUrl: text("site_url").notNull(),
   email: text("email").notNull(),
-  projectId: text("project_id").notNull(),
-  projectKey: text("project_key").notNull(),
-  issueTypeId: text("issue_type_id").notNull(),
 });
 
 export const connectionJiraSecrets = pgTable("connection_jira_secrets", {

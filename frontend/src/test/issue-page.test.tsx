@@ -235,7 +235,7 @@ it("still links to Linear, with the facts, when a breakdown fails", async () => 
   expect(description).not.toContain("Top browsers");
 });
 
-const jiraTracker = { type: "jira", siteUrl: "https://acme.atlassian.net", projectId: "10000", issueTypeId: "10001" };
+const jiraTracker = { type: "jira", siteUrl: "https://acme.atlassian.net" };
 
 it("links to the prefilled Jira form when Jira is the tracker", async () => {
   trackerAnswer = () => Response.json(jiraTracker);
@@ -243,7 +243,7 @@ it("links to the prefilled Jira form when Jira is the tracker", async () => {
   const link = await screen.findByRole("link", { name: "Create in Jira" });
   const href = new URL(link.getAttribute("href") ?? "");
   expect(href.origin + href.pathname).toBe("https://acme.atlassian.net/secure/CreateIssueDetails!init.jspa");
-  expect(href.searchParams.get("pid")).toBe("10000");
+  expect(href.searchParams.has("pid")).toBe(false);
   expect(href.searchParams.get("description")).toContain("http://localhost/projects/p/apps/a1/issues/i1");
   expect(link.getAttribute("target")).toBe("_blank");
   expect(link.getAttribute("rel")).toContain("noopener");

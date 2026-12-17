@@ -23,9 +23,6 @@ const jira = {
   siteUrl: "https://acme.atlassian.net",
   email: "ops@acme.com",
   apiToken: "jira-token-secret",
-  projectId: "10000",
-  projectKey: "OPS",
-  issueTypeId: "10001",
 };
 
 async function anIssue() {
@@ -117,7 +114,7 @@ describe("connectionDAO", () => {
     const [stored] = await db.select().from(connectionJiraSecrets).where(eq(connectionJiraSecrets.connectionId, row.id));
     expect(stored!.apiToken).not.toContain("jira-token-secret");
     const listed = await connectionDAO.list();
-    expect(listed[0]).toMatchObject({ siteUrl: jira.siteUrl, email: jira.email, projectKey: "OPS" });
+    expect(listed[0]).toMatchObject({ siteUrl: jira.siteUrl, email: jira.email });
     expect(JSON.stringify(listed)).not.toContain("jira-token-secret");
   });
 
@@ -129,9 +126,6 @@ describe("connectionDAO", () => {
       siteUrl: "https://other.atlassian.net",
       email: "dev@other.com",
       apiToken: "second-token",
-      projectId: "20000",
-      projectKey: "DEV",
-      issueTypeId: "20001",
     };
 
     const updated = await connectionDAO.updateJira(row.id, next);
@@ -139,13 +133,11 @@ describe("connectionDAO", () => {
     expect(updated).toMatchObject({ id: row.id, type: "jira", secretsConfigured: ["api_token"] });
     expect(JSON.stringify(updated)).not.toContain("second-token");
     expect(await connectionDAO.list()).toMatchObject([
-      { id: row.id, siteUrl: "https://other.atlassian.net", email: "dev@other.com", projectKey: "DEV" },
+      { id: row.id, siteUrl: "https://other.atlassian.net", email: "dev@other.com" },
     ]);
     expect(await connectionDAO.tracker()).toEqual({
       type: "jira",
       siteUrl: "https://other.atlassian.net",
-      projectId: "20000",
-      issueTypeId: "20001",
     });
     expect(await connectionDAO.trackerForIssue(appId, issueId)).toEqual({
       type: "jira",
@@ -184,12 +176,7 @@ describe("connectionDAO", () => {
 
     await connectionDAO.delete(linear.id);
     await connectionDAO.create(jira);
-    expect(await connectionDAO.tracker()).toEqual({
-      type: "jira",
-      siteUrl: jira.siteUrl,
-      projectId: "10000",
-      issueTypeId: "10001",
-    });
+    expect(await connectionDAO.tracker()).toEqual({ type: "jira", siteUrl: jira.siteUrl });
   });
 
   it("gives the Jira access only for an issue of the app", async () => {

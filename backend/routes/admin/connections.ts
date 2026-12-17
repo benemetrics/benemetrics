@@ -1,7 +1,7 @@
 import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
 import { connectionDAO } from "db/dao/connections";
-import { checkJiraAccess, listJiraIssueTypes, listJiraProjects } from "../../jira";
+import { checkJiraAccess } from "../../jira";
 import {
   assertFound,
   cursorQuery,
@@ -39,22 +39,8 @@ export const connectionRoutes = new Elysia({ prefix: "/settings/connections" })
         name: displayName,
         type: "'jira'",
         ...jiraAccess,
-        projectId: trimmed,
-        projectKey: trimmed,
-        issueTypeId: trimmed,
       }),
     },
-  )
-  .post(
-    "/jira/projects",
-    async ({ body }) => listJiraProjects(body).catch(() => status(400, jiraRejected)),
-    { body: arktype(jiraAccess) },
-  )
-  .post(
-    "/jira/issue-types",
-    async ({ body: { projectId, ...access } }) =>
-      listJiraIssueTypes(access, projectId).catch(() => status(400, jiraRejected)),
-    { body: arktype({ ...jiraAccess, projectId: trimmed }) },
   )
   .patch(
     "/:id",
@@ -77,7 +63,7 @@ export const connectionRoutes = new Elysia({ prefix: "/settings/connections" })
     },
     {
       params: idParams,
-      body: arktype({ ...jiraAccess, projectId: trimmed, projectKey: trimmed, issueTypeId: trimmed }),
+      body: arktype(jiraAccess),
     },
   )
   .delete(

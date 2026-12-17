@@ -6,8 +6,7 @@ a ticket for the issue, then the ticket key (`OPS-12`) as a link to it. Both
 open in a new tab (`rel="noopener noreferrer"`). With no tracker connected
 there is no button. An instance has one tracker, Linear or Jira, chosen by an
 admin under Settings → Integrations; the page asks `GET /api/tracker` (any
-signed-in user) for `{ type }` and, for Jira, the site, project id and issue
-type id. It never receives the email or the token.
+signed-in user) for `{ type }` and, for Jira, the site. It never receives the email or the token.
 
 ## Create in Jira
 
@@ -15,9 +14,9 @@ A plain link to Jira's create form, prefilled from the issue. It needs no
 credential and makes no request: the browser builds it
 (`frontend/src/lib/jira-link.ts`).
 
-`<site>/secure/CreateIssueDetails!init.jspa?pid=…&issuetype=…&summary=…&description=…`,
-encoded with `URLSearchParams`. `pid` and `issuetype` are the numeric ids
-picked in the connection form.
+`<site>/secure/CreateIssueDetails!init.jspa?summary=…&description=…`, encoded
+with `URLSearchParams`. There is no project or issue type in the link: Jira asks
+for them in its own form each time, so the connection holds none.
 
 Atlassian documents this link only in old, unsupported articles and disabled it
 in Data Center 9.0+; Jira Cloud behaviour is not guaranteed. If Jira ignores
@@ -68,20 +67,17 @@ takes to index a new one.
 
 Under **Settings → Integrations** (admins only) the Jira tab takes the site
 (`yourteam.atlassian.net`; the page normalises it to `https://…`), the account
-email, an API token, then loads the projects and issue types from Jira for two
-dropdowns. Rows live in `connections`, `connection_jira_config` (site, email,
-project id and key, issue type id; readable) and `connection_jira_secrets` (the
+email and an API token. Rows live in `connections`, `connection_jira_config`
+(site and email; readable) and `connection_jira_secrets` (the
 token, sealed with AES-256-GCM like the Linear key, `db/secret-box.ts`, master
 key `SECRETS_ENCRYPTION_KEY`).
 
 - The site must match `^https://[a-z0-9-]+\.atlassian\.net$` exactly (no path,
-  port, credentials or other host), on create and on both dropdown routes
-  (`POST /api/settings/connections/jira/projects` and `/issue-types`), because
-  the server calls it.
+  port, credentials or other host), on create and on edit, because the server
+  calls it.
 - Editing a connected Jira replaces the whole configuration in place
   (`PUT /api/settings/connections/:id/jira`): the form opens with the saved site
-  and email, and the token is never shown, so a change needs a new token, then
-  Load projects and a project and issue type again. Jira must accept the new
+  and email, and the token is never shown, so a change needs a new token. Jira must accept the new
   site, email and token (400 otherwise, nothing saved); 404 for an unknown or a
   Linear connection. Removing is 200 even when already gone.
 - One tracker per instance: connecting Jira while Linear is connected asks, then

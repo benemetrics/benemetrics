@@ -19,7 +19,6 @@ export type ConnectionRow = {
   secretsConfigured: string[];
   siteUrl?: string;
   email?: string;
-  projectKey?: string;
 };
 
 type NewConnection =
@@ -30,18 +29,12 @@ type NewConnection =
       siteUrl: string;
       email: string;
       apiToken: string;
-      projectId: string;
-      projectKey: string;
-      issueTypeId: string;
     };
 
 type JiraSettings = {
   siteUrl: string;
   email: string;
   apiToken: string;
-  projectId: string;
-  projectKey: string;
-  issueTypeId: string;
 };
 
 export const connectionDAO = {
@@ -79,9 +72,6 @@ export const connectionDAO = {
                 connectionId: saved.id,
                 siteUrl: sql<string>`${data.siteUrl}`.as("site_url"),
                 email: sql<string>`${data.email}`.as("email"),
-                projectId: sql<string>`${data.projectId}`.as("project_id"),
-                projectKey: sql<string>`${data.projectKey}`.as("project_key"),
-                issueTypeId: sql<string>`${data.issueTypeId}`.as("issue_type_id"),
               })
               .from(saved),
           )
@@ -115,7 +105,6 @@ export const connectionDAO = {
         updatedAt: connections.updatedAt,
         siteUrl: connectionJiraConfig.siteUrl,
         email: connectionJiraConfig.email,
-        projectKey: connectionJiraConfig.projectKey,
       })
       .from(connections)
       .leftJoin(connectionJiraConfig, eq(connectionJiraConfig.connectionId, connections.id))
@@ -123,9 +112,9 @@ export const connectionDAO = {
       .orderBy(desc(connections.id))
       .limit(cursorLimit(limit))
       .then((rows) =>
-        rows.map(({ siteUrl, email, projectKey, ...row }) =>
+        rows.map(({ siteUrl, email, ...row }) =>
           row.type === "jira"
-            ? { ...row, siteUrl: siteUrl!, email: email!, projectKey: projectKey!, secretsConfigured: ["api_token"] }
+            ? { ...row, siteUrl: siteUrl!, email: email!, secretsConfigured: ["api_token"] }
             : { ...row, secretsConfigured: ["api_key"] },
         ),
       ),
@@ -174,9 +163,6 @@ export const connectionDAO = {
           .set({
             siteUrl: data.siteUrl,
             email: data.email,
-            projectId: data.projectId,
-            projectKey: data.projectKey,
-            issueTypeId: data.issueTypeId,
           })
           .where(inArray(connectionJiraConfig.connectionId, db.select({ id: saved.id }).from(saved)))
           .returning(),
@@ -206,8 +192,6 @@ export const connectionDAO = {
       .select({
         type: connections.type,
         siteUrl: connectionJiraConfig.siteUrl,
-        projectId: connectionJiraConfig.projectId,
-        issueTypeId: connectionJiraConfig.issueTypeId,
       })
       .from(connections)
       .leftJoin(connectionJiraConfig, eq(connectionJiraConfig.connectionId, connections.id))
@@ -215,7 +199,7 @@ export const connectionDAO = {
       .then(([row]) =>
         row &&
         (row.type === "jira"
-          ? { type: "jira" as const, siteUrl: row.siteUrl!, projectId: row.projectId!, issueTypeId: row.issueTypeId! }
+          ? { type: "jira" as const, siteUrl: row.siteUrl! }
           : { type: "linear" as const }),
       ),
 

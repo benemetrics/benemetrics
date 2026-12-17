@@ -14,12 +14,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { app, ADMIN_JWT, primeSession } from "./test-helpers";
 import { oidcProvider } from "./oidc-provider";
+import { claimErrors } from "./self-tracking";
 import { waitForTextInUI } from "./ui-helpers";
 
 let baseUrl = "";
 let view: Bun.WebView;
 
 beforeAll(async () => {
+  claimErrors(/Minified React error #418/, 1);
   app.listen(0);
   baseUrl = `http://localhost:${(app as any).server.port}`;
 

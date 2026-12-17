@@ -1,5 +1,5 @@
 import { afterEach, expect, it, spyOn } from "bun:test";
-import { Elysia, t } from "elysia";
+import { Elysia, status, t } from "elysia";
 import { startCaptureListener, type CaptureListener } from "../../e2e/capture-listener";
 import { api } from "../api";
 import { createObservability, observability } from "../observability";
@@ -126,4 +126,21 @@ it("keeps concurrent requests apart: each is named by its own route and holds it
   expect(Object.keys(byName).sort()).toEqual(["GET /api/fast/:id", "GET /api/slow/:id"]);
   expect(byName["GET /api/slow/:id"]!.spans.map((span) => span.description)).toEqual(["slow work"]);
   expect(listener.transactions().filter((transaction) => transaction.name === "GET /api/fast/:id")).toHaveLength(2);
+});
+
+it("names a request a hook answered before its handler under the unmatched bucket, never by its URL", async () => {
+  const listener = startCaptureListener();
+  listeners.push(listener);
+  const obs = createObservability(listener.dsn);
+  const app = new Elysia()
+    .use(requestTracing(obs))
+    .guard({}, (scope) =>
+      scope.resolve(({ request }) => (request.url.includes("denied") ? status(404, "") : {})).get("/api/things/:id", () => "ok"),
+    );
+
+  await app.handle(get("/api/things/denied-1"));
+  await app.handle(get("/api/things/denied-2"));
+  await obs.flush();
+
+  expect(listener.transactions().map((transaction) => transaction.name)).toEqual(["GET /api/*", "GET /api/*"]);
 });

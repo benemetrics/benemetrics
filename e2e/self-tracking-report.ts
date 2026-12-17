@@ -13,7 +13,12 @@ const transactions = (await Bun.file(process.env.SELF_TRACKING_LOG!).text())
   .filter(Boolean)
   .map((line) => JSON.parse(line) as CapturedTransaction);
 
-console.log("[self-tracking] transactions");
-console.table(summary(transactions.map((transaction) => [transaction.name, transaction.durationMs])));
-console.log("[self-tracking] spans by op");
-console.table(summary(transactions.flatMap((transaction) => transaction.spans.map((span) => [span.op, span.durationMs]))));
+const backend = transactions.filter((transaction) => transaction.op === "http.server");
+const browser = transactions.filter((transaction) => transaction.op !== "http.server");
+
+console.log("[self-tracking] API transactions");
+console.table(summary(backend.map((transaction) => [transaction.name, transaction.durationMs])));
+console.log("[self-tracking] API spans by op");
+console.table(summary(backend.flatMap((transaction) => transaction.spans.map((span) => [span.op, span.durationMs]))));
+console.log("[self-tracking] browser transactions");
+console.table(summary(browser.map((transaction) => [`${transaction.op} ${transaction.name}`, transaction.durationMs])));

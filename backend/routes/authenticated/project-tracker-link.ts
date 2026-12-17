@@ -9,7 +9,7 @@ import type { ProjectScoped } from "./projects";
 
 const trimmed = arktype("string.trim").to("string > 0");
 
-export const projectTrackerLinkRoutes = new Elysia<"/", ProjectScoped>()
+export const projectTrackerLinkRoutes = new Elysia<"", ProjectScoped>()
   .get("/tracker-link", ({ project }) => assertFound(projectTrackerLinkDAO.get(project.id)))
   .put(
     "/tracker-link",

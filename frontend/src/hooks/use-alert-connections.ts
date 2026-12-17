@@ -8,3 +8,11 @@ export function useAlertConnectionOptions() {
     { fallbackError: "Failed to load alert connections." },
   );
 }
+
+export function useAlertConnections() {
+  return useResource(
+    (signal) => call(client.api.settings["alert-connections"].get({ query: { limit: 200 }, ...abortable(signal) })),
+    [],
+    { fallbackError: "Failed to load alert connections." },
+  );
+}

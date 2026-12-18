@@ -23,6 +23,17 @@ describe("App tab bar by platform", () => {
     expect(labels({ platform: "backend" })).not.toContain("Metrics setup");
   });
 
+  it("shows the LLM tabs only for ai apps, which keep releases", () => {
+    expect(labels({ platform: "ai" })).toEqual(
+      expect.arrayContaining(["LLM", "LLM setup", "Releases", "Issues"]),
+    );
+    expect(labels({ platform: "ai" })).not.toContain("Log setup");
+    for (const platform of ["service", "frontend", "backend", "mobile"] as const) {
+      expect(labels({ platform })).not.toContain("LLM");
+      expect(labels({ platform })).not.toContain("LLM setup");
+    }
+  });
+
   it("always shows issues, events, performance and alerts", () => {
     for (const platform of ["service", "frontend"] as const) {
       expect(labels({ platform })).toEqual(

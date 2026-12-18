@@ -6,6 +6,8 @@ export const appTabs = [
   { to: "/projects/$projectId/apps/$appId/events", label: "Events" },
   { to: "/projects/$projectId/apps/$appId/performance", label: "Performance" },
   { to: "/projects/$projectId/apps/$appId/alerts", label: "Alerts" },
+  { to: "/projects/$projectId/apps/$appId/llm", label: "LLM", ai: true },
+  { to: "/projects/$projectId/apps/$appId/llm-setup", label: "LLM setup", ai: true },
   { to: "/projects/$projectId/apps/$appId/log-setup", label: "Log setup", service: true },
   {
     to: "/projects/$projectId/apps/$appId/metrics-setup",
@@ -16,7 +18,13 @@ export const appTabs = [
 
 export const visibleAppTabs = ({ platform }: { platform: Platform }) =>
   appTabs.filter((t) =>
-    "service" in t ? platform === "service" : "sdk" in t ? platform !== "service" : true,
+    "ai" in t
+      ? platform === "ai"
+      : "service" in t
+        ? platform === "service"
+        : "sdk" in t
+          ? platform !== "service"
+          : true,
   );
 
 export const dsnLabel = ({ platform }: { platform: Platform }) =>

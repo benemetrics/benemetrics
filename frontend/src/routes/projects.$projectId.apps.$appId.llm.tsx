@@ -1,0 +1,198 @@
+import { useState } from "react";
+import { useOutletContext } from "react-router-dom";
+import { compact } from "@/lib/data";
+import { formatCost, formatMs } from "@/lib/llm";
+import { timeAgoReal } from "@/lib/time";
+import { Btn, Pill, Stat } from "@/components/ui-kit";
+import { Link, useParams } from "@/components/app-link";
+import type { AppOutlet } from "@/hooks/use-apps";
+import { useLlmCalls, useLlmUsage, type LlmFilters, type LlmGroup } from "@/hooks/use-llm";
+
+const windows = { "1h": 3_600_000, "24h": 86_400_000, "7d": 604_800_000, "30d": 2_592_000_000 } as const;
+
+const groups = {
+  model: "model",
+  user: "userId",
+  feature: "feature",
+  release: "release",
+  environment: "environment",
+} as const;
+
+const select = "rounded-md border bg-background px-2 py-1.5 text-sm";
+
+export default function LlmPage() {
+  const params = useParams();
+  const { app } = useOutletContext<AppOutlet>();
+  const [window, setWindow] = useState<keyof typeof windows>("24h");
+  const [from, setFrom] = useState(() => new Date(Date.now() - windows["24h"]).toISOString());
+  const [groupBy, setGroupBy] = useState<Exclude<LlmGroup, "none">>("model");
+  const [pick, setPick] = useState<{ group: keyof typeof groups; value: string } | null>(null);
+  const filters: LlmFilters = { from, ...(pick && { [groups[pick.group]]: pick.value }) };
+
+  const totals = useLlmUsage(app.id, filters, "none");
+  const usage = useLlmUsage(app.id, { from }, groupBy);
+  const calls = useLlmCalls(app.id, filters);
+  const total = totals.data?.[0];
+
+  return (
+    <div className="min-w-0 space-y-6">
+      <title>{`${app.name} · LLM — benemetrics`}</title>
+      <div className="flex flex-wrap items-center gap-3">
+        <select
+          aria-label="Time window"
+          className={select}
+          value={window}
+          onChange={(event) => {
+            const next = event.target.value as keyof typeof windows;
+            setWindow(next);
+            setFrom(new Date(Date.now() - windows[next]).toISOString());
+          }}
+        >
+          {Object.keys(windows).map((key) => (
+            <option key={key} value={key}>
+              Last {key}
+            </option>
+          ))}
+        </select>
+        {pick && (
+          <button type="button" onClick={() => setPick(null)}>
+            <Pill tone="primary">
+              {pick.group}: {pick.value} ✕
+            </Pill>
+          </button>
+        )}
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        <Stat label="Calls" value={totals.loading ? "…" : compact(total?.calls ?? 0)} />
+        <Stat
+          label="Cost"
+          value={totals.loading ? "…" : formatCost(total?.costUsd ?? null)}
+          hint={total?.costUsd == null ? "set prices in LLM setup" : undefined}
+        />
+        <Stat
+          label="Tokens"
+          value={totals.loading ? "…" : compact((total?.inputTokens ?? 0) + (total?.outputTokens ?? 0))}
+          hint={total ? `${compact(total.inputTokens)} in · ${compact(total.outputTokens)} out` : undefined}
+        />
+        <Stat label="p95 latency" value={totals.loading ? "…" : formatMs(total?.p95 ?? 0)} />
+        <Stat label="Errors" value={totals.loading ? "…" : compact(total?.errors ?? 0)} />
+      </div>
+      {totals.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {totals.error}
+        </p>
+      )}
+
+      <section className="min-w-0 space-y-3">
+        <div className="flex items-center gap-3">
+          <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Usage by</h2>
+          <select
+            aria-label="Group usage by"
+            className={select}
+            value={groupBy}
+            onChange={(event) => setGroupBy(event.target.value as Exclude<LlmGroup, "none">)}
+          >
+            {Object.keys(groups).map((key) => (
+              <option key={key} value={key}>
+                {key}
+              </option>
+            ))}
+          </select>
+        </div>
+        {usage.error ? (
+          <p role="alert" className="panel p-4 text-sm text-destructive">
+            {usage.error}
+          </p>
+        ) : usage.loading || !usage.data ? (
+          <p className="panel p-6 text-sm text-muted-foreground">Loading usage…</p>
+        ) : usage.data.length === 0 ? (
+          <p className="panel p-6 text-center font-mono text-sm text-muted-foreground">
+            No model calls in this window. Connect an exporter in LLM setup.
+          </p>
+        ) : (
+          <div className="panel overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-left font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+                <tr>
+                  <th className="p-2">{groupBy}</th>
+                  <th className="p-2 text-right">Calls</th>
+                  <th className="p-2 text-right">Tokens</th>
+                  <th className="p-2 text-right">Cost</th>
+                  <th className="p-2 text-right">p50</th>
+                  <th className="p-2 text-right">p95</th>
+                  <th className="p-2 text-right">Errors</th>
+                </tr>
+              </thead>
+              <tbody>
+                {usage.data.map((row) => (
+                  <tr key={row.key} className="border-t">
+                    <td className="p-2 font-mono">
+                      <button
+                        type="button"
+                        className="hover:text-primary hover:underline"
+                        onClick={() => setPick({ group: groupBy, value: row.key })}
+                      >
+                        {row.key || "—"}
+                      </button>
+                    </td>
+                    <td className="p-2 text-right">{compact(row.calls)}</td>
+                    <td className="p-2 text-right">{compact(row.inputTokens + row.outputTokens)}</td>
+                    <td className="p-2 text-right">{formatCost(row.costUsd)}</td>
+                    <td className="p-2 text-right">{formatMs(row.p50)}</td>
+                    <td className="p-2 text-right">{formatMs(row.p95)}</td>
+                    <td className="p-2 text-right">{row.errors}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="min-w-0 space-y-3">
+        <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Calls</h2>
+        {calls.error ? (
+          <p role="alert" className="panel p-4 text-sm text-destructive">
+            {calls.error}
+          </p>
+        ) : calls.loading || !calls.data ? (
+          <p className="panel p-6 text-sm text-muted-foreground">Loading calls…</p>
+        ) : calls.data.length === 0 ? (
+          <p className="panel p-6 text-center font-mono text-sm text-muted-foreground">No calls.</p>
+        ) : (
+          <div className="space-y-2">
+            {calls.data.map((call) => (
+              <Link
+                key={`${call.traceId}-${call.spanId}`}
+                to="/projects/$projectId/apps/$appId/llm/$traceId"
+                params={{ ...params, traceId: call.traceId }}
+                className="panel flex flex-wrap items-center gap-x-4 gap-y-1 p-3 text-sm hover:border-primary/40"
+              >
+                <Pill tone={call.status === "error" ? "destructive" : "muted"}>{call.kind}</Pill>
+                <span className="min-w-0 break-all font-mono">{call.name}</span>
+                <span className="text-muted-foreground">{call.model}</span>
+                <span className="ml-auto flex items-center gap-4 text-xs text-muted-foreground">
+                  <span>{compact(call.inputTokens + call.outputTokens)} tok</span>
+                  <span>{formatCost(call.costUsd)}</span>
+                  <span>{formatMs(call.latencyMs)}</span>
+                  <span>{timeAgoReal(call.startedAt)}</span>
+                </span>
+              </Link>
+            ))}
+            {calls.moreError && (
+              <p role="alert" className="text-sm text-destructive">
+                {calls.moreError}
+              </p>
+            )}
+            {calls.hasMore && (
+              <Btn onClick={calls.loadMore} disabled={calls.loadingMore}>
+                {calls.loadingMore ? "Loading…" : "Load more"}
+              </Btn>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

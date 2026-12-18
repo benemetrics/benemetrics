@@ -1,4 +1,4 @@
-import { Elysia, status } from "elysia";
+import { Elysia, ElysiaCustomStatusResponse, status } from "elysia";
 import {
   assertItemCount,
   readBytesCapped,
@@ -111,19 +111,19 @@ export const ingestionRoutes = new Elysia()
           ?.startsWith("application/x-protobuf")
       ) {
         const gzip = request.headers.get("content-encoding") === "gzip";
-        const bytes = await readBytesCapped(
-          (gzip
-            ? request.body?.pipeThrough(new DecompressionStream("gzip"))
-            : request.body) ?? null,
-          limit,
-        );
-        const decoded = (() => {
-          try {
-            return decodeTraceRequest(bytes);
-          } catch {
-            return null;
-          }
-        })();
+        const decoded = await Promise.try(async () =>
+          decodeTraceRequest(
+            await readBytesCapped(
+              (gzip
+                ? request.body?.pipeThrough(new DecompressionStream("gzip"))
+                : request.body) ?? null,
+              limit,
+            ),
+          ),
+        ).catch((error) => {
+          if (error instanceof ElysiaCustomStatusResponse) throw error;
+          return null;
+        });
         if (!decoded)
           return status(400, { error: "Invalid OTLP traces payload" });
         return ingestOtlpTraces(app, decoded);

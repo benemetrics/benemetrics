@@ -29,7 +29,35 @@ const text = (value: unknown) =>
 const first = (attributes: Attributes, ...names: string[]) =>
   names.map((name) => attributes[name]).find((value) => value !== undefined);
 
-const count = (value: unknown) => (typeof value === "number" ? value : 0);
+const count = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.floor(value)
+    : 0;
+
+const contentAttributes = new Set([
+  "gen_ai.input.messages",
+  "gen_ai.output.messages",
+  "gen_ai.system_instructions",
+  "gen_ai.tool.call.arguments",
+  "gen_ai.tool.call.result",
+  "gen_ai.prompt",
+  "gen_ai.completion",
+]);
+
+export const withoutLlmContent = (request: OtlpExportTraceServiceRequest) => ({
+  resourceSpans: (request.resourceSpans ?? []).map((resourceSpans) => ({
+    ...resourceSpans,
+    scopeSpans: (resourceSpans.scopeSpans ?? []).map((scope) => ({
+      ...scope,
+      spans: (scope.spans ?? []).map((span) => ({
+        ...span,
+        attributes: (span.attributes ?? []).filter(
+          ({ key }) => !contentAttributes.has(key ?? ""),
+        ),
+      })),
+    })),
+  })),
+});
 
 export function llmMetricSamples(
   calls: LlmCall[],
@@ -175,7 +203,8 @@ export function mapLlmCalls(
           status:
             ["unknown", "ok", "error"][span.status?.code ?? 0] ?? "unknown",
           errorType: text(
-            attributes["error.type"] ?? (failed ? span.status?.message : ""),
+            attributes["error.type"] ??
+              (failed ? content(span.status?.message) : ""),
           ),
           userId: text(first(attributes, "user.id", "enduser.id")),
           sessionId: text(

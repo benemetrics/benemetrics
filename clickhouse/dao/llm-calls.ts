@@ -31,43 +31,6 @@ export type LlmCallDetailRow = Omit<
 export type LlmUsageGroup =
   "none" | "model" | "user" | "feature" | "release" | "environment";
 
-const usageColumn: Record<LlmUsageGroup, string> = {
-  none: "''",
-  model: "model",
-  user: "userId",
-  feature: "feature",
-  release: "release",
-  environment: "environment",
-};
-
-const filterOf = (filter: LlmCallFilter) => [
-  raw(`projectId = {projectId:String}`, { projectId: filter.projectId }),
-  raw(`appId = {appId:String}`, { appId: filter.appId }),
-  raw(`startedAt >= parseDateTime64BestEffort({from:String}, 3)`, {
-    from: filter.from,
-  }),
-  filter.to
-    ? raw(`startedAt <= parseDateTime64BestEffort({to:String}, 3)`, {
-        to: filter.to,
-      })
-    : undefined,
-  ...(
-    [
-      ["kind", filter.kind],
-      ["model", filter.model],
-      ["status", filter.status],
-      ["userId", filter.userId],
-      ["feature", filter.feature],
-      ["release", filter.release],
-      ["environment", filter.environment],
-    ] as const
-  ).map(([column, value]) =>
-    value === undefined
-      ? undefined
-      : raw(`${column} = {${column}:String}`, { [column]: value }),
-  ),
-];
-
 export const llmCallsDAO = {
   async list(
     options: LlmCallFilter & {
@@ -77,7 +40,33 @@ export const llmCallsDAO = {
   ): Promise<LlmCallListRow[]> {
     const limit = chLimit(options.limit);
     const filters = where([
-      ...filterOf(options),
+      raw(`projectId = {projectId:String}`, { projectId: options.projectId }),
+      raw(`appId = {appId:String}`, { appId: options.appId }),
+      raw(`startedAt >= parseDateTime64BestEffort({from:String}, 3)`, {
+        from: options.from,
+      }),
+      options.to
+        ? raw(`startedAt <= parseDateTime64BestEffort({to:String}, 3)`, {
+            to: options.to,
+          })
+        : undefined,
+      options.kind
+        ? raw(`kind = {kind:String}`, { kind: options.kind })
+        : undefined,
+      ...(
+        [
+          ["model", options.model],
+          ["status", options.status],
+          ["userId", options.userId],
+          ["feature", options.feature],
+          ["release", options.release],
+          ["environment", options.environment],
+        ] as const
+      ).map(([column, value]) =>
+        value === undefined
+          ? undefined
+          : raw(`${column} = {${column}:String}`, { [column]: value }),
+      ),
       options.cursor && descKeyset("startedAt", "spanId", options.cursor),
     ]);
     const rows = await chQuery<
@@ -112,8 +101,41 @@ export const llmCallsDAO = {
     options: LlmCallFilter & { groupBy: LlmUsageGroup; limit?: number },
   ) {
     const limit = chLimit(options.limit);
-    const group = usageColumn[options.groupBy];
-    const filters = where(filterOf({ ...options, kind: "generation" }));
+    const group = {
+      none: "''",
+      model: "model",
+      user: "userId",
+      feature: "feature",
+      release: "release",
+      environment: "environment",
+    }[options.groupBy];
+    const filters = where([
+      raw(`projectId = {projectId:String}`, { projectId: options.projectId }),
+      raw(`appId = {appId:String}`, { appId: options.appId }),
+      raw(`startedAt >= parseDateTime64BestEffort({from:String}, 3)`, {
+        from: options.from,
+      }),
+      options.to
+        ? raw(`startedAt <= parseDateTime64BestEffort({to:String}, 3)`, {
+            to: options.to,
+          })
+        : undefined,
+      raw(`kind = 'generation'`),
+      ...(
+        [
+          ["model", options.model],
+          ["status", options.status],
+          ["userId", options.userId],
+          ["feature", options.feature],
+          ["release", options.release],
+          ["environment", options.environment],
+        ] as const
+      ).map(([column, value]) =>
+        value === undefined
+          ? undefined
+          : raw(`${column} = {${column}:String}`, { [column]: value }),
+      ),
+    ]);
     const rows = await chQuery<{
       key: string;
       calls: string | number;

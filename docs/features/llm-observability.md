@@ -43,7 +43,16 @@ performance metrics keep working; the call row is an extra projection.
 - `full`: content as sent.
 
 Content is cut at 32,768 characters. For tool calls the content is the
-arguments and the result. Redaction runs at ingest, before anything is stored.
+arguments and the result. A failed call's status message follows the same mode,
+because providers often echo the prompt in it; the `error.type` attribute is
+always kept. Redaction runs at ingest, before anything is stored.
+
+The prompt attributes (`gen_ai.input.messages`, `gen_ai.output.messages`,
+`gen_ai.system_instructions`, tool arguments and results, and the older
+`gen_ai.prompt` / `gen_ai.completion`) are also removed from the spans an AI
+app turns into transactions, so they never reach the events table whatever the
+mode. Token counts are stored as whole, non-negative numbers; anything else
+counts as 0.
 
 ## Cost
 
@@ -63,13 +72,13 @@ with its app or project. A redelivered span replaces its own row.
 
 ## API
 
-All require read access to the app and return at most 200 rows.
+All require read access to the app. A `limit` is 1 to 100; a trace read returns at most 200 calls.
 
 | Route                              | Returns                                                                      |
 | ---------------------------------- | ---------------------------------------------------------------------------- |
 | `GET /llm/calls`                   | `{data, nextCursor}`: calls without content, newest first, filterable by model, user, feature, release, environment, kind, status and time |
 | `GET /llm/usage`                   | `{data}`: calls, tokens in/out/cached, cost and latency, grouped by `none`, `model`, `user`, `feature`, `release` or `environment` |
-| `GET /llm/traces/:traceId`         | `{data}`: every call of one trace with content; 404 when empty               |
+| `GET /llm/traces/:traceId`         | `{data}`: the first 200 calls of one trace with content; 404 when empty      |
 | `PUT /api/apps/:appId/ai-config`   | Saves `aiConfig` (write access)                                              |
 
 ## The pages

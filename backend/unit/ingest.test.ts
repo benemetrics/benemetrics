@@ -505,6 +505,13 @@ describe("OTLP traces to an ai app", () => {
     expect(metricRows.some((row) => row.metric === "llm_cost")).toBe(false);
   });
 
+  it("keeps prompt content out of the stored events", async () => {
+    const { pushed } = sdkApp("ai", { ...aiConfig, contentMode: "full" });
+    await ingest("otlp/v1/traces", body);
+    expect(JSON.stringify(stored(pushed))).not.toContain("hello");
+    expect(stored(pushed)).not.toHaveLength(0);
+  });
+
   it("stores no calls for an app of another platform", async () => {
     const { samples } = sdkApp("backend");
     expect((await ingest("otlp/v1/traces", body)).status).toBe(200);
@@ -561,6 +568,12 @@ describe("OTLP traces over protobuf", () => {
       "content-encoding": "gzip",
     });
     expect(await response.json()).toEqual({ ids: [spanId] });
+  });
+
+  it("rejects a gzip body that does not inflate (400)", async () => {
+    sdkApp();
+    const response = await post(body, { "content-encoding": "gzip" });
+    expect(response.status).toBe(400);
   });
 
   it("rejects a protobuf body that does not decode (400) and one over the cap (413)", async () => {

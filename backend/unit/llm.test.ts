@@ -73,6 +73,7 @@ describe("LLM calls route", () => {
       `from=${from}&cursor=${Buffer.from('{"timestamp":"x","id":1}').toString("base64url")}`,
       "limit=5",
       `from=${from}&limit=0`,
+      `from=${from}&limit=101`,
     ])
       expect((await read(`calls?${query}`)).status).toBe(400);
     expect(list).not.toHaveBeenCalled();

@@ -49,6 +49,41 @@ const map = (
   );
 
 describe("mapLlmCalls", () => {
+  it("counts only whole, non-negative tokens", () => {
+    const [row] = map([
+      span({
+        attributes: [
+          str("gen_ai.operation.name", "chat"),
+          int("gen_ai.usage.input_tokens", -5),
+          { key: "gen_ai.usage.output_tokens", value: { doubleValue: 1.5 } },
+          {
+            key: "gen_ai.usage.cache_read.input_tokens",
+            value: { doubleValue: NaN },
+          },
+        ],
+      }),
+    ]);
+    expect([row!.inputTokens, row!.outputTokens, row!.cachedTokens]).toEqual([
+      0, 1, 0,
+    ]);
+  });
+
+  it("keeps a failure message under the content mode", () => {
+    const failing = span({
+      status: { code: 2, message: "bad prompt: jane@example.com" },
+    });
+    expect(map([failing])[0]!.errorType).toBe("");
+    expect(
+      map([failing], {
+        contentMode: "redacted",
+        redactions: ["[a-z]+@[a-z.]+"],
+      })[0]!.errorType,
+    ).toBe("bad prompt: [redacted]");
+    expect(map([failing], { contentMode: "full" })[0]!.errorType).toBe(
+      "bad prompt: jane@example.com",
+    );
+  });
+
   it("maps a chat span onto a generation row", () => {
     const [row] = map([span()], {}, [
       str("service.version", "1.4.0"),
@@ -165,12 +200,15 @@ describe("mapLlmCalls", () => {
       }),
     ]);
     expect(row).toMatchObject({ status: "error", errorType: "rate_limit" });
-    const [bare] = map([
-      span({
-        status: { code: 2, message: "boom" },
-        attributes: [str("gen_ai.request.model", "m")],
-      }),
-    ]);
+    const [bare] = map(
+      [
+        span({
+          status: { code: 2, message: "boom" },
+          attributes: [str("gen_ai.request.model", "m")],
+        }),
+      ],
+      { contentMode: "full" },
+    );
     expect(bare!.errorType).toBe("boom");
   });
 

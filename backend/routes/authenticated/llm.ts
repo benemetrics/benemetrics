@@ -63,8 +63,8 @@ export const llmRoutes = new Elysia<"/llm", AppScoped>({ prefix: "/llm" })
       }).narrow(
         (query, ctx) =>
           query.limit === undefined ||
-          query.limit >= 1 ||
-          ctx.mustBe("at least 1"),
+          (query.limit >= 1 && query.limit <= 100) ||
+          ctx.mustBe("between 1 and 100"),
       ),
     },
   )

@@ -51,6 +51,7 @@ function readBody(stream: http2.ServerHttp2Stream, maxBytes: number) {
     });
     stream.on("end", () => resolve(Buffer.concat(chunks)));
     stream.on("error", reject);
+    stream.on("close", () => reject(new GrpcError(1, "Request cancelled")));
   });
 }
 

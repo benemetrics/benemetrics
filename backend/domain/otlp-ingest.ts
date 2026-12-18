@@ -5,7 +5,7 @@ import { ingestLimits } from "../ingest-limits";
 import { dispatchIngestedEvent } from "./ingest";
 import { metrics } from "../nats";
 import { TOPICS } from "../topics";
-import { llmMetricSamples, mapLlmCalls } from "./llm-spans";
+import { llmMetricSamples, mapLlmCalls, withoutLlmContent } from "./llm-spans";
 import { convertOtlpToEnvelopes } from "./otlp-convert";
 
 export async function ingestOtlpTraces(
@@ -30,7 +30,11 @@ export async function ingestOtlpTraces(
     });
 
   const receivedAt = new Date().toISOString();
-  const envelopes = convertOtlpToEnvelopes({ resourceSpans });
+  const envelopes = convertOtlpToEnvelopes(
+    app.platform === "ai"
+      ? withoutLlmContent({ resourceSpans })
+      : { resourceSpans },
+  );
   const calls =
     app.platform === "ai"
       ? mapLlmCalls(

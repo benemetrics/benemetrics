@@ -5,6 +5,9 @@
 # development server (bun run dev) uses the same values — the service names
 # become localhost when the server runs outside compose.
 x-app-environment: &app-environment
+  AI_BASE_URL: ${AI_BASE_URL:-}
+  AI_API_KEY: ${AI_API_KEY:-}
+  AI_MODEL: ${AI_MODEL:-}
   NODE_ENV: production
   DATABASE_URL: postgres://postgres:mysecretpassword@postgres:5432/benemetrics
   REDIS_URL: redis://valkey:6379
@@ -241,6 +244,18 @@ services:
         reservations:
           cpus: "1.0"
           memory: 1G
+
+  consumer:
+    build:
+      context: .
+    command: ["bun", "consumer-entry.js"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      <<: *app-environment
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8081/readyz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
 volumes:
   postgres_data:

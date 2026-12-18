@@ -1,0 +1,58 @@
+# AI fix suggestions
+
+The issue details card appears below the stack trace when the server has an
+AI model configured. It shows a fix suggestion and the model that generated it.
+Users with app write access can request or regenerate a suggestion. Anyone
+with read access can see a saved suggestion.
+
+## Configuration
+
+Set `AI_BASE_URL` to an OpenAI-compatible API base URL, such as a URL ending
+in `/v1`, and set `AI_MODEL` to the model ID. Set `AI_API_KEY` if the provider
+requires authentication. The API and consumer use the same configuration. If
+the URL or model is missing, the card is hidden and the sweeper skips AI.
+
+Admins configure a daily limit and an optional minimum events-per-minute rate
+under the app's **AI** tab. A blank rate disables automatic suggestions. A
+rate requires a daily limit. A limit by itself applies to manual suggestions.
+With both fields blank, users with write access can still request suggestions
+manually.
+
+## Generation
+
+Opening issue details reads the stored suggestion. Clicking **Suggest a fix**
+or **Regenerate** queues a job and the card polls every two seconds while it is
+pending.
+
+After alert evaluation, the existing alert sweeper checks apps with a rate
+configured and budget remaining. It counts distinct occurrences from the
+last 15 minutes, divides by 15, and ranks qualifying issues by occurrence
+count. Only unresolved issues whose latest occurrence is error or fatal and
+that have no suggestion record qualify. The sweeper claims suggestions and
+queues jobs together in Postgres. Manual and automatic claims take the same
+app row lock before counting usage. The claim and job insert share a single
+write statement. The consumer calls the AI provider.
+
+The budget counts distinct issues claimed on the current UTC day. Pending and
+failed generations count toward it. Requesting the same issue again on the
+same day uses the same slot. A request during an existing generation joins
+that pending job. The worker makes up to three attempts with queue backoff.
+If it gives up, the card offers a manual retry and the issue retains its
+budget record.
+
+The model receives the latest event's error type, message, culprit, and up to
+20 stack frames, with in-app frames first. The request excludes structured
+tags, user fields, and replays. Error messages and paths can contain values
+from the application. The card displays the response as plain text.
+
+## API
+
+- `GET /api/ai` returns the configured model or `null`.
+- `GET /api/apps/:appId/ai-settings` reads the settings. An admin uses
+  `PUT` to save them.
+- `GET /api/apps/:appId/issues/:id/suggestion` reads the suggestion.
+  Pending suggestions have a null `text`. An absent or failed suggestion
+  returns 404.
+- `POST /api/apps/:appId/issues/:id/suggestion` accepts a generation request
+  with 202 and an empty body. It returns 404 for an unknown issue, 429 when
+  the app's daily limit is reached, and 503 when AI is disabled.

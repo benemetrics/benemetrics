@@ -66,6 +66,12 @@ issue status, alert rules, log and metrics setup) are hidden; an alert rule's
 switch stays visible, disabled, since it shows whether the rule is on. The
 backend enforces the same rule.
 
+## AI suggestions
+
+The **AI** tab shows the app’s daily suggestion limit and optional automatic
+generation threshold. Admins can save these settings for each app. See
+[AI fix suggestions](issue-ai-suggestion.md).
+
 ## Sending data
 
 The DSN public key alone identifies the app; the numeric project id in the DSN

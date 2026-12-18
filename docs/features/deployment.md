@@ -316,3 +316,19 @@ cannot reach Valkey while the chart's own pods can, Valkey refuses anonymous
 clients, the consumer is ready, an upgrade keeps the Valkey password, a new
 immutable NATS password Secret restarts the API without overlap, and a mutable
 Secret is refused.
+
+
+## AI fix suggestions
+
+Set these variables on both the backend and consumer. Compose passes them
+through from the environment. For Helm, use the backend and consumer
+`extraEnv` values.
+
+| Variable | Purpose |
+| --- | --- |
+| `AI_BASE_URL` | OpenAI-compatible API base URL, including any provider API prefix such as `/v1`. |
+| `AI_MODEL` | Provider model ID. The URL and model are both required to enable suggestions. |
+| `AI_API_KEY` | Optional bearer token for the provider. |
+
+The daily limit and rate threshold are set per app in the AI tab. See
+[AI fix suggestions](issue-ai-suggestion.md).

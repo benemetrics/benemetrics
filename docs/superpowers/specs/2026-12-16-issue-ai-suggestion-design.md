@@ -53,7 +53,7 @@ per-app daily limit spent on the highest-impact issues first.
 ## Design (my calls, except where noted)
 
 **Env** (decided by the user): `AI_BASE_URL`, `AI_API_KEY` (optional, local
-models need none), `AI_MODEL`. `AI_BASE_URL` unset means the feature is off.
+models need none), `AI_MODEL`. The feature needs both `AI_BASE_URL` and `AI_MODEL`.
 There is no global limit in env: the limits are per app (below).
 
 **Per-app settings** (decided by the user): a separate table
@@ -70,11 +70,10 @@ fixed).
 They have their own resource, not the app's `PATCH`: `GET` and `PUT
 /api/apps/:appId/ai-settings`. `GET` returns both as `null` when there is no
 row. `PUT` upserts the row with both values, so repeating it changes nothing.
-Whoever can edit the app today may call it (my call). With no global ceiling,
-the most an operator can spend a day is the sum of the apps' limits.
+Admins with write access to the app can save the settings.
 
 **Data.** Besides `app_ai_settings`, a new table `issue_suggestions`: `issue_id` (pk, fk to `issues`,
-cascade), `text` (null while pending), `model`, `created_at`. Migration through
+cascade), `text` (null while pending), `model`, `failed`, `generation_id`, `created_at`. Migration through
 `bunx drizzle-kit generate`. Postgres is the source of truth. No Redis in
 front: it is one primary-key lookup, and a miss is never cached anyway. The
 budget is the count of the app's rows created today; no separate counter. Regenerating an
@@ -84,14 +83,14 @@ count once (accepted looseness).
 **Routes** (app-scoped authenticated routes):
 
 - `GET /api/ai` returns `{ model: string | null }`. `null` means off. The
-  frontend reads it once and hides the card when it is `null`.
+  frontend hides the card when it is `null`.
 - `GET /api/apps/:appId/issues/:id/suggestion` returns the saved suggestion
-  (`text` is `null` while the sweeper's job is still generating it), or 404 when
-  there is none. One `SELECT` joined with `issues` on `app_id`.
-- `POST /api/apps/:appId/issues/:id/suggestion` generates (or regenerates) and
-  saves it. No body. Needs write access, since it spends money. One scoped
-  upsert; no row means 404. 503 when AI is off, 429 when the app's daily
-  limit is spent, 502 when the endpoint fails or times out.
+  (`text` is `null` while the job is generating it), or 404 for an absent
+  or failed suggestion. One `SELECT` joined with `issues` on `app_id`.
+- `POST /api/apps/:appId/issues/:id/suggestion` claims the generation and queues
+  the worker job. The body is empty and the response is 202. The card polls
+  for the answer. It requires write access and returns 503 when AI is off,
+  404 for an unknown issue, or 429 when the daily limit is spent.
 
 **Context sent.** The backend builds the prompt itself, because the automatic
 path has no browser: it loads the issue's latest event (stack frames, error
@@ -104,35 +103,24 @@ free chat proxy.
 **Automatic generation, on the existing alert sweeper** (decided by the user:
 no new cron). `backend/alerting/sweeper.ts` already runs every minute
 (`ALERT_EVALUATION_CRON`) under one Redis lock, skips when ClickHouse's circuit
-is open, and walks the apps a page at a time. After it evaluates an app's alert
-rules, it also looks at that app's issues, when AI is on and the app's `app_ai_settings`
-has a rate (and so a limit):
+is open, and walks the apps a page at a time. After alert evaluation, it walks
+apps with an automatic rate and a remaining budget when AI is enabled.
 
 1. One ClickHouse query returns the app's issues whose rate over the last 15
    minutes meets the rate, busiest first.
-2. One Postgres statement keeps only those that are unresolved, level error or
-   fatal and without a suggestion, limited to what is left of the app's limit today,
-   inserts their `issue_suggestions` row (pending, no text yet) so two replicas
-   never take the same issue, and in the same statement queues one
-   `issue.suggest` job per row, as `jobs.md` describes for every job.
+2. The claim transaction locks the app row before reading the day’s usage.
+   Its write statement claims unresolved issues without suggestion records
+   up to the remaining limit and queues their jobs atomically. ClickHouse
+   supplies the error or fatal level filter.
 3. The job worker (the consumer process) loads the event, calls the AI and
    fills the row. A failure retries with the queue's backoff, so the sweeper
    never waits on an AI call and a slow or down endpoint cannot delay alerts.
-   The handler gives up and deletes its pending row after a few attempts,
-   because the queue otherwise retries forever.
-
-The manual button stays a plain request: the person clicks and waits for the
-answer, with no job. A pending row counts toward the app's limit and shows the
-card as "generating".
-
-**Known trade-off.** The POST calls the AI before the upsert confirms the issue
-exists, so a made-up issue id wastes one AI call before returning 404.
-Checking first would be a second query; the caller is already authenticated
-with write access to the app, so I accept it.
+   The handler records a failure after three attempts and keeps the budget
+   entry. The card offers a manual retry.
 
 **Frontend.** A new `AiSuggestion` card between the stack trace and the tags.
 States: loading (inline skeleton), none ("Suggest a fix" button, hidden for
-read-only viewers), shown (markdown text, model name, "Regenerate" for
+read-only viewers), shown (plain text, model name, "Regenerate" for
 writers), generating, error (inline message with retry), budget spent
 (message, no button). The suggestion is rendered as text, never as raw HTML.
 The app settings form gets two fields: "At most N suggestions a day" and
@@ -140,7 +128,7 @@ The app settings form gets two fields: "At most N suggestions a day" and
 (blank = off; the second requires the first).
 
 **Docs.** New `docs/features/issue-ai-suggestion.md`; the three env vars added to
-`docs/features/deployment.md`, the helm values and the compose files; the app
+`docs/features/deployment.md`, the compose files and documented for Helm through `extraEnv`; the app
 AI settings added to `docs/features/apps.md`; the `issue.suggest` job added to the
 table in `docs/features/jobs.md`.
 
@@ -150,7 +138,7 @@ table in `docs/features/jobs.md`.
   scoped read, scoped upsert, claim limited by
   the app's limit, 404 in another app, eligibility filter).
 - `backend/unit/`: route logic and validation (off returns 503, read-only
-  cannot POST, limit spent returns 429, provider error returns 502) and the
+  cannot POST, limit spent returns 429, the worker records failed generations) and the
   sweeper step and the job handler, with `fetch` mocked.
 - Frontend: the card's states.
 - No e2e.

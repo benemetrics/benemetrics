@@ -10,6 +10,9 @@
 # OIDC_ISSUER/OIDC_CLIENT_ID/OIDC_ALLOW_INSECURE_HTTP are set so the backend
 # accepts provider JWTs issued by the local realm.
 x-app-environment: &app-environment
+  AI_BASE_URL: ${AI_BASE_URL:-}
+  AI_API_KEY: ${AI_API_KEY:-}
+  AI_MODEL: ${AI_MODEL:-}
   NODE_ENV: development
   DATABASE_URL: postgres://postgres:mysecretpassword@postgres:5432/benemetrics
   REDIS_URL: redis://valkey:6379
@@ -212,6 +215,22 @@ services:
       <<: *app-environment
     ports:
       - "31337:31337"
+
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:31337/livez').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+
+  consumer:
+    image: oven/bun:1.4.5
+    working_dir: /usr/src/app
+    volumes:
+      - .:/usr/src/app
+    command: ["bun", "backend/consumer-entry.ts"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      <<: *app-environment
 
 volumes:
   postgres_data:

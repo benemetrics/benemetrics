@@ -2,7 +2,8 @@ import { describe, expect, it } from "bun:test";
 import type { Platform } from "shared/apps";
 import { dsnLabel, visibleAppTabs } from "@/lib/app-tabs";
 
-const labels = (app: { platform: Platform }) => visibleAppTabs(app).map((t) => t.label);
+const labels = (app: { platform: Platform }, admin = false) =>
+  visibleAppTabs(app, admin).map((t) => t.label);
 
 describe("App tab bar by platform", () => {
   it("hides releases for service apps", () => {
@@ -28,6 +29,13 @@ describe("App tab bar by platform", () => {
       expect(labels({ platform })).toEqual(
         expect.arrayContaining(["Issues", "Events", "Performance", "Alerts"]),
       );
+    }
+  });
+
+  it("shows the API tab to admins on every platform and to no one else", () => {
+    for (const platform of ["service", "frontend", "backend", "mobile"] as const) {
+      expect(labels({ platform }, true)).toContain("API");
+      expect(labels({ platform })).not.toContain("API");
     }
   });
 

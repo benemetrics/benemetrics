@@ -16,7 +16,6 @@ import {
 } from "@/hooks/use-apps";
 import { AppForm } from "@/components/create-forms";
 import { ConfirmAction } from "@/components/confirm-action";
-import { QueryKeyPanel } from "@/components/query-key";
 import { Btn, Crumbs, Pending, Pill } from "@/components/ui-kit";
 import { useKnown } from "@/hooks/use-known";
 import type { KnownApp } from "@/hooks/use-projects";
@@ -98,7 +97,7 @@ export default function AppLayout() {
             <Pill>{known.platform}</Pill>
           </div>
         </div>
-        <AppTabs tabs={visibleAppTabs(known)} state={known} />
+        <AppTabs tabs={visibleAppTabs(known, user.isAdmin)} state={known} />
         <Pending loading error={null} />
       </div>
     );
@@ -107,7 +106,7 @@ export default function AppLayout() {
   const { project, app, sourceMapToken } = detail;
   const mutateApp: typeof mutate = (update) => mutate((d) => (d.app.id === app.id ? update(d) : d));
   const canWrite = project.canWrite ?? false;
-  const tabs = visibleAppTabs(app);
+  const tabs = visibleAppTabs(app, user.isAdmin);
   if (
     appTabs.some(
       (tab) =>
@@ -305,8 +304,6 @@ export default function AppLayout() {
           )}
         </div>
       )}
-
-      {user.isAdmin && <QueryKeyPanel key={`api-key-${app.id}`} appId={app.id} />}
 
       <AppTabs tabs={tabs} />
       <Outlet

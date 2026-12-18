@@ -65,19 +65,20 @@ it("does not show an app's freshly rotated token on another app", async () => {
   expect(screen.queryByText("smt_secret_of_a1")).toBeNull();
 });
 
-it("gives no two siblings of the app page the same key", async () => {
+it("keeps the API key off the app page and puts an API tab there for admins", async () => {
   signIn(["admin"]);
-  const errors = spyOn(console, "error");
   const router = createMemoryRouter(
     [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
     { initialEntries: ["/projects/p/apps/a1"] },
   );
   render(<RouterProvider router={router} />);
-  await screen.findByText("bmq_1234…");
+  await screen.findByRole("heading", { name: "app a1" });
 
-  expect(errors.mock.calls.filter(([message]) => String(message).includes("same key"))).toEqual([]);
-  expect(screen.getAllByText("API key")).toHaveLength(1);
-  errors.mockRestore();
+  expect(screen.getByRole("link", { name: "API" }).getAttribute("href")).toBe(
+    "/projects/p/apps/a1/api",
+  );
+  expect(screen.queryByText("API key")).toBeNull();
+  expect(screen.queryByText("bmq_1234…")).toBeNull();
 });
 
 it("redirects a tab the app's platform lacks to the app's issues", async () => {
@@ -148,29 +149,38 @@ it("skips the source map token for non-admins", async () => {
   expect(requested).not.toContain("/api/apps/a1/source-map-token");
 });
 
-it("manages the API key of any app for admins only", async () => {
+it("gives the API tab to admins of any app and sends everyone else to the issues", async () => {
   routes["GET /api/apps/s1"] = { ...app("s1"), platform: "service" };
   routes["GET /api/apps/s1/source-map-token"] = null;
-  const open = (id: string) => {
+  const open = (path: string) => {
     const router = createMemoryRouter(
-      [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
-      { initialEntries: [`/projects/p/apps/${id}`] },
+      [
+        {
+          path: "/projects/:projectId/apps/:appId",
+          element: <AppLayout />,
+          children: [
+            { index: true, element: <p>issues page</p> },
+            { path: "api", element: <p>api page</p> },
+          ],
+        },
+      ],
+      { initialEntries: [path] },
     );
     render(<RouterProvider router={router} />);
+    return router;
   };
 
   signIn(["admin"]);
-  open("s1");
-  await screen.findByText("bmq_5678…");
-  expect(screen.queryByText("Source map token")).toBeNull();
+  open("/projects/p/apps/s1/api");
+  expect(await screen.findByText("api page")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "API" })).toBeTruthy();
   cleanup();
 
   signIn(["dev"]);
-  requested.length = 0;
-  open("a1");
-  await screen.findByRole("heading", { name: "app a1" });
-  expect(screen.queryByText("API key")).toBeNull();
-  expect(requested).not.toContain("/api/apps/a1/query-key");
+  const router = open("/projects/p/apps/a1/api");
+  await screen.findByText("issues page");
+  expect(router.state.location.pathname).toBe("/projects/p/apps/a1");
+  expect(screen.queryByRole("link", { name: "API" })).toBeNull();
 });
 
 it("keeps a late rotate-key response off the app navigated to", async () => {

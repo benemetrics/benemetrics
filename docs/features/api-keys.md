@@ -22,11 +22,16 @@ the key of a deleted app or project may still answer until that expires, as the
 app's ingest key does ([projects](projects.md)); `lastUsedAt` is current to
 within the same 300 s.
 
-On the app's page, admins see a **API key** panel for every app (any platform),
-below the source map token: the key's prefix and when it was last used, **Create
-key** when there is none, and rotate and revoke buttons (each asks first). A new
-key is shown once, with a copy button, and disappears when dismissed or when
-another app is opened. Non-admins never see the panel or request the key. With a key it also shows an example `curl` (the app's own URL, the key itself right after it is created) and the list of routes below.
+Admins see an **API** tab on every app (any platform); non-admins never see it
+or request the key, and its URL redirects them to the app's issues. The tab
+holds the key's panel and the reference for the routes below. The panel shows
+the key's prefix and when it was last used, **Create key** when there is none,
+and rotate and revoke buttons (each asks first). A new key is shown once, with
+a copy button, and disappears when dismissed or when another app is opened. With
+a key it also shows an example `curl` (the app's own URL, the key itself right
+after it is created). Beneath it the tab documents the authentication header
+and each readable route with its parameters, a `curl` for the app and an example
+answer.
 
 ## Reading metrics
 

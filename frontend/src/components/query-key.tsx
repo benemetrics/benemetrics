@@ -129,11 +129,6 @@ export function QueryKeyPanel({ appId }: { appId: string }) {
           >
             {example}
           </pre>
-          <p className="text-muted-foreground">
-            Under <code className="font-mono">/api/apps/{appId}/</code>: metrics/stats,
-            metrics/series, metrics/breakdown (p50–p99 of any metric), crash-free, releases,
-            releases/totals, measurements.
-          </p>
         </div>
       )}
       <ConfirmAction

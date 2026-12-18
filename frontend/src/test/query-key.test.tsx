@@ -70,7 +70,7 @@ it("revokes the key after a confirmation", async () => {
   expect(screen.queryByText("bmq_aaaa…")).toBeNull();
 });
 
-it("shows an example request for the app and lists the other reads", async () => {
+it("shows an example request for the app", async () => {
   stored = { tokenPrefix: "bmq_aaaa", lastUsedAt: null };
   render(<QueryKeyPanel appId="a1" />);
   await screen.findByText("bmq_aaaa…");
@@ -78,9 +78,7 @@ it("shows an example request for the app and lists the other reads", async () =>
   const example = screen.getByTestId("api-key-example").textContent;
   expect(example).toContain("http://localhost/api/apps/a1/metrics/stats?metric=duration");
   expect(example).toContain("Authorization: ApiKey YOUR_API_KEY");
-  const reads = screen.getByText(/^Under/).textContent;
-  for (const read of ["metrics/series", "metrics/breakdown", "crash-free", "releases", "measurements"])
-    expect(reads).toContain(read);
+  expect(screen.queryByText(/^Under/)).toBeNull();
 });
 
 it("puts a freshly created key into the example", async () => {

@@ -19,14 +19,14 @@ Benemetrics can report its own errors to one of its apps: see [self-tracking.md]
 
 The platform decides what the UI shows: `service` apps get **Log setup** and
 **Metrics setup** tabs; the others get **Releases** and, for admins only, a
-source map token and, on every platform, an API key (non-admins never
-request either). An SDK app's header has two
+source map token. Admins of every platform also get an **API** tab for the API
+key (non-admins never see it or request the key). An SDK app's header has two
 tabs on its ingest line: its "Sentry DSN" or its OpenTelemetry URLs (traces and
 metrics, `/api/1/otlp/v1/<signal>?sentry_key=<key>`). A service app's header
 lists its OpenTelemetry URLs for traces, metrics and logs, with no tabs; the
 custom log URL (`/api/1/logs`) is only in the log setup's generated config.
-A tab the platform lacks, opened by URL (say
-`/log-setup` on a frontend app), redirects to the app's issues.
+A tab the platform or the user lacks, opened by URL (say
+`/log-setup` on a frontend app, or `/api` as a non-admin), redirects to the app's issues.
 
 Creating an app also creates its platform's default metric cards for the
 Performance tab, in the same statement (a service app gets none). See

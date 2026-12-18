@@ -70,21 +70,11 @@ it("revokes the key after a confirmation", async () => {
   expect(screen.queryByText("bmq_aaaa…")).toBeNull();
 });
 
-it("shows an example request for the app", async () => {
+it("shows no example request, the tab documents the routes", async () => {
   stored = { tokenPrefix: "bmq_aaaa", lastUsedAt: null };
   render(<QueryKeyPanel appId="a1" />);
   await screen.findByText("bmq_aaaa…");
 
-  const example = screen.getByTestId("api-key-example").textContent;
-  expect(example).toContain("http://localhost/api/apps/a1/metrics/stats?metric=duration");
-  expect(example).toContain("Authorization: ApiKey YOUR_API_KEY");
-  expect(screen.queryByText(/^Under/)).toBeNull();
-});
-
-it("puts a freshly created key into the example", async () => {
-  render(<QueryKeyPanel appId="a1" />);
-  fireEvent.click(await screen.findByRole("button", { name: "Create key" }));
-  await screen.findByText("bmq_1234…");
-
-  expect(screen.getByTestId("api-key-example").textContent).toContain("ApiKey bmq_1234secret");
+  expect(screen.queryByTestId("api-key-example")).toBeNull();
+  expect(screen.queryByText("Example")).toBeNull();
 });

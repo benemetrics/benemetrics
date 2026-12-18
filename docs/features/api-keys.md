@@ -27,9 +27,7 @@ or request the key, and its URL redirects them to the app's issues. The tab
 holds the key's panel and the reference for the routes below. The panel shows
 the key's prefix and when it was last used, **Create key** when there is none,
 and rotate and revoke buttons (each asks first). A new key is shown once, with
-a copy button, and disappears when dismissed or when another app is opened. With
-a key it also shows an example `curl` (the app's own URL, the key itself right
-after it is created). Beneath it the tab documents the authentication header
+a copy button, and disappears when dismissed or when another app is opened. Beneath it the tab documents the authentication header
 and each readable route with its parameters, a `curl` for the app and an example
 answer.
 

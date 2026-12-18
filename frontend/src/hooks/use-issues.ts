@@ -8,6 +8,9 @@ import { mainPayload } from "@/lib/event-view";
 
 const ISSUE_PAGE_SIZE = 20;
 
+/** A list row; `liveAt` is the live batch that last added or changed it. */
+export type IssueRow = BackendIssue & { liveAt?: string };
+
 export interface LiveIssueDigest {
   eventId: string;
   fingerprint: string;
@@ -75,7 +78,7 @@ function sortIssues(rows: BackendIssue[], sort: IssueSort): BackendIssue[] {
 }
 
 export function useAppIssues(appId: string | undefined, query: string, sort: IssueSort) {
-  const [issues, setIssues] = useState<BackendIssue[]>([]);
+  const [issues, setIssues] = useState<IssueRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -179,6 +182,7 @@ export function useAppIssues(appId: string | undefined, query: string, sort: Iss
             eventCount: issue.eventCount + entry.count,
             lastSeen: receivedAt,
             latestEventId: entry.digest.eventId,
+            liveAt: receivedAt,
           };
         });
         return changed ? sortIssues(next, sort) : current;
@@ -203,11 +207,13 @@ export function useAppIssues(appId: string | undefined, query: string, sort: Iss
         const known = new Set(current.map(({ id }) => id));
         const added = batch.newIssues
           .filter(({ id }) => simple && !known.has(id))
-          .map((issue) => newIssueRow(appId!, issue, batch));
+          .map((issue) => ({ ...newIssueRow(appId!, issue, batch), liveAt: batch.receivedAt }));
         const status = filters.statuses?.length === 1 ? filters.statuses[0] : undefined;
         const next = [
           ...current.map((issue) =>
-            regressed.has(issue.id) ? { ...issue, status: "unresolved" as IssueStatus } : issue,
+            regressed.has(issue.id)
+              ? { ...issue, status: "unresolved" as IssueStatus, liveAt: batch.receivedAt }
+              : issue,
           ),
           ...added,
         ];

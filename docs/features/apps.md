@@ -398,6 +398,11 @@ live here.
   reconnect; the browser reconnects with `?since=<receivedAt>` of the last
   line it read and applies a repeated line idempotently. Browsers never
   connect to NATS.
+- The issue list opens sorted by most frequent, so a new issue (one event)
+  joins the list by its count rather than on top. A row a live batch adds
+  or changes (new, regressed, a new event) and a live event row play a
+  short highlight (`live-row` in `styles.css`, off under
+  `prefers-reduced-motion`); rows the server returned never do.
 - Nothing filters by retention at read time. ClickHouse drops expired rows
   when it merges them away, a few hours late at most, and the daily issue
   cleanup deletes Postgres issues whose last event is older than retention.

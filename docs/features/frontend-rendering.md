@@ -43,8 +43,16 @@ logo and the name replaces the page (the `#splash` element sits outside
 leaving for the provider: nothing hydrates and the page is never shown. A
 provider error (`?auth_error=1`) answers `undefined`, so the app renders
 instead of looping, and the script does not redirect on it or on the
-callback. If the script cannot redirect (no `crypto.subtle` outside a secure
-context), `bootstrapOidc()` does it once the bundle loads.
+callback.
+
+The script is the only place that starts a login: it defines `window.signIn()`
+(PKCE, state and return path; answers `false` after a provider error), and
+`oidc.ts` calls it when a token cannot be swapped, on a 401 that cannot be
+recovered and when the provider has no end-session endpoint. A repeated call
+returns the first one's result, so the bundle loading while the redirect is
+under way does not replace the stored state. A page restored from the
+back/forward cache while leaving reloads, so the splash cannot stay. Without
+`crypto.subtle` (a plain-http origin that is not localhost) no login can start.
 
 Signing out clears those tokens and sends the browser to the provider's
 `end_session_endpoint` with the ID token as `id_token_hint` and the app's root

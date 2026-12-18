@@ -76,22 +76,67 @@ const runSignInScript = async (
   const classes = new Set<string>();
   const { pathname, search, hash, origin } = new URL(url);
   const visited = Promise.withResolvers<string | null>();
-  const window: { signIn?: () => Promise<boolean> } = {};
+  const listeners: Record<string, (event: { persisted: boolean }) => void> = {};
+  const reloaded = { count: 0 };
+  const window = {
+    signIn: undefined as (() => Promise<boolean>) | undefined,
+    addEventListener: (name: string, listener: (event: { persisted: boolean }) => void) => void (listeners[name] = listener),
+  };
   new Function("document", "sessionStorage", "location", "crypto", "window", script)(
     { documentElement: { classList: { add: (name: string) => classes.add(name) } } },
     { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) },
-    { pathname, search, hash, origin, assign: (to: string) => visited.resolve(to) },
+    { pathname, search, hash, origin, assign: (to: string) => visited.resolve(to), reload: () => reloaded.count++ },
     crypto,
     window,
   );
   const destination = await Promise.race([visited.promise, Bun.sleep(50).then(() => null)]);
-  return { classes, storage, destination, window };
+  return { classes, storage, destination, window, listeners, reloaded };
 };
 
 test("the page injects the provider's metadata for the browser", async () => {
   const html = await (await render(signIn, metadata)).text();
   const content = /name="OIDC_METADATA" content="([^"]*)"/.exec(html)![1]!.replaceAll("&quot;", '"');
   expect(JSON.parse(content)).toEqual({ issuer: "https://idp.test", token_endpoint: "https://idp.test/token" });
+});
+
+test("signIn called again while the redirect is under way keeps the same state and verifier", async () => {
+  const { window, storage, destination } = await runSignInScript((await signInScript(signIn))!);
+  const state = storage.get("benemetrics.oidc.state");
+  const verifier = storage.get("benemetrics.oidc.verifier");
+  expect(destination).toContain("https://idp.test/auth");
+  expect(await window.signIn!()).toBe(true);
+  expect(storage.get("benemetrics.oidc.state")).toBe(state!);
+  expect(storage.get("benemetrics.oidc.verifier")).toBe(verifier!);
+});
+
+test("a page restored from the back/forward cache while leaving reloads, instead of keeping the splash", async () => {
+  const { listeners, reloaded } = await runSignInScript((await signInScript(signIn))!);
+  listeners.pageshow!({ persisted: false });
+  expect(reloaded.count).toBe(0);
+  listeners.pageshow!({ persisted: true });
+  expect(reloaded.count).toBe(1);
+});
+
+test("signIn exists even when session storage cannot be read", async () => {
+  const script = (await signInScript(signIn))!;
+  const window: { signIn?: unknown } = {};
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    get: () => {
+      throw new Error("blocked");
+    },
+  });
+  try {
+    new Function("document", "location", "crypto", "window", script)(
+      { documentElement: { classList: { add() {} } } },
+      { pathname: "/", search: "", hash: "", origin: "http://localhost", assign() {} },
+      crypto,
+      window,
+    );
+  } finally {
+    delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+  }
+  expect(typeof window.signIn).toBe("function");
 });
 
 test("the head script leaves signIn for the app, which uses it again for a 401 or a sign out", async () => {

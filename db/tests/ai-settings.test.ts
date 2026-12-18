@@ -1,0 +1,69 @@
+import { describe, expect, it } from "bun:test";
+import { projectDAO } from "db/dao/projects";
+import { appDAO } from "db/dao/apps";
+import { appAiSettingsDAO } from "db/dao/ai/settings";
+import { violatedConstraint } from "db/pg-errors";
+
+const projectId = async () => (await projectDAO.create({ name: "p" })).id;
+
+const appOf = async (project: string) =>
+  (await appDAO.create({ projectId: project, name: "a", platform: "backend" }))!;
+
+describe("appAiSettingsDAO", () => {
+  it("finds both values null for an app with no settings", async () => {
+    const app = await appOf(await projectId());
+    expect(await appAiSettingsDAO.find(app.id)).toEqual({
+      dailyLimit: null,
+      autoMinRate: null,
+    });
+  });
+
+  it("saves the settings, repeats without change, and overwrites a rate with null", async () => {
+    const app = await appOf(await projectId());
+    const saved = { dailyLimit: 5, autoMinRate: 2 };
+    expect(await appAiSettingsDAO.set(app.id, saved)).toEqual(saved);
+    expect(await appAiSettingsDAO.set(app.id, saved)).toEqual(saved);
+    expect(await appAiSettingsDAO.find(app.id)).toEqual(saved);
+    expect(
+      await appAiSettingsDAO.set(app.id, { dailyLimit: 5, autoMinRate: null }),
+    ).toEqual({ dailyLimit: 5, autoMinRate: null });
+  });
+
+  it("refuses a rate without a limit", async () => {
+    const app = await appOf(await projectId());
+    const error = await appAiSettingsDAO
+      .set(app.id, { dailyLimit: null, autoMinRate: 2 })
+      .catch((cause: unknown) => cause);
+    expect(violatedConstraint(error, "23514")).toBe(
+      "app_ai_settings_rate_needs_limit",
+    );
+  });
+
+  it("saves nothing for an app that was deleted", async () => {
+    const project = await projectId();
+    const app = await appOf(project);
+    await appDAO.delete(app.id, project);
+    expect(
+      await appAiSettingsDAO.set(app.id, { dailyLimit: 1, autoMinRate: null }),
+    ).toBeUndefined();
+  });
+
+  it("lists the apps with a rate in app id order, after a cursor", async () => {
+    const project = await projectId();
+    const apps = [await appOf(project), await appOf(project), await appOf(project)];
+    const plain = await appOf(project);
+    await appAiSettingsDAO.set(plain.id, { dailyLimit: 3, autoMinRate: null });
+    for (const [index, app] of apps.entries())
+      await appAiSettingsDAO.set(app.id, { dailyLimit: 10, autoMinRate: index + 1 });
+    const ids = apps.map((app) => app.id).sort();
+    const listed = (await appAiSettingsDAO.listAuto()).filter((row) =>
+      ids.includes(row.appId),
+    );
+    expect(listed.map((row) => row.appId)).toEqual(ids);
+    expect(listed.every((row) => row.projectId === project && row.remaining === 10)).toBe(true);
+    const after = (await appAiSettingsDAO.listAuto(ids[0]!)).map((row) => row.appId);
+    expect(after).not.toContain(ids[0]!);
+    expect(after).toContain(ids[1]!);
+    expect(after).not.toContain(plain.id);
+  });
+});

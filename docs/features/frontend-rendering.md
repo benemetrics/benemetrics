@@ -27,7 +27,9 @@ The backend discovers the provider once at startup (`backend/auth.ts`, which
 also takes the JWKS URI from it) and puts the metadata in a `<meta>` tag of
 every page, so the browser never makes a discovery request: `oidc.ts` builds
 its `Configuration` from that tag. Only what the browser uses is sent (the
-issuer, the token endpoint and the end-session endpoint).
+issuer, the token endpoint, the end-session endpoint and whether the provider
+sends `iss` on its redirects, which the code exchange checks). The metadata is
+fetched once, so a provider that moves an endpoint needs the backend restarted.
 
 The server cannot know the session, so with sign-in configured an inline
 script in the `<head>` (`frontend/server.tsx`) checks session storage before
@@ -72,9 +74,10 @@ id is the URL's; a page opened by its URL has no row and shows its loader until
 the request answers. The list rows carry no `canWrite`, so the write controls
 appear when the request answers.
 
-The HTML contains only these public runtime settings: `OIDC_ISSUER`,
-`OIDC_CLIENT_ID`, `OIDC_SCOPES`, `OIDC_GROUPS_CLAIM`, `OIDC_ADMIN_GROUP`, and
-`OIDC_ALLOW_INSECURE_HTTP`. React escapes their values in meta tags. Never add
+The HTML contains only these public runtime settings: `OIDC_CLIENT_ID`,
+`OIDC_SCOPES`, `OIDC_GROUPS_CLAIM`, `OIDC_ADMIN_GROUP`,
+`OIDC_ALLOW_INSECURE_HTTP`, `SENTRY_DSN_FRONTEND` and `OIDC_METADATA` (the
+provider's public endpoints, present only when sign-in is configured). React escapes their values in meta tags. Never add
 client secrets or other private settings to this list. The HTML is not cached;
 the JavaScript and CSS are built once and do not contain deployment settings.
 

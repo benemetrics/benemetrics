@@ -24,7 +24,7 @@ const demoApps: { name: string; platform: Platform }[] = [
 async function signIn(base: string, username: string, password: string): Promise<string> {
   const page = await (await fetch(base)).text();
   const meta = (name: string) => page.match(new RegExp(`name="${name}" content="([^"]*)"`))?.[1];
-  const issuer = meta("OIDC_ISSUER");
+  const issuer = (JSON.parse(meta("OIDC_METADATA")?.replaceAll("&quot;", '"') ?? "{}") as { issuer?: string }).issuer;
   const clientId = meta("OIDC_CLIENT_ID");
   if (!issuer || !clientId) throw new Error(`${base} advertises no OIDC provider`);
   const config = (await (await fetch(`${issuer}/.well-known/openid-configuration`)).json()) as {

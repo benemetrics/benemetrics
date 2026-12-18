@@ -57,6 +57,7 @@ const metadata = {
   authorization_endpoint: "https://idp.test/auth?x=1",
   token_endpoint: "https://idp.test/token",
   jwks_uri: "https://idp.test/certs",
+  authorization_response_iss_parameter_supported: true,
 };
 const signIn = { OIDC_CLIENT_ID: "client", OIDC_SCOPES: "offline_access groups" };
 
@@ -96,7 +97,41 @@ const runSignInScript = async (
 test("the page injects the provider's metadata for the browser", async () => {
   const html = await (await render(signIn, metadata)).text();
   const content = /name="OIDC_METADATA" content="([^"]*)"/.exec(html)![1]!.replaceAll("&quot;", '"');
-  expect(JSON.parse(content)).toEqual({ issuer: "https://idp.test", token_endpoint: "https://idp.test/token" });
+  expect(JSON.parse(content)).toEqual({
+    issuer: "https://idp.test",
+    token_endpoint: "https://idp.test/token",
+    authorization_response_iss_parameter_supported: true,
+  });
+});
+
+test("the page injects no metadata when it cannot start a login", async () => {
+  const { authorization_endpoint: _, ...withoutAuthorization } = metadata;
+  expect(await (await render(signIn, withoutAuthorization)).text()).not.toContain("OIDC_METADATA");
+  expect(await (await render({ OIDC_CLIENT_ID: undefined }, metadata)).text()).not.toContain("OIDC_METADATA");
+});
+
+test("a failed signIn is not remembered, so the next call tries again", async () => {
+  const script = (await signInScript(signIn))!;
+  let attempts = 0;
+  const flaky = {
+    getRandomValues: crypto.getRandomValues.bind(crypto),
+    subtle: {
+      digest: (...args: Parameters<typeof crypto.subtle.digest>) =>
+        ++attempts === 1 ? Promise.reject(new Error("no")) : crypto.subtle.digest(...args),
+    },
+  };
+  const window: { signIn?: () => Promise<boolean> } = {};
+  const visited: string[] = [];
+  new Function("document", "sessionStorage", "location", "crypto", "window", script)(
+    { documentElement: { classList: { add() {} } } },
+    { getItem: () => "h.p.s", setItem() {} },
+    { pathname: "/", search: "", hash: "", origin: "http://localhost", assign: (to: string) => visited.push(to) },
+    flaky,
+    { ...window, addEventListener() {}, set signIn(value: () => Promise<boolean>) { window.signIn = value; } },
+  );
+  await expect(window.signIn!()).rejects.toThrow("no");
+  expect(await window.signIn!()).toBe(true);
+  expect(visited).toHaveLength(1);
 });
 
 test("signIn called again while the redirect is under way keeps the same state and verifier", async () => {

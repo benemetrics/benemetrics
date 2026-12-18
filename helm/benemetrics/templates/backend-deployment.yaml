@@ -65,11 +65,18 @@ spec:
             - name: http
               containerPort: {{ .Values.backend.port }}
               protocol: TCP
+            {{- if .Values.backend.grpcPort }}
+            - name: grpc
+              containerPort: {{ .Values.backend.grpcPort }}
+              protocol: TCP
+            {{- end }}
           env:
             - name: NODE_ENV
               value: production
             - name: PORT
               value: {{ .Values.backend.port | quote }}
+            - name: OTLP_GRPC_PORT
+              value: {{ .Values.backend.grpcPort | quote }}
             {{- include "benemetrics.databaseEnv" . | trim | nindent 12 }}
             {{- if include "benemetrics.valkeyBundled" . }}
             - name: VALKEY_PASSWORD

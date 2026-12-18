@@ -236,8 +236,10 @@ services:
     environment:
       <<: *app-environment
       PORT: "31337"
+      OTLP_GRPC_PORT: "4317"
     ports:
       - "31337:31337"
+      - "4317:4317"
     deploy:
       resources:
         limits:

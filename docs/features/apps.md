@@ -86,7 +86,7 @@ evaluation:
 | ------------------------------ | ------------------------------------------------------------------------------ |
 | `POST /api/:id/envelope/`      | Sentry SDK envelopes: events, transactions, spans, sessions, replays, feedback |
 | `POST /api/:id/store/`         | A single legacy Sentry event (must be a JSON object)                           |
-| `POST /api/:id/otlp/v1/traces` | OTLP/JSON traces, stored as transactions                                       |
+| `POST /api/:id/otlp/v1/traces` | OTLP traces over HTTP, JSON or protobuf (`Content-Type: application/x-protobuf`), stored as transactions |
 | `POST /api/:id/logs`           | Newline-separated log lines, run through the app's log setup                   |
 
 A browser may call the routes a key authenticates (the ingest endpoints above,
@@ -130,7 +130,28 @@ Defaults for the size limits are listed below. Each can be overridden with an
 - Items per envelope or log batch: 100, or 500 with replays.
   The Vector config the Log setup page generates batches within these
   (100 lines, 1,000,000 bytes): a rejected batch is dropped, not retried.
-- OTLP body: 4 MiB, 1000 spans.
+- OTLP body: 4 MiB, 1000 spans. The size caps what is read after gzip
+  (`Content-Encoding: gzip` on HTTP, `grpc-encoding: gzip` on gRPC), as for
+  envelopes.
+
+### OTLP over gRPC
+
+`TraceService/Export` is also served over gRPC, on its own cleartext HTTP/2
+listener (`OTLP_GRPC_PORT`, default 4317; `0` turns it off). TLS is the
+ingress's job, as for the HTTP port. gRPC has no query string, so the DSN key
+travels as call metadata: `x-glitchlog-key`, or `x-sentry-auth` with
+`sentry_key=<key>`. A trace is stored exactly as the HTTP route stores it (the
+same `ingestOtlpTraces`, so the same limits), and the response is the empty
+`ExportTraceServiceResponse`. Failures use the gRPC statuses the HTTP route
+answers with 400, 401, 413 and 503: `INVALID_ARGUMENT` (3),
+`UNAUTHENTICATED` (16), `RESOURCE_EXHAUSTED` (8) and `UNAVAILABLE` (14);
+anything else is `INTERNAL` (13). Any other method (logs, metrics services) is
+`UNIMPLEMENTED` (12). Only unary calls with one message are read; there is no
+streaming.
+
+The listener is a Bun `node:http2` server. It was checked against curl and a
+Bun client, which both read the trailers carrying `grpc-status`; it has not been
+checked against the OpenTelemetry SDK exporters' own gRPC libraries.
 
 Every SDK `event` item becomes an issue occurrence whatever its level, as in
 Sentry, grouped by fingerprint into an issue. Fingerprints are capped at 500

@@ -50,6 +50,8 @@ encryption:
 backend:
   replicaCount: 2
   port: 31337
+  # OTLP/gRPC trace intake, on its own HTTP/2 port; 0 turns it off.
+  grpcPort: 4317
 
   resources:
     requests:

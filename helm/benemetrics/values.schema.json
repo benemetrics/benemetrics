@@ -52,6 +52,7 @@
       "properties": {
         "replicaCount": { "type": "integer", "minimum": 0 },
         "port": { "$ref": "#/definitions/port" },
+        "grpcPort": { "type": "integer", "minimum": 0, "maximum": 65535 },
         "resources": { "type": "object" },
         "service": {
           "type": "object",

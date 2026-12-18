@@ -16,6 +16,7 @@ import { compact, type CreateFlagInput, type FlagStatus, type Segment } from "@/
 import { Btn, Crumbs, Pill } from "@/components/ui-kit";
 import { EditStep, FlagForm } from "@/components/create-forms";
 import { FlagGroups } from "@/components/flag-groups";
+import { FlagLlmArms } from "@/components/flag-llm-arms";
 import { Segments } from "@/components/segments";
 import { ConfirmAction } from "@/components/confirm-action";
 import { useParams } from "@/components/app-link";
@@ -731,6 +732,16 @@ function FlagDetail({
             </p>
           )}
         </EditStep>
+
+        <FlagLlmArms
+          projectId={projectId}
+          flagKey={f.key}
+          baseline={
+            f.variants.find((v) => JSON.stringify(v.value) === JSON.stringify(f.defaultValue))?.key ??
+            f.variants[0]?.key ??
+            ""
+          }
+        />
       </div>
     </article>
   );

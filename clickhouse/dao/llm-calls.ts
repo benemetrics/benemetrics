@@ -457,4 +457,103 @@ export const llmCallsDAO = {
       mean: row.mean === null ? null : Number(row.mean),
     }));
   },
+
+  async arms(options: {
+    projectId: string;
+    appId: string;
+    from: string;
+    to?: string;
+    flag: string;
+  }) {
+    const filters = where([
+      raw(`projectId = {projectId:String} AND appId = {appId:String}`, {
+        projectId: options.projectId,
+        appId: options.appId,
+      }),
+      raw(`kind = 'generation'`),
+      raw(`mapContains(flags, {flag:String})`, { flag: options.flag }),
+      raw(`startedAt >= parseDateTime64BestEffort({from:String}, 3)`, {
+        from: options.from,
+      }),
+      options.to
+        ? raw(`startedAt <= parseDateTime64BestEffort({to:String}, 3)`, {
+            to: options.to,
+          })
+        : undefined,
+    ]);
+    const rows = await chQuery<{
+      arm: string;
+      calls: string | number;
+      traces: string | number;
+      errors: string | number;
+      tokensIn: string | number;
+      tokensOut: string | number;
+      cost: number;
+      pricedCalls: string | number;
+      p50: number;
+      p95: number;
+      scores: [string, number | null, string | number][];
+    }>(
+      raw(
+        `SELECT arm, calls, traces, errors, tokensIn, tokensOut, cost, pricedCalls,
+                p50, p95, scores
+           FROM (
+             SELECT flags[{flag:String}] AS arm,
+                    count() AS calls,
+                    uniqExact(traceId) AS traces,
+                    countIf(status = 'error') AS errors,
+                    sum(inputTokens) AS tokensIn,
+                    sum(outputTokens) AS tokensOut,
+                    sum(costUsd) AS cost,
+                    countIf(costUsd IS NOT NULL) AS pricedCalls,
+                    quantile(0.5)(latencyMs) AS p50,
+                    quantile(0.95)(latencyMs) AS p95
+               FROM ${llmCalls.qualifiedName} FINAL
+               ${filters.sql}
+              GROUP BY arm
+           ) AS armed
+           LEFT JOIN (
+             SELECT scoredArm,
+                    groupArray(100)(tuple(scoreName, scoreMean, scoreCount)) AS scores
+               FROM (
+                 SELECT scoredArm, scoreName,
+                        avg(scoreValue) AS scoreMean,
+                        countIf(scoreValue IS NOT NULL) AS scoreCount
+                   FROM (
+                     SELECT traceId AS scoredTrace, spanId AS scoredSpan,
+                            name AS scoreName, value AS scoreValue
+                       FROM ${llmScores.qualifiedName} FINAL
+                      WHERE projectId = {projectId:String} AND appId = {appId:String}
+                   ) AS scored
+                   INNER JOIN (
+                     SELECT traceId, spanId, flags[{flag:String}] AS scoredArm
+                       FROM ${llmCalls.qualifiedName} FINAL
+                       ${filters.sql}
+                   ) AS calls ON scoredTrace = traceId AND scoredSpan = spanId
+                  GROUP BY scoredArm, scoreName
+               )
+              GROUP BY scoredArm
+           ) AS arm_scores ON arm = scoredArm
+          ORDER BY calls DESC, arm ASC
+          LIMIT 100`,
+        filters.params,
+      ),
+    );
+    return rows.map((row) => ({
+      arm: row.arm,
+      calls: Number(row.calls),
+      traces: Number(row.traces),
+      errors: Number(row.errors),
+      inputTokens: Number(row.tokensIn),
+      outputTokens: Number(row.tokensOut),
+      costUsd: Number(row.pricedCalls) > 0 ? Number(row.cost) : null,
+      p50: Number(row.p50),
+      p95: Number(row.p95),
+      scores: row.scores.map(([name, mean, count]) => ({
+        name,
+        mean: mean === null ? null : Number(mean),
+        count: Number(count),
+      })),
+    }));
+  },
 };

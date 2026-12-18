@@ -193,6 +193,31 @@ describe("LLM score trends route", () => {
   });
 });
 
+describe("LLM flag arms route", () => {
+  it("reads how each arm of a flag did, with the flag key as the app's caller gave it", async () => {
+    reach();
+    const arms = spyOn(llmCallsDAO, "arms").mockResolvedValue([]);
+    expect(
+      await (await read(`flags/new-prompt/arms?from=${from}`)).json(),
+    ).toEqual({ data: [] });
+    expect(arms).toHaveBeenLastCalledWith({
+      projectId,
+      appId,
+      from,
+      flag: "new-prompt",
+    });
+    await read(`flags/a%20b/arms?from=${from}&to=${from}`);
+    expect(arms).toHaveBeenLastCalledWith({
+      projectId,
+      appId,
+      from,
+      to: from,
+      flag: "a b",
+    });
+    expect((await read("flags/new-prompt/arms")).status).toBe(400);
+  });
+});
+
 describe("LLM usage route", () => {
   it("groups the app's usage as asked, and by nothing by default", async () => {
     reach();

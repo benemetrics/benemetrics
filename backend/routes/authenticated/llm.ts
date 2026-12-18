@@ -136,6 +136,28 @@ export const llmRoutes = new Elysia<"/llm", AppScoped>({ prefix: "/llm" })
     { body: scoreBody.omit("source").onUndeclaredKey("reject") },
   )
   .get(
+    "/flags/:flagKey/arms",
+    async ({ app, params: { flagKey }, query }) => ({
+      data: await llmCallsDAO.arms({
+        projectId: app.projectId,
+        appId: app.id,
+        ...query,
+        flag: flagKey,
+      }),
+    }),
+    {
+      params: arktype({
+        "+": "ignore",
+        appId: "string.uuid",
+        flagKey: "1 <= string <= 200",
+      }),
+      query: arktype({
+        from: "string.date.iso",
+        "to?": "string.date.iso",
+      }),
+    },
+  )
+  .get(
     "/scores/usage",
     async ({ app, query: { groupBy, ...filter } }) => ({
       data: await llmCallsDAO.scoreUsage({

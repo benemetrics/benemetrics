@@ -75,3 +75,43 @@ export const scoreCurl = (origin: string, key: string) =>
   -H 'x-glitchlog-key: ${key}' \\
   -H 'content-type: application/json' \\
   -d '{"traceId":"<trace id>","spanId":"<span id>","name":"thumb","value":true}'`;
+
+interface Arm {
+  arm: string;
+  calls: number;
+  traces: number;
+  errors: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number | null;
+  p50: number;
+  p95: number;
+  scores: { name: string; mean: number | null; count: number }[];
+}
+
+export function compareArms(arms: Arm[], baseline: string) {
+  const rows = arms.map((arm) => ({
+    arm: arm.arm,
+    calls: arm.calls,
+    traces: arm.traces,
+    errorRate: arm.errors / arm.calls,
+    costPerTrace: arm.costUsd === null ? null : arm.costUsd / arm.traces,
+    tokensPerTrace: (arm.inputTokens + arm.outputTokens) / arm.traces,
+    p95: arm.p95,
+    scores: Object.fromEntries(arm.scores.map(({ name, mean, count }) => [name, { mean, count }])),
+  }));
+  const base = rows.find((row) => row.arm === baseline);
+  const change = (value: number | null, from: number | null | undefined) =>
+    value === null || !from ? null : (value - from) / from;
+  return rows.map((row) => ({
+    ...row,
+    delta:
+      !base || row === base
+        ? null
+        : {
+            errorRate: change(row.errorRate, base.errorRate),
+            costPerTrace: change(row.costPerTrace, base.costPerTrace),
+            p95: change(row.p95, base.p95),
+          },
+  }));
+}

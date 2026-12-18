@@ -130,3 +130,16 @@ export function useLlmTrace(appId: string, traceId: string, enabled = true) {
     { fallbackError: "Failed to load the trace.", enabled },
   );
 }
+
+export function useLlmArms(appId: string | undefined, flagKey: string, from: string) {
+  return useResource(
+    async (signal) =>
+      (
+        await call(
+          client.api.apps({ appId: appId! }).llm.flags({ flagKey }).arms.get({ query: { from }, ...abortable(signal) }),
+        )
+      ).data,
+    [appId, flagKey, from],
+    { fallbackError: "Failed to load the LLM results.", enabled: appId !== undefined },
+  );
+}

@@ -140,6 +140,30 @@ scores to calls, so a score whose call is outside the window or not stored
 does not count. It returns at most 100 rows, newest group first. The overview page shows it as **Scores by** release, day, model
 or feature.
 
+## Flag arms
+
+A flag in the same project can split an AI app's traffic, for example between
+two prompts or models. The app's exporter records the arm the user got as a
+`feature_flag.evaluation` span event (`feature_flag.key` and
+`feature_flag.result.variant`, which must be the variant key) on the call or any
+span above it; the call keeps it in `flags`.
+
+`GET /llm/flags/:flagKey/arms?from=&to=` returns one row per arm for the
+generations carrying that flag: calls, traces, errors, tokens, cost (null when
+no call of the arm is priced), p50 and p95 latency, and the mean and count of
+each numeric score. Tool and agent spans are left out. It returns at most 100
+arms and 100 score names per arm.
+
+The flags page shows it as step 4, **LLM**, under the flag's results, when the
+project has an AI app (a picker appears with more than one) and for the last
+24 hours, 7 or 30 days. Arms are compared **per trace**, not per call, because
+a prompt change can change how many calls a conversation takes: cost and tokens
+per trace, error rate per call, p95 latency, and each score's mean. Every
+figure except the baseline's carries its change against the baseline arm (the
+variant whose value is the flag's default). The comparison is not tested for
+significance: the numbers are the arms' own, and the conversion results above
+remain the only test.
+
 ## API
 
 Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the app, except `POST /llm/scores`. A `limit` is 1 to 100; a trace read returns at most 200 calls.
@@ -150,6 +174,7 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
 | `GET /llm/usage`                   | `{data}`: calls, tokens in/out/cached, cost and latency, grouped by `none`, `model`, `user`, `feature`, `release` or `environment` |
 | `GET /llm/traces/:traceId`         | `{data}`: the first 200 calls of one trace with content; 404 when empty      |
 | `GET /llm/inbox`                   | `{data, nextCursor}`: calls with `reasons`, from `from`, `to`, `lowScore`    |
+| `GET /llm/flags/:flagKey/arms`     | `{data}`: per arm calls, traces, errors, tokens, cost, p50, p95, scores      |
 | `GET /llm/scores/usage`            | `{data}`: `{key, name, scores, numeric, mean}` per group and score name      |
 | `POST /llm/scores`                 | A human score (write access); no body in the answer                          |
 | `POST /api/:id/llm/scores`         | A score from an app, with its key                                            |
@@ -171,4 +196,7 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
 - The link from an error event to the LLM trace it happened in.
 - LLM-as-judge evals and re-running a stored call against another model:
   both need provider credentials managed by an admin.
-- Flag-driven prompt or model comparison, and regression alerts.
+- A significance test for the arms' cost, latency and scores, and a promote
+  guard that refuses a winner that regresses them.
+- A prompt version attribute, and regression alerts after a release or flag
+  change.

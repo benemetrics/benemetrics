@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { callTree, exporterEnv, formatCost, formatMs, parseMessages, scoreCurl, scoreText } from "@/lib/llm";
+import { callTree, compareArms, exporterEnv, formatCost, formatMs, parseMessages, scoreCurl, scoreText } from "@/lib/llm";
 
 describe("formatCost", () => {
   it("shows a dash for an unpriced cost, never zero", () => {
@@ -139,5 +139,45 @@ describe("scoreCurl", () => {
     expect(command).toContain("https://bm.example/api/1/llm/scores");
     expect(command).toContain("x-glitchlog-key: abc123");
     expect(command).toContain('"value":true');
+  });
+});
+
+describe("compareArms", () => {
+  const arm = (key: string, over: Partial<Parameters<typeof compareArms>[0][number]> = {}) => ({
+    arm: key,
+    calls: 10,
+    traces: 5,
+    errors: 1,
+    inputTokens: 1000,
+    outputTokens: 500,
+    costUsd: 0.5,
+    p50: 800,
+    p95: 2000,
+    scores: [{ name: "review", mean: 0.5, count: 4 }],
+    ...over,
+  });
+
+  it("measures each arm per trace and per call, and against the baseline", () => {
+    const rows = compareArms(
+      [
+        arm("control"),
+        arm("v2", { calls: 20, traces: 10, errors: 1, costUsd: 0.5, p95: 3000, scores: [{ name: "review", mean: 0.75, count: 8 }] }),
+      ],
+      "control",
+    );
+    expect(rows[0]).toMatchObject({ arm: "control", errorRate: 0.1, costPerTrace: 0.1, tokensPerTrace: 300, p95: 2000, delta: null });
+    expect(rows[1]).toMatchObject({ arm: "v2", errorRate: 0.05, costPerTrace: 0.05, tokensPerTrace: 150 });
+    expect(rows[1]!.delta).toEqual({ errorRate: -0.5, costPerTrace: -0.5, p95: 0.5 });
+    expect(rows[1]!.scores).toEqual({ review: { mean: 0.75, count: 8 } });
+  });
+
+  it("leaves a change blank when the baseline or the arm has no value to compare", () => {
+    const rows = compareArms([arm("control", { costUsd: null, errors: 0 }), arm("v2", { costUsd: 1 })], "control");
+    expect(rows[0]!.costPerTrace).toBeNull();
+    expect(rows[1]!.delta).toEqual({ errorRate: null, costPerTrace: null, p95: 0 });
+  });
+
+  it("has no deltas when the baseline arm has no calls", () => {
+    expect(compareArms([arm("v2")], "control")[0]!.delta).toBeNull();
   });
 });

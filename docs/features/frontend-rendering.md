@@ -7,6 +7,12 @@ type (`frontend/src/lib/client.ts`), so the types of every response, query and
 body come from the routes themselves; the frontend declares no copies. A
 request outside 2xx throws an `ApiError`, and a 401 refreshes the session once
 and retries.
+Fifteen seconds before the ID token expires, a timer swaps the session's tokens with
+the refresh token in the background and schedules the next swap, so a request
+rarely meets a 401. It needs the provider to issue a refresh token (most ask
+for the `offline_access` scope, which goes in `OIDC_SCOPES`); without one, or
+when the swap fails, the first 401 after the token expires sends the browser
+to the provider and back.
 Browser session tokens stay in session storage; the server renders the initial
 page without user-specific permissions and the browser applies them after
 hydration and OIDC startup.

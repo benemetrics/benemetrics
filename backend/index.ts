@@ -46,11 +46,11 @@ export const app = new Elysia()
     maxAge: 0,
     directive: "no-cache",
   }))
-  .get("/", ({ request }) => renderPage(request.url, process.env, oidcMetadata))
+  .get("/", ({ request }) => renderPage(request.url, oidcMetadata))
   .get("/*", ({ request, status }) => {
     const path = new URL(request.url).pathname;
     if (path === "/api" || path.startsWith("/api/") || path.startsWith("/assets/")) return status(404, { error: "Not found" });
-    return renderPage(request.url, process.env, oidcMetadata);
+    return renderPage(request.url, oidcMetadata);
   });
 
 if (import.meta.main) {

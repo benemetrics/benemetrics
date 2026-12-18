@@ -1,8 +1,25 @@
 import { expect, test } from "bun:test";
+import type { ServerMetadata } from "openid-client";
 import { renderPage } from "../../frontend/server";
 
+const render = async (env: Record<string, string | undefined>, metadata?: ServerMetadata, url = "http://localhost/overview") => {
+  const previous = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  try {
+    return await renderPage(url, metadata);
+  } finally {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+};
+
 test("renders the requested page with escaped public runtime configuration", async () => {
-  const response = await renderPage("http://localhost/overview", {
+  const response = await render({
     OIDC_CLIENT_ID: 'client"/><script>bad()</script>',
     OIDC_CLIENT_SECRET: "private-secret",
   });
@@ -18,20 +35,20 @@ test("renders the requested page with escaped public runtime configuration", asy
 
 test("server renders deep links and the login callback", async () => {
   for (const path of ["/auth/callback?code=example", "/settings/permissions", "/projects/0190f5a0-0000-7000-8000-000000000001"]) {
-    const response = await renderPage(`http://localhost${path}`, {});
+    const response = await render({}, undefined, `http://localhost${path}`);
     expect(await response.text()).toContain('id="root"');
   }
 });
 
 test("renders the frontend self-tracking DSN as runtime configuration", async () => {
   const html = await (
-    await renderPage("http://localhost/overview", { SENTRY_DSN_FRONTEND: "http://k@h/1" })
+    await render({ SENTRY_DSN_FRONTEND: "http://k@h/1" })
   ).text();
   expect(html).toContain('<meta data-oidc="" name="SENTRY_DSN_FRONTEND" content="http://k@h/1"/>');
 });
 
 test("renders no self-tracking tag when the DSN is unset", async () => {
-  const html = await (await renderPage("http://localhost/overview", {})).text();
+  const html = await (await render({ SENTRY_DSN_FRONTEND: undefined })).text();
   expect(html).not.toContain("SENTRY_DSN_FRONTEND");
 });
 
@@ -45,7 +62,7 @@ const signIn = { OIDC_CLIENT_ID: "client", OIDC_SCOPES: "offline_access groups" 
 
 const signInScript = async (env: Record<string, string>, discovered: typeof metadata | undefined = metadata) =>
   /<script>([^<]*benemetrics\.credential[^<]*)<\/script>/.exec(
-    await (await renderPage("http://localhost/overview", env, discovered)).text(),
+    await (await render(env, discovered)).text(),
   )?.[1];
 
 const runSignInScript = async (
@@ -72,7 +89,7 @@ const runSignInScript = async (
 };
 
 test("the page injects the provider's metadata for the browser", async () => {
-  const html = await (await renderPage("http://localhost/overview", signIn, metadata)).text();
+  const html = await (await render(signIn, metadata)).text();
   const content = /name="OIDC_METADATA" content="([^"]*)"/.exec(html)![1]!.replaceAll("&quot;", '"');
   expect(JSON.parse(content)).toEqual({ issuer: "https://idp.test", token_endpoint: "https://idp.test/token" });
 });
@@ -147,16 +164,16 @@ test("signIn does nothing after a provider error, so the app cannot loop", async
 
 test("renders no sign-in script when sign-in is not configured or discovery is missing", async () => {
   expect(await signInScript({})).toBeUndefined();
-  expect(await (await renderPage("http://localhost/overview", signIn)).text()).not.toContain("benemetrics.credential");
+  expect(await (await render(signIn)).text()).not.toContain("benemetrics.credential");
 });
 
 test("the page carries a splash with the logo and name outside the app root when sign-in is configured", async () => {
-  const html = await (await renderPage("http://localhost/overview", signIn, metadata)).text();
+  const html = await (await render(signIn, metadata)).text();
   expect(html).toMatch(/<div id="splash"[^>]*>.*<svg.*benemetrics.*<\/div><div id="root">/s);
-  expect(await (await renderPage("http://localhost/overview", {})).text()).not.toContain("splash");
+  expect(await (await render({})).text()).not.toContain("splash");
 });
 
 test("a provider value cannot close the script tag", async () => {
-  const html = await (await renderPage("http://localhost/overview", signIn, { ...metadata, authorization_endpoint: "https://idp.test/</script><b>" })).text();
+  const html = await (await render(signIn, { ...metadata, authorization_endpoint: "https://idp.test/</script><b>" })).text();
   expect(html).not.toContain("<b>");
 });

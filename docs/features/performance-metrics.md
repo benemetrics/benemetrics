@@ -19,6 +19,7 @@ Every sample is one row: `metric`, `value`, `dimension`, `tags`, plus the
 | `measurements` on an item    | one sample per measurement (`lcp`, `inp`, `cls`, `app_start_cold`, …) | the transaction name  |
 | `session` / `sessions` items | `session_total`, `session_crashed`, summed per release per envelope   | the release           |
 | Prometheus scrape            | one sample per series line                                            | the series' label set |
+| LLM generation call (`ai`)   | `llm_cost` (USD, only when priced), `llm_tokens`, `llm_latency` (ms)  | the model             |
 
 `backend/domain/metrics-samples.ts` derives the event and session samples at
 ingest (`dispatchIngestedEvent`); OTLP spans and v2 span items are converted to
@@ -160,6 +161,7 @@ reset.
 | mobile   | Cold start, Warm start (p75), Slow frames, Frozen frames (average) |
 | backend  | p95 latency, Failure rate (`failure_rate` average), Requests/min   |
 | service  | none: a service's metric names are its own                         |
+| ai       | Cost per call (`llm_cost` mean), `llm_latency` p95, Tokens/min (`llm_tokens`), Failure rate |
 
 **Editing.** Anyone with write access to the app adds, edits, moves and
 removes cards (`POST`, `PATCH`, `DELETE /api/apps/:appId/metric-cards[/:id]`,

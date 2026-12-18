@@ -59,6 +59,13 @@ source maps from it. A check pins its platform to the SDK platforms, so a
 service app never has one and takes no source maps; rotating a service
 app's token is a 400.
 
+AI apps (`ai`) have `app_ai`, which holds `aiConfig`: the prompt content
+mode, the redaction patterns and the model prices (see
+[LLM observability](llm-observability.md)). The row is created by the first
+`PUT /api/apps/:appId/ai-config`; its foreign key carries the platform and a
+check pins it to `ai`. Without a row the app stores no prompt content and
+prices no call. An AI app takes no source maps, so rotating its token is a 400.
+
 ## Access
 
 There are no per-app grants. A user can read an app when they can read its

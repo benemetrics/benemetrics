@@ -9,6 +9,7 @@ export const keys = {
   apps: {
     byPublicKey: (publicKey: string) => `apps:${publicKey}`,
     byToken: (tokenHash: string) => `apps:upload:${tokenHash}`,
+    byQueryKey: (tokenHash: string) => `apps:query:${tokenHash}`,
   },
   flags: (projectId: string) => `flags:${projectId}`,
   scopes: "scopes",

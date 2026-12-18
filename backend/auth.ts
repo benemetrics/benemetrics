@@ -1,6 +1,7 @@
 import { env } from "bun";
 import { status } from "elysia";
 import { appDAO } from "db/dao/apps";
+import { appQueryKeyDAO } from "db/dao/app-query-keys";
 import type { AppKeys } from "db/schema/apps";
 import * as jose from "jose";
 import * as client from "openid-client";
@@ -64,6 +65,21 @@ export async function bearerUser(request: Request): Promise<User> {
   const user = type === "Bearer" && token ? await verifyWithIdP(token) : null;
   if (!user) throw status(401, { error: "Unauthorized" });
   return user;
+}
+
+/** The app and project of an `Authorization: ApiKey <query key>` header, if it names a key. */
+export async function keyScope(request: Request) {
+  const key = request.headers
+    .get("authorization")
+    ?.match(/^ApiKey\s+(\S+)$/i)?.[1];
+  const tokenHash = key && Bun.SHA256.hash(key, "hex");
+  return tokenHash
+    ? (
+        await cached(keys.apps.byQueryKey(tokenHash), {
+          scope: () => appQueryKeyDAO.authenticate(tokenHash),
+        })
+      ).scope
+    : undefined;
 }
 
 export function isMutation(request: Request): boolean {

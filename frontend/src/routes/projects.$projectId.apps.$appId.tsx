@@ -97,7 +97,7 @@ export default function AppLayout() {
             <Pill>{known.platform}</Pill>
           </div>
         </div>
-        <AppTabs tabs={visibleAppTabs(known)} state={known} />
+        <AppTabs tabs={visibleAppTabs(known, user.isAdmin)} state={known} />
         <Pending loading error={null} />
       </div>
     );
@@ -106,7 +106,7 @@ export default function AppLayout() {
   const { project, app, sourceMapToken } = detail;
   const mutateApp: typeof mutate = (update) => mutate((d) => (d.app.id === app.id ? update(d) : d));
   const canWrite = project.canWrite ?? false;
-  const tabs = visibleAppTabs(app);
+  const tabs = visibleAppTabs(app, user.isAdmin);
   if (
     appTabs.some(
       (tab) =>

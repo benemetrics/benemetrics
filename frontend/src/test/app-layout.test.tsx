@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "bun:test";
+import { afterEach, expect, it, spyOn } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
@@ -36,6 +36,8 @@ const routes: Record<string, unknown> = {
     lastUsedAt: null,
   },
   "POST /api/apps/a1/source-map-token/rotate": { token: "smt_secret_of_a1" },
+  "GET /api/apps/a1/query-key": { tokenPrefix: "bmq_1234", lastUsedAt: null },
+  "GET /api/apps/s1/query-key": { tokenPrefix: "bmq_5678", lastUsedAt: null },
 };
 
 const requested: string[] = [];
@@ -61,6 +63,22 @@ it("does not show an app's freshly rotated token on another app", async () => {
   await act(() => router.navigate("/projects/p/apps/a2"));
   await screen.findByText("smt_5678…");
   expect(screen.queryByText("smt_secret_of_a1")).toBeNull();
+});
+
+it("keeps the API key off the app page and puts an API tab there for admins", async () => {
+  signIn(["admin"]);
+  const router = createMemoryRouter(
+    [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
+    { initialEntries: ["/projects/p/apps/a1"] },
+  );
+  render(<RouterProvider router={router} />);
+  await screen.findByRole("heading", { name: "app a1" });
+
+  expect(screen.getByRole("link", { name: "API" }).getAttribute("href")).toBe(
+    "/projects/p/apps/a1/api",
+  );
+  expect(screen.queryByText("API key")).toBeNull();
+  expect(screen.queryByText("bmq_1234…")).toBeNull();
 });
 
 it("redirects a tab the app's platform lacks to the app's issues", async () => {
@@ -129,6 +147,40 @@ it("skips the source map token for non-admins", async () => {
   await screen.findByRole("heading", { name: "app a1" });
   expect(screen.queryByText("Source map token")).toBeNull();
   expect(requested).not.toContain("/api/apps/a1/source-map-token");
+});
+
+it("gives the API tab to admins of any app and sends everyone else to the issues", async () => {
+  routes["GET /api/apps/s1"] = { ...app("s1"), platform: "service" };
+  routes["GET /api/apps/s1/source-map-token"] = null;
+  const open = (path: string) => {
+    const router = createMemoryRouter(
+      [
+        {
+          path: "/projects/:projectId/apps/:appId",
+          element: <AppLayout />,
+          children: [
+            { index: true, element: <p>issues page</p> },
+            { path: "api", element: <p>api page</p> },
+          ],
+        },
+      ],
+      { initialEntries: [path] },
+    );
+    render(<RouterProvider router={router} />);
+    return router;
+  };
+
+  signIn(["admin"]);
+  open("/projects/p/apps/s1/api");
+  expect(await screen.findByText("api page")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "API" })).toBeTruthy();
+  cleanup();
+
+  signIn(["dev"]);
+  const router = open("/projects/p/apps/a1/api");
+  await screen.findByText("issues page");
+  expect(router.state.location.pathname).toBe("/projects/p/apps/a1");
+  expect(screen.queryByRole("link", { name: "API" })).toBeNull();
 });
 
 it("keeps a late rotate-key response off the app navigated to", async () => {

@@ -68,6 +68,7 @@ const routes = [
             ...page(() => import("./routes/projects.$projectId.apps.$appId")),
             children: [
               { index: true, ...page(() => import("./routes/projects.$projectId.apps.$appId.index")) },
+              { path: "api", ...page(() => import("./routes/projects.$projectId.apps.$appId.api")) },
               { path: "alerts", ...page(() => import("./routes/projects.$projectId.apps.$appId.alerts")) },
               { path: "events", ...page(() => import("./routes/projects.$projectId.apps.$appId.events")) },
               { path: "events/:eventId", ...page(() => import("./routes/projects.$projectId.apps.$appId.events.$eventId")) },

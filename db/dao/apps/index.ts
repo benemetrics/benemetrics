@@ -128,7 +128,7 @@ export const appDAO = {
   /** A page of the project's apps, oldest first, with their unresolved issues. */
   listByProject: (
     projectId: string,
-    options?: { cursor?: string; limit?: number },
+    options?: { cursor?: string; limit?: number; platform?: Platform },
   ) =>
     db
       .select({
@@ -141,6 +141,9 @@ export const appDAO = {
         and(
           eq(activeApps.projectId, projectId),
           whereNotNull(gt, activeApps.id, options?.cursor),
+          options?.platform
+            ? eq(activeApps.platform, options.platform)
+            : undefined,
         ),
       )
       .orderBy(asc(activeApps.id))

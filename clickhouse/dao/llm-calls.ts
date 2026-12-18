@@ -490,13 +490,12 @@ export const llmCallsDAO = {
       tokensOut: string | number;
       cost: number;
       pricedCalls: string | number;
-      p50: number;
       p95: number;
       scores: [string, number | null, string | number][];
     }>(
       raw(
         `SELECT arm, calls, traces, errors, tokensIn, tokensOut, cost, pricedCalls,
-                p50, p95, scores
+                p95, scores
            FROM (
              SELECT flags[{flag:String}] AS arm,
                     count() AS calls,
@@ -506,7 +505,6 @@ export const llmCallsDAO = {
                     sum(outputTokens) AS tokensOut,
                     sum(costUsd) AS cost,
                     countIf(costUsd IS NOT NULL) AS pricedCalls,
-                    quantile(0.5)(latencyMs) AS p50,
                     quantile(0.95)(latencyMs) AS p95
                FROM ${llmCalls.qualifiedName} FINAL
                ${filters.sql}
@@ -514,7 +512,7 @@ export const llmCallsDAO = {
            ) AS armed
            LEFT JOIN (
              SELECT scoredArm,
-                    groupArray(100)(tuple(scoreName, scoreMean, scoreCount)) AS scores
+                    groupArraySorted(100)(tuple(scoreName, scoreMean, scoreCount)) AS scores
                FROM (
                  SELECT scoredArm, scoreName,
                         avg(scoreValue) AS scoreMean,
@@ -524,6 +522,7 @@ export const llmCallsDAO = {
                             name AS scoreName, value AS scoreValue
                        FROM ${llmScores.qualifiedName} FINAL
                       WHERE projectId = {projectId:String} AND appId = {appId:String}
+                        AND traceId IN (SELECT traceId FROM ${llmCalls.qualifiedName} ${filters.sql})
                    ) AS scored
                    INNER JOIN (
                      SELECT traceId, spanId, flags[{flag:String}] AS scoredArm
@@ -547,7 +546,6 @@ export const llmCallsDAO = {
       inputTokens: Number(row.tokensIn),
       outputTokens: Number(row.tokensOut),
       costUsd: Number(row.pricedCalls) > 0 ? Number(row.cost) : null,
-      p50: Number(row.p50),
       p95: Number(row.p95),
       scores: row.scores.map(([name, mean, count]) => ({
         name,

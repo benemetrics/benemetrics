@@ -52,7 +52,11 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
     "/apps",
     ({ params: { projectId: id }, query }) => appDAO.listByProject(id, query),
     {
-      query: idCursorQuery,
+      query: arktype({
+        cursor: "string.uuid?",
+        limit: "string.integer.parse?",
+        "platform?": appPlatform,
+      }),
     },
   )
   .get(

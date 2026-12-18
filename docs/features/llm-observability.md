@@ -150,7 +150,7 @@ span above it; the call keeps it in `flags`.
 
 `GET /llm/flags/:flagKey/arms?from=&to=` returns one row per arm for the
 generations carrying that flag: calls, traces, errors, tokens, cost (null when
-no call of the arm is priced), p50 and p95 latency, and the mean and count of
+no call of the arm is priced), p95 latency, and the mean and count of
 each numeric score. Tool and agent spans are left out. It returns at most 100
 arms and 100 score names per arm.
 
@@ -158,9 +158,10 @@ The flags page shows it as step 4, **LLM**, under the flag's results, when the
 project has an AI app (a picker appears with more than one) and for the last
 24 hours, 7 or 30 days. Arms are compared **per trace**, not per call, because
 a prompt change can change how many calls a conversation takes: cost and tokens
-per trace, error rate per call, p95 latency, and each score's mean. Every
-figure except the baseline's carries its change against the baseline arm (the
-variant whose value is the flag's default). The comparison is not tested for
+per trace, error rate per call, p95 latency, and each score's mean. Error
+rate, cost per trace and p95 carry their change against the baseline arm (the
+variant whose value is the flag's default). The window ends when you open it
+or change it; reopen to move it forward. The comparison is not tested for
 significance: the numbers are the arms' own, and the conversion results above
 remain the only test.
 
@@ -174,7 +175,7 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
 | `GET /llm/usage`                   | `{data}`: calls, tokens in/out/cached, cost and latency, grouped by `none`, `model`, `user`, `feature`, `release` or `environment` |
 | `GET /llm/traces/:traceId`         | `{data}`: the first 200 calls of one trace with content; 404 when empty      |
 | `GET /llm/inbox`                   | `{data, nextCursor}`: calls with `reasons`, from `from`, `to`, `lowScore`    |
-| `GET /llm/flags/:flagKey/arms`     | `{data}`: per arm calls, traces, errors, tokens, cost, p50, p95, scores      |
+| `GET /llm/flags/:flagKey/arms`     | `{data}`: per arm calls, traces, errors, tokens, cost, p95, scores            |
 | `GET /llm/scores/usage`            | `{data}`: `{key, name, scores, numeric, mean}` per group and score name      |
 | `POST /llm/scores`                 | A human score (write access); no body in the answer                          |
 | `POST /api/:id/llm/scores`         | A score from an app, with its key                                            |

@@ -138,6 +138,11 @@ describe("project routes", () => {
       limit: 1,
       cursor: projectId,
     });
+    await call("GET", `/api/projects/${projectId}/apps?platform=ai`);
+    expect(list).toHaveBeenLastCalledWith(projectId, { platform: "ai" });
+    expect(
+      (await call("GET", `/api/projects/${projectId}/apps?platform=cobol`)).status,
+    ).toBe(400);
     spyOn(scopeDAO, "check").mockResolvedValue(undefined);
     expect((await call("GET", `/api/projects/${projectId}/apps`)).status).toBe(
       404,

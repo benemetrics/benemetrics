@@ -149,6 +149,15 @@ export function useProjectApps(projectId: string) {
   return { ...resource, loadMore };
 }
 
+export function useProjectAiApps(projectId: string) {
+  return useResource(
+    (signal) =>
+      call(client.api.projects({ projectId }).apps.get({ query: { platform: "ai" }, ...abortable(signal) })),
+    [projectId],
+    { fallbackError: "Failed to load the AI apps." },
+  );
+}
+
 export function useProjectTrackerLink(projectId: string | undefined, enabled = true) {
   const resource = useResource(
     (signal) => call(client.api.projects({ projectId: projectId! })["tracker-link"].get(abortable(signal))),

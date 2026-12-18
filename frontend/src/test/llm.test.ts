@@ -151,7 +151,6 @@ describe("compareArms", () => {
     inputTokens: 1000,
     outputTokens: 500,
     costUsd: 0.5,
-    p50: 800,
     p95: 2000,
     scores: [{ name: "review", mean: 0.5, count: 4 }],
     ...over,

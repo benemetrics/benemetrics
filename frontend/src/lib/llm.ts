@@ -84,7 +84,6 @@ interface Arm {
   inputTokens: number;
   outputTokens: number;
   costUsd: number | null;
-  p50: number;
   p95: number;
   scores: { name: string; mean: number | null; count: number }[];
 }

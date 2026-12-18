@@ -10,7 +10,10 @@ afterEach(cleanup);
 const serve = (apps: unknown[], arms: unknown[]) => {
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = new URL(String(input), "http://localhost");
-    if (url.pathname === "/api/projects/p/apps") return Response.json(apps);
+    if (url.pathname === "/api/projects/p/apps")
+      return Response.json(
+        (apps as { platform: string }[]).filter((app) => app.platform === url.searchParams.get("platform")),
+      );
     if (url.pathname === "/api/apps/ai1/llm/flags/new-prompt/arms") return Response.json({ data: arms });
     return Response.json([]);
   }) as typeof fetch;
@@ -24,7 +27,6 @@ const arm = (key: string, errors: number) => ({
   inputTokens: 1000,
   outputTokens: 500,
   costUsd: 0.5,
-  p50: 800,
   p95: 2000,
   scores: [{ name: "review", mean: 0.5, count: 4 }],
 });

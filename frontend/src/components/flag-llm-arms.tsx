@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { EditStep } from "@/components/create-forms";
-import { useProjectApps } from "@/hooks/use-projects";
+import { useProjectAiApps } from "@/hooks/use-projects";
 import { useLlmArms } from "@/hooks/use-llm";
 import { compact } from "@/lib/data";
 import { compareArms, formatCost, formatMs } from "@/lib/llm";
@@ -19,10 +19,9 @@ export function FlagLlmArms({
   flagKey: string;
   baseline: string;
 }) {
-  const apps = useProjectApps(projectId);
-  const aiApps = apps.data?.pages.flat().filter((app) => app.platform === "ai") ?? [];
+  const aiApps = useProjectAiApps(projectId).data ?? [];
   const [picked, setPicked] = useState<string>();
-  const [window, setWindow] = useState<keyof typeof windows>("7d");
+  const [range, setRange] = useState<keyof typeof windows>("7d");
   const [from, setFrom] = useState(() => new Date(Date.now() - windows["7d"]).toISOString());
   const app = aiApps.find((candidate) => candidate.id === picked) ?? aiApps[0];
   const arms = useLlmArms(app?.id, flagKey, from);
@@ -56,10 +55,10 @@ export function FlagLlmArms({
           <select
             aria-label="LLM window"
             className={select}
-            value={window}
+            value={range}
             onChange={(event) => {
               const next = event.target.value as keyof typeof windows;
-              setWindow(next);
+              setRange(next);
               setFrom(new Date(Date.now() - windows[next]).toISOString());
             }}
           >

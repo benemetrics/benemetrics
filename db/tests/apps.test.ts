@@ -180,6 +180,14 @@ describe("appDAO", () => {
     expect(seen).toEqual([...new Set(seen)].sort());
   });
 
+  it("lists only the apps of one platform when asked", async () => {
+    const project = await projectId();
+    const ai = await appOf(project, "ai");
+    await appOf(project, "backend");
+    expect((await appDAO.listByProject(project, { platform: "ai" })).map(({ id }) => id)).toEqual([ai.id]);
+    expect(await appDAO.listByProject(project)).toHaveLength(2);
+  });
+
   it("counts an app's open issues up to 1000", async () => {
     const app = await appOf(await projectId());
     await db.insert(issues).values(

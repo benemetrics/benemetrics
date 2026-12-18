@@ -70,15 +70,84 @@ project, app, start time, trace and span), fed from NATS `benemetrics.llm.calls`
 like the other sources. The store follows the events retention and is purged
 with its app or project. A redelivered span replaces its own row.
 
+## Scores
+
+A score is a name and a value attached to one span: a number, a boolean (stored
+as 1 or 0) or a category (stored as its label, with no number), plus an
+optional comment (2,000 characters). Its **source** says who gave it: `user`
+(an end user's thumbs, sent by the app), `code` (a check in the app), `judge`
+(an evaluator outside Benemetrics), or `human` (a reviewer in the UI).
+
+- An app sends one with `POST /api/:id/llm/scores` and its key, like telemetry.
+  The body is `{traceId, spanId, name, value, comment?, source?}`; `source`
+  defaults to `user` and cannot be `human`. Only an AI app takes scores (400
+  otherwise). A score may arrive before its call; the two meet at read time.
+- A reviewer with write access sends one through
+  `POST /api/apps/:appId/llm/scores`, which always records source `human`.
+- Scores travel through NATS into `benemetrics_llm_scores`
+  (ReplacingMergeTree on project, app, trace, span, name and source, versioned
+  by arrival time). Sending the same name and source again replaces the earlier
+  score, so a changed mind is a new request. There is no delete. The table
+  follows the events retention and is purged with its app or project.
+
+Reads show scores beside their calls: `GET /llm/calls` and the trace carry a
+`scores` list per call, and `/llm/calls` filters by `score` (a name),
+`maxScore` (with `score`: a value at or below it) and `reviewed`
+(`true`: has a `human` score).
+
+## Inbox
+
+`GET /llm/inbox` lists model calls (generations) in a window that need a look,
+newest first, with the `reasons` each one is listed for:
+
+- `error`: the call failed.
+- `low_score`: any numeric score at or below `lowScore` (default 0, which is a
+  thumbs down or `false`; pass 2 for a 5-star scale).
+- `cost`: the call cost more than 3 times the average priced call of the
+  window. Unpriced calls never qualify.
+
+## Review
+
+The **LLM review** page walks the generations of the last 30 days that have no
+`human` score, one at a time: the conversation, a thumbs up or down (recorded as
+the score `review`) and an optional comment, then the next call. Skipping only
+hides a call for the visit. It needs write access and stored content (redacted
+or full), since a reviewer has to read the conversation. The score is
+eventually consistent: it reaches the queue after NATS delivers it, so the page
+also hides calls reviewed in the current visit.
+
+## Replay
+
+The trace page is the replay: the steps of a conversation as a tree, with the
+messages of each step rendered by role (the current GenAI message shape and
+the older `{role, content}` one; anything else is shown as stored). The page's
+address is the share link, and it opens only for people with access to the app.
+**Copy as JSON** puts the trace as the API returned it on the clipboard.
+Running a stored call again against another model is not built: it needs
+provider credentials.
+
+## Score trends
+
+`GET /llm/scores/usage` returns, per group and score name, how many scores
+there are, how many carry a number, and their mean. `groupBy` is `none`,
+`model`, `feature`, `release` or `day` (the day the call started). It joins
+scores to calls, so a score whose call is outside the window or not stored
+does not count. The overview page shows it as **Scores by** release, day, model
+or feature.
+
 ## API
 
-All require read access to the app. A `limit` is 1 to 100; a trace read returns at most 200 calls.
+Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the app, except `POST /llm/scores`. A `limit` is 1 to 100; a trace read returns at most 200 calls.
 
 | Route                              | Returns                                                                      |
 | ---------------------------------- | ---------------------------------------------------------------------------- |
 | `GET /llm/calls`                   | `{data, nextCursor}`: calls without content, newest first, filterable by model, user, feature, release, environment, kind, status and time |
 | `GET /llm/usage`                   | `{data}`: calls, tokens in/out/cached, cost and latency, grouped by `none`, `model`, `user`, `feature`, `release` or `environment` |
 | `GET /llm/traces/:traceId`         | `{data}`: the first 200 calls of one trace with content; 404 when empty      |
+| `GET /llm/inbox`                   | `{data, nextCursor}`: calls with `reasons`, from `from`, `to`, `lowScore`    |
+| `GET /llm/scores/usage`            | `{data}`: `{key, name, scores, numeric, mean}` per group and score name      |
+| `POST /llm/scores`                 | A human score (write access); no body in the answer                          |
+| `POST /api/:id/llm/scores`         | A score from an app, with its key                                            |
 | `PUT /api/apps/:appId/ai-config`   | Saves `aiConfig` (write access)                                              |
 
 ## The pages
@@ -87,9 +156,14 @@ All require read access to the app. A `limit` is 1 to 100; a trace read returns 
   (clicking a row filters the list) and the calls list.
 - **LLM trace**: the steps of one trace as a tree with tokens, cost, latency,
   flags and errors, and the content when it is stored.
-- **LLM setup**: exporter snippets, content mode, redactions and prices.
+- **LLM inbox**: the calls that failed, scored low or cost a lot.
+- **LLM review**: the human labelling queue.
+- **LLM setup**: exporter snippets, how to send scores, content mode,
+  redactions and prices.
 
 ## Not built yet
 
 - The link from an error event to the LLM trace it happened in.
-- Evals, replay, and flag-driven prompt or model comparison.
+- LLM-as-judge evals and re-running a stored call against another model:
+  both need provider credentials managed by an admin.
+- Flag-driven prompt or model comparison, and regression alerts.

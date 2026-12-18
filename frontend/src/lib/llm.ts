@@ -44,3 +44,34 @@ export function exporterEnv(
       : []),
   ].join("\n");
 }
+
+const textOf = (content: unknown): string =>
+  typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content.map(textOf).join("\n")
+      : content && typeof content === "object" && "type" in content && content.type === "text"
+        ? textOf("content" in content ? content.content : "text" in content ? content.text : "")
+        : JSON.stringify(content);
+
+export function parseMessages(value: string) {
+  try {
+    const messages: unknown = JSON.parse(value);
+    if (!Array.isArray(messages) || messages.length === 0) return null;
+    return messages.map((message) => {
+      if (!message || typeof message.role !== "string") throw new Error("not a message");
+      return { role: message.role, text: textOf(message.parts ?? message.content) };
+    });
+  } catch {
+    return null;
+  }
+}
+
+export const scoreText = (score: { name: string; value: number | null; label: string }) =>
+  `${score.name}: ${score.label || Number(score.value?.toFixed(2))}`;
+
+export const scoreCurl = (origin: string, key: string) =>
+  `curl -X POST ${origin}/api/1/llm/scores \\
+  -H 'x-glitchlog-key: ${key}' \\
+  -H 'content-type: application/json' \\
+  -d '{"traceId":"<trace id>","spanId":"<span id>","name":"thumb","value":true}'`;

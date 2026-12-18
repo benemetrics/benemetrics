@@ -1,6 +1,7 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { llmCallsDAO, metricsDAO } from "clickhouse";
 import { scopeDAO } from "db/dao/permissions/scope";
+import { metrics, TOPICS } from "../nats";
 import { call, signIn } from "./helpers";
 
 const appId = "0190f5a0-0000-7000-8000-00000000000a";
@@ -65,6 +66,22 @@ describe("LLM calls route", () => {
     });
   });
 
+  it("filters by a score, by a ceiling on it, and by whether a person reviewed the call", async () => {
+    reach();
+    const list = spyOn(llmCallsDAO, "list").mockResolvedValue([]);
+    await read(`calls?from=${from}&score=thumb&maxScore=0.5&reviewed=false`);
+    expect(list.mock.calls[0]![0]).toMatchObject({
+      score: "thumb",
+      maxScore: 0.5,
+      reviewed: false,
+    });
+    await read(`calls?from=${from}&reviewed=true`);
+    expect(list.mock.calls[1]![0]).toMatchObject({ reviewed: true });
+    for (const query of ["maxScore=1", "score=a&maxScore=x", "reviewed=maybe"])
+      expect((await read(`calls?from=${from}&${query}`)).status).toBe(400);
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
   it("rejects a bad cursor, a missing start or a bad limit (400)", async () => {
     reach();
     const list = spyOn(llmCallsDAO, "list");
@@ -83,6 +100,94 @@ describe("LLM calls route", () => {
     signIn();
     spyOn(scopeDAO, "app").mockResolvedValue(undefined);
     expect((await read(`calls?from=${from}`)).status).toBe(404);
+  });
+});
+
+describe("LLM score route", () => {
+  const score = { traceId: "t", spanId: "s", name: "review", value: false };
+  const write = () => call("POST", `/api/apps/${appId}/llm/scores`, score);
+
+  it("stores a reviewer's label as a human score", async () => {
+    signIn();
+    spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable: true });
+    const push = spyOn(metrics, "push").mockReturnValue(undefined as never);
+    expect((await write()).status).toBe(200);
+    expect(push.mock.calls[0]![0]).toBe(TOPICS.LLM_SCORES);
+    expect(push.mock.calls[0]![1]).toMatchObject([
+      { projectId, appId, ...score, value: 0, source: "human" },
+    ]);
+  });
+
+  it("refuses a reader (403) and a source of the caller's choosing (400)", async () => {
+    reach();
+    const push = spyOn(metrics, "push").mockReturnValue(undefined as never);
+    expect((await write()).status).toBe(403);
+    spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable: true });
+    expect(
+      (
+        await call("POST", `/api/apps/${appId}/llm/scores`, {
+          ...score,
+          source: "judge",
+        })
+      ).status,
+    ).toBe(400);
+    expect(push).not.toHaveBeenCalled();
+  });
+});
+
+const inboxRow = (n: number) => row(n) as unknown as object;
+
+describe("LLM inbox route", () => {
+  it("reads the calls worth a look, with the reasons, and pages like the calls", async () => {
+    reach();
+    const inbox = spyOn(llmCallsDAO, "inbox").mockResolvedValue([
+      { ...inboxRow(3), reasons: ["error"] },
+      { ...inboxRow(2), reasons: ["cost"] },
+    ] as never);
+    const page = (await (await read(`inbox?from=${from}&limit=1`)).json()) as {
+      data: unknown[];
+      nextCursor: string;
+    };
+    expect(page.data).toEqual([{ ...inboxRow(3), reasons: ["error"] }]);
+    expect(inbox.mock.calls[0]![0]).toEqual({
+      projectId,
+      appId,
+      from,
+      lowScore: 0,
+      limit: 1,
+    });
+    await read(`inbox?from=${from}&lowScore=2&cursor=${page.nextCursor}`);
+    expect(inbox.mock.calls[1]![0]).toMatchObject({
+      lowScore: 2,
+      cursor: { timestamp: "2026-12-09T00:03:00.000Z", id: "s3" },
+    });
+    expect((await read("inbox")).status).toBe(400);
+  });
+});
+
+describe("LLM score trends route", () => {
+  it("groups the scores as asked, by nothing by default", async () => {
+    reach();
+    const usage = spyOn(llmCallsDAO, "scoreUsage").mockResolvedValue([]);
+    expect(await (await read(`scores/usage?from=${from}`)).json()).toEqual({
+      data: [],
+    });
+    expect(usage).toHaveBeenLastCalledWith({
+      projectId,
+      appId,
+      from,
+      groupBy: "none",
+    });
+    await read(`scores/usage?from=${from}&groupBy=day`);
+    expect(usage).toHaveBeenLastCalledWith({
+      projectId,
+      appId,
+      from,
+      groupBy: "day",
+    });
+    expect((await read(`scores/usage?from=${from}&groupBy=user`)).status).toBe(
+      400,
+    );
   });
 });
 

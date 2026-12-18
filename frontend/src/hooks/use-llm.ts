@@ -12,6 +12,9 @@ export interface LlmFilters {
   feature?: string;
   release?: string;
   environment?: string;
+  score?: string;
+  maxScore?: number;
+  reviewed?: "true" | "false";
 }
 
 export type LlmGroup = "none" | "model" | "user" | "feature" | "release" | "environment";
@@ -19,6 +22,12 @@ export type LlmGroup = "none" | "model" | "user" | "feature" | "release" | "envi
 type Calls = ReturnType<typeof client.api.apps>["llm"]["calls"]["get"];
 export type LlmCall = Data<Calls>["data"][number];
 export type LlmUsage = Data<ReturnType<typeof client.api.apps>["llm"]["usage"]["get"]>["data"][number];
+export type LlmInboxCall = Data<ReturnType<typeof client.api.apps>["llm"]["inbox"]["get"]>["data"][number];
+export type LlmScore = LlmCall["scores"][number];
+export type ScoreGroup = "none" | "model" | "feature" | "release" | "day";
+export type ScoreTrend = Data<
+  ReturnType<typeof client.api.apps>["llm"]["scores"]["usage"]["get"]
+>["data"][number];
 export type LlmTraceCall = Data<
   ReturnType<ReturnType<typeof client.api.apps>["llm"]["traces"]>["get"]
 >["data"][number];
@@ -39,18 +48,21 @@ export function useLlmUsage(appId: string, filters: LlmFilters, groupBy: LlmGrou
   );
 }
 
-export function useLlmCalls(appId: string, filters: LlmFilters) {
-  const key = JSON.stringify([appId, filters]);
-  const [more, setMore] = useState<{ key: string; rows: LlmCall[]; next: string | null } | null>(null);
+function useCallPages<T>(
+  key: string,
+  fetchPage: (cursor?: string, signal?: AbortSignal) => Promise<{ data: T[]; nextCursor: string | null }>,
+  fallbackError: string,
+) {
+  const [more, setMore] = useState<{ key: string; rows: T[]; next: string | null } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState<string | null>(null);
   const first = useResource(
     async (signal) => {
       setMore(null);
-      return call(client.api.apps({ appId }).llm.calls.get({ query: queryOf(filters), ...abortable(signal) }));
+      return fetchPage(undefined, signal);
     },
     [key],
-    { fallbackError: "Failed to load LLM calls." },
+    { fallbackError },
   );
   const extra = more?.key === key ? more : null;
   const next = extra ? extra.next : (first.data?.nextCursor ?? null);
@@ -59,9 +71,7 @@ export function useLlmCalls(appId: string, filters: LlmFilters) {
     setLoadingMore(true);
     setMoreError(null);
     try {
-      const page = await call(
-        client.api.apps({ appId }).llm.calls.get({ query: { ...queryOf(filters), cursor: next } }),
-      );
+      const page = await fetchPage(next);
       setMore({ key, rows: [...(extra?.rows ?? []), ...page.data], next: page.nextCursor });
     } catch (cause) {
       setMoreError(cause instanceof Error ? cause.message : "Failed to load more calls.");
@@ -79,10 +89,49 @@ export function useLlmCalls(appId: string, filters: LlmFilters) {
   };
 }
 
-export function useLlmTrace(appId: string, traceId: string) {
+export function useLlmCalls(appId: string, filters: LlmFilters) {
+  return useCallPages<LlmCall>(
+    JSON.stringify([appId, filters]),
+    (cursor, signal) =>
+      call(
+        client.api
+          .apps({ appId })
+          .llm.calls.get({ query: { ...queryOf(filters), ...(cursor && { cursor }) }, ...abortable(signal) }),
+      ),
+    "Failed to load LLM calls.",
+  );
+}
+
+export function useLlmInbox(appId: string, from: string) {
+  return useCallPages<LlmInboxCall>(
+    JSON.stringify([appId, from]),
+    (cursor, signal) =>
+      call(
+        client.api.apps({ appId }).llm.inbox.get({ query: { from, ...(cursor && { cursor }) }, ...abortable(signal) }),
+      ),
+    "Failed to load the inbox.",
+  );
+}
+
+export function useScoreTrends(appId: string, from: string, groupBy: ScoreGroup) {
+  return useResource(
+    async (signal) =>
+      (await call(client.api.apps({ appId }).llm.scores.usage.get({ query: { from, groupBy }, ...abortable(signal) })))
+        .data,
+    [appId, from, groupBy],
+    { fallbackError: "Failed to load score trends." },
+  );
+}
+
+export const scoreCall = (
+  appId: string,
+  score: { traceId: string; spanId: string; name: string; value: number | boolean | string; comment?: string },
+) => call(client.api.apps({ appId }).llm.scores.post(score));
+
+export function useLlmTrace(appId: string, traceId: string, enabled = true) {
   return useResource(
     async (signal) => (await call(client.api.apps({ appId }).llm.traces({ traceId }).get(abortable(signal)))).data,
     [appId, traceId],
-    { fallbackError: "Failed to load the trace." },
+    { fallbackError: "Failed to load the trace.", enabled },
   );
 }

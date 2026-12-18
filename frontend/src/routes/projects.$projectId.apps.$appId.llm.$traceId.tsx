@@ -1,24 +1,28 @@
+import { Copy } from "lucide-react";
 import { useOutletContext } from "react-router-dom";
+import { copyToClipboard } from "@/lib/clipboard";
 import { compact } from "@/lib/data";
 import { callTree, formatCost, formatMs } from "@/lib/llm";
-import { Pill, Stat } from "@/components/ui-kit";
+import { Btn, Pill, Stat } from "@/components/ui-kit";
+import { Messages, ScorePills, Thumbs } from "@/components/llm-scores";
 import { Link, useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
 import type { AppOutlet } from "@/hooks/use-apps";
 import { useLlmTrace, type LlmTraceCall } from "@/hooks/use-llm";
 
-function Content({ label, value }: { label: string; value: string }) {
-  return (
-    <details className="mt-2">
-      <summary className="cursor-pointer text-xs text-muted-foreground">{label}</summary>
-      <pre className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border bg-code p-2 font-mono text-xs">
-        {value}
-      </pre>
-    </details>
-  );
-}
-
-function Step({ call, depth, contentOff }: { call: LlmTraceCall; depth: number; contentOff: boolean }) {
+function Step({
+  appId,
+  call,
+  depth,
+  contentOff,
+  canWrite,
+}: {
+  appId: string;
+  call: LlmTraceCall;
+  depth: number;
+  contentOff: boolean;
+  canWrite: boolean;
+}) {
   return (
     <div className="panel p-3 text-sm" style={{ marginLeft: depth * 20 }}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -37,8 +41,9 @@ function Step({ call, depth, contentOff }: { call: LlmTraceCall; depth: number; 
           <span>{formatMs(call.latencyMs)}</span>
         </span>
       </div>
-      {(call.errorType || Object.keys(call.flags).length > 0) && (
+      {(call.errorType || Object.keys(call.flags).length > 0 || call.scores.length > 0) && (
         <div className="mt-2 flex flex-wrap gap-2">
+          <ScorePills scores={call.scores} />
           {call.errorType && <Pill tone="destructive">{call.errorType}</Pill>}
           {Object.entries(call.flags).map(([flag, variant]) => (
             <Pill key={flag} tone="primary">
@@ -47,10 +52,15 @@ function Step({ call, depth, contentOff }: { call: LlmTraceCall; depth: number; 
           ))}
         </div>
       )}
-      {call.input && <Content label="Input" value={call.input} />}
-      {call.output && <Content label="Output" value={call.output} />}
+      {call.input && <Messages label="Input" value={call.input} />}
+      {call.output && <Messages label="Output" value={call.output} />}
       {contentOff && !call.input && !call.output && call.kind !== "agent" && (
         <p className="mt-2 text-xs text-muted-foreground">Content is not stored for this app.</p>
+      )}
+      {canWrite && call.kind === "generation" && (
+        <div className="mt-3">
+          <Thumbs appId={appId} traceId={call.traceId} spanId={call.spanId} />
+        </div>
       )}
     </div>
   );
@@ -58,7 +68,7 @@ function Step({ call, depth, contentOff }: { call: LlmTraceCall; depth: number; 
 
 export default function LlmTracePage() {
   const params = useParams();
-  const { app } = useOutletContext<AppOutlet>();
+  const { app, canWrite } = useOutletContext<AppOutlet>();
   const trace = useLlmTrace(app.id, params.traceId!);
   if (trace.notFound) return <NotFoundPage />;
   if (trace.error)
@@ -79,13 +89,18 @@ export default function LlmTracePage() {
   return (
     <div className="min-w-0 space-y-4">
       <title>{`${app.name} · Trace — benemetrics`}</title>
-      <Link
-        to="/projects/$projectId/apps/$appId/llm"
-        params={params}
-        className="font-mono text-xs text-muted-foreground hover:text-foreground"
-      >
-        ← LLM
-      </Link>
+      <div className="flex items-center justify-between gap-3">
+        <Link
+          to="/projects/$projectId/apps/$appId/llm"
+          params={params}
+          className="font-mono text-xs text-muted-foreground hover:text-foreground"
+        >
+          ← LLM
+        </Link>
+        <Btn onClick={() => copyToClipboard(JSON.stringify(trace.data, null, 2), "Trace JSON")}>
+          <Copy className="h-3.5 w-3.5" /> Copy as JSON
+        </Btn>
+      </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Duration" value={formatMs(Math.max(...ended) - Math.min(...started))} />
         <Stat
@@ -104,6 +119,8 @@ export default function LlmTracePage() {
         {callTree(trace.data).map(({ row, depth }) => (
           <Step
             key={row.spanId}
+            appId={app.id}
+            canWrite={canWrite}
             call={row}
             depth={depth}
             contentOff={app.aiConfig?.contentMode !== "full" && app.aiConfig?.contentMode !== "redacted"}

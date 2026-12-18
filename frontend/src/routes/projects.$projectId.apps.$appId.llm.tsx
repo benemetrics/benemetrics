@@ -4,9 +4,17 @@ import { compact } from "@/lib/data";
 import { formatCost, formatMs } from "@/lib/llm";
 import { timeAgoReal } from "@/lib/time";
 import { Btn, Pill, Stat } from "@/components/ui-kit";
+import { ScorePills } from "@/components/llm-scores";
 import { Link, useParams } from "@/components/app-link";
 import type { AppOutlet } from "@/hooks/use-apps";
-import { useLlmCalls, useLlmUsage, type LlmFilters, type LlmGroup } from "@/hooks/use-llm";
+import {
+  useLlmCalls,
+  useLlmUsage,
+  useScoreTrends,
+  type LlmFilters,
+  type LlmGroup,
+  type ScoreGroup,
+} from "@/hooks/use-llm";
 
 const windows = { "1h": 3_600_000, "24h": 86_400_000, "7d": 604_800_000, "30d": 2_592_000_000 } as const;
 
@@ -32,6 +40,8 @@ export default function LlmPage() {
   const totals = useLlmUsage(app.id, filters, "none");
   const usage = useLlmUsage(app.id, { from }, groupBy);
   const calls = useLlmCalls(app.id, filters);
+  const [trendBy, setTrendBy] = useState<Exclude<ScoreGroup, "none">>("release");
+  const trends = useScoreTrends(app.id, from, trendBy);
   const total = totals.data?.[0];
 
   return (
@@ -151,6 +161,58 @@ export default function LlmPage() {
       </section>
 
       <section className="min-w-0 space-y-3">
+        <div className="flex items-center gap-3">
+          <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Scores by</h2>
+          <select
+            aria-label="Group scores by"
+            className={select}
+            value={trendBy}
+            onChange={(event) => setTrendBy(event.target.value as Exclude<ScoreGroup, "none">)}
+          >
+            {["release", "day", "model", "feature"].map((key) => (
+              <option key={key} value={key}>
+                {key}
+              </option>
+            ))}
+          </select>
+        </div>
+        {trends.error ? (
+          <p role="alert" className="panel p-4 text-sm text-destructive">
+            {trends.error}
+          </p>
+        ) : trends.loading || !trends.data ? (
+          <p className="panel p-6 text-sm text-muted-foreground">Loading scores…</p>
+        ) : trends.data.length === 0 ? (
+          <p className="panel p-6 text-center font-mono text-sm text-muted-foreground">
+            No scores in this window. Review calls, or send scores from your app (see LLM setup).
+          </p>
+        ) : (
+          <div className="panel overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-left font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+                <tr>
+                  <th className="p-2">{trendBy}</th>
+                  <th className="p-2">Score</th>
+                  <th className="p-2 text-right">Mean</th>
+                  <th className="p-2 text-right">Scores</th>
+                </tr>
+              </thead>
+              <tbody>
+                {trends.data.map((row) => (
+                  <tr key={`${row.key}-${row.name}`} className="border-t">
+                    <td className="p-2 font-mono">{row.key || "—"}</td>
+                    <td className="p-2">{row.name}</td>
+                    <td className="p-2 text-right">{row.mean === null ? "—" : row.mean.toFixed(2)}</td>
+                    <td className="p-2 text-right">{row.scores}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="min-w-0 space-y-3">
         <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Calls</h2>
         {calls.error ? (
           <p role="alert" className="panel p-4 text-sm text-destructive">
@@ -172,6 +234,7 @@ export default function LlmPage() {
                 <Pill tone={call.status === "error" ? "destructive" : "muted"}>{call.kind}</Pill>
                 <span className="min-w-0 break-all font-mono">{call.name}</span>
                 <span className="text-muted-foreground">{call.model}</span>
+                <ScorePills scores={call.scores} />
                 <span className="ml-auto flex items-center gap-4 text-xs text-muted-foreground">
                   <span>{compact(call.inputTokens + call.outputTokens)} tok</span>
                   <span>{formatCost(call.costUsd)}</span>

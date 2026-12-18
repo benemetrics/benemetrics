@@ -15,8 +15,8 @@ const db = (rows: unknown[]): MigrationDb => ({
 });
 
 describe("llm calls store", () => {
-  it("is the last migration, and creates the store, the NATS table and the view", async () => {
-    expect(CLICKHOUSE_MIGRATIONS.at(-1)).toBe(migration);
+  it("is a migration, and creates the store, the NATS table and the view", async () => {
+    expect(CLICKHOUSE_MIGRATIONS).toContain(migration);
     const statements = await migration.statements(
       db([
         {

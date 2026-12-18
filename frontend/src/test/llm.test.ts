@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { callTree, exporterEnv, formatCost, formatMs } from "@/lib/llm";
+import { callTree, exporterEnv, formatCost, formatMs, parseMessages, scoreCurl, scoreText } from "@/lib/llm";
 
 describe("formatCost", () => {
   it("shows a dash for an unpriced cost, never zero", () => {
@@ -84,5 +84,60 @@ describe("exporterEnv", () => {
     expect(exporterEnv("grpc", "http://localhost:31337", key)).toContain(
       "OTEL_EXPORTER_OTLP_TRACES_INSECURE=true",
     );
+  });
+});
+
+describe("parseMessages", () => {
+  it("reads the current GenAI message shape, with its parts", () => {
+    expect(
+      parseMessages(
+        JSON.stringify([
+          { role: "user", parts: [{ type: "text", content: "hi" }] },
+          {
+            role: "assistant",
+            parts: [{ type: "tool_call", name: "search", arguments: { q: "x" } }],
+          },
+        ]),
+      ),
+    ).toEqual([
+      { role: "user", text: "hi" },
+      { role: "assistant", text: '{"type":"tool_call","name":"search","arguments":{"q":"x"}}' },
+    ]);
+  });
+
+  it("reads the older shape, with a string or a list of text blocks as content", () => {
+    expect(
+      parseMessages(
+        JSON.stringify([
+          { role: "system", content: "be brief" },
+          { role: "user", content: [{ type: "text", text: "a" }, { type: "text", text: "b" }] },
+        ]),
+      ),
+    ).toEqual([
+      { role: "system", text: "be brief" },
+      { role: "user", text: "a\nb" },
+    ]);
+  });
+
+  it("gives up on anything that is not a list of messages", () => {
+    for (const value of ["", "plain prompt", "{}", "[]", '[{"content":"x"}]', "[1]"])
+      expect(parseMessages(value)).toBeNull();
+  });
+});
+
+describe("scoreText", () => {
+  it("shows a category by its label and a number by its value", () => {
+    expect(scoreText({ name: "tag", value: null, label: "hallucination" })).toBe("tag: hallucination");
+    expect(scoreText({ name: "thumb", value: 1, label: "" })).toBe("thumb: 1");
+    expect(scoreText({ name: "quality", value: 0.8333, label: "" })).toBe("quality: 0.83");
+  });
+});
+
+describe("scoreCurl", () => {
+  it("posts a score with the app's key", () => {
+    const command = scoreCurl("https://bm.example", "abc123");
+    expect(command).toContain("https://bm.example/api/1/llm/scores");
+    expect(command).toContain("x-glitchlog-key: abc123");
+    expect(command).toContain('"value":true');
   });
 });

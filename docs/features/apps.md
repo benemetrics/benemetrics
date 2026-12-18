@@ -95,6 +95,7 @@ evaluation:
 | `POST /api/:id/store/`         | A single legacy Sentry event (must be a JSON object)                           |
 | `POST /api/:id/otlp/v1/traces` | OTLP traces over HTTP, JSON or protobuf (`Content-Type: application/x-protobuf`), stored as transactions |
 | `POST /api/:id/logs`           | Newline-separated log lines, run through the app's log setup                   |
+| `POST /api/:id/llm/scores`     | A score for a model call, for AI apps only ([LLM observability](llm-observability.md#scores)) |
 
 A browser may call the routes a key authenticates (the ingest endpoints above,
 `POST /api/benemetrics/flags/track` and the OFREP routes under `/ofrep/v1/`,

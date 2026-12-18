@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import type { AiConfig } from "shared/apps";
 import { copyToClipboard } from "@/lib/clipboard";
 import { call, client } from "@/lib/client";
-import { exporterEnv } from "@/lib/llm";
+import { exporterEnv, scoreCurl } from "@/lib/llm";
 import type { AppOutlet } from "@/hooks/use-apps";
 import { Btn } from "@/components/ui-kit";
 import { useParams } from "@/components/app-link";
@@ -91,6 +91,23 @@ export default function LlmSetupPage() {
           </Btn>
         </div>
         <pre className="overflow-x-auto rounded-md border bg-code p-3 font-mono text-xs">{env}</pre>
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Send scores</h2>
+        <p className="text-sm text-muted-foreground">
+          Attach a score to a model call from your app: a thumbs up or down, a number, or a category. Source is{" "}
+          <code>user</code>, <code>code</code> or <code>judge</code>. The latest score of a name and source replaces
+          the one before.
+        </p>
+        <div className="flex items-start gap-2">
+          <pre className="min-w-0 flex-1 overflow-x-auto rounded-md border bg-code p-3 font-mono text-xs">
+            {scoreCurl(window.location.origin, app.publicKey)}
+          </pre>
+          <Btn onClick={() => copyToClipboard(scoreCurl(window.location.origin, app.publicKey), "Score request")}>
+            <Copy className="h-3.5 w-3.5" /> Copy
+          </Btn>
+        </div>
       </section>
 
       <section className="space-y-3">

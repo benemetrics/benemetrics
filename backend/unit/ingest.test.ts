@@ -521,6 +521,49 @@ describe("OTLP traces to an ai app", () => {
   });
 });
 
+describe("LLM scores", () => {
+  const score = {
+    traceId: "0af7651916cd43dd8448eb211c80319c",
+    spanId: "b7ad6b7169203331",
+    name: "thumb",
+    value: true,
+    comment: "helpful",
+  };
+
+  it("stores a score an SDK sends for a call of an ai app", async () => {
+    const { samples } = sdkApp("ai");
+    expect((await ingest("llm/scores", JSON.stringify(score))).status).toBe(200);
+    const [subject, rows] = samples.mock.calls.find(
+      ([subject]) => subject === TOPICS.LLM_SCORES,
+    )!;
+    expect(subject).toBe(TOPICS.LLM_SCORES);
+    expect(rows).toMatchObject([
+      { projectId, appId, ...score, value: 1, source: "user", label: "" },
+    ]);
+  });
+
+  it("takes the source the SDK names, but never a human one", async () => {
+    const { samples } = sdkApp("ai");
+    await ingest("llm/scores", JSON.stringify({ ...score, source: "judge" }));
+    expect(samples.mock.calls[0]![1]).toMatchObject([{ source: "judge" }]);
+    expect(
+      (await ingest("llm/scores", JSON.stringify({ ...score, source: "human" }))).status,
+    ).toBe(400);
+  });
+
+  it("refuses a malformed score (400), an app that is not ai (400) and an unknown key (401)", async () => {
+    const { samples } = sdkApp("ai");
+    for (const body of ["nope", "{}", JSON.stringify({ ...score, name: "" })])
+      expect((await ingest("llm/scores", body)).status).toBe(400);
+    expect(samples).not.toHaveBeenCalled();
+
+    sdkApp("backend");
+    expect((await ingest("llm/scores", JSON.stringify(score))).status).toBe(400);
+    spyOn(appDAO, "findByPublicKey").mockResolvedValue(undefined);
+    expect((await ingest("llm/scores", JSON.stringify(score))).status).toBe(401);
+  });
+});
+
 describe("OTLP traces over protobuf", () => {
   const traceId = "0af7651916cd43dd8448eb211c80319c";
   const spanId = "b7ad6b7169203331";

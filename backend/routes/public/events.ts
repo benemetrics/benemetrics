@@ -16,6 +16,10 @@ import {
   type ParsedEnvelope,
 } from "../../domain/envelope";
 import { mapRecord } from "shared/log-pipeline";
+import { type } from "arktype";
+import { scoreBody, scoreRow } from "../../domain/llm-scores";
+import { metrics } from "../../nats";
+import { TOPICS } from "../../topics";
 
 /** One event as an envelope of its own. */
 const envelopeOf = (
@@ -138,6 +142,29 @@ export const ingestionRoutes = new Elysia()
       if (!Array.isArray(parsed?.resourceSpans))
         return status(400, { error: "Invalid OTLP traces payload" });
       return ingestOtlpTraces(app, parsed);
+    },
+    { parse: "none" },
+  )
+  .post(
+    "/:projectId/llm/scores",
+    async ({ app, request }) => {
+      if (app.platform !== "ai")
+        return status(400, { error: "Scores need an AI app" });
+      const body = scoreBody(
+        await Promise.try(
+          JSON.parse,
+          await readIngestBody(request, { growsWhenLarge: false }),
+        ).catch(() => null),
+      );
+      if (body instanceof type.errors)
+        return status(400, { error: body.summary });
+      await metrics.push(TOPICS.LLM_SCORES, [
+        scoreRow(body, body.source ?? "user", {
+          projectId: app.projectId,
+          appId: app.id,
+          receivedAt: new Date().toISOString(),
+        }),
+      ]);
     },
     { parse: "none" },
   );

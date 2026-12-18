@@ -2,6 +2,7 @@ import { chQuery } from "../client";
 import { chLimit, descKeyset } from "../cursor";
 import { mergeParams, raw, where } from "../params";
 import { llmCalls, type LlmCallRow } from "../schema/llm-calls";
+import { llmScores } from "../schema/llm-scores";
 import { toIsoTimestamp } from "../time";
 
 interface LlmCallFilter {
@@ -18,15 +19,31 @@ interface LlmCallFilter {
   environment?: string;
 }
 
+export interface LlmScore {
+  name: string;
+  source: string;
+  value: number | null;
+  label: string;
+  comment: string;
+}
+
 export type LlmCallListRow = Omit<
   LlmCallRow,
   "projectId" | "appId" | "input" | "output" | "receivedAt"
->;
+> & { scores: LlmScore[] };
 
 export type LlmCallDetailRow = Omit<
   LlmCallRow,
   "projectId" | "appId" | "receivedAt"
->;
+> & { scores: LlmScore[] };
+
+export type LlmInboxReason = "error" | "low_score" | "cost";
+
+export type LlmInboxRow = LlmCallListRow & { reasons: LlmInboxReason[] };
+
+export type LlmScoreGroup = "none" | "model" | "feature" | "release" | "day";
+
+type ScoreTuple = [string, string, number | null, string, string];
 
 export type LlmUsageGroup =
   "none" | "model" | "user" | "feature" | "release" | "environment";
@@ -34,6 +51,9 @@ export type LlmUsageGroup =
 export const llmCallsDAO = {
   async list(
     options: LlmCallFilter & {
+      score?: string;
+      maxScore?: number;
+      reviewed?: boolean;
       limit?: number;
       cursor?: { timestamp: string; id: string };
     },
@@ -67,21 +87,47 @@ export const llmCallsDAO = {
           ? undefined
           : raw(`${column} = {${column}:String}`, { [column]: value }),
       ),
+      options.score === undefined
+        ? undefined
+        : options.maxScore === undefined
+          ? raw(`arrayExists(x -> x.1 = {score:String}, scores)`, {
+              score: options.score,
+            })
+          : raw(
+              `arrayExists(x -> x.1 = {score:String} AND ifNull(x.3 <= {maxScore:Float64}, 0), scores)`,
+              { score: options.score, maxScore: options.maxScore },
+            ),
+      options.reviewed === undefined
+        ? undefined
+        : raw(
+            `${options.reviewed ? "" : "NOT "}has(arrayMap(x -> x.2, scores), 'human')`,
+          ),
       options.cursor && descKeyset("startedAt", "spanId", options.cursor),
     ]);
     const rows = await chQuery<
-      Omit<LlmCallListRow, "inputTokens" | "outputTokens" | "cachedTokens"> & {
+      Omit<
+        LlmCallListRow,
+        "inputTokens" | "outputTokens" | "cachedTokens" | "scores"
+      > & {
         inputTokens: string | number;
         outputTokens: string | number;
         cachedTokens: string | number;
+        scores: ScoreTuple[];
       }
     >(
       raw(
         `SELECT traceId, spanId, parentSpanId, kind, name, model, provider,
                 inputTokens, outputTokens, cachedTokens, costUsd, latencyMs,
                 status, errorType, userId, sessionId, release, environment,
-                feature, flags, startedAt
+                feature, flags, startedAt, scores
            FROM ${llmCalls.qualifiedName} FINAL
+           LEFT JOIN (
+             SELECT traceId AS scoredTrace, spanId AS scoredSpan,
+                    groupArray(tuple(name, source, value, label, comment)) AS scores
+               FROM ${llmScores.qualifiedName} FINAL
+              WHERE projectId = {projectId:String} AND appId = {appId:String}
+              GROUP BY traceId, spanId
+           ) AS scored ON traceId = scoredTrace AND spanId = scoredSpan
            ${filters.sql}
           ORDER BY startedAt DESC, spanId DESC
           LIMIT {limit:UInt32}`,
@@ -94,6 +140,13 @@ export const llmCallsDAO = {
       outputTokens: Number(row.outputTokens),
       cachedTokens: Number(row.cachedTokens),
       startedAt: toIsoTimestamp(row.startedAt),
+      scores: row.scores.map(([name, source, value, label, comment]) => ({
+        name,
+        source,
+        value: value === null ? null : Number(value),
+        label,
+        comment,
+      })),
     }));
   },
 
@@ -188,19 +241,28 @@ export const llmCallsDAO = {
     const rows = await chQuery<
       Omit<
         LlmCallDetailRow,
-        "inputTokens" | "outputTokens" | "cachedTokens"
+        "inputTokens" | "outputTokens" | "cachedTokens" | "scores"
       > & {
         inputTokens: string | number;
         outputTokens: string | number;
         cachedTokens: string | number;
+        scores: ScoreTuple[];
       }
     >(
       raw(
         `SELECT traceId, spanId, parentSpanId, kind, name, model, provider,
                 inputTokens, outputTokens, cachedTokens, costUsd, latencyMs,
                 status, errorType, userId, sessionId, release, environment,
-                feature, flags, input, output, startedAt
+                feature, flags, input, output, startedAt, scores
            FROM ${llmCalls.qualifiedName} FINAL
+           LEFT JOIN (
+             SELECT spanId AS scoredSpan,
+                    groupArray(tuple(name, source, value, label, comment)) AS scores
+               FROM ${llmScores.qualifiedName} FINAL
+              WHERE projectId = {projectId:String} AND appId = {appId:String}
+                AND traceId = {traceId:String}
+              GROUP BY spanId
+           ) AS scored ON spanId = scoredSpan
           WHERE projectId = {projectId:String}
             AND appId = {appId:String}
             AND traceId = {traceId:String}
@@ -215,6 +277,166 @@ export const llmCallsDAO = {
       outputTokens: Number(row.outputTokens),
       cachedTokens: Number(row.cachedTokens),
       startedAt: toIsoTimestamp(row.startedAt),
+      scores: row.scores.map(([name, source, value, label, comment]) => ({
+        name,
+        source,
+        value: value === null ? null : Number(value),
+        label,
+        comment,
+      })),
+    }));
+  },
+
+  async inbox(options: {
+    projectId: string;
+    appId: string;
+    from: string;
+    to?: string;
+    lowScore: number;
+    limit?: number;
+    cursor?: { timestamp: string; id: string };
+  }): Promise<LlmInboxRow[]> {
+    const limit = chLimit(options.limit);
+    const window = [
+      raw(`projectId = {projectId:String}`, { projectId: options.projectId }),
+      raw(`appId = {appId:String}`, { appId: options.appId }),
+      raw(`kind = 'generation'`),
+      raw(`startedAt >= parseDateTime64BestEffort({from:String}, 3)`, {
+        from: options.from,
+      }),
+      options.to
+        ? raw(`startedAt <= parseDateTime64BestEffort({to:String}, 3)`, {
+            to: options.to,
+          })
+        : undefined,
+    ];
+    const meanWindow = where(window);
+    const filters = where([
+      ...window,
+      raw(`notEmpty(reasons)`),
+      options.cursor && descKeyset("startedAt", "spanId", options.cursor),
+    ]);
+    const rows = await chQuery<
+      Omit<
+        LlmInboxRow,
+        "inputTokens" | "outputTokens" | "cachedTokens" | "scores"
+      > & {
+        inputTokens: string | number;
+        outputTokens: string | number;
+        cachedTokens: string | number;
+        scores: ScoreTuple[];
+      }
+    >(
+      raw(
+        `WITH (SELECT avg(costUsd) FROM ${llmCalls.qualifiedName} FINAL ${meanWindow.sql}) AS meanCost
+         SELECT traceId, spanId, parentSpanId, kind, name, model, provider,
+                inputTokens, outputTokens, cachedTokens, costUsd, latencyMs,
+                status, errorType, userId, sessionId, release, environment,
+                feature, flags, startedAt, scores,
+                arrayFilter(reason -> reason != '', [
+                  if(status = 'error', 'error', ''),
+                  if(arrayExists(x -> ifNull(x.3 <= {lowScore:Float64}, 0), scores), 'low_score', ''),
+                  if(ifNull(costUsd > 3 * meanCost, 0), 'cost', '')
+                ]) AS reasons
+           FROM ${llmCalls.qualifiedName} FINAL
+           LEFT JOIN (
+             SELECT traceId AS scoredTrace, spanId AS scoredSpan,
+                    groupArray(tuple(name, source, value, label, comment)) AS scores
+               FROM ${llmScores.qualifiedName} FINAL
+              WHERE projectId = {projectId:String} AND appId = {appId:String}
+              GROUP BY traceId, spanId
+           ) AS scored ON traceId = scoredTrace AND spanId = scoredSpan
+           ${filters.sql}
+          ORDER BY startedAt DESC, spanId DESC
+          LIMIT {limit:UInt32}`,
+        mergeParams([
+          filters.params,
+          { lowScore: options.lowScore, limit: limit + 1 },
+        ]),
+      ),
+    );
+    return rows.map((row) => ({
+      ...row,
+      inputTokens: Number(row.inputTokens),
+      outputTokens: Number(row.outputTokens),
+      cachedTokens: Number(row.cachedTokens),
+      startedAt: toIsoTimestamp(row.startedAt),
+      scores: row.scores.map(([name, source, value, label, comment]) => ({
+        name,
+        source,
+        value: value === null ? null : Number(value),
+        label,
+        comment,
+      })),
+    }));
+  },
+
+  async scoreUsage(options: {
+    projectId: string;
+    appId: string;
+    from: string;
+    to?: string;
+    groupBy: LlmScoreGroup;
+    limit?: number;
+  }) {
+    const limit = chLimit(options.limit);
+    const group = {
+      none: "''",
+      model: "model",
+      feature: "feature",
+      release: "release",
+      day: "toString(toDate(startedAt))",
+    }[options.groupBy];
+    const filters = where([
+      raw(`projectId = {projectId:String}`, { projectId: options.projectId }),
+      raw(`appId = {appId:String}`, { appId: options.appId }),
+      raw(`startedAt >= parseDateTime64BestEffort({from:String}, 3)`, {
+        from: options.from,
+      }),
+      options.to
+        ? raw(`startedAt <= parseDateTime64BestEffort({to:String}, 3)`, {
+            to: options.to,
+          })
+        : undefined,
+    ]);
+    const rows = await chQuery<{
+      key: string;
+      name: string;
+      total: string | number;
+      numeric: string | number;
+      mean: number | null;
+    }>(
+      raw(
+        `SELECT key, name,
+                count() AS total,
+                countIf(value IS NOT NULL) AS numeric,
+                avg(value) AS mean
+           FROM (
+             SELECT ${group} AS key, scoreName AS name, scoreValue AS value
+               FROM (
+                 SELECT traceId AS scoredTrace, spanId AS scoredSpan,
+                        name AS scoreName, value AS scoreValue
+                   FROM ${llmScores.qualifiedName} FINAL
+                  WHERE projectId = {projectId:String} AND appId = {appId:String}
+               ) AS scored
+               INNER JOIN (
+                 SELECT traceId, spanId, model, feature, release, startedAt
+                   FROM ${llmCalls.qualifiedName} FINAL
+                   ${filters.sql}
+               ) AS calls ON scoredTrace = traceId AND scoredSpan = spanId
+           )
+          GROUP BY key, name
+          ORDER BY key DESC, name ASC
+          LIMIT {limit:UInt32}`,
+        mergeParams([filters.params, { limit }]),
+      ),
+    );
+    return rows.map((row) => ({
+      key: row.key,
+      name: row.name,
+      scores: Number(row.total),
+      numeric: Number(row.numeric),
+      mean: row.mean === null ? null : Number(row.mean),
     }));
   },
 };

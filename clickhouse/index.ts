@@ -10,6 +10,10 @@ export { llmCallsDAO } from "./dao/llm-calls";
 export type {
   LlmCallDetailRow,
   LlmCallListRow,
+  LlmInboxReason,
+  LlmInboxRow,
+  LlmScore,
+  LlmScoreGroup,
   LlmUsageGroup,
 } from "./dao/llm-calls";
 export type { MetricSample } from "./schema/metrics";

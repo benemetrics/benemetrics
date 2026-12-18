@@ -1,4 +1,4 @@
-import { check, index, integer, pgTable, real, text, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, pgTable, real, text, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
 import { apps } from "./apps";
@@ -31,6 +31,8 @@ export const issueSuggestions = pgTable(
     issueId: uuid("issue_id")
       .primaryKey()
       .references(() => issues.id, { onDelete: "cascade" }),
+    generationId: uuid("generation_id").notNull().default(sql`uuidv7()`),
+    failed: boolean("failed").notNull().default(false),
     text: text("text"),
     model: text("model"),
     createdAt: isoTimestamp("created_at")

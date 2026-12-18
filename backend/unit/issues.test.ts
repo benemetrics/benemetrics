@@ -7,6 +7,8 @@ import type { IssueStatus } from "shared/issues";
 import { describe, expect, it, spyOn } from "bun:test";
 import { db } from "db";
 import { issueDAO } from "db/dao/issues";
+import { issueSuggestionDAO } from "db/dao/ai/suggestions";
+import * as ai from "../ai";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import { scopeDAO } from "db/dao/permissions/scope";
@@ -544,5 +546,48 @@ describe("issue routes", () => {
     expect(await (await call("GET", `${issuesPath}/counts`)).json()).toEqual(
       counts,
     );
+  });
+});
+
+describe("issue suggestion routes", () => {
+  const path = `/api/apps/${appId}/issues/${issueId}/suggestion`;
+  function reach(writable = true) {
+    signIn();
+    spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable });
+  }
+
+  it("reads a pending suggestion with read access", async () => {
+    reach(false);
+    const row = { text: null, model: null, createdAt: receivedAt };
+    const find = spyOn(issueSuggestionDAO, "find").mockResolvedValue(row);
+    const response = await call("GET", path);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(row);
+    expect(find).toHaveBeenCalledWith(issueId, appId);
+    expect((await call("POST", path)).status).toBe(403);
+  });
+
+  it("answers 404 when no suggestion exists and validates the issue ID", async () => {
+    reach();
+    spyOn(issueSuggestionDAO, "find").mockResolvedValue(undefined);
+    expect((await call("GET", path)).status).toBe(404);
+    expect((await call("GET", path.replace(issueId, "bad"))).status).toBe(400);
+  });
+
+  it("queues a generation and reports claim failures", async () => {
+    reach();
+    const model = spyOn(ai, "aiModel").mockReturnValue(null);
+    const claim = spyOn(issueSuggestionDAO, "claim").mockResolvedValue({
+      found: true, claimed: true,
+    });
+    expect((await call("POST", path)).status).toBe(503);
+    expect(claim).not.toHaveBeenCalled();
+    model.mockReturnValue("model");
+    expect((await call("POST", path)).status).toBe(202);
+    expect(claim).toHaveBeenCalledWith(issueId, appId);
+    claim.mockResolvedValue({ found: false, claimed: false });
+    expect((await call("POST", path)).status).toBe(404);
+    claim.mockResolvedValue({ found: true, claimed: false });
+    expect((await call("POST", path)).status).toBe(429);
   });
 });

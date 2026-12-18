@@ -1,6 +1,7 @@
 import { db } from "db";
-import { and, eq, gte, inArray, isNull, ne, notExists, sql } from "drizzle-orm";
+import { and, eq, exists, gte, inArray, isNull, ne, notExists, sql } from "drizzle-orm";
 import { appAiSettings, issueSuggestions } from "db/schema/ai";
+import { activeApps } from "db/schema/apps";
 import { issues } from "db/schema/issues";
 import { jobs } from "db/schema/jobs";
 import type { IssueSuggest } from "backend/protocol/issue-suggest";
@@ -8,8 +9,24 @@ import type { JobName } from "backend/protocol/jobs";
 
 const midnight = sql`(date_trunc('day', now() at time zone 'utc') at time zone 'utc')`;
 
+type SuggestionClaim = { id: string; attempts: number };
+
+function pendingClaim(issueId: string, job: SuggestionClaim) {
+  return and(
+    eq(issueSuggestions.issueId, issueId),
+    eq(issueSuggestions.generationId, job.id),
+    isNull(issueSuggestions.text),
+    eq(issueSuggestions.failed, false),
+    exists(
+      db.select({ id: jobs.id }).from(jobs)
+        .where(and(eq(jobs.id, job.id), eq(jobs.attempts, job.attempts)))
+        .for("update"),
+    ),
+  );
+}
+
 export const issueSuggestionDAO = {
-  find: (issueId: string, appId: string) =>
+  find: (issueId: string, appId: string, generationId?: string) =>
     db
       .select({
         text: issueSuggestions.text,
@@ -18,7 +35,12 @@ export const issueSuggestionDAO = {
       })
       .from(issueSuggestions)
       .innerJoin(issues, eq(issues.id, issueSuggestions.issueId))
-      .where(and(eq(issueSuggestions.issueId, issueId), eq(issues.appId, appId)))
+      .where(and(
+        eq(issueSuggestions.issueId, issueId),
+        eq(issues.appId, appId),
+        eq(issueSuggestions.failed, false),
+        generationId ? eq(issueSuggestions.generationId, generationId) : undefined,
+      ))
       .then(([row]) => row),
 
   claim: (
@@ -26,11 +48,14 @@ export const issueSuggestionDAO = {
     appId: string,
   ): Promise<{ found: boolean; claimed: boolean }> =>
     db.transaction(async (tx) => {
-      await tx
-        .select({ appId: appAiSettings.appId })
-        .from(appAiSettings)
-        .where(eq(appAiSettings.appId, appId))
-        .for("update");
+      // Take the app lock before the count so the next statement sees
+      // any claims committed by the previous lock holder.
+      const [app] = await tx
+        .select({ id: activeApps.id })
+        .from(activeApps)
+        .where(eq(activeApps.id, appId))
+        .for("no key update");
+      if (!app) return { found: false, claimed: false };
       const used = tx.$with("used").as(
         tx
           .select({ n: sql<number>`count(*)::int`.as("n") })
@@ -49,12 +74,13 @@ export const issueSuggestionDAO = {
           .select({
             id: sql<string>`${issues.id}`.as("id"),
             allowed:
-              sql<boolean>`(${appAiSettings.dailyLimit} is null or ${used.n} < ${appAiSettings.dailyLimit})`.as(
+              sql<boolean>`(${appAiSettings.dailyLimit} is null or ${used.n} < ${appAiSettings.dailyLimit} or (${issueSuggestions.issueId} is not null and ${issueSuggestions.text} is null and not ${issueSuggestions.failed}))`.as(
                 "allowed",
               ),
           })
           .from(issues)
           .leftJoin(appAiSettings, eq(appAiSettings.appId, issues.appId))
+          .leftJoin(issueSuggestions, eq(issueSuggestions.issueId, issues.id))
           .crossJoin(used)
           .where(and(eq(issues.id, issueId), eq(issues.appId, appId))),
       );
@@ -74,16 +100,22 @@ export const issueSuggestionDAO = {
           )
           .onConflictDoUpdate({
             target: issueSuggestions.issueId,
-            set: { text: null, model: null, createdAt: sql`now()` },
+            set: {
+              text: null, model: null, failed: false,
+              generationId: sql`uuidv7()`, createdAt: sql`now()`,
+            },
+            setWhere: sql`${issueSuggestions.text} is not null or ${issueSuggestions.failed}`,
           })
           .returning({
             issueId: sql<string>`${issueSuggestions.issueId}`.as("issue_id"),
+            generationId: sql<string>`${issueSuggestions.generationId}`.as("generation_id"),
           }),
       );
       const queued = tx.$with("queued").as(
         tx.insert(jobs).select(
           tx
             .select({
+              id: sql<string>`${claimed.generationId}`.as("id"),
               name: sql<JobName>`'issue.suggest'`.as("name"),
               payload: sql<IssueSuggest>`jsonb_build_object('appId', ${appId}::uuid, 'issueId', ${claimed.issueId})`.as(
                 "payload",
@@ -94,29 +126,20 @@ export const issueSuggestionDAO = {
       );
       const [row] = await tx
         .with(used, target, claimed, queued)
-        .select({ claimed: sql<boolean>`${claimed.issueId} is not null` })
-        .from(target)
-        .leftJoin(claimed, sql`true`);
+        .select({ claimed: target.allowed })
+        .from(target);
       return { found: row !== undefined, claimed: row?.claimed ?? false };
     }),
 
   claimAuto: (appId: string, fingerprints: string[]): Promise<number> =>
     db.transaction(async (tx) => {
-      const [settings] = await tx
-        .select({
-          dailyLimit: appAiSettings.dailyLimit,
-          autoMinRate: appAiSettings.autoMinRate,
-        })
-        .from(appAiSettings)
-        .where(eq(appAiSettings.appId, appId))
-        .for("update");
-      if (
-        !settings ||
-        settings.dailyLimit === null ||
-        settings.autoMinRate === null ||
-        fingerprints.length === 0
-      )
-        return 0;
+      if (fingerprints.length === 0) return 0;
+      const [app] = await tx
+        .select({ id: activeApps.id })
+        .from(activeApps)
+        .where(eq(activeApps.id, appId))
+        .for("no key update");
+      if (!app) return 0;
       const used = tx.$with("used").as(
         tx
           .select({ n: sql<number>`count(*)::int`.as("n") })
@@ -163,17 +186,25 @@ export const issueSuggestionDAO = {
               })
               .from(candidates)
               .where(
-                sql`${candidates.rank} <= greatest(${settings.dailyLimit}::integer - (select n from used), 0)`,
+                sql`${candidates.rank} <= (
+                  select greatest(${appAiSettings.dailyLimit} - (select n from used), 0)
+                    from ${appAiSettings}
+                   where ${appAiSettings.appId} = ${appId}::uuid
+                     and ${appAiSettings.autoMinRate} is not null
+                )`,
               ),
           )
+          .onConflictDoNothing()
           .returning({
             issueId: sql<string>`${issueSuggestions.issueId}`.as("issue_id"),
+            generationId: sql<string>`${issueSuggestions.generationId}`.as("generation_id"),
           }),
       );
       const queued = tx.$with("queued").as(
         tx.insert(jobs).select(
           tx
             .select({
+              id: sql<string>`${claimed.generationId}`.as("id"),
               name: sql<JobName>`'issue.suggest'`.as("name"),
               payload: sql<IssueSuggest>`jsonb_build_object('appId', ${appId}::uuid, 'issueId', ${claimed.issueId})`.as(
                 "payload",
@@ -189,20 +220,15 @@ export const issueSuggestionDAO = {
       return row!.n;
     }),
 
-  fill: (issueId: string, text: string, model: string): Promise<void> =>
-    db
-      .update(issueSuggestions)
+  fill: (issueId: string, text: string, model: string, job: SuggestionClaim): Promise<void> =>
+    db.update(issueSuggestions)
       .set({ text, model })
-      .where(
-        and(eq(issueSuggestions.issueId, issueId), isNull(issueSuggestions.text)),
-      )
+      .where(pendingClaim(issueId, job))
       .then(() => undefined),
 
-  drop: (issueId: string): Promise<void> =>
-    db
-      .delete(issueSuggestions)
-      .where(
-        and(eq(issueSuggestions.issueId, issueId), isNull(issueSuggestions.text)),
-      )
+  fail: (issueId: string, job: SuggestionClaim): Promise<void> =>
+    db.update(issueSuggestions)
+      .set({ failed: true })
+      .where(pendingClaim(issueId, job))
       .then(() => undefined),
 };

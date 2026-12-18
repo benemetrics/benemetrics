@@ -110,20 +110,22 @@ describe("issueSuggestionDAO.claim", () => {
   });
 });
 
-describe("issueSuggestionDAO.fill and drop", () => {
-  it("fills a pending row once, and drops only a pending row", async () => {
+describe("issueSuggestionDAO.fill and fail", () => {
+  it("fills a pending row once, and fails only a pending row", async () => {
     const app = await appOf();
     const [a, b] = [await issueOf(app.id), await issueOf(app.id)];
     await issueSuggestionDAO.claim(a.id, app.id);
     await issueSuggestionDAO.claim(b.id, app.id);
-    await issueSuggestionDAO.fill(a.id, "first", "m1");
-    await issueSuggestionDAO.fill(a.id, "second", "m2");
+    const [jobA] = await suggestJobs(a.id);
+    const [jobB] = await suggestJobs(b.id);
+    await issueSuggestionDAO.fill(a.id, "first", "m1", jobA!);
+    await issueSuggestionDAO.fill(a.id, "second", "m2", jobA!);
     expect(await issueSuggestionDAO.find(a.id, app.id)).toMatchObject({
       text: "first",
       model: "m1",
     });
-    await issueSuggestionDAO.drop(a.id);
-    await issueSuggestionDAO.drop(b.id);
+    await issueSuggestionDAO.fail(a.id, jobA!);
+    await issueSuggestionDAO.fail(b.id, jobB!);
     expect(await issueSuggestionDAO.find(a.id, app.id)).toBeDefined();
     expect(await issueSuggestionDAO.find(b.id, app.id)).toBeUndefined();
   });
@@ -201,4 +203,49 @@ describe("appAiSettingsDAO.listAuto remaining", () => {
       .where(eq(issueSuggestions.issueId, a.id));
     expect(await remaining()).toBe(1);
   });
+});
+
+it("coalesces repeated requests while a suggestion is pending", async () => {
+  const app = await appOf();
+  const issue = await issueOf(app.id);
+  const claims = await Promise.all(
+    Array.from({ length: 5 }, () => issueSuggestionDAO.claim(issue.id, app.id)),
+  );
+  expect(claims.every(({ claimed }) => claimed)).toBe(true);
+  expect(await suggestJobs(issue.id)).toHaveLength(1);
+});
+
+it("keeps a failed generation in the daily budget and allows a manual retry", async () => {
+  const app = await appOf();
+  await appAiSettingsDAO.set(app.id, { dailyLimit: 1, autoMinRate: 1 });
+  const a = await issueOf(app.id);
+  const b = await issueOf(app.id);
+  await issueSuggestionDAO.claim(a.id, app.id);
+  const [job] = await suggestJobs(a.id);
+  await issueSuggestionDAO.fail(a.id, job!);
+  expect(await issueSuggestionDAO.find(a.id, app.id)).toBeUndefined();
+  expect(await issueSuggestionDAO.claimAuto(app.id, [a.fingerprint, b.fingerprint])).toBe(0);
+  expect((await issueSuggestionDAO.claim(b.id, app.id)).claimed).toBe(false);
+  expect((await issueSuggestionDAO.claim(a.id, app.id)).claimed).toBe(true);
+});
+
+it("only lets the current job claim finish a pending suggestion", async () => {
+  const app = await appOf();
+  const issue = await issueOf(app.id);
+  await issueSuggestionDAO.claim(issue.id, app.id);
+  const [job] = await suggestJobs(issue.id);
+  const current = { id: job!.id, attempts: 2 };
+  await db.update(jobs).set({ attempts: current.attempts }).where(eq(jobs.id, current.id));
+  const expired = { ...current, attempts: 1 };
+
+  await issueSuggestionDAO.fill(issue.id, "old", "model", expired);
+  await issueSuggestionDAO.fail(issue.id, expired);
+  expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({ text: null });
+  await issueSuggestionDAO.fill(issue.id, "current", "model", current);
+  expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({ text: "current" });
+
+  await issueSuggestionDAO.claim(issue.id, app.id);
+  await issueSuggestionDAO.fail(issue.id, current);
+  expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({ text: null });
+  expect(await issueSuggestionDAO.find(issue.id, app.id, current.id)).toBeUndefined();
 });

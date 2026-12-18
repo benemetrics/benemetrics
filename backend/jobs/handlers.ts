@@ -4,7 +4,11 @@ import { featureFlagDAO } from "db/dao/feature-flags";
 import { segmentDAO } from "db/dao/feature-flags/segments";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import { sourceMapDAO } from "db/dao/source-maps";
-import { retentionDAO } from "clickhouse";
+import { issueDAO } from "db/dao/issues";
+import { issueSuggestionDAO } from "db/dao/ai/suggestions";
+import { eventsDAO, issueEventsDAO, retentionDAO } from "clickhouse";
+import { aiModel, complete } from "../ai";
+import { suggestionPrompt } from "../domain/issue-suggestion";
 import { appRoots } from "../auth";
 import { forget } from "../cache";
 import { purgeReplays } from "../domain/ingest";
@@ -61,5 +65,30 @@ export const jobHandlers: JobHandlers = {
       await retentionDAO.purgeProject(projectId);
       await purgeReplays(projectId);
     }
+  },
+  "issue.suggest": async ({ appId, issueId }, job) => {
+    const pending = await issueSuggestionDAO.find(issueId, appId, job.id);
+    if (!pending || pending.text !== null) return;
+    const model = aiModel();
+    if (job.attempts > 3 || !model) {
+      await issueSuggestionDAO.fail(issueId, job);
+      return;
+    }
+    const issue = await issueDAO.findById(issueId, appId);
+    const [latest] = issue
+      ? await issueEventsDAO.list({ appId, fingerprint: issue.fingerprint, limit: 1 })
+      : [];
+    if (!latest?.latest_event_id) {
+      await issueSuggestionDAO.fail(issueId, job);
+      return;
+    }
+    const event = await eventsDAO.findById(latest.latest_event_id, undefined, appId);
+    if (!event) {
+      await issueSuggestionDAO.fail(issueId, job);
+      return;
+    }
+    const { system, user } = suggestionPrompt(event.envelopeItems, latest.latest_culprit);
+    const text = await complete(system, user);
+    await issueSuggestionDAO.fill(issueId, text, model, job);
   },
 };

@@ -6,8 +6,8 @@ import { call, signIn } from "./helpers";
 const appId = "0190f5a0-0000-7000-8000-00000000000a";
 const projectId = "0190f5a0-0000-7000-8000-000000000001";
 const path = `/api/apps/${appId}/ai-settings`;
-const reach = (writable = true) => {
-  signIn();
+const reach = (writable = true, admin = writable) => {
+  signIn({ groups: admin ? [process.env.OIDC_ADMIN_GROUP ?? "admin"] : [] });
   spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable });
 };
 const saved = { dailyLimit: 10, autoMinRate: 1.5 };
@@ -63,6 +63,15 @@ describe("app AI settings routes", () => {
   it("refuses a save without write access (403)", async () => {
     reach(false);
     const set = spyOn(appAiSettingsDAO, "set");
+    expect((await call("PUT", path, saved)).status).toBe(403);
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it("lets a project writer read settings but reserves changes for admins", async () => {
+    reach(true, false);
+    spyOn(appAiSettingsDAO, "find").mockResolvedValue(saved);
+    const set = spyOn(appAiSettingsDAO, "set").mockResolvedValue(saved);
+    expect((await call("GET", path)).status).toBe(200);
     expect((await call("PUT", path, saved)).status).toBe(403);
     expect(set).not.toHaveBeenCalled();
   });

@@ -1,5 +1,7 @@
 import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
+import { aiModel } from "../../ai";
+import { issueSuggestionDAO } from "db/dao/ai/suggestions";
 import { issueDAO } from "db/dao/issues";
 import { issueEventsDAO } from "clickhouse";
 import { cursorQuery } from "../../domain/route-schemas";
@@ -67,6 +69,25 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
           fingerprint: issue.fingerprint,
         }),
       };
+    },
+    { params: issueParams },
+  )
+  .get(
+    "/:id/suggestion",
+    async ({ app, params }) => {
+      if (!issueParams.allows(params)) return status(400, "Invalid issue ID");
+      return (await issueSuggestionDAO.find(params.id, app.id)) ?? status(404, "");
+    },
+    { params: issueParams },
+  )
+  .post(
+    "/:id/suggestion",
+    async ({ app, params: { id } }) => {
+      if (!issueParams.allows({ id })) return status(400, "Invalid issue ID");
+      if (!aiModel()) return status(503, "");
+      const { found, claimed } = await issueSuggestionDAO.claim(id, app.id);
+      if (!found) return status(404, "");
+      return status(claimed ? 202 : 429, "");
     },
     { params: issueParams },
   )

@@ -1,11 +1,14 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { appDAO } from "db/dao/apps";
 import { projectDAO } from "db/dao/projects";
 import { featureFlagDAO } from "db/dao/feature-flags";
 import { segmentDAO } from "db/dao/feature-flags/segments";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import { sourceMapDAO } from "db/dao/source-maps";
-import { retentionDAO } from "clickhouse";
+import { issueDAO } from "db/dao/issues";
+import { issueSuggestionDAO } from "db/dao/ai/suggestions";
+import { eventsDAO, issueEventsDAO, retentionDAO } from "clickhouse";
+import * as ai from "../ai";
 import * as cache from "../cache";
 import * as objectStore from "../object-store";
 import * as ingest from "../domain/ingest";
@@ -157,5 +160,88 @@ describe("purge job", () => {
 
     expect(purge).toHaveBeenCalledWith(projectId, appId);
     expect(replays).toHaveBeenCalledWith(projectId, appId);
+  });
+});
+
+describe("issue suggest job", () => {
+  const issueId = "0190f5a0-0000-7000-8000-0000000000e1";
+  const envelopeItems = JSON.stringify([
+    {
+      header: { type: "event" },
+      payload: { exception: { values: [{ type: "TypeError", value: "boom" }] } },
+    },
+  ]);
+  beforeEach(() => {
+    spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, createdAt: "" });
+  });
+  const load = () => {
+    spyOn(issueDAO, "findById").mockResolvedValue({ fingerprint: "fp" } as never);
+    spyOn(issueEventsDAO, "list").mockResolvedValue([
+      { latest_event_id: "event-1", latest_culprit: "src/a.ts" },
+    ] as never);
+    spyOn(eventsDAO, "findById").mockResolvedValue({ envelopeItems } as never);
+  };
+
+  it("loads the latest event, asks the model once and fills the row", async () => {
+    load();
+    spyOn(ai, "aiModel").mockReturnValue("m");
+    const complete = spyOn(ai, "complete").mockResolvedValue("add a null check");
+    const fill = spyOn(issueSuggestionDAO, "fill").mockResolvedValue();
+
+    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+
+    expect(issueEventsDAO.list).toHaveBeenCalledWith({
+      appId,
+      fingerprint: "fp",
+      limit: 1,
+    });
+    expect(eventsDAO.findById).toHaveBeenCalledWith("event-1", undefined, appId);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(complete.mock.calls[0]![1]).toContain("TypeError");
+    expect(fill).toHaveBeenCalledWith(issueId, "add a null check", "m", claim());
+  });
+
+  it("fails and keeps the pending row while attempts remain, so the queue retries", async () => {
+    load();
+    spyOn(ai, "aiModel").mockReturnValue("m");
+    spyOn(ai, "complete").mockRejectedValue(new ai.AiError("down"));
+    const drop = spyOn(issueSuggestionDAO, "fail").mockResolvedValue();
+    const fill = spyOn(issueSuggestionDAO, "fill").mockResolvedValue();
+
+    await expect(
+      jobHandlers["issue.suggest"]({ appId, issueId }, { ...claim(), attempts: 3 }),
+    ).rejects.toBeInstanceOf(ai.AiError);
+
+    expect(drop).not.toHaveBeenCalled();
+    expect(fill).not.toHaveBeenCalled();
+  });
+
+  it("gives up on its fourth claim: drops the row and does not ask the model", async () => {
+    load();
+    const complete = spyOn(ai, "complete");
+    const drop = spyOn(issueSuggestionDAO, "fail").mockResolvedValue();
+
+    await jobHandlers["issue.suggest"]({ appId, issueId }, { ...claim(), attempts: 4 });
+
+    expect(drop).toHaveBeenCalledWith(issueId, { ...claim(), attempts: 4 });
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it("drops the row when the issue or its latest event is gone", async () => {
+    spyOn(ai, "aiModel").mockReturnValue("m");
+    const complete = spyOn(ai, "complete");
+    const drop = spyOn(issueSuggestionDAO, "fail").mockResolvedValue();
+    spyOn(issueDAO, "findById").mockResolvedValue(undefined);
+    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+    spyOn(issueDAO, "findById").mockResolvedValue({ fingerprint: "fp" } as never);
+    spyOn(issueEventsDAO, "list").mockResolvedValue([]);
+    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+    spyOn(issueEventsDAO, "list").mockResolvedValue([
+      { latest_event_id: "event-1", latest_culprit: "" },
+    ] as never);
+    spyOn(eventsDAO, "findById").mockResolvedValue(undefined);
+    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+    expect(drop).toHaveBeenCalledTimes(3);
+    expect(complete).not.toHaveBeenCalled();
   });
 });

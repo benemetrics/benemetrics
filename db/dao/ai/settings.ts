@@ -2,6 +2,8 @@ import { db } from "db";
 import { and, asc, eq, gt, isNotNull, sql } from "drizzle-orm";
 import { appAiSettings } from "db/schema/ai";
 import { activeApps } from "db/schema/apps";
+import { issueSuggestions } from "db/schema/ai";
+import { issues } from "db/schema/issues";
 import { activeProjects } from "db/schema/project";
 import type { AiSettings } from "shared/ai";
 import { whereNotNull } from "db/utils";
@@ -48,13 +50,14 @@ export const appAiSettingsDAO = {
       })
       .then(([row]) => row),
 
-  listAuto: (after?: string) =>
-    db
+  listAuto: (after?: string) => {
+    const remaining = sql<number>`${appAiSettings.dailyLimit} - (select count(*)::int from ${issueSuggestions} inner join ${issues} on ${issues.id} = ${issueSuggestions.issueId} where ${issues.appId} = ${appAiSettings.appId} and ${issueSuggestions.createdAt} >= (date_trunc('day', now() at time zone 'utc') at time zone 'utc'))`;
+    return db
       .select({
         appId: appAiSettings.appId,
         projectId: activeApps.projectId,
         autoMinRate: sql<number>`${appAiSettings.autoMinRate}`,
-        remaining: sql<number>`${appAiSettings.dailyLimit}`,
+        remaining,
       })
       .from(appAiSettings)
       .innerJoin(activeApps, eq(activeApps.id, appAiSettings.appId))
@@ -63,8 +66,10 @@ export const appAiSettingsDAO = {
         and(
           isNotNull(appAiSettings.autoMinRate),
           whereNotNull(gt, appAiSettings.appId, after),
+          sql`${remaining} > 0`,
         ),
       )
       .orderBy(asc(appAiSettings.appId))
-      .limit(MAX_LIMIT),
+      .limit(MAX_LIMIT);
+  },
 };

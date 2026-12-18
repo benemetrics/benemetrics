@@ -1,6 +1,8 @@
-import { check, integer, pgTable, real, uuid } from "drizzle-orm/pg-core";
+import { check, index, integer, pgTable, real, text, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
+import { isoTimestamp } from "./timestamps";
 import { apps } from "./apps";
+import { issues } from "./issues";
 
 export const appAiSettings = pgTable(
   "app_ai_settings",
@@ -21,4 +23,19 @@ export const appAiSettings = pgTable(
       sql`(${t.dailyLimit} is null or ${t.dailyLimit} > 0) and (${t.autoMinRate} is null or ${t.autoMinRate} > 0)`,
     ),
   ],
+);
+
+export const issueSuggestions = pgTable(
+  "issue_suggestions",
+  {
+    issueId: uuid("issue_id")
+      .primaryKey()
+      .references(() => issues.id, { onDelete: "cascade" }),
+    text: text("text"),
+    model: text("model"),
+    createdAt: isoTimestamp("created_at")
+      .notNull()
+      .default(sql`now()`),
+  },
+  (t) => [index().on(t.createdAt)],
 );

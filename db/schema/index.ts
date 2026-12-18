@@ -26,7 +26,7 @@ export {
 } from "./permissions";
 export { sourceMaps } from "./source-maps";
 export { jobs } from "./jobs";
-export { appAiSettings } from "./ai";
+export { appAiSettings, issueSuggestions } from "./ai";
 export { metricCards } from "./metric-cards";
 
 export * from "./alert-channel-types";

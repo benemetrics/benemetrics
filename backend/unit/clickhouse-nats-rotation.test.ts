@@ -23,13 +23,14 @@ test("recreates a source if a previous attempt left it missing", async () => {
     command: async (sql: string) => { statements.push(sql); },
   }, databaseUrl);
   expect(statements.some((sql) => sql.includes("CREATE TABLE IF NOT EXISTS") && sql.includes("nats_events"))).toBe(true);
+  expect(statements.some((sql) => sql.includes("CREATE TABLE IF NOT EXISTS") && sql.includes("nats_llm_calls"))).toBe(true);
 });
 
 test("keeps matching sources attached", async () => {
   const statements: string[] = [];
   const comment = createHmac("sha256", databaseUrl).update(natsEngineConfig.password).digest("hex");
   await reconcileNatsTables({
-    rows: async <T>() => ["nats_events", "nats_metrics", "nats_flag_exposures", "nats_flag_metrics"].map((name) => ({ name, comment })) as T[],
+    rows: async <T>() => ["nats_events", "nats_metrics", "nats_flag_exposures", "nats_flag_metrics", "nats_llm_calls"].map((name) => ({ name, comment })) as T[],
     command: async (sql: string) => { statements.push(sql); },
   }, databaseUrl);
   expect(statements).toEqual([]);

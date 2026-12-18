@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { appDAO } from "db/dao/apps";
-import type { Platform } from "shared/apps";
+import type { AiConfig, Platform } from "shared/apps";
 import { events, metrics, TOPICS } from "../nats";
 import { api } from "../api";
 import type { BenemetricsEventMessage } from "../protocol/events";
@@ -15,7 +15,10 @@ const appId = "0190f5a0-0000-7000-8000-00000000000a";
 const publicKey = "0".repeat(32);
 
 /** An app behind the key (a service app by default), with the NATS pushes captured. */
-function sdkApp(platform: Platform = "service") {
+function sdkApp(
+  platform: Platform = "service",
+  aiConfig: AiConfig | null = null,
+) {
   spyOn(appDAO, "findByPublicKey").mockResolvedValue({
     id: appId,
     projectId,
@@ -23,7 +26,7 @@ function sdkApp(platform: Platform = "service") {
     allowedOrigins: [],
     publicKey,
     logConfig: null,
-    aiConfig: null,
+    aiConfig,
   });
   const pushed = spyOn(events, "push").mockReturnValue(undefined as never);
   const samples = spyOn(metrics, "push").mockReturnValue(undefined as never);
@@ -47,10 +50,18 @@ describe("ingest input", () => {
     const eventAck = Promise.withResolvers<void>();
     const liveAck = Promise.withResolvers<void>();
     const metricAck = Promise.withResolvers<void>();
-    pushed.mockImplementation((subject) => (subject.startsWith(TOPICS.LIVE) ? liveAck.promise : eventAck.promise) as never);
+    pushed.mockImplementation(
+      (subject) =>
+        (subject.startsWith(TOPICS.LIVE)
+          ? liveAck.promise
+          : eventAck.promise) as never,
+    );
     samples.mockReturnValue(metricAck.promise as never);
     let completed = false;
-    const response = ingest("store/", '{"message":"test"}').then((value) => { completed = true; return value; });
+    const response = ingest("store/", '{"message":"test"}').then((value) => {
+      completed = true;
+      return value;
+    });
     await Bun.sleep(10);
     expect(pushed).toHaveBeenCalledTimes(2);
     expect(samples).toHaveBeenCalled();
@@ -65,9 +76,12 @@ describe("ingest input", () => {
 
   it("returns 503 when a batch publish fails", async () => {
     const { pushed } = sdkApp();
-    pushed.mockImplementation((subject) => (subject.startsWith(TOPICS.EVENTS)
-      ? Promise.reject(new NatsPublishError(new Error("down")))
-      : Promise.resolve()) as never);
+    pushed.mockImplementation(
+      (subject) =>
+        (subject.startsWith(TOPICS.EVENTS)
+          ? Promise.reject(new NatsPublishError(new Error("down")))
+          : Promise.resolve()) as never,
+    );
     expect((await ingest("store/", '{"message":"test"}')).status).toBe(503);
   });
 
@@ -97,18 +111,25 @@ describe("ingest input", () => {
 
   it("returns 413 when a telemetry row exceeds the broker limit", async () => {
     const { pushed } = sdkApp();
-    pushed.mockImplementation(() => Promise.reject(new NatsPayloadTooLargeError()) as never);
+    pushed.mockImplementation(
+      () => Promise.reject(new NatsPayloadTooLargeError()) as never,
+    );
     expect((await ingest("store/", '{"message":"test"}')).status).toBe(413);
   });
   it("keeps generated IDs stable for later events on envelope retries", async () => {
     const { pushed } = sdkApp();
-    const body = (id: string) => [
-      JSON.stringify({ event_id: id }),
-      '{"type":"event"}', '{"event_id":"first"}',
-      '{"type":"event"}', '{}',
-      '{"type":"transaction"}', '{}',
-      '{"type":"event"}', '{"event_id":"explicit"}',
-    ].join("\n");
+    const body = (id: string) =>
+      [
+        JSON.stringify({ event_id: id }),
+        '{"type":"event"}',
+        '{"event_id":"first"}',
+        '{"type":"event"}',
+        "{}",
+        '{"type":"transaction"}',
+        "{}",
+        '{"type":"event"}',
+        '{"event_id":"explicit"}',
+      ].join("\n");
     for (const id of ["envelope-a", "envelope-a", "envelope-b"])
       expect((await ingest("envelope/", body(id))).status).toBe(200);
     const ids = stored(pushed).map((message) => message.id);
@@ -344,6 +365,152 @@ describe("OTLP traces", () => {
     for (const body of ['{"foo":"bar"}', "0a120a08011200"])
       expect((await ingest("otlp/v1/traces", body)).status).toBe(400);
     expect(pushed).not.toHaveBeenCalled();
+  });
+});
+
+describe("OTLP traces to an ai app", () => {
+  const traceId = "0af7651916cd43dd8448eb211c80319c";
+  const body = JSON.stringify({
+    resourceSpans: [
+      {
+        resource: {
+          attributes: [
+            { key: "service.version", value: { stringValue: "2.0.0" } },
+          ],
+        },
+        scopeSpans: [
+          {
+            spans: [
+              {
+                traceId,
+                spanId: "b7ad6b7169203331",
+                name: "chat gpt-4o",
+                kind: 3,
+                startTimeUnixNano: "1700000000000000000",
+                endTimeUnixNano: "1700000001500000000",
+                attributes: [
+                  {
+                    key: "gen_ai.operation.name",
+                    value: { stringValue: "chat" },
+                  },
+                  {
+                    key: "gen_ai.request.model",
+                    value: { stringValue: "gpt-4o" },
+                  },
+                  {
+                    key: "gen_ai.usage.input_tokens",
+                    value: { intValue: "1000" },
+                  },
+                  {
+                    key: "gen_ai.usage.output_tokens",
+                    value: { intValue: "200" },
+                  },
+                  {
+                    key: "gen_ai.input.messages",
+                    value: { stringValue: "hello" },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  const aiConfig = {
+    contentMode: "off" as const,
+    redactions: [],
+    prices: [{ model: "gpt-4o", inputPerMTok: 2, outputPerMTok: 10 }],
+  };
+
+  it("stores each model call, and samples its cost, tokens and latency", async () => {
+    const { samples } = sdkApp("ai", aiConfig);
+    expect((await ingest("otlp/v1/traces", body)).status).toBe(200);
+
+    const calls = samples.mock.calls.filter(
+      ([subject]) => subject === TOPICS.LLM_CALLS,
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]![1]).toMatchObject([
+      {
+        projectId,
+        appId,
+        traceId,
+        spanId: "b7ad6b7169203331",
+        kind: "generation",
+        model: "gpt-4o",
+        inputTokens: 1000,
+        outputTokens: 200,
+        costUsd: 0.004,
+        release: "2.0.0",
+        input: "",
+        startedAt: "2023-11-14T22:13:20.000Z",
+      },
+    ]);
+    expect(
+      typeof (calls[0]![1] as { receivedAt: string }[])[0]!.receivedAt,
+    ).toBe("string");
+
+    const rows = samples.mock.calls
+      .filter(([subject]) => subject === TOPICS.METRICS)
+      .flatMap(
+        ([, batch]) =>
+          batch as {
+            eventId: string;
+            metric: string;
+            value: number;
+            dimension: string;
+          }[],
+      )
+      .filter((row) => row.metric.startsWith("llm_"));
+    expect(
+      rows.map(({ metric, value, dimension, eventId }) => ({
+        metric,
+        value,
+        dimension,
+        eventId,
+      })),
+    ).toEqual([
+      {
+        metric: "llm_cost",
+        value: 0.004,
+        dimension: "gpt-4o",
+        eventId: "b7ad6b7169203331",
+      },
+      {
+        metric: "llm_tokens",
+        value: 1200,
+        dimension: "gpt-4o",
+        eventId: "b7ad6b7169203331",
+      },
+      {
+        metric: "llm_latency",
+        value: 1500,
+        dimension: "gpt-4o",
+        eventId: "b7ad6b7169203331",
+      },
+    ]);
+  });
+
+  it("stores calls before any setup is saved, with no content and no cost", async () => {
+    const { samples } = sdkApp("ai");
+    await ingest("otlp/v1/traces", body);
+    const [, rows] = samples.mock.calls.find(
+      ([subject]) => subject === TOPICS.LLM_CALLS,
+    )!;
+    expect(rows).toMatchObject([{ costUsd: null, input: "" }]);
+    const metricRows = samples.mock.calls
+      .filter(([subject]) => subject === TOPICS.METRICS)
+      .flatMap(([, batch]) => batch as { metric: string }[]);
+    expect(metricRows.some((row) => row.metric === "llm_cost")).toBe(false);
+  });
+
+  it("stores no calls for an app of another platform", async () => {
+    const { samples } = sdkApp("backend");
+    expect((await ingest("otlp/v1/traces", body)).status).toBe(200);
+    expect(
+      samples.mock.calls.some(([subject]) => subject === TOPICS.LLM_CALLS),
+    ).toBe(false);
   });
 });
 

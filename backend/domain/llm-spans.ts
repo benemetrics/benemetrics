@@ -31,6 +31,34 @@ const first = (attributes: Attributes, ...names: string[]) =>
 
 const count = (value: unknown) => (typeof value === "number" ? value : 0);
 
+export function llmMetricSamples(
+  calls: LlmCall[],
+  context: { projectId: string; appId: string; receivedAt: string },
+) {
+  return calls
+    .filter((call) => call.kind === "generation")
+    .flatMap((call) =>
+      [
+        ["llm_cost", call.costUsd],
+        ["llm_tokens", call.inputTokens + call.outputTokens],
+        ["llm_latency", call.latencyMs],
+      ].flatMap(([metric, value]) =>
+        value === null
+          ? []
+          : [
+              {
+                ...context,
+                eventId: call.spanId,
+                metric: metric as string,
+                value: value as number,
+                dimension: call.model,
+                tags: {},
+              },
+            ],
+      ),
+    );
+}
+
 export function mapLlmCalls(
   request: OtlpExportTraceServiceRequest,
   config: AiConfig,

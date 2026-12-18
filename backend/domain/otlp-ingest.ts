@@ -1,11 +1,20 @@
 import { status } from "elysia";
+import type { AiConfig } from "shared/apps";
 import type { OtlpExportTraceServiceRequest } from "../protocol/otlp";
 import { ingestLimits } from "../ingest-limits";
 import { dispatchIngestedEvent } from "./ingest";
+import { metrics } from "../nats";
+import { TOPICS } from "../topics";
+import { llmMetricSamples, mapLlmCalls } from "./llm-spans";
 import { convertOtlpToEnvelopes } from "./otlp-convert";
 
 export async function ingestOtlpTraces(
-  app: { projectId: string; id: string },
+  app: {
+    projectId: string;
+    id: string;
+    platform: string;
+    aiConfig: AiConfig | null;
+  },
   request: OtlpExportTraceServiceRequest,
 ) {
   const resourceSpans = request.resourceSpans ?? [];
@@ -22,8 +31,25 @@ export async function ingestOtlpTraces(
 
   const receivedAt = new Date().toISOString();
   const envelopes = convertOtlpToEnvelopes({ resourceSpans });
-  await Promise.all(
-    envelopes.map((envelope) =>
+  const calls =
+    app.platform === "ai"
+      ? mapLlmCalls(
+          { resourceSpans },
+          app.aiConfig ?? { contentMode: "off", redactions: [], prices: [] },
+        )
+      : [];
+  const context = { projectId: app.projectId, appId: app.id, receivedAt };
+  await Promise.all([
+    ...(calls.length
+      ? [
+          metrics.push(
+            TOPICS.LLM_CALLS,
+            calls.map((call) => ({ ...call, ...context })),
+          ),
+          metrics.push(TOPICS.METRICS, llmMetricSamples(calls, context)),
+        ]
+      : []),
+    ...envelopes.map((envelope) =>
       dispatchIngestedEvent(app, {
         id: envelope.id,
         projectId: app.projectId,
@@ -34,6 +60,6 @@ export async function ingestOtlpTraces(
         type: "envelope",
       }),
     ),
-  );
+  ]);
   return { ids: envelopes.map((envelope) => envelope.id) };
 }

@@ -1,7 +1,6 @@
 import * as client from "openid-client";
 import { useSyncExternalStore } from "react";
 import authEnv from "./auth-env";
-import { oidcScopes } from "./oidc-scopes";
 import {
   clearSession,
   getRefreshToken,
@@ -23,7 +22,6 @@ const RETURN_KEY = "benemetrics.oidc.returnTo";
 
 const CLIENT_ID = authEnv["OIDC_CLIENT_ID"] ?? "";
 const METADATA = authEnv["OIDC_METADATA"];
-const SCOPES = oidcScopes(authEnv["OIDC_SCOPES"]);
 
 export const CALLBACK_PATH = "/auth/callback";
 const LOGIN_PATH = "/";
@@ -56,34 +54,6 @@ if (configuration && authEnv["OIDC_ALLOW_INSECURE_HTTP"] === "true") client.allo
 
 function isCallback(): boolean {
   return window.location.pathname.replace(/\/+$/, "") === CALLBACK_PATH.replace(/\/+$/, "");
-}
-
-async function startLogin(configuration: client.Configuration): Promise<boolean> {
-  // A provider error already came back once: render the app instead of
-  // bouncing into the same failing flow forever.
-  if (new URLSearchParams(window.location.search).has("auth_error")) return false;
-
-  const verifier = client.randomPKCECodeVerifier();
-  const challenge = await client.calculatePKCECodeChallenge(verifier);
-  const state = client.randomState();
-  sessionSet(STATE_KEY, state);
-  sessionSet(VERIFIER_KEY, verifier);
-  if (!isCallback()) {
-    sessionSet(
-      RETURN_KEY,
-      `${window.location.pathname}${window.location.search}${window.location.hash}`,
-    );
-  }
-
-  const url = client.buildAuthorizationUrl(configuration, {
-    redirect_uri: `${window.location.origin}${CALLBACK_PATH}`,
-    scope: SCOPES,
-    state,
-    code_challenge: challenge,
-    code_challenge_method: "S256",
-  });
-  window.location.assign(url.href);
-  return true;
 }
 
 async function completeLogin(configuration: client.Configuration): Promise<string | undefined> {
@@ -185,7 +155,7 @@ export async function bootstrapOidc(): Promise<string | null | undefined> {
       }
     }
     clearSession();
-    if (await startLogin(configuration)) return null;
+    if (await window.signIn()) return null;
   } catch (error) {
     console.error("[auth] OIDC bootstrap failed:", error);
     clearSession();
@@ -199,7 +169,7 @@ setUnauthorizedHandler(async () => {
   if (await refresh(configuration)) return true;
   clearSession();
   try {
-    await startLogin(configuration);
+    await window.signIn();
   } catch (error) {
     console.error("[auth] OIDC recovery failed:", error);
   }
@@ -212,7 +182,7 @@ export function signOut(): void {
   const idToken = getToken();
   clearSession();
   if (!configuration) return window.location.reload();
-  if (!configuration.serverMetadata().end_session_endpoint) return void startLogin(configuration);
+  if (!configuration.serverMetadata().end_session_endpoint) return void window.signIn();
   window.location.assign(
     client.buildEndSessionUrl(configuration, {
       ...(idToken && { id_token_hint: idToken }),

@@ -35,7 +35,12 @@ test("renders no self-tracking tag when the DSN is unset", async () => {
   expect(html).not.toContain("SENTRY_DSN_FRONTEND");
 });
 
-const metadata = { issuer: "https://idp.test", authorization_endpoint: "https://idp.test/auth?x=1", token_endpoint: "https://idp.test/token" };
+const metadata = {
+  issuer: "https://idp.test",
+  authorization_endpoint: "https://idp.test/auth?x=1",
+  token_endpoint: "https://idp.test/token",
+  jwks_uri: "https://idp.test/certs",
+};
 const signIn = { OIDC_CLIENT_ID: "client", OIDC_SCOPES: "offline_access groups" };
 
 const signInScript = async (env: Record<string, string>, discovered: typeof metadata | undefined = metadata) =>
@@ -54,20 +59,28 @@ const runSignInScript = async (
   const classes = new Set<string>();
   const { pathname, search, hash, origin } = new URL(url);
   const visited = Promise.withResolvers<string | null>();
-  new Function("document", "sessionStorage", "location", "crypto", script)(
+  const window: { signIn?: () => Promise<boolean> } = {};
+  new Function("document", "sessionStorage", "location", "crypto", "window", script)(
     { documentElement: { classList: { add: (name: string) => classes.add(name) } } },
     { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) },
     { pathname, search, hash, origin, assign: (to: string) => visited.resolve(to) },
     crypto,
+    window,
   );
   const destination = await Promise.race([visited.promise, Bun.sleep(50).then(() => null)]);
-  return { classes, storage, destination };
+  return { classes, storage, destination, window };
 };
 
 test("the page injects the provider's metadata for the browser", async () => {
   const html = await (await renderPage("http://localhost/overview", signIn, metadata)).text();
-  expect(html).toContain('name="OIDC_METADATA"');
-  expect(html).toContain("https://idp.test/token");
+  const content = /name="OIDC_METADATA" content="([^"]*)"/.exec(html)![1]!.replaceAll("&quot;", '"');
+  expect(JSON.parse(content)).toEqual({ issuer: "https://idp.test", token_endpoint: "https://idp.test/token" });
+});
+
+test("the head script leaves signIn for the app, which uses it again for a 401 or a sign out", async () => {
+  const { window, destination } = await runSignInScript((await signInScript(signIn))!, { credential: "h.p.s" });
+  expect(destination).toBeNull();
+  expect(await window.signIn!()).toBe(true);
 });
 
 test("a signed-out visitor is sent to the provider from the head, with PKCE and a way back", async () => {
@@ -124,6 +137,12 @@ test("the login callback and a provider error show the splash without looping to
     expect(classes.has("signing-in")).toBe(true);
     expect(destination).toBeNull();
   }
+});
+
+test("signIn does nothing after a provider error, so the app cannot loop", async () => {
+  const { window, destination } = await runSignInScript((await signInScript(signIn))!, { credential: "h.p.s" }, "http://localhost/?auth_error=1");
+  expect(await window.signIn!()).toBe(false);
+  expect(destination).toBeNull();
 });
 
 test("renders no sign-in script when sign-in is not configured or discovery is missing", async () => {

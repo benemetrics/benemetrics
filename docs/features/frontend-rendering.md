@@ -26,7 +26,8 @@ first client render differ from the server's HTML.
 The backend discovers the provider once at startup (`backend/auth.ts`, which
 also takes the JWKS URI from it) and puts the metadata in a `<meta>` tag of
 every page, so the browser never makes a discovery request: `oidc.ts` builds
-its `Configuration` from that tag.
+its `Configuration` from that tag. Only what the browser uses is sent (the
+issuer, the token endpoint and the end-session endpoint).
 
 The server cannot know the session, so with sign-in configured an inline
 script in the `<head>` (`frontend/server.tsx`) checks session storage before

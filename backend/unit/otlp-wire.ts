@@ -46,3 +46,22 @@ export const arrayValue = (...values: Uint8Array[]) =>
   len(5, bytes(...values.map((value) => len(1, value))));
 export const kvlistValue = (...entries: Uint8Array[]) =>
   len(6, bytes(...entries.map((entry) => len(1, entry))));
+
+export const chatTraceRequest = (traceId: string, spanId: string) =>
+  len(
+    1,
+    len(
+      2,
+      len(
+        2,
+        bytes(
+          len(1, Buffer.from(traceId, "hex")),
+          len(2, Buffer.from(spanId, "hex")),
+          len(5, "chat"),
+          fixed64(7, 1700000000000000000n),
+          fixed64(8, 1700000000150000000n),
+          len(9, keyValue("gen_ai.request.model", stringValue("gpt-4o"))),
+        ),
+      ),
+    ),
+  );

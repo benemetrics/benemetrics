@@ -48,11 +48,11 @@ async function startSession(secondsLeft: number) {
   return timers;
 }
 
-it("swaps the tokens in the background a minute before the ID token expires", async () => {
+it("swaps the tokens in the background 15 seconds before the ID token expires", async () => {
   const timers = await startSession(3600);
   expect(timers).toHaveLength(1);
-  expect(timers[0]!.delay).toBeGreaterThan(3_530_000);
-  expect(timers[0]!.delay).toBeLessThanOrEqual(3_540_000);
+  expect(timers[0]!.delay).toBeGreaterThan(3_580_000);
+  expect(timers[0]!.delay).toBeLessThanOrEqual(3_585_000);
   expect(grants).toEqual([]);
 
   issued = idToken(7200);

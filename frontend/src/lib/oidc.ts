@@ -166,7 +166,7 @@ function keepFresh(configuration: client.Configuration): void {
     async () => {
       if ((await refresh(configuration)) && (readTokenExpiry() ?? 0) > expiry) keepFresh(configuration);
     },
-    Math.min(Math.max(expiry - 60_000 - Date.now(), 0), 2 ** 31 - 1),
+    Math.min(Math.max(expiry - 15_000 - Date.now(), 0), 2 ** 31 - 1),
   );
 }
 

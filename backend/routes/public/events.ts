@@ -1,12 +1,14 @@
 import { Elysia, status } from "elysia";
 import {
   assertItemCount,
+  readBytesCapped,
   readIngestBody,
   ingestLimits,
 } from "../../ingest-limits";
 import { authorizedApp } from "../../auth";
-import { dispatchIngestedEvent, ingest, sdkItems } from "../../domain/ingest";
-import { convertOtlpToEnvelopes } from "../../domain/otlp-convert";
+import { ingest, sdkItems } from "../../domain/ingest";
+import { ingestOtlpTraces } from "../../domain/otlp-ingest";
+import { decodeTraceRequest } from "../../protocol/otlp-proto";
 import type { OtlpExportTraceServiceRequest } from "../../protocol/otlp";
 import {
   parseEnvelope,
@@ -102,45 +104,40 @@ export const ingestionRoutes = new Elysia()
   .post(
     "/:projectId/otlp/v1/traces",
     async ({ app, request }) => {
+      const limit = ingestLimits().maxOtlpBytes;
+      if (
+        request.headers
+          .get("content-type")
+          ?.startsWith("application/x-protobuf")
+      ) {
+        const gzip = request.headers.get("content-encoding") === "gzip";
+        const bytes = await readBytesCapped(
+          (gzip
+            ? request.body?.pipeThrough(new DecompressionStream("gzip"))
+            : request.body) ?? null,
+          limit,
+        );
+        const decoded = (() => {
+          try {
+            return decodeTraceRequest(bytes);
+          } catch {
+            return null;
+          }
+        })();
+        if (!decoded)
+          return status(400, { error: "Invalid OTLP traces payload" });
+        return ingestOtlpTraces(app, decoded);
+      }
       const parsed = (await Promise.try(
         JSON.parse,
         await readIngestBody(request, {
-          maxBytes: ingestLimits().maxOtlpBytes,
+          maxBytes: limit,
           growsWhenLarge: false,
         }),
       ).catch(() => null)) as OtlpExportTraceServiceRequest | null;
       if (!Array.isArray(parsed?.resourceSpans))
         return status(400, { error: "Invalid OTLP traces payload" });
-
-      const maxSpans = ingestLimits().maxOtlpSpans;
-      const spans = parsed.resourceSpans
-        .flatMap((resource) =>
-          Array.isArray(resource?.scopeSpans) ? resource.scopeSpans : [],
-        )
-        .flatMap((scope) => (Array.isArray(scope?.spans) ? scope.spans : []));
-      if (spans.length > maxSpans)
-        throw status(413, {
-          error: `OTLP request carries more than ${maxSpans} spans`,
-        });
-
-      const receivedAt = new Date().toISOString();
-      const envelopes = convertOtlpToEnvelopes({
-        resourceSpans: parsed.resourceSpans,
-      });
-      await Promise.all(
-        envelopes.map((envelope) =>
-          dispatchIngestedEvent(app, {
-            id: envelope.id,
-            projectId: app.projectId,
-            appId: app.id,
-            envelopeHeader: envelope.envelopeHeader,
-            envelopeItems: envelope.envelopeItems,
-            receivedAt,
-            type: "envelope",
-          }),
-        ),
-      );
-      return { ids: envelopes.map((envelope) => envelope.id) };
+      return ingestOtlpTraces(app, parsed);
     },
     { parse: "none" },
   );

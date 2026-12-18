@@ -8,6 +8,7 @@ import * as objectStoreModule from "../object-store";
 import * as sourceMaps from "../source-maps";
 import { ingest as ingestEnvelope, replayObjectPrefix } from "../domain/ingest";
 import { NatsPayloadTooLargeError, NatsPublishError } from "../nats-bucket";
+import { len, fixed64, keyValue, stringValue } from "./otlp-wire";
 
 const projectId = "0190f5a0-0000-7000-8000-000000000001";
 const appId = "0190f5a0-0000-7000-8000-00000000000a";
@@ -341,6 +342,65 @@ describe("OTLP traces", () => {
     ).toEqual({ ids: [] });
     for (const body of ['{"foo":"bar"}', "0a120a08011200"])
       expect((await ingest("otlp/v1/traces", body)).status).toBe(400);
+    expect(pushed).not.toHaveBeenCalled();
+  });
+});
+
+describe("OTLP traces over protobuf", () => {
+  const traceId = "0af7651916cd43dd8448eb211c80319c";
+  const spanId = "b7ad6b7169203331";
+  const body = len(
+    1,
+    len(
+      2,
+      len(
+        2,
+        Buffer.concat([
+          len(1, Buffer.from(traceId, "hex")),
+          len(2, Buffer.from(spanId, "hex")),
+          len(5, "chat"),
+          fixed64(7, 1700000000000000000n),
+          fixed64(8, 1700000000150000000n),
+          len(9, keyValue("gen_ai.request.model", stringValue("gpt-4o"))),
+        ]),
+      ),
+    ),
+  );
+  const post = (payload: Uint8Array, headers: Record<string, string> = {}) =>
+    api.handle(
+      new Request(`http://unit/api/1/otlp/v1/traces?sentry_key=${publicKey}`, {
+        method: "POST",
+        body: payload as BodyInit,
+        headers: { "content-type": "application/x-protobuf", ...headers },
+      }),
+    );
+
+  it("stores a protobuf body like the JSON one", async () => {
+    const { pushed } = sdkApp();
+    const response = await post(body);
+    expect(await response.json()).toEqual({ ids: [spanId] });
+    expect(JSON.parse(stored(pushed)[0]!.envelopeItems)).toMatchObject([
+      {
+        header: { type: "transaction" },
+        payload: { transaction: "chat", trace_id: traceId },
+      },
+    ]);
+  });
+
+  it("reads a gzipped protobuf body", async () => {
+    sdkApp();
+    const response = await post(Bun.gzipSync(body), {
+      "content-encoding": "gzip",
+    });
+    expect(await response.json()).toEqual({ ids: [spanId] });
+  });
+
+  it("rejects a protobuf body that does not decode (400) and one over the cap (413)", async () => {
+    const { pushed } = sdkApp();
+    expect((await post(body.subarray(0, 12))).status).toBe(400);
+    process.env.INGEST_MAX_OTLP_BYTES = "10";
+    expect((await post(body)).status).toBe(413);
+    delete process.env.INGEST_MAX_OTLP_BYTES;
     expect(pushed).not.toHaveBeenCalled();
   });
 });

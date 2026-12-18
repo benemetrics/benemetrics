@@ -3,6 +3,7 @@ import { bearerUser } from "../../auth";
 import { accessFor, type Access } from "../../access";
 import { projectRoutes } from "./projects";
 import { appsRoutes } from "./apps";
+import { aiRoutes } from "./ai";
 
 /** The context a child route module receives from this resolver (plus `R`). */
 export type Authenticated<R = {}> = {
@@ -17,4 +18,5 @@ export const authenticatedRoutes = new Elysia({ name: "authenticated-routes" })
     access: accessFor(await bearerUser(request)),
   }))
   .use(projectRoutes)
+  .use(aiRoutes)
   .use(appsRoutes);

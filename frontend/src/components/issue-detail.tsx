@@ -5,6 +5,7 @@ import { timeAgoReal } from "@/lib/time";
 import { Btn, LevelBadge, Pill, ReplayBadge, Skeleton, Sparkline, formatReplayDuration } from "@/components/ui-kit";
 import { ReplayCard, ReplaySheet } from "@/components/session-replay";
 import { StackTrace } from "@/components/stack-trace";
+import { AiSuggestion } from "@/components/ai-suggestion";
 import { cn } from "@/lib/utils";
 
 export function IssueDetail({
@@ -110,6 +111,7 @@ export function IssueDetail({
       )}
 
       <StackTrace key={issue.id} type={issue.type} message={issue.message} frames={issue.frames} />
+      {appId && <AiSuggestion appId={appId} issueId={issue.id} canWrite={canWrite} />}
 
       <div className="flex flex-wrap gap-1">
         {selected && (

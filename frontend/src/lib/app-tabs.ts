@@ -6,6 +6,7 @@ export const appTabs = [
   { to: "/projects/$projectId/apps/$appId/events", label: "Events" },
   { to: "/projects/$projectId/apps/$appId/performance", label: "Performance" },
   { to: "/projects/$projectId/apps/$appId/alerts", label: "Alerts" },
+  { to: "/projects/$projectId/apps/$appId/ai", label: "AI" },
   { to: "/projects/$projectId/apps/$appId/log-setup", label: "Log setup", service: true },
   {
     to: "/projects/$projectId/apps/$appId/metrics-setup",

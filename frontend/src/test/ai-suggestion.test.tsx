@@ -1,0 +1,65 @@
+import { afterEach, expect, it, spyOn } from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+
+GlobalRegistrator.register({ url: "http://localhost/" });
+const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
+const { AiSuggestion } = await import("@/components/ai-suggestion");
+
+afterEach(() => cleanup());
+
+it("hides the card and skips the suggestion lookup when AI is disabled", async () => {
+  const fetch = spyOn(globalThis as { fetch: (url: RequestInfo | URL, init?: RequestInit) => Promise<Response> }, "fetch").mockResolvedValue(Response.json({ model: null }));
+  const { container } = render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  expect(container.textContent).toBe("");
+  fetch.mockRestore();
+});
+
+it("queues a fix, polls for completion, and renders the output as text", async () => {
+  let queued = false;
+  let polls = 0;
+  const text = "<script>example</script>";
+  const fetch = spyOn(globalThis as { fetch: (url: RequestInfo | URL, init?: RequestInit) => Promise<Response> }, "fetch").mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) => {
+    if (String(url).endsWith("/api/ai")) return Response.json({ model: "model" });
+    if (init?.method === "POST") {
+      queued = true;
+      return new Response(null, { status: 202 });
+    }
+    if (!queued) return new Response(null, { status: 404 });
+    return Response.json({ text: polls++ ? text : null, model: "model", createdAt: "" });
+  });
+  const { container } = render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  fireEvent.click(await screen.findByRole("button", { name: "Suggest a fix" }));
+  expect(await screen.findByText("Generating…")).toBeTruthy();
+  expect(await screen.findByText(text, {}, { timeout: 3500 })).toBeTruthy();
+  expect(container.querySelector("script")).toBeNull();
+  fetch.mockRestore();
+}, 5000);
+
+it("shows the daily limit when the server refuses a generation", async () => {
+  const fetch = spyOn(globalThis as { fetch: (url: RequestInfo | URL, init?: RequestInit) => Promise<Response> }, "fetch").mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) =>
+    String(url).endsWith("/api/ai") ? Response.json({ model: "model" })
+      : new Response(null, { status: init?.method === "POST" ? 429 : 404 }),
+  );
+  render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  fireEvent.click(await screen.findByRole("button", { name: "Suggest a fix" }));
+  expect(await screen.findByText("Daily limit reached for this app")).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
+  fetch.mockRestore();
+});
+
+it("offers a retry when a pending suggestion disappears", async () => {
+  let polls = 0;
+  const fetch = spyOn(globalThis as { fetch: (url: RequestInfo | URL) => Promise<Response> }, "fetch")
+    .mockImplementation(async (url) => {
+      if (String(url).endsWith("/api/ai")) return Response.json({ model: "model" });
+      return polls++ === 0
+        ? Response.json({ text: null, model: null, createdAt: "" })
+        : new Response(null, { status: 404 });
+    });
+  render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  expect(await screen.findByText("Generating…")).toBeTruthy();
+  expect(await screen.findByText("The AI endpoint failed. Try again.", {}, { timeout: 3500 })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Suggest a fix" })).toBeTruthy();
+  fetch.mockRestore();
+}, 5000);

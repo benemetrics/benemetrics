@@ -96,7 +96,7 @@ export const llmCallsDAO = {
            ${filters.sql}
           ORDER BY startedAt DESC, spanId DESC
           LIMIT {limit:UInt32}`,
-        mergeParams([filters.params, { limit }]),
+        mergeParams([filters.params, { limit: limit + 1 }]),
       ),
     );
     return rows.map((row) => ({

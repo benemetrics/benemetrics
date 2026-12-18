@@ -30,6 +30,8 @@ const METRIC_UNITS: Record<string, "millisecond" | "ratio" | "count"> = {
   fatal_count: "count",
   duration: "millisecond",
   failure_rate: "ratio",
+  llm_latency: "millisecond",
+  llm_tokens: "count",
 };
 
 const MAX_STEP_SECONDS = 24 * 60 * 60;

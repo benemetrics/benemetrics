@@ -245,7 +245,7 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
     async function* ({ app, query: { since }, request, server, set }) {
       set.headers["content-type"] = "application/x-ndjson";
       server?.timeout(request, 0);
-      yield* live(`${TOPICS.LIVE}.events.${app.id}`, since);
+      yield* live(`${TOPICS.LIVE}.events.${app.id}`, since, request.signal);
     },
     { query: arktype({ "since?": "string.date.iso" }) },
   )

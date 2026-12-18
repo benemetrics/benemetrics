@@ -33,7 +33,7 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
     async function* ({ app, query: { since }, request, server, set }) {
       set.headers["content-type"] = "application/x-ndjson";
       server?.timeout(request, 0);
-      yield* live(`${TOPICS.LIVE}.issues.${app.id}`, since);
+      yield* live(`${TOPICS.LIVE}.issues.${app.id}`, since, request.signal);
     },
     { query: arktype({ "since?": "string.date.iso" }) },
   )

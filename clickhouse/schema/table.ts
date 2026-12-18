@@ -53,6 +53,17 @@ export const chFloat64 = (
   options?: ColumnOptions,
 ): ChColumn<number> => column<number>(name, "Float64", options);
 
+export const chUInt64 = (
+  name: string,
+  options?: ColumnOptions,
+): ChColumn<number> => column<number>(name, "UInt64", options);
+
+export const chNullableFloat64 = (
+  name: string,
+  options?: ColumnOptions,
+): ChColumn<number | null> =>
+  column<number | null>(name, "Nullable(Float64)", options);
+
 export const chDateTime64 = (
   name: string,
   options?: ColumnOptions & { precision?: number },

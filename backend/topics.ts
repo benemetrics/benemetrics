@@ -1,5 +1,6 @@
 import { natsFlagExposures } from "clickhouse/schema/flag-exposures";
 import { natsFlagMetrics } from "clickhouse/schema/flag-metrics";
+import { natsLlmCalls } from "clickhouse/schema/llm-calls";
 import { STREAM_CONSUMERS } from "./stream-consumers";
 
 // The NATS subjects and streams, apart from the connection (nats.ts), so
@@ -10,6 +11,7 @@ export const TOPICS = {
   METRICS: "benemetrics.metrics",
   FLAG_EXPOSURES: natsFlagExposures.spec.subject,
   FLAG_METRICS: natsFlagMetrics.spec.subject,
+  LLM_CALLS: natsLlmCalls.spec.subject,
   FLAGS_CHANGED: "flags.changed",
   NOTIFY: "snotify.deliver",
 };

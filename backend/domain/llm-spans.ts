@@ -1,0 +1,191 @@
+import type { AiConfig } from "shared/apps";
+import { RRegex } from "shared/regex";
+import type { LlmCallRow } from "clickhouse/schema/llm-calls";
+import type {
+  OtlpExportTraceServiceRequest,
+  OtlpKeyValue,
+  OtlpSpan,
+} from "../protocol/otlp";
+import { nanoToSeconds, unwrapValue } from "./otlp-convert";
+
+export type LlmCall = Omit<LlmCallRow, "projectId" | "appId" | "receivedAt">;
+
+type Attributes = Record<string, unknown>;
+
+const attributesOf = (list: OtlpKeyValue[] | undefined) => {
+  const out: Attributes = {};
+  for (const { key, value } of list ?? [])
+    if (key) out[key] = unwrapValue(value);
+  return out;
+};
+
+const text = (value: unknown) =>
+  value === undefined || value === null
+    ? ""
+    : typeof value === "string"
+      ? value
+      : JSON.stringify(value);
+
+const first = (attributes: Attributes, ...names: string[]) =>
+  names.map((name) => attributes[name]).find((value) => value !== undefined);
+
+const count = (value: unknown) => (typeof value === "number" ? value : 0);
+
+export function mapLlmCalls(
+  request: OtlpExportTraceServiceRequest,
+  config: AiConfig,
+): LlmCall[] {
+  const redactions = config.redactions.flatMap((pattern) => {
+    try {
+      return [new RRegex(pattern)];
+    } catch {
+      return [];
+    }
+  });
+  try {
+    const rows: LlmCall[] = [];
+    for (const resourceSpans of request.resourceSpans ?? []) {
+      const resource = attributesOf(resourceSpans.resource?.attributes);
+      const spans = (resourceSpans.scopeSpans ?? []).flatMap(
+        (scope) => scope.spans ?? [],
+      );
+      const byId = new Map(spans.map((span) => [span.spanId, span]));
+      const flagsOf = (span: OtlpSpan): Record<string, string> => {
+        const chain: OtlpSpan[] = [];
+        for (
+          let at: OtlpSpan | undefined = span;
+          at && chain.length < 64 && !chain.includes(at);
+          at = byId.get(at.parentSpanId)
+        )
+          chain.unshift(at);
+        const flags: Record<string, string> = {};
+        for (const { events } of chain)
+          for (const event of events ?? []) {
+            if (event.name !== "feature_flag.evaluation") continue;
+            const attributes = attributesOf(event.attributes);
+            const key = attributes["feature_flag.key"];
+            const variant = first(
+              attributes,
+              "feature_flag.result.variant",
+              "feature_flag.variant",
+            );
+            if (typeof key === "string" && variant !== undefined)
+              flags[key] = text(variant);
+          }
+        return flags;
+      };
+
+      for (const span of spans) {
+        const attributes = attributesOf(span.attributes);
+        const operation = attributes["gen_ai.operation.name"];
+        const requested = attributes["gen_ai.request.model"];
+        const kind =
+          operation === "execute_tool"
+            ? "tool"
+            : ["invoke_agent", "create_agent", "invoke_workflow"].includes(
+                  String(operation),
+                )
+              ? "agent"
+              : operation !== undefined || requested !== undefined
+                ? "generation"
+                : null;
+        if (!kind) continue;
+
+        const model = text(
+          first(attributes, "gen_ai.response.model", "gen_ai.request.model"),
+        );
+        const input = first(
+          attributes,
+          "gen_ai.usage.input_tokens",
+          "gen_ai.usage.prompt_tokens",
+        );
+        const output = first(
+          attributes,
+          "gen_ai.usage.output_tokens",
+          "gen_ai.usage.completion_tokens",
+        );
+        const price = config.prices
+          .filter((entry) => model.startsWith(entry.model))
+          .sort((a, b) => b.model.length - a.model.length)[0];
+        const content = (value: unknown) => {
+          if (config.contentMode === "off") return "";
+          let out = text(value);
+          if (config.contentMode === "redacted")
+            for (const redaction of redactions)
+              out = redaction.replaceAll(out, "[redacted]");
+          return out.slice(0, 32768);
+        };
+        const started = nanoToSeconds(span.startTimeUnixNano) ?? 0;
+        const ended = nanoToSeconds(span.endTimeUnixNano) ?? started;
+        const failed = span.status?.code === 2;
+
+        rows.push({
+          traceId: span.traceId ?? "",
+          spanId: span.spanId ?? "",
+          parentSpanId: span.parentSpanId ?? "",
+          kind,
+          name:
+            kind === "tool"
+              ? text(attributes["gen_ai.tool.name"] ?? span.name)
+              : (span.name ?? ""),
+          model,
+          provider: text(
+            first(attributes, "gen_ai.provider.name", "gen_ai.system"),
+          ),
+          inputTokens: count(input),
+          outputTokens: count(output),
+          cachedTokens: count(
+            attributes["gen_ai.usage.cache_read.input_tokens"],
+          ),
+          costUsd:
+            price && (input !== undefined || output !== undefined)
+              ? (count(input) * price.inputPerMTok +
+                  count(output) * price.outputPerMTok) /
+                1e6
+              : null,
+          latencyMs: Math.round((ended - started) * 1000),
+          status:
+            ["unknown", "ok", "error"][span.status?.code ?? 0] ?? "unknown",
+          errorType: text(
+            attributes["error.type"] ?? (failed ? span.status?.message : ""),
+          ),
+          userId: text(first(attributes, "user.id", "enduser.id")),
+          sessionId: text(
+            first(attributes, "gen_ai.conversation.id", "session.id"),
+          ),
+          release: text(resource["service.version"]),
+          environment: text(
+            first(
+              resource,
+              "deployment.environment.name",
+              "deployment.environment",
+            ),
+          ),
+          feature: text(
+            first(
+              attributes,
+              "benemetrics.feature",
+              "gen_ai.workflow.name",
+              "gen_ai.agent.name",
+            ),
+          ),
+          flags: flagsOf(span),
+          input: content(
+            kind === "tool"
+              ? attributes["gen_ai.tool.call.arguments"]
+              : attributes["gen_ai.input.messages"],
+          ),
+          output: content(
+            kind === "tool"
+              ? attributes["gen_ai.tool.call.result"]
+              : attributes["gen_ai.output.messages"],
+          ),
+          startedAt: new Date(started * 1000).toISOString(),
+        });
+      }
+    }
+    return rows;
+  } finally {
+    for (const redaction of redactions) redaction.free();
+  }
+}

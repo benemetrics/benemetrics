@@ -1,0 +1,331 @@
+import { describe, expect, it } from "bun:test";
+import type { AiConfig } from "shared/apps";
+import type { OtlpKeyValue, OtlpSpan } from "../protocol/otlp";
+import { mapLlmCalls } from "../domain/llm-spans";
+
+const config: AiConfig = { contentMode: "off", redactions: [], prices: [] };
+
+const str = (key: string, value: string): OtlpKeyValue => ({
+  key,
+  value: { stringValue: value },
+});
+const int = (key: string, value: number): OtlpKeyValue => ({
+  key,
+  value: { intValue: String(value) },
+});
+
+const span = (extra: Partial<OtlpSpan> = {}): OtlpSpan => ({
+  traceId: "a".repeat(32),
+  spanId: "b".repeat(16),
+  name: "chat gpt-4o",
+  kind: 3,
+  startTimeUnixNano: "1700000000000000000",
+  endTimeUnixNano: "1700000001500000000",
+  status: { code: 1 },
+  attributes: [
+    str("gen_ai.operation.name", "chat"),
+    str("gen_ai.provider.name", "openai"),
+    str("gen_ai.request.model", "gpt-4o"),
+    str("gen_ai.response.model", "gpt-4o-2024-08-06"),
+    int("gen_ai.usage.input_tokens", 1000),
+    int("gen_ai.usage.output_tokens", 200),
+    int("gen_ai.usage.cache_read.input_tokens", 400),
+  ],
+  ...extra,
+});
+
+const map = (
+  spans: OtlpSpan[],
+  overrides: Partial<AiConfig> = {},
+  resource: OtlpKeyValue[] = [],
+) =>
+  mapLlmCalls(
+    {
+      resourceSpans: [
+        { resource: { attributes: resource }, scopeSpans: [{ spans }] },
+      ],
+    },
+    { ...config, ...overrides },
+  );
+
+describe("mapLlmCalls", () => {
+  it("maps a chat span onto a generation row", () => {
+    const [row] = map([span()], {}, [
+      str("service.version", "1.4.0"),
+      str("deployment.environment.name", "production"),
+    ]);
+    expect(row).toEqual({
+      traceId: "a".repeat(32),
+      spanId: "b".repeat(16),
+      parentSpanId: "",
+      kind: "generation",
+      name: "chat gpt-4o",
+      model: "gpt-4o-2024-08-06",
+      provider: "openai",
+      inputTokens: 1000,
+      outputTokens: 200,
+      cachedTokens: 400,
+      costUsd: null,
+      latencyMs: 1500,
+      status: "ok",
+      errorType: "",
+      userId: "",
+      sessionId: "",
+      release: "1.4.0",
+      environment: "production",
+      feature: "",
+      flags: {},
+      input: "",
+      output: "",
+      startedAt: "2023-11-14T22:13:20.000Z",
+    });
+  });
+
+  it("skips spans that are not model, tool or agent calls", () => {
+    expect(map([span({ attributes: [str("http.method", "GET")] })])).toEqual(
+      [],
+    );
+  });
+
+  it("reads the older names for provider and token counts", () => {
+    const [row] = map([
+      span({
+        attributes: [
+          str("gen_ai.request.model", "gpt-4"),
+          str("gen_ai.system", "openai"),
+          int("gen_ai.usage.prompt_tokens", 7),
+          int("gen_ai.usage.completion_tokens", 3),
+        ],
+      }),
+    ]);
+    expect(row).toMatchObject({
+      kind: "generation",
+      provider: "openai",
+      model: "gpt-4",
+      inputTokens: 7,
+      outputTokens: 3,
+    });
+  });
+
+  it("takes user, session and feature from the span, tool and agent kinds from the operation", () => {
+    const rows = map([
+      span({
+        spanId: "1".repeat(16),
+        attributes: [
+          str("gen_ai.operation.name", "invoke_agent"),
+          str("gen_ai.agent.name", "support"),
+          str("user.id", "u-1"),
+          str("gen_ai.conversation.id", "c-1"),
+          str("benemetrics.feature", "chat-assist"),
+        ],
+      }),
+      span({
+        spanId: "2".repeat(16),
+        parentSpanId: "1".repeat(16),
+        name: "execute_tool search",
+        attributes: [
+          str("gen_ai.operation.name", "execute_tool"),
+          str("gen_ai.tool.name", "search"),
+        ],
+      }),
+    ]);
+    expect(rows[0]).toMatchObject({
+      kind: "agent",
+      userId: "u-1",
+      sessionId: "c-1",
+      feature: "chat-assist",
+    });
+    expect(rows[1]).toMatchObject({
+      kind: "tool",
+      name: "search",
+      parentSpanId: "1".repeat(16),
+    });
+  });
+
+  it("falls back to the workflow and agent names for the feature", () => {
+    const [row] = map([
+      span({
+        attributes: [
+          str("gen_ai.request.model", "m"),
+          str("gen_ai.agent.name", "support"),
+        ],
+      }),
+    ]);
+    expect(row!.feature).toBe("support");
+  });
+
+  it("marks an errored span with its type", () => {
+    const [row] = map([
+      span({
+        status: { code: 2, message: "boom" },
+        attributes: [
+          str("gen_ai.request.model", "m"),
+          str("error.type", "rate_limit"),
+        ],
+      }),
+    ]);
+    expect(row).toMatchObject({ status: "error", errorType: "rate_limit" });
+    const [bare] = map([
+      span({
+        status: { code: 2, message: "boom" },
+        attributes: [str("gen_ai.request.model", "m")],
+      }),
+    ]);
+    expect(bare!.errorType).toBe("boom");
+  });
+
+  describe("content", () => {
+    const withContent = span({
+      attributes: [
+        str("gen_ai.request.model", "m"),
+        str("gen_ai.input.messages", "card 4111111111111111 please"),
+        {
+          key: "gen_ai.output.messages",
+          value: {
+            arrayValue: {
+              values: [
+                {
+                  kvlistValue: {
+                    values: [
+                      { key: "role", value: { stringValue: "assistant" } },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        },
+      ],
+    });
+
+    it("stores none while the app keeps content off", () => {
+      expect(map([withContent])[0]).toMatchObject({ input: "", output: "" });
+    });
+
+    it("stores it as sent in full mode, structured values as JSON", () => {
+      expect(map([withContent], { contentMode: "full" })[0]).toMatchObject({
+        input: "card 4111111111111111 please",
+        output: '[{"role":"assistant"}]',
+      });
+    });
+
+    it("applies the redactions before anything is stored", () => {
+      expect(
+        map([withContent], {
+          contentMode: "redacted",
+          redactions: ["\\d{16}"],
+        })[0]!.input,
+      ).toBe("card [redacted] please");
+    });
+
+    it("truncates what it keeps", () => {
+      const big = span({
+        attributes: [
+          str("gen_ai.request.model", "m"),
+          str("gen_ai.input.messages", "x".repeat(40_000)),
+        ],
+      });
+      expect(map([big], { contentMode: "full" })[0]!.input).toHaveLength(32768);
+    });
+
+    it("keeps a tool's arguments and result as its input and output", () => {
+      const [row] = map(
+        [
+          span({
+            attributes: [
+              str("gen_ai.operation.name", "execute_tool"),
+              str("gen_ai.tool.name", "search"),
+              str("gen_ai.tool.call.arguments", '{"q":"a"}'),
+              str("gen_ai.tool.call.result", "found"),
+            ],
+          }),
+        ],
+        { contentMode: "full" },
+      );
+      expect(row).toMatchObject({ input: '{"q":"a"}', output: "found" });
+    });
+  });
+
+  describe("cost", () => {
+    const prices = [
+      { model: "gpt-4o", inputPerMTok: 2, outputPerMTok: 10 },
+      { model: "gpt-4o-2024", inputPerMTok: 3, outputPerMTok: 12 },
+    ];
+
+    it("prices tokens by the longest model prefix the app lists", () => {
+      expect(map([span()], { prices })[0]!.costUsd).toBeCloseTo(
+        (1000 * 3 + 200 * 12) / 1e6,
+        10,
+      );
+    });
+
+    it("is null for an unpriced model, never zero", () => {
+      expect(
+        map([span()], {
+          prices: [{ model: "other", inputPerMTok: 1, outputPerMTok: 1 }],
+        })[0]!.costUsd,
+      ).toBeNull();
+      expect(map([span()])[0]!.costUsd).toBeNull();
+    });
+
+    it("is null when the call reports no tokens", () => {
+      const noTokens = span({
+        attributes: [str("gen_ai.request.model", "gpt-4o")],
+      });
+      expect(map([noTokens], { prices })[0]!.costUsd).toBeNull();
+    });
+  });
+
+  describe("flags", () => {
+    const evaluation = (
+      key: string,
+      variant: string,
+      old = false,
+    ): OtlpSpan["events"] => [
+      {
+        name: "feature_flag.evaluation",
+        attributes: [
+          str("feature_flag.key", key),
+          str(
+            old ? "feature_flag.variant" : "feature_flag.result.variant",
+            variant,
+          ),
+        ],
+      },
+    ];
+
+    it("reads the arm from the span's own events, either variant name", () => {
+      expect(
+        map([span({ events: evaluation("new-prompt", "b") })])[0]!.flags,
+      ).toEqual({ "new-prompt": "b" });
+      expect(
+        map([span({ events: evaluation("new-prompt", "a", true) })])[0]!.flags,
+      ).toEqual({ "new-prompt": "a" });
+    });
+
+    it("inherits the arms of the ancestors, the nearest one winning", () => {
+      const [, , call] = map([
+        span({
+          spanId: "1".repeat(16),
+          attributes: [str("gen_ai.operation.name", "invoke_agent")],
+          events: [...evaluation("x", "root")!, ...evaluation("y", "root")!],
+        }),
+        span({
+          spanId: "2".repeat(16),
+          parentSpanId: "1".repeat(16),
+          attributes: [str("gen_ai.operation.name", "invoke_agent")],
+          events: evaluation("x", "middle"),
+        }),
+        span({ spanId: "3".repeat(16), parentSpanId: "2".repeat(16) }),
+      ]);
+      expect(call!.flags).toEqual({ x: "middle", y: "root" });
+    });
+
+    it("ignores events that are not flag evaluations", () => {
+      expect(
+        map([span({ events: [{ name: "exception", attributes: [] }] })])[0]!
+          .flags,
+      ).toEqual({});
+    });
+  });
+});

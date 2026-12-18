@@ -69,6 +69,7 @@ await ensureStream({
     TOPICS.METRICS,
     TOPICS.FLAG_EXPOSURES,
     TOPICS.FLAG_METRICS,
+    TOPICS.LLM_CALLS,
   ],
   allow_batched: true,
   retention: RetentionPolicy.Interest,

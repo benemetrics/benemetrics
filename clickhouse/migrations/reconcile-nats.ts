@@ -4,12 +4,13 @@ import { natsEvents } from "../schema/events";
 import { natsMetrics } from "../schema/metrics";
 import { natsFlagExposures } from "../schema/flag-exposures";
 import { natsFlagMetrics } from "../schema/flag-metrics";
+import { natsLlmCalls } from "../schema/llm-calls";
 import { sqlString } from "../schema/table";
 import type { MigrationDb } from "./db";
 
 export async function reconcileNatsTables(db: MigrationDb, fingerprintKey: string | undefined): Promise<void> {
   if (!fingerprintKey) throw new Error("The NATS fingerprint key is missing: set CLICKHOUSE_NATS_FINGERPRINT_KEY or DATABASE_URL");
-  const tables = [natsEvents, natsMetrics, natsFlagExposures, natsFlagMetrics];
+  const tables = [natsEvents, natsMetrics, natsFlagExposures, natsFlagMetrics, natsLlmCalls];
   const fingerprint = createHmac("sha256", fingerprintKey)
     .update(natsEngineConfig.password)
     .digest("hex");

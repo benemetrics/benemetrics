@@ -14,6 +14,7 @@ import { migration as eventsLevel } from "./0013_events_level";
 import { migration as flagTablesNats } from "./0014_flag_tables_nats";
 import { migration as flagMeasurementVersions } from "./0017_flag_measurement_versions";
 import { migration as eventsAppKey } from "./0018_events_app_key";
+import { migration as llmCalls } from "./0019_llm_calls";
 import { migration as releaseListProjections } from "./0016_release_list_projections";
 import { migration as releaseProjections } from "./0015_release_projections";
 
@@ -37,6 +38,7 @@ export const CLICKHOUSE_MIGRATIONS = [
   releaseListProjections,
   flagMeasurementVersions,
   eventsAppKey,
+  llmCalls,
 ];
 
 export { readEventsInterval } from "./ttl";

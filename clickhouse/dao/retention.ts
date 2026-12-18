@@ -2,6 +2,7 @@ import { chCommand, chQuery } from "../client";
 import { clickhouseConfig } from "../config";
 import { raw } from "../params";
 import { events, issueEvents } from "../schema/events";
+import { llmCalls } from "../schema/llm-calls";
 import { metrics } from "../schema/metrics";
 import {
   DEFAULT_EVENTS_TTL,
@@ -51,7 +52,7 @@ export const retentionDAO = {
   read: readTtl,
 
   /**
-   * Applies one lifetime to the three store tables. `amount = 0` removes the
+   * Applies one lifetime to the store tables. `amount = 0` removes the
    * TTL entirely; boot will not reseed it because the migration is recorded
    * as applied.
    */
@@ -60,7 +61,7 @@ export const retentionDAO = {
     unit: TtlUnit = DEFAULT_EVENTS_TTL.unit,
   ): Promise<EventsTtl> {
     const expression = amount > 0 ? ttlExpression(amount, unit) : null;
-    for (const table of [events, metrics, issueEvents]) {
+    for (const table of [events, metrics, issueEvents, llmCalls]) {
       await chCommand(
         raw(
           expression
@@ -73,12 +74,12 @@ export const retentionDAO = {
   },
 
   /**
-   * Deletes an app's rows from the three store tables now, not at expiry.
+   * Deletes an app's rows from the store tables now, not at expiry.
    * A mutation, not a lightweight DELETE: it rewrites the parts, so their
    * projections stay mergeable (0014). It runs in the background.
    */
   async purgeApp(projectId: string, appId: string): Promise<void> {
-    for (const table of [events, metrics, issueEvents]) {
+    for (const table of [events, metrics, issueEvents, llmCalls]) {
       await chCommand(
         raw(
           `ALTER TABLE ${table.qualifiedName} DELETE
@@ -91,7 +92,7 @@ export const retentionDAO = {
 
   /** Deletes a whole project's rows, as `purgeApp` does an app's. */
   async purgeProject(projectId: string): Promise<void> {
-    for (const table of [events, metrics, issueEvents]) {
+    for (const table of [events, metrics, issueEvents, llmCalls]) {
       await chCommand(
         raw(
           `ALTER TABLE ${table.qualifiedName} DELETE

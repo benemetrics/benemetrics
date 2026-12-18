@@ -3,8 +3,7 @@ import { renderPage } from "../../frontend/server";
 
 test("renders the requested page with escaped public runtime configuration", async () => {
   const response = await renderPage("http://localhost/overview", {
-    OIDC_ISSUER: 'https://issuer.example/"/><script>bad()</script>',
-    OIDC_CLIENT_ID: "client",
+    OIDC_CLIENT_ID: 'client"/><script>bad()</script>',
     OIDC_CLIENT_SECRET: "private-secret",
   });
   const html = await response.text();
@@ -12,7 +11,6 @@ test("renders the requested page with escaped public runtime configuration", asy
   expect(html).toContain("Projects");
   expect(html).toContain("Loading projects");
   expect(html).toContain("OIDC_CLIENT_ID");
-  expect(html).toContain("client");
   expect(html).not.toContain('<script>bad()</script>');
   expect(html).not.toContain("private-secret");
   expect(html).toContain('/assets/main.js');
@@ -37,37 +35,109 @@ test("renders no self-tracking tag when the DSN is unset", async () => {
   expect(html).not.toContain("SENTRY_DSN_FRONTEND");
 });
 
-const hideScript = async (env: Record<string, string>) =>
+const metadata = { issuer: "https://idp.test", authorization_endpoint: "https://idp.test/auth?x=1", token_endpoint: "https://idp.test/token" };
+const signIn = { OIDC_CLIENT_ID: "client", OIDC_SCOPES: "offline_access groups" };
+
+const signInScript = async (env: Record<string, string>, discovered: typeof metadata | undefined = metadata) =>
   /<script>([^<]*benemetrics\.credential[^<]*)<\/script>/.exec(
-    await (await renderPage("http://localhost/overview", env)).text(),
+    await (await renderPage("http://localhost/overview", env, discovered)).text(),
   )?.[1];
 
-const runHideScript = (script: string, token: string | null, expires: number | null = null) => {
-  const root = { style: { visibility: "" } };
-  new Function("document", "sessionStorage", script)(
-    { documentElement: root },
-    { getItem: (key: string) => (key === "benemetrics.credential" ? token : expires === null ? null : String(expires)) },
+const runSignInScript = async (
+  script: string,
+  session: { credential?: string; expires?: number; refresh?: string } = {},
+  url = "http://localhost/projects?tab=1#top",
+) => {
+  const storage = new Map<string, string>();
+  const keys = { "benemetrics.credential": session.credential, "benemetrics.expires": session.expires, "benemetrics.refresh": session.refresh };
+  for (const [key, value] of Object.entries(keys)) if (value !== undefined) storage.set(key, String(value));
+  const classes = new Set<string>();
+  const { pathname, search, hash, origin } = new URL(url);
+  const visited = Promise.withResolvers<string | null>();
+  new Function("document", "sessionStorage", "location", "crypto", script)(
+    { documentElement: { classList: { add: (name: string) => classes.add(name) } } },
+    { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) },
+    { pathname, search, hash, origin, assign: (to: string) => visited.resolve(to) },
+    crypto,
   );
-  return root.style.visibility;
+  const destination = await Promise.race([visited.promise, Bun.sleep(50).then(() => null)]);
+  return { classes, storage, destination };
 };
 
-test("hides the page until the session is known when sign-in is configured", async () => {
-  const script = await hideScript({ OIDC_ISSUER: "https://idp.test", OIDC_CLIENT_ID: "client" });
-  expect(script).toBeDefined();
-  expect(runHideScript(script!, null)).toBe("hidden");
-  expect(runHideScript(script!, "h.p.s")).toBe("");
-  expect(runHideScript(script!, "h.p.s", Date.now() + 3_600_000)).toBe("");
-  expect(runHideScript(script!, "h.p.s", Date.now() - 1000)).toBe("hidden");
+test("the page injects the provider's metadata for the browser", async () => {
+  const html = await (await renderPage("http://localhost/overview", signIn, metadata)).text();
+  expect(html).toContain('name="OIDC_METADATA"');
+  expect(html).toContain("https://idp.test/token");
 });
 
-test("never hides the page when sign-in is not configured", async () => {
-  expect(await hideScript({})).toBeUndefined();
-  expect(await hideScript({ OIDC_ISSUER: "https://idp.test" })).toBeUndefined();
+test("a signed-out visitor is sent to the provider from the head, with PKCE and a way back", async () => {
+  const { classes, storage, destination } = await runSignInScript((await signInScript(signIn))!);
+  expect(classes.has("signing-in")).toBe(true);
+  const url = new URL(destination!);
+  expect(`${url.origin}${url.pathname}`).toBe("https://idp.test/auth");
+  expect(url.searchParams.get("x")).toBe("1");
+  expect(url.searchParams.get("client_id")).toBe("client");
+  expect(url.searchParams.get("response_type")).toBe("code");
+  expect(url.searchParams.get("redirect_uri")).toBe("http://localhost/auth/callback");
+  expect(url.searchParams.get("scope")).toBe("openid groups offline_access");
+  expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+  const verifier = storage.get("benemetrics.oidc.verifier")!;
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+  expect(url.searchParams.get("code_challenge")).toBe(Buffer.from(digest).toString("base64url"));
+  expect(url.searchParams.get("state")).toBe(storage.get("benemetrics.oidc.state")!);
+  expect(storage.get("benemetrics.oidc.returnTo")).toBe("/projects?tab=1#top");
 });
 
-test("shows the page again when scripts are off", async () => {
-  const html = await (
-    await renderPage("http://localhost/overview", { OIDC_ISSUER: "https://idp.test", OIDC_CLIENT_ID: "client" })
-  ).text();
-  expect(html).toContain("<noscript><style>html{visibility:visible!important}</style></noscript>");
+test("an unmatched route is sent to the provider too", async () => {
+  const { destination } = await runSignInScript((await signInScript(signIn))!, {}, "http://localhost/nope");
+  expect(destination).toContain("https://idp.test/auth");
+});
+
+test("an expired token with no refresh token is sent to the provider", async () => {
+  const { destination } = await runSignInScript((await signInScript(signIn))!, { credential: "h.p.s", expires: Date.now() - 1000 });
+  expect(destination).toContain("https://idp.test/auth");
+});
+
+test("a live token leaves the page alone", async () => {
+  const script = (await signInScript(signIn))!;
+  for (const session of [{ credential: "h.p.s" }, { credential: "h.p.s", expires: Date.now() + 3_600_000 }]) {
+    const { classes, destination } = await runSignInScript(script, session);
+    expect(classes.size).toBe(0);
+    expect(destination).toBeNull();
+  }
+});
+
+test("an expired token with a refresh token shows the splash while the app swaps it, without leaving", async () => {
+  const { classes, destination } = await runSignInScript((await signInScript(signIn))!, {
+    credential: "h.p.s",
+    expires: Date.now() - 1000,
+    refresh: "r",
+  });
+  expect(classes.has("signing-in")).toBe(true);
+  expect(destination).toBeNull();
+});
+
+test("the login callback and a provider error show the splash without looping to the provider", async () => {
+  const script = (await signInScript(signIn))!;
+  for (const url of ["http://localhost/auth/callback?code=c&state=s", "http://localhost/?auth_error=1"]) {
+    const { classes, destination } = await runSignInScript(script, {}, url);
+    expect(classes.has("signing-in")).toBe(true);
+    expect(destination).toBeNull();
+  }
+});
+
+test("renders no sign-in script when sign-in is not configured or discovery is missing", async () => {
+  expect(await signInScript({})).toBeUndefined();
+  expect(await (await renderPage("http://localhost/overview", signIn)).text()).not.toContain("benemetrics.credential");
+});
+
+test("the page carries a splash with the logo and name outside the app root when sign-in is configured", async () => {
+  const html = await (await renderPage("http://localhost/overview", signIn, metadata)).text();
+  expect(html).toMatch(/<div id="splash"[^>]*>.*<svg.*benemetrics.*<\/div><div id="root">/s);
+  expect(await (await renderPage("http://localhost/overview", {})).text()).not.toContain("splash");
+});
+
+test("a provider value cannot close the script tag", async () => {
+  const html = await (await renderPage("http://localhost/overview", signIn, { ...metadata, authorization_endpoint: "https://idp.test/</script><b>" })).text();
+  expect(html).not.toContain("<b>");
 });

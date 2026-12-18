@@ -1,6 +1,7 @@
 import * as client from "openid-client";
 import { useSyncExternalStore } from "react";
 import authEnv from "./auth-env";
+import { oidcScopes } from "./oidc-scopes";
 import {
   clearSession,
   getRefreshToken,
@@ -20,12 +21,9 @@ const STATE_KEY = "benemetrics.oidc.state";
 const VERIFIER_KEY = "benemetrics.oidc.verifier";
 const RETURN_KEY = "benemetrics.oidc.returnTo";
 
-const ISSUER = authEnv["OIDC_ISSUER"] ?? "";
 const CLIENT_ID = authEnv["OIDC_CLIENT_ID"] ?? "";
-const SCOPES = ["openid", "groups", ...(authEnv["OIDC_SCOPES"] ?? "").split(/\s+/)]
-  .filter((scope, index, all) => scope.length > 0 && all.indexOf(scope) === index)
-  .join(" ");
-const ALLOW_INSECURE_HTTP = authEnv["OIDC_ALLOW_INSECURE_HTTP"] === "true";
+const METADATA = authEnv["OIDC_METADATA"];
+const SCOPES = oidcScopes(authEnv["OIDC_SCOPES"]);
 
 export const CALLBACK_PATH = "/auth/callback";
 const LOGIN_PATH = "/";
@@ -51,17 +49,10 @@ function sessionRemove(key: string): void {
 }
 
 const configuration =
-  typeof window === "undefined" || typeof document === "undefined" || !ISSUER || !CLIENT_ID
-    ? null
-    : await client
-        .discovery(new URL(ISSUER), CLIENT_ID, undefined, client.None(), {
-          timeout: 10,
-          ...(ALLOW_INSECURE_HTTP ? { execute: [client.allowInsecureRequests] } : {}),
-        })
-        .catch((error: unknown) => {
-          console.error("[auth] OIDC discovery failed:", error);
-          return null;
-        });
+  METADATA && CLIENT_ID
+    ? new client.Configuration(JSON.parse(METADATA), CLIENT_ID, undefined, client.None())
+    : null;
+if (configuration && authEnv["OIDC_ALLOW_INSECURE_HTTP"] === "true") client.allowInsecureRequests(configuration);
 
 function isCallback(): boolean {
   return window.location.pathname.replace(/\/+$/, "") === CALLBACK_PATH.replace(/\/+$/, "");

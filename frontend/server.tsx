@@ -1,16 +1,27 @@
+import { Bug } from "lucide-react";
+import type { ServerMetadata } from "openid-client";
 import { renderToReadableStream } from "react-dom/server";
 import { App } from "./src/App";
+import { oidcScopes } from "./src/lib/oidc-scopes";
 
-export async function renderPage(url: string, env: Record<string, string | undefined> = process.env) {
+const signInScript = (authorizationEndpoint: string, clientId: string, scope: string) =>
+  String.raw`try{var d=document.documentElement,s=sessionStorage,c=s.getItem("benemetrics.credential"),x=Number(s.getItem("benemetrics.expires"));if(!c||x&&Date.now()>=x-3e4){d.classList.add("signing-in");if(location.pathname.replace(/\/+$/,"")!=="/auth/callback"&&!/[?&]auth_error=/.test(location.search)&&(!c||!s.getItem("benemetrics.refresh"))){var b=function(a){return btoa(String.fromCharCode.apply(0,new Uint8Array(a))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=/g,"")},v=b(crypto.getRandomValues(new Uint8Array(32))),t=b(crypto.getRandomValues(new Uint8Array(16)));crypto.subtle.digest("SHA-256",new TextEncoder().encode(v)).then(function(h){var u=new URL(${JSON.stringify(authorizationEndpoint)});u.searchParams.set("client_id",${JSON.stringify(clientId)});u.searchParams.set("redirect_uri",location.origin+"/auth/callback");u.searchParams.set("response_type","code");u.searchParams.set("scope",${JSON.stringify(scope)});u.searchParams.set("state",t);u.searchParams.set("code_challenge",b(h));u.searchParams.set("code_challenge_method","S256");s.setItem("benemetrics.oidc.state",t);s.setItem("benemetrics.oidc.verifier",v);s.setItem("benemetrics.oidc.returnTo",location.pathname+location.search+location.hash);location.assign(u.href)})}}}catch(e){}`.replaceAll("<", "\\u003c");
+
+export async function renderPage(
+  url: string,
+  env: Record<string, string | undefined> = process.env,
+  metadata?: ServerMetadata,
+) {
   const config = {
-    OIDC_ISSUER: env.OIDC_ISSUER,
     OIDC_CLIENT_ID: env.OIDC_CLIENT_ID,
     OIDC_SCOPES: env.OIDC_SCOPES,
     OIDC_GROUPS_CLAIM: env.OIDC_GROUPS_CLAIM,
     OIDC_ADMIN_GROUP: env.OIDC_ADMIN_GROUP,
     OIDC_ALLOW_INSECURE_HTTP: env.OIDC_ALLOW_INSECURE_HTTP,
     SENTRY_DSN_FRONTEND: env.SENTRY_DSN_FRONTEND,
+    OIDC_METADATA: metadata ? JSON.stringify(metadata) : undefined,
   };
+  const signIn = metadata?.authorization_endpoint && env.OIDC_CLIENT_ID;
   const location = new URL(url);
   const stream = await renderToReadableStream(
     <html lang="en">
@@ -22,15 +33,12 @@ export async function renderPage(url: string, env: Record<string, string | undef
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
         <link rel="icon" href="/assets/favicon.ico" sizes="48x48" type="image/x-icon" />
         <link rel="stylesheet" href="/assets/main.css" />
-        {env.OIDC_ISSUER && env.OIDC_CLIENT_ID && (
-          <>
-            <noscript><style>{"html{visibility:visible!important}"}</style></noscript>
-            <script
-              dangerouslySetInnerHTML={{
-                __html: `try{var x=Number(sessionStorage.getItem("benemetrics.expires"));if(!sessionStorage.getItem("benemetrics.credential")||x&&Date.now()>=x-3e4)document.documentElement.style.visibility="hidden"}catch(e){}`,
-              }}
-            />
-          </>
+        {signIn && (
+          <script
+            dangerouslySetInnerHTML={{
+              __html: signInScript(metadata.authorization_endpoint!, env.OIDC_CLIENT_ID!, oidcScopes(env.OIDC_SCOPES)),
+            }}
+          />
         )}
         <script
           dangerouslySetInnerHTML={{
@@ -39,6 +47,12 @@ export async function renderPage(url: string, env: Record<string, string | undef
         />
       </head>
       <body>
+        {signIn && (
+          <div id="splash">
+            <Bug />
+            <span>benemetrics<span className="blink">_</span></span>
+          </div>
+        )}
         <div id="root"><App location={location.pathname + location.search} /></div>
         <script type="module" src="/assets/main.js" />
       </body>

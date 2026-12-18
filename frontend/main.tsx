@@ -19,7 +19,7 @@ function Continue({ to }: { to: string }) {
 
 void bootstrapOidc().then((destination) => {
   if (destination === null) return;
-  document.documentElement.style.visibility = "";
+  document.documentElement.classList.remove("signing-in");
   hydrateRoot(document.getElementById("root")!,
     <React.StrictMode>
       <Sentry.ErrorBoundary>

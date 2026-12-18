@@ -23,13 +23,27 @@ the tokens and returns where the page goes next, and `main.tsx` moves there
 after the first commit. Replacing the URL before hydration would make the
 first client render differ from the server's HTML.
 
+The backend discovers the provider once at startup (`backend/auth.ts`, which
+also takes the JWKS URI from it) and puts the metadata in a `<meta>` tag of
+every page, so the browser never makes a discovery request: `oidc.ts` builds
+its `Configuration` from that tag.
+
 The server cannot know the session, so with sign-in configured an inline
-script in the `<head>` (`frontend/server.tsx`) sets the page `visibility:
-hidden` when session storage holds no token or one that expires within 30 s, and `main.tsx` shows it again
-once `bootstrapOidc()` settles. When that call answers `null` the browser is
+script in the `<head>` (`frontend/server.tsx`) checks session storage before
+anything paints. With no token, it sends the browser to the provider's
+authorization endpoint at once (PKCE, state and the return path included),
+without waiting for the bundle, whichever route was asked for. An expired
+token with no refresh token goes the same way. In those cases, and while the
+app swaps an expired token for a new one or exchanges a callback code, the
+script adds the `signing-in` class to `<html>`: a full-screen splash with the
+logo and the name replaces the page (the `#splash` element sits outside
+`#root`, so hydration is unaffected). `main.tsx` removes the class once
+`bootstrapOidc()` settles. When that call answers `null` the browser is
 leaving for the provider: nothing hydrates and the page is never shown. A
 provider error (`?auth_error=1`) answers `undefined`, so the app renders
-instead of looping. A `<noscript>` rule shows the page when scripts are off.
+instead of looping, and the script does not redirect on it or on the
+callback. If the script cannot redirect (no `crypto.subtle` outside a secure
+context), `bootstrapOidc()` does it once the bundle loads.
 
 Signing out clears those tokens and sends the browser to the provider's
 `end_session_endpoint` with the ID token as `id_token_hint` and the app's root

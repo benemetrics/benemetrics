@@ -7,7 +7,7 @@ import * as jose from "jose";
 import * as client from "openid-client";
 import { cached, forget, keys } from "./cache";
 
-const jwksURI = (
+export const oidcMetadata = (
   env.OIDC_ISSUER && env.OIDC_CLIENT_ID
     ? await client.discovery(
         new URL(env.OIDC_ISSUER),
@@ -19,9 +19,9 @@ const jwksURI = (
           : undefined,
       )
     : null
-)?.serverMetadata().jwks_uri;
-const jwks = jwksURI
-  ? jose.createRemoteJWKSet(new URL(jwksURI), {
+)?.serverMetadata();
+const jwks = oidcMetadata?.jwks_uri
+  ? jose.createRemoteJWKSet(new URL(oidcMetadata.jwks_uri), {
       timeoutDuration: 5_000,
       cacheMaxAge: 600_000,
     })

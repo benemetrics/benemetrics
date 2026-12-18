@@ -159,6 +159,17 @@ async function refresh(configuration: client.Configuration): Promise<boolean> {
   return refreshPromise;
 }
 
+function keepFresh(configuration: client.Configuration): void {
+  const expiry = readTokenExpiry();
+  if (expiry === null || !getRefreshToken()) return;
+  setTimeout(
+    async () => {
+      if ((await refresh(configuration)) && (readTokenExpiry() ?? 0) > expiry) keepFresh(configuration);
+    },
+    Math.min(Math.max(expiry - 60_000 - Date.now(), 0), 2 ** 31 - 1),
+  );
+}
+
 /**
  * Starts the session. After a provider callback it returns where the page
  * goes next, without moving there: the server rendered the callback URL, so
@@ -168,13 +179,19 @@ export async function bootstrapOidc(): Promise<string | null | undefined> {
   if (!configuration) return;
 
   try {
-    if (isCallback()) return await completeLogin(configuration);
+    if (isCallback()) {
+      const destination = await completeLogin(configuration);
+      keepFresh(configuration);
+      return destination;
+    }
 
     const token = getToken();
     if (token) {
       const expiry = readTokenExpiry(token);
-      if (expiry === null || expiry - 30_000 > Date.now()) return;
-      if (await refresh(configuration)) return;
+      if (expiry === null || expiry - 30_000 > Date.now() || (await refresh(configuration))) {
+        keepFresh(configuration);
+        return;
+      }
     }
     clearSession();
     if (await startLogin(configuration)) return null;

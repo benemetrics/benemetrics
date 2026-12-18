@@ -1,6 +1,6 @@
 import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
-import { appDAO, appServiceDAO } from "db/dao/apps";
+import { appAiDAO, appDAO, appServiceDAO } from "db/dao/apps";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import {
   NO_THRESHOLD,
@@ -23,7 +23,7 @@ import {
   cursorQuery,
   idCursorQuery,
 } from "../../domain/route-schemas";
-import { allowedOriginsSchema, logConfigSchema, scrapeConfigSchema } from "shared/apps";
+import { aiConfigSchema, allowedOriginsSchema, logConfigSchema, scrapeConfigSchema } from "shared/apps";
 import { live, TOPICS } from "../../nats";
 import type { Authenticated } from ".";
 import { issueRoutes } from "./issues";
@@ -203,6 +203,19 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
       return saved;
     },
     { body: logConfigSchema },
+  )
+  .put(
+    "/ai-config",
+    async ({ app, body: aiConfig }) => {
+      for (const pattern of aiConfig.redactions) {
+        const problem = checkLogRegex(pattern);
+        if (problem) return status(400, { error: problem });
+      }
+      const { publicKey, ...saved } = await appAiDAO.set(app.id, { aiConfig });
+      await forget(keys.apps.byPublicKey(publicKey));
+      return saved;
+    },
+    { body: aiConfigSchema },
   )
   .put(
     "/scrape-config",

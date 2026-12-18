@@ -1,5 +1,5 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
-import { appDAO, appSdkDAO, appServiceDAO } from "db/dao/apps";
+import { appAiDAO, appDAO, appSdkDAO, appServiceDAO } from "db/dao/apps";
 import { scopeDAO } from "db/dao/permissions/scope";
 import * as cache from "../cache";
 import { alertRuleDAO } from "db/dao/alerts/rules";
@@ -314,6 +314,54 @@ describe("app routes", () => {
     ).toBe(409);
   });
 
+  it("saves an AI setup and forgets the cached key", async () => {
+    signIn();
+    reach();
+    const aiConfig = {
+      contentMode: "redacted",
+      redactions: ["\\d{16}"],
+      prices: [{ model: "acme-1", inputPerMTok: 1, outputPerMTok: 2 }],
+    };
+    const set = spyOn(appAiDAO, "set").mockResolvedValue({
+      aiConfig,
+      publicKey,
+    } as never);
+    const forget = spyOn(cache, "forget");
+
+    const response = await call("PUT", `/api/apps/${appId}/ai-config`, aiConfig);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ aiConfig });
+    expect(set).toHaveBeenCalledWith(appId, { aiConfig });
+    expect(forget).toHaveBeenCalledWith(cache.keys.apps.byPublicKey(publicKey));
+  });
+
+  it("rejects a malformed AI setup or an unsupported redaction (400), and a non-ai app (409)", async () => {
+    signIn();
+    reach();
+    const set = spyOn(appAiDAO, "set");
+    const valid = { contentMode: "off", redactions: [], prices: [] };
+
+    for (const body of [
+      { contentMode: "everything" },
+      { redactions: ["(?<m>a(?=b))"] },
+      { prices: [{ model: "m", inputPerMTok: -1, outputPerMTok: 1 }] },
+      { redactions: Array.from({ length: 51 }, () => "a") },
+    ])
+      expect(
+        (await call("PUT", `/api/apps/${appId}/ai-config`, { ...valid, ...body }))
+          .status,
+      ).toBe(400);
+    expect(set).not.toHaveBeenCalled();
+
+    set.mockRejectedValue(
+      new Error("Failed query", { cause: foreignKeyViolation }),
+    );
+    expect(
+      (await call("PUT", `/api/apps/${appId}/ai-config`, valid)).status,
+    ).toBe(409);
+  });
+
   it("saves a scrape target as never scraped, and clears it", async () => {
     signIn();
     reach();
@@ -425,6 +473,7 @@ describe("app routes", () => {
       ...app,
       platform: "backend",
       logConfig: null,
+      aiConfig: null,
     });
 
     const response = await call(

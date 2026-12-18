@@ -1,4 +1,4 @@
-export const platforms = ["frontend", "backend", "mobile", "service"] as const;
+export const platforms = ["frontend", "backend", "mobile", "service", "ai"] as const;
 export type Platform = (typeof platforms)[number];
 
 export const originOf = (value: string) => {

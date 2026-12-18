@@ -5,6 +5,7 @@ import {
   appKeyFields,
   hexKey,
   appPublicFields,
+  appAi,
   appSdks,
   appServices,
   appServiceFields,
@@ -14,7 +15,7 @@ import {
 import { activeProjects } from "db/schema/project";
 import { issues } from "db/schema/issues";
 import { metricCards } from "db/schema/metric-cards";
-import type { Platform, ScrapeConfig } from "shared/apps";
+import type { AiConfig, Platform, ScrapeConfig } from "shared/apps";
 import {
   defaultMetricCards,
   type CardFormat,
@@ -87,9 +88,14 @@ export const appDAO = {
 
   findById: (id: string) =>
     db
-      .select({ ...activeAppPublicFields, ...appServiceFields })
+      .select({
+        ...activeAppPublicFields,
+        ...appServiceFields,
+        aiConfig: appAi.aiConfig,
+      })
       .from(activeApps)
       .leftJoin(appServices, eq(appServices.appId, activeApps.id))
+      .leftJoin(appAi, eq(appAi.appId, activeApps.id))
       .where(eq(activeApps.id, id))
       .then(([row]) => row),
 
@@ -102,10 +108,12 @@ export const appDAO = {
         allowedOrigins: activeApps.allowedOrigins,
         publicKey: hexKey(activeApps.publicKey),
         logConfig: appServices.logConfig,
+        aiConfig: appAi.aiConfig,
       })
       .from(activeApps)
       .innerJoin(activeProjects, eq(activeProjects.id, activeApps.projectId))
       .leftJoin(appServices, eq(appServices.appId, activeApps.id))
+      .leftJoin(appAi, eq(appAi.appId, activeApps.id))
       .where(eq(activeApps.publicKey, publicKey))
       .then(([row]) => row),
 
@@ -299,6 +307,21 @@ export const appDAO = {
       .returning({ id: apps.id }),
 };
 
+export const appAiDAO = {
+  set: (appId: string, data: { aiConfig: AiConfig }) => {
+    const app = db.$with("app").as(
+      db.select({ id: apps.id, publicKey: sql<string>`${hexKey(apps.publicKey)}`.as("public_key") })
+        .from(apps).where(and(eq(apps.id, appId), eq(apps.active, true))).for("update"),
+    );
+    return db.with(app)
+      .insert(appAi)
+      .values({ appId: sql`(select id from app)`, ...data })
+      .onConflictDoUpdate({ target: appAi.appId, set: data })
+      .returning({ aiConfig: appAi.aiConfig, publicKey: sql<string>`(select public_key from app)` })
+      .then(([row]) => requiredRow(row));
+  },
+};
+
 export const appServiceDAO = {
   clearScrapeConfig: (appId: string) =>
     db
@@ -404,7 +427,7 @@ export const appSdkDAO = {
               tokenPrefix: sql`${tokenPrefix}`.as("token_prefix"),
             })
             .from(app)
-            .where(ne(app.platform, "service")),
+            .where(inArray(app.platform, ["frontend", "backend", "mobile"])),
         )
         .onConflictDoUpdate({
           target: appSdks.appId,

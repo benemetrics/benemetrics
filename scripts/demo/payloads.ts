@@ -371,7 +371,7 @@ export function transaction(name: string, ctx: Ctx, durationMs: number, vitals =
   };
 }
 
-type SdkPlatform = Exclude<Platform, "service">;
+type SdkPlatform = Exclude<Platform, "service" | "ai">;
 
 export function pickKind(platform: SdkPlatform): ErrorKind {
   const kinds = errorKinds.filter((kind) => kind.platform === platform);

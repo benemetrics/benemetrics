@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { db } from "db";
 import type { Platform } from "shared/apps";
 import { projectDAO } from "db/dao/projects";
-import { appDAO, appSdkDAO, appServiceDAO } from "db/dao/apps";
+import { appAiDAO, appDAO, appSdkDAO, appServiceDAO } from "db/dao/apps";
 import { issueDAO } from "db/dao/issues";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import { sourceMapDAO } from "db/dao/source-maps";
@@ -466,6 +466,51 @@ describe("appServiceDAO", () => {
     );
     // Claimed: not due again until their frequency passes.
     expect(await appServiceDAO.claimDueScrapes()).toEqual([]);
+  });
+});
+
+describe("appAiDAO", () => {
+  const aiConfig = {
+    contentMode: "redacted" as const,
+    redactions: ["\\d{16}"],
+    prices: [{ model: "acme-1", inputPerMTok: 1, outputPerMTok: 2 }],
+  };
+
+  it("creates an ai app that can ingest errors, and keeps AI setup to ai apps", async () => {
+    const project = await projectId();
+    const ai = await appOf(project, "ai");
+    expect(ai.platform).toBe("ai");
+    expect(await appDAO.findByPublicKey(ai.publicKey)).toMatchObject({
+      platform: "ai",
+      aiConfig: null,
+    });
+
+    const saved = await appAiDAO.set(ai.id, { aiConfig });
+    expect(saved).toMatchObject({ aiConfig, publicKey: ai.publicKey });
+    expect(await appDAO.findById(ai.id)).toMatchObject({ aiConfig });
+    expect(await appDAO.findByPublicKey(ai.publicKey)).toMatchObject({
+      aiConfig,
+    });
+
+    const sdk = await appOf(project, "backend");
+    await expect(appAiDAO.set(sdk.id, { aiConfig })).rejects.toThrow();
+    await expect(
+      appAiDAO.set(crypto.randomUUID(), { aiConfig }),
+    ).rejects.toThrow();
+  });
+
+  it("gives an ai app its default metric cards and no source map token", async () => {
+    const ai = await appOf(await projectId(), "ai");
+    const cards = await db.execute(
+      sql`select metric from metric_cards where app_id = ${ai.id} order by position`,
+    );
+    expect([...cards].map((row) => row.metric)).toEqual([
+      "llm_cost",
+      "llm_latency",
+      "llm_tokens",
+      "failure_rate",
+    ]);
+    expect(await appSdkDAO.rotateToken(ai.id)).toBeNull();
   });
 });
 

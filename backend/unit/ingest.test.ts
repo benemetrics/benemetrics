@@ -23,6 +23,7 @@ function sdkApp(platform: Platform = "service") {
     allowedOrigins: [],
     publicKey,
     logConfig: null,
+    aiConfig: null,
   });
   const pushed = spyOn(events, "push").mockReturnValue(undefined as never);
   const samples = spyOn(metrics, "push").mockReturnValue(undefined as never);

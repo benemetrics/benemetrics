@@ -40,6 +40,7 @@ function app() {
     allowedOrigins: [],
     publicKey,
     logConfig: null,
+    aiConfig: null,
   });
   spyOn(metrics, "push").mockReturnValue(undefined as never);
   return spyOn(events, "push").mockReturnValue(undefined as never);

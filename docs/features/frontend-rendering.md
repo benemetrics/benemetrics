@@ -23,13 +23,38 @@ the tokens and returns where the page goes next, and `main.tsx` moves there
 after the first commit. Replacing the URL before hydration would make the
 first client render differ from the server's HTML.
 
+The backend discovers the provider once at startup (`backend/auth.ts`, which
+also takes the JWKS URI from it) and puts the metadata in a `<meta>` tag of
+every page, so the browser never makes a discovery request: `oidc.ts` builds
+its `Configuration` from that tag. Only what the browser uses is sent (the
+issuer, the token endpoint, the end-session endpoint and whether the provider
+sends `iss` on its redirects, which the code exchange checks). The metadata is
+fetched once, so a provider that moves an endpoint needs the backend restarted.
+
 The server cannot know the session, so with sign-in configured an inline
-script in the `<head>` (`frontend/server.tsx`) sets the page `visibility:
-hidden` when session storage holds no token or one that expires within 30 s, and `main.tsx` shows it again
-once `bootstrapOidc()` settles. When that call answers `null` the browser is
+script in the `<head>` (`frontend/server.tsx`) checks session storage before
+anything paints. With no token, it sends the browser to the provider's
+authorization endpoint at once (PKCE, state and the return path included),
+without waiting for the bundle, whichever route was asked for. An expired
+token with no refresh token goes the same way. In those cases, and while the
+app swaps an expired token for a new one or exchanges a callback code, the
+script adds the `signing-in` class to `<html>`: a full-screen splash with the
+logo and the name replaces the page (the `#splash` element sits outside
+`#root`, so hydration is unaffected). `main.tsx` removes the class once
+`bootstrapOidc()` settles. When that call answers `null` the browser is
 leaving for the provider: nothing hydrates and the page is never shown. A
 provider error (`?auth_error=1`) answers `undefined`, so the app renders
-instead of looping. A `<noscript>` rule shows the page when scripts are off.
+instead of looping, and the script does not redirect on it or on the
+callback.
+
+The script is the only place that starts a login: it defines `window.signIn()`
+(PKCE, state and return path; answers `false` after a provider error), and
+`oidc.ts` calls it when a token cannot be swapped, on a 401 that cannot be
+recovered and when the provider has no end-session endpoint. A repeated call
+returns the first one's result, so the bundle loading while the redirect is
+under way does not replace the stored state. A page restored from the
+back/forward cache while leaving reloads, so the splash cannot stay. Without
+`crypto.subtle` (a plain-http origin that is not localhost) no login can start.
 
 Signing out clears those tokens and sends the browser to the provider's
 `end_session_endpoint` with the ID token as `id_token_hint` and the app's root
@@ -49,9 +74,10 @@ id is the URL's; a page opened by its URL has no row and shows its loader until
 the request answers. The list rows carry no `canWrite`, so the write controls
 appear when the request answers.
 
-The HTML contains only these public runtime settings: `OIDC_ISSUER`,
-`OIDC_CLIENT_ID`, `OIDC_SCOPES`, `OIDC_GROUPS_CLAIM`, `OIDC_ADMIN_GROUP`, and
-`OIDC_ALLOW_INSECURE_HTTP`. React escapes their values in meta tags. Never add
+The HTML contains only these public runtime settings: `OIDC_CLIENT_ID`,
+`OIDC_SCOPES`, `OIDC_GROUPS_CLAIM`, `OIDC_ADMIN_GROUP`,
+`OIDC_ALLOW_INSECURE_HTTP`, `SENTRY_DSN_FRONTEND` and `OIDC_METADATA` (the
+provider's public endpoints, present only when sign-in is configured). React escapes their values in meta tags. Never add
 client secrets or other private settings to this list. The HTML is not cached;
 the JavaScript and CSS are built once and do not contain deployment settings.
 

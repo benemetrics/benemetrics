@@ -20,12 +20,8 @@ const STATE_KEY = "benemetrics.oidc.state";
 const VERIFIER_KEY = "benemetrics.oidc.verifier";
 const RETURN_KEY = "benemetrics.oidc.returnTo";
 
-const ISSUER = authEnv["OIDC_ISSUER"] ?? "";
 const CLIENT_ID = authEnv["OIDC_CLIENT_ID"] ?? "";
-const SCOPES = ["openid", "groups", ...(authEnv["OIDC_SCOPES"] ?? "").split(/\s+/)]
-  .filter((scope, index, all) => scope.length > 0 && all.indexOf(scope) === index)
-  .join(" ");
-const ALLOW_INSECURE_HTTP = authEnv["OIDC_ALLOW_INSECURE_HTTP"] === "true";
+const METADATA = authEnv["OIDC_METADATA"];
 
 export const CALLBACK_PATH = "/auth/callback";
 const LOGIN_PATH = "/";
@@ -38,12 +34,6 @@ function sessionGet(key: string): string | null {
   }
 }
 
-function sessionSet(key: string, value: string): void {
-  try {
-    sessionStorage?.setItem(key, value);
-  } catch {}
-}
-
 function sessionRemove(key: string): void {
   try {
     sessionStorage?.removeItem(key);
@@ -51,48 +41,13 @@ function sessionRemove(key: string): void {
 }
 
 const configuration =
-  typeof window === "undefined" || typeof document === "undefined" || !ISSUER || !CLIENT_ID
-    ? null
-    : await client
-        .discovery(new URL(ISSUER), CLIENT_ID, undefined, client.None(), {
-          timeout: 10,
-          ...(ALLOW_INSECURE_HTTP ? { execute: [client.allowInsecureRequests] } : {}),
-        })
-        .catch((error: unknown) => {
-          console.error("[auth] OIDC discovery failed:", error);
-          return null;
-        });
+  METADATA && CLIENT_ID
+    ? new client.Configuration(JSON.parse(METADATA), CLIENT_ID, undefined, client.None())
+    : null;
+if (configuration && authEnv["OIDC_ALLOW_INSECURE_HTTP"] === "true") client.allowInsecureRequests(configuration);
 
 function isCallback(): boolean {
   return window.location.pathname.replace(/\/+$/, "") === CALLBACK_PATH.replace(/\/+$/, "");
-}
-
-async function startLogin(configuration: client.Configuration): Promise<boolean> {
-  // A provider error already came back once: render the app instead of
-  // bouncing into the same failing flow forever.
-  if (new URLSearchParams(window.location.search).has("auth_error")) return false;
-
-  const verifier = client.randomPKCECodeVerifier();
-  const challenge = await client.calculatePKCECodeChallenge(verifier);
-  const state = client.randomState();
-  sessionSet(STATE_KEY, state);
-  sessionSet(VERIFIER_KEY, verifier);
-  if (!isCallback()) {
-    sessionSet(
-      RETURN_KEY,
-      `${window.location.pathname}${window.location.search}${window.location.hash}`,
-    );
-  }
-
-  const url = client.buildAuthorizationUrl(configuration, {
-    redirect_uri: `${window.location.origin}${CALLBACK_PATH}`,
-    scope: SCOPES,
-    state,
-    code_challenge: challenge,
-    code_challenge_method: "S256",
-  });
-  window.location.assign(url.href);
-  return true;
 }
 
 async function completeLogin(configuration: client.Configuration): Promise<string | undefined> {
@@ -194,7 +149,7 @@ export async function bootstrapOidc(): Promise<string | null | undefined> {
       }
     }
     clearSession();
-    if (await startLogin(configuration)) return null;
+    if (await window.signIn()) return null;
   } catch (error) {
     console.error("[auth] OIDC bootstrap failed:", error);
     clearSession();
@@ -208,7 +163,7 @@ setUnauthorizedHandler(async () => {
   if (await refresh(configuration)) return true;
   clearSession();
   try {
-    await startLogin(configuration);
+    await window.signIn();
   } catch (error) {
     console.error("[auth] OIDC recovery failed:", error);
   }
@@ -221,7 +176,7 @@ export function signOut(): void {
   const idToken = getToken();
   clearSession();
   if (!configuration) return window.location.reload();
-  if (!configuration.serverMetadata().end_session_endpoint) return void startLogin(configuration);
+  if (!configuration.serverMetadata().end_session_endpoint) return void window.signIn();
   window.location.assign(
     client.buildEndSessionUrl(configuration, {
       ...(idToken && { id_token_hint: idToken }),

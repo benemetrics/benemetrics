@@ -3,8 +3,8 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 GlobalRegistrator.register({ url: "https://app.test/projects" });
 for (const [name, content] of [
-  ["OIDC_ISSUER", "https://idp.test/realms/r"],
   ["OIDC_CLIENT_ID", "benemetrics"],
+  ["OIDC_METADATA", "{}"],
 ]) {
   const meta = document.createElement("meta");
   meta.setAttribute("data-oidc", "");
@@ -16,21 +16,17 @@ for (const [name, content] of [
 mock.module("openid-client", () => ({
   None: () => undefined,
   allowInsecureRequests: () => {},
-  discovery: async () => ({}),
-  randomPKCECodeVerifier: () => "v",
-  calculatePKCECodeChallenge: async () => "c",
-  randomState: () => "s",
-  buildAuthorizationUrl: () => new URL("https://idp.test/auth"),
+  Configuration: class {},
 }));
 
 const { bootstrapOidc } = await import("@/lib/oidc");
 
 it("answers null when the page leaves for the provider, so nothing renders", async () => {
+  window.signIn = async () => true;
   expect(await bootstrapOidc()).toBeNull();
-  expect(sessionStorage.getItem("benemetrics.oidc.returnTo")).toBe("/projects");
 });
 
-it("answers undefined after a provider error, so the page renders instead of looping", async () => {
-  window.history.replaceState(null, "", "/?auth_error=1");
+it("answers undefined when the provider is not left for, so the page renders instead of looping", async () => {
+  window.signIn = async () => false;
   expect(await bootstrapOidc()).toBeUndefined();
 });

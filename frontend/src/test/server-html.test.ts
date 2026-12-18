@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 
 test("the page asks no other origin for its fonts or styles", async () => {
   const rendered = Bun.spawnSync(
-    ["bun", "-e", 'import { renderPage } from "./server"; console.log(await (await renderPage("http://localhost/overview", {})).text());'],
-    { cwd: import.meta.dir + "/../.." },
+    ["bun", "-e", 'import { renderPage } from "./server"; console.log(await (await renderPage("http://localhost/overview")).text());'],
+    { cwd: import.meta.dir + "/../..", env: { PATH: process.env.PATH ?? "" } },
   );
   if (rendered.exitCode !== 0) throw new Error(rendered.stderr.toString());
   const html = rendered.stdout.toString();
@@ -13,8 +13,8 @@ test("the page asks no other origin for its fonts or styles", async () => {
 
 test("the page applies the saved theme, or the OS preference, before it paints", async () => {
   const rendered = Bun.spawnSync(
-    ["bun", "-e", 'import { renderPage } from "./server"; console.log(await (await renderPage("http://localhost/overview", {})).text());'],
-    { cwd: import.meta.dir + "/../.." },
+    ["bun", "-e", 'import { renderPage } from "./server"; console.log(await (await renderPage("http://localhost/overview")).text());'],
+    { cwd: import.meta.dir + "/../..", env: { PATH: process.env.PATH ?? "" } },
   );
   if (rendered.exitCode !== 0) throw new Error(rendered.stderr.toString());
   const script = /<script>(.*?)<\/script>/.exec(rendered.stdout.toString())![1]!;

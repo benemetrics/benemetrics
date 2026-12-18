@@ -3,8 +3,8 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 GlobalRegistrator.register({ url: "https://app.test/projects" });
 for (const [name, content] of [
-  ["OIDC_ISSUER", "https://idp.test/realms/r"],
   ["OIDC_CLIENT_ID", "benemetrics"],
+  ["OIDC_METADATA", "{}"],
 ]) {
   const meta = document.createElement("meta");
   meta.setAttribute("data-oidc", "");
@@ -21,7 +21,7 @@ let issued = idToken(0);
 mock.module("openid-client", () => ({
   None: () => undefined,
   allowInsecureRequests: () => {},
-  discovery: async () => ({}),
+  Configuration: class {},
   refreshTokenGrant: async (_configuration: unknown, refreshToken: string) => {
     grants.push(refreshToken);
     return { id_token: issued, refresh_token: "r2", expiresIn: () => undefined };

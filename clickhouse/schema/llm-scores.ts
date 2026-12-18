@@ -55,5 +55,3 @@ export const llmScoresMv = chMaterializedView(
   WHERE parsed_receivedAt IS NOT NULL
 `,
 );
-
-export type LlmScoreRow = typeof llmScores.$inferSelect;

@@ -2,7 +2,8 @@ import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Btn, Pill } from "@/components/ui-kit";
-import { scoreCall, type LlmScore } from "@/hooks/use-llm";
+import { call, client } from "@/lib/client";
+import type { LlmScore } from "@/hooks/use-llm";
 import { parseMessages, scoreText } from "@/lib/llm";
 
 export function ScorePills({ scores }: { scores: LlmScore[] }) {
@@ -32,10 +33,20 @@ export function Thumbs({
 }) {
   const [comment, setComment] = useState("");
   const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState<boolean | null>(null);
   const send = async (value: boolean) => {
     setSending(true);
     try {
-      await scoreCall(appId, { traceId, spanId, name: "review", value, ...(comment.trim() && { comment: comment.trim() }) });
+      await call(
+        client.api.apps({ appId }).llm.scores.post({
+          traceId,
+          spanId,
+          name: "review",
+          value,
+          ...(comment.trim() && { comment: comment.trim() }),
+        }),
+      );
+      setSent(value);
       setComment("");
       toast.success("Review saved");
       onScored?.();
@@ -61,6 +72,7 @@ export function Thumbs({
         value={comment}
         onChange={(event) => setComment(event.target.value)}
       />
+      {sent !== null && <Pill tone="primary">saved: {sent ? "good" : "bad"}</Pill>}
     </div>
   );
 }

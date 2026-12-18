@@ -126,6 +126,12 @@ export const llmCallsDAO = {
                     groupArray(tuple(name, source, value, label, comment)) AS scores
                FROM ${llmScores.qualifiedName} FINAL
               WHERE projectId = {projectId:String} AND appId = {appId:String}
+                  AND traceId IN (
+                    SELECT traceId FROM ${llmCalls.qualifiedName}
+                     WHERE projectId = {projectId:String} AND appId = {appId:String}
+                       AND startedAt >= parseDateTime64BestEffort({from:String}, 3)
+                       ${options.to ? "AND startedAt <= parseDateTime64BestEffort({to:String}, 3)" : ""}
+                  )
               GROUP BY traceId, spanId
            ) AS scored ON traceId = scoredTrace AND spanId = scoredSpan
            ${filters.sql}
@@ -328,7 +334,7 @@ export const llmCallsDAO = {
       }
     >(
       raw(
-        `WITH (SELECT avg(costUsd) FROM ${llmCalls.qualifiedName} FINAL ${meanWindow.sql}) AS meanCost
+        `WITH (SELECT avg(costUsd) FROM ${llmCalls.qualifiedName} ${meanWindow.sql}) AS meanCost
          SELECT traceId, spanId, parentSpanId, kind, name, model, provider,
                 inputTokens, outputTokens, cachedTokens, costUsd, latencyMs,
                 status, errorType, userId, sessionId, release, environment,
@@ -344,6 +350,12 @@ export const llmCallsDAO = {
                     groupArray(tuple(name, source, value, label, comment)) AS scores
                FROM ${llmScores.qualifiedName} FINAL
               WHERE projectId = {projectId:String} AND appId = {appId:String}
+                  AND traceId IN (
+                    SELECT traceId FROM ${llmCalls.qualifiedName}
+                     WHERE projectId = {projectId:String} AND appId = {appId:String}
+                       AND startedAt >= parseDateTime64BestEffort({from:String}, 3)
+                       ${options.to ? "AND startedAt <= parseDateTime64BestEffort({to:String}, 3)" : ""}
+                  )
               GROUP BY traceId, spanId
            ) AS scored ON traceId = scoredTrace AND spanId = scoredSpan
            ${filters.sql}
@@ -418,6 +430,12 @@ export const llmCallsDAO = {
                         name AS scoreName, value AS scoreValue
                    FROM ${llmScores.qualifiedName} FINAL
                   WHERE projectId = {projectId:String} AND appId = {appId:String}
+                    AND traceId IN (
+                      SELECT traceId FROM ${llmCalls.qualifiedName}
+                       WHERE projectId = {projectId:String} AND appId = {appId:String}
+                         AND startedAt >= parseDateTime64BestEffort({from:String}, 3)
+                         ${options.to ? "AND startedAt <= parseDateTime64BestEffort({to:String}, 3)" : ""}
+                    )
                ) AS scored
                INNER JOIN (
                  SELECT traceId, spanId, model, feature, release, startedAt

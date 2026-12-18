@@ -27,6 +27,6 @@ export const scoreRow = (
       : typeof body.value === "boolean"
         ? Number(body.value)
         : null,
-  label: typeof body.value === "string" ? body.value : "",
+  label: typeof body.value === "number" ? "" : String(body.value),
   comment: body.comment ?? "",
 });

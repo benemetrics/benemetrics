@@ -22,7 +22,8 @@ export default function LlmInboxPage() {
   const { app } = useOutletContext<AppOutlet>();
   const [window, setWindow] = useState<keyof typeof windows>("7d");
   const [from, setFrom] = useState(() => new Date(Date.now() - windows["7d"]).toISOString());
-  const inbox = useLlmInbox(app.id, from);
+  const [lowScore, setLowScore] = useState(0);
+  const inbox = useLlmInbox(app.id, from, lowScore);
 
   return (
     <div className="min-w-0 space-y-4">
@@ -44,8 +45,19 @@ export default function LlmInboxPage() {
             </option>
           ))}
         </select>
+        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+          Low score at or below
+          <input
+            type="number"
+            step="any"
+            aria-label="Low score"
+            className="w-20 rounded-md border bg-background px-2 py-1.5 text-sm text-foreground"
+            value={lowScore}
+            onChange={(event) => setLowScore(Number(event.target.value))}
+          />
+        </label>
         <p className="text-sm text-muted-foreground">
-          Model calls that failed, scored 0 or below, or cost more than 3× the window's average.
+          Calls that failed, have a low score, or cost more than 3× the window's average.
         </p>
       </div>
       {inbox.error ? (

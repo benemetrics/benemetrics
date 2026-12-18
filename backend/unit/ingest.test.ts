@@ -538,7 +538,7 @@ describe("LLM scores", () => {
     )!;
     expect(subject).toBe(TOPICS.LLM_SCORES);
     expect(rows).toMatchObject([
-      { projectId, appId, ...score, value: 1, source: "user", label: "" },
+      { projectId, appId, ...score, value: 1, source: "user", label: "true" },
     ]);
   });
 

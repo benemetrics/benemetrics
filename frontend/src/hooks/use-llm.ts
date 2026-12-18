@@ -102,12 +102,12 @@ export function useLlmCalls(appId: string, filters: LlmFilters) {
   );
 }
 
-export function useLlmInbox(appId: string, from: string) {
+export function useLlmInbox(appId: string, from: string, lowScore: number) {
   return useCallPages<LlmInboxCall>(
-    JSON.stringify([appId, from]),
+    JSON.stringify([appId, from, lowScore]),
     (cursor, signal) =>
       call(
-        client.api.apps({ appId }).llm.inbox.get({ query: { from, ...(cursor && { cursor }) }, ...abortable(signal) }),
+        client.api.apps({ appId }).llm.inbox.get({ query: { from, lowScore, ...(cursor && { cursor }) }, ...abortable(signal) }),
       ),
     "Failed to load the inbox.",
   );
@@ -122,11 +122,6 @@ export function useScoreTrends(appId: string, from: string, groupBy: ScoreGroup)
     { fallbackError: "Failed to load score trends." },
   );
 }
-
-export const scoreCall = (
-  appId: string,
-  score: { traceId: string; spanId: string; name: string; value: number | boolean | string; comment?: string },
-) => call(client.api.apps({ appId }).llm.scores.post(score));
 
 export function useLlmTrace(appId: string, traceId: string, enabled = true) {
   return useResource(

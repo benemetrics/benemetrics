@@ -21,9 +21,9 @@ describe("scoreRow", () => {
     });
   });
 
-  it("stores a boolean as 1 or 0", () => {
-    expect(scoreRow({ ...base, value: true }, "user", context).value).toBe(1);
-    expect(scoreRow({ ...base, value: false }, "user", context).value).toBe(0);
+  it("stores a boolean as 1 or 0, labelled true or false", () => {
+    expect(scoreRow({ ...base, value: true }, "user", context)).toMatchObject({ value: 1, label: "true" });
+    expect(scoreRow({ ...base, value: false }, "user", context)).toMatchObject({ value: 0, label: "false" });
   });
 
   it("stores a category as its label, with no number", () => {

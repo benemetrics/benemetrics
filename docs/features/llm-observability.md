@@ -73,7 +73,8 @@ with its app or project. A redelivered span replaces its own row.
 ## Scores
 
 A score is a name and a value attached to one span: a number, a boolean (stored
-as 1 or 0) or a category (stored as its label, with no number), plus an
+as 1 or 0, labelled `true` or `false`) or a category (stored as its label, with
+no number), plus an
 optional comment (2,000 characters). Its **source** says who gave it: `user`
 (an end user's thumbs, sent by the app), `code` (a check in the app), `judge`
 (an evaluator outside Benemetrics), or `human` (a reviewer in the UI).
@@ -87,7 +88,9 @@ optional comment (2,000 characters). Its **source** says who gave it: `user`
 - Scores travel through NATS into `benemetrics_llm_scores`
   (ReplacingMergeTree on project, app, trace, span, name and source, versioned
   by arrival time). Sending the same name and source again replaces the earlier
-  score, so a changed mind is a new request. There is no delete. The table
+  score, so a changed mind is a new request. There is no delete. The reviewer is
+not recorded: a call has one `human` score per name, and the last one to arrive
+wins, whoever sent it. The table
   follows the events retention and is purged with its app or project.
 
 Reads show scores beside their calls: `GET /llm/calls` and the trace carry a
@@ -102,9 +105,11 @@ newest first, with the `reasons` each one is listed for:
 
 - `error`: the call failed.
 - `low_score`: any numeric score at or below `lowScore` (default 0, which is a
-  thumbs down or `false`; pass 2 for a 5-star scale).
+  thumbs down or `false`; the page has a field for it, since a 5-star scale
+  needs 2).
 - `cost`: the call cost more than 3 times the average priced call of the
-  window. Unpriced calls never qualify.
+  window, read when the page loads (so a long inbox can shift a little between
+pages). Unpriced calls never qualify.
 
 ## Review
 
@@ -132,7 +137,7 @@ provider credentials.
 there are, how many carry a number, and their mean. `groupBy` is `none`,
 `model`, `feature`, `release` or `day` (the day the call started). It joins
 scores to calls, so a score whose call is outside the window or not stored
-does not count. The overview page shows it as **Scores by** release, day, model
+does not count. It returns at most 100 rows, newest group first. The overview page shows it as **Scores by** release, day, model
 or feature.
 
 ## API

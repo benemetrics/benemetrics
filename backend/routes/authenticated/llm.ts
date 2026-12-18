@@ -143,6 +143,7 @@ export const llmRoutes = new Elysia<"/llm", AppScoped>({ prefix: "/llm" })
         appId: app.id,
         ...filter,
         groupBy: groupBy ?? "none",
+        limit: 100,
       }),
     }),
     {

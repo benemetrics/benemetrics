@@ -177,6 +177,7 @@ describe("LLM score trends route", () => {
       appId,
       from,
       groupBy: "none",
+      limit: 100,
     });
     await read(`scores/usage?from=${from}&groupBy=day`);
     expect(usage).toHaveBeenLastCalledWith({
@@ -184,6 +185,7 @@ describe("LLM score trends route", () => {
       appId,
       from,
       groupBy: "day",
+      limit: 100,
     });
     expect((await read(`scores/usage?from=${from}&groupBy=user`)).status).toBe(
       400,

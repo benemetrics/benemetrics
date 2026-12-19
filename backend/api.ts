@@ -1,4 +1,4 @@
-import { Elysia, ElysiaCustomStatusResponse } from "elysia";
+import { Elysia, ElysiaStatus, NotFound, ParseError, ValidationError } from "elysia";
 import { violatedConstraint } from "db/pg-errors";
 import { publicCors } from "./cors";
 import { observability } from "./observability";
@@ -18,7 +18,7 @@ export const api = new Elysia({ name: "api" })
   .use(requestTracing(observability))
   .use(publicCors)
   .get("/livez", () => new Response(null, { status: 200 }))
-  .onError({ as: "global" }, ({ code, error, set }) => {
+  .onError("global", ({ error, set }) => {
     if (error instanceof NatsPayloadTooLargeError) {
       set.status = 413;
       return { error: "Telemetry message exceeds the broker limit" };
@@ -28,25 +28,25 @@ export const api = new Elysia({ name: "api" })
       set.status = 503;
       return { error: "Telemetry temporarily unavailable" };
     }
-    if (error instanceof ElysiaCustomStatusResponse) {
-      if (Number(error.code) >= 500) observability.report(error);
-      set.status = error.code;
+    if (error instanceof ElysiaStatus) {
+      if (Number(error.status) >= 500) observability.report(error);
+      set.status = error.status;
       return error.response;
     }
     if (error instanceof ChannelInputError) {
       set.status = 400;
       return { error: error.message };
     }
-    if (code === "VALIDATION") {
+    if (error instanceof ValidationError) {
       set.status = 400;
       return { error: "Invalid request", details: error };
     }
     // A body that does not parse as its content type (e.g. malformed JSON).
-    if (code === "PARSE") {
+    if (error instanceof ParseError) {
       set.status = 400;
       return { error: "Invalid request body" };
     }
-    if (code === "NOT_FOUND") {
+    if (error instanceof NotFound) {
       set.status = 404;
       return { error: "Not found" };
     }
@@ -75,17 +75,10 @@ export const api = new Elysia({ name: "api" })
       set.status = 409;
       return { error: `Foreign key violated (${foreignKey})` };
     }
-    console.error(
-      `[${code}] ${error instanceof Error ? error.message : String(error)}`,
-    );
+    console.error(`[ERROR] ${error instanceof Error ? error.message : String(error)}`);
     observability.report(error);
     set.status = 500;
     return { error: "Internal Server Error" };
   })
-  .use(
-    new Elysia({ prefix: "/api" })
-      .use(publicRoutes)
-      .use(authenticatedRoutes)
-      .use(adminRoutes),
-  )
+  .use(new Elysia({ prefix: "/api" }).use(publicRoutes).use(authenticatedRoutes).use(adminRoutes))
   .use(openFeatureRoutes);

@@ -43,6 +43,15 @@ describe("server", () => {
     }
   });
 
+  it("uses the API route for both spellings of a parameterized path", async () => {
+    const projectId = "0190f5a0-0000-7000-8000-000000000001";
+    for (const suffix of ["", "/"]) {
+      const request = new Request(`${origin}/api/projects/${projectId}${suffix}`);
+      expect((await server.handle(request)).status).toBe(401);
+      expect((await fetch(request)).status).toBe(401);
+    }
+  });
+
   it("serves built assets and does not fall back to HTML for missing assets", async () => {
     const js = await fetch(`${origin}/assets/main.js`);
     expect(js.status).toBe(200);

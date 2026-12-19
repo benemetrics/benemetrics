@@ -76,9 +76,9 @@ it would make every report create another one.
   context strategy (`setAsyncContextStrategy` from `@sentry/core`, also a
   private API) so each request keeps its own scope.
 - Requests are wrapped with Elysia's `.wrap()` (`backend/request-tracing.ts`),
-  which is not documented public API (the official `@elysiajs/opentelemetry`
-  uses it too). An Elysia upgrade could change it: the request tracing tests
-  and E2E file `90-self-tracking` fail first.
+  which surrounds the request lifecycle. Elysia 2 supplies the matched route
+  to the after-handle hook even when an earlier hook returns the response.
+  Requests with an unmatched path are grouped under `/api/*`.
 - Blind spot: reports travel through the same ingestion this reports on. If
   ingestion is down, the errors that explain why are lost with it. Watch the
   process logs, which keep every message the reports are made from.

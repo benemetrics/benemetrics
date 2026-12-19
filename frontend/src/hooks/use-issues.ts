@@ -109,7 +109,7 @@ export function useAppIssues(appId: string | undefined, query: string, sort: Iss
     setError(null);
     void call(
       client.api.apps({ appId }).issues.get({
-        query: { ...filters, sort, limit: ISSUE_PAGE_SIZE },
+        query: { ...filters, sort, limit: String(ISSUE_PAGE_SIZE) },
         ...abortable(controller.signal),
       }),
     )
@@ -141,7 +141,7 @@ export function useAppIssues(appId: string | undefined, query: string, sort: Iss
     try {
       const page = await call(
         client.api.apps({ appId }).issues.get({
-          query: { ...filters, sort, limit: ISSUE_PAGE_SIZE, cursor: nextCursor },
+          query: { ...filters, sort, limit: String(ISSUE_PAGE_SIZE), cursor: nextCursor },
         }),
       );
       setIssues((current) => [...current, ...page.data]);
@@ -250,7 +250,7 @@ export function useIssueDetail(appId: string | undefined, issueId: string | unde
       const issues = client.api.apps({ appId: appId! }).issues({ id });
       const record = await call(issues.get(abortable(signal)));
       const [events, event] = await Promise.all([
-        call(issues.events.get({ query: { limit: 20 }, ...abortable(signal) })),
+        call(issues.events.get({ query: { limit: "20" }, ...abortable(signal) })),
         record.latestEventId
           ? call(
               client.api
@@ -354,7 +354,7 @@ export function useIssueTagBreakdown(
             .apps({ appId: appId! })
             .issues({ id: issueId! })
             .tags({ key: key! })
-            .get({ query: { limit: 3 }, ...abortable(signal) }),
+            .get({ query: { limit: "3" }, ...abortable(signal) }),
         )
       ).data,
     }),

@@ -2,7 +2,7 @@ import { expect } from "bun:test";
 
 function assertResponse(error: unknown, code: number, message?: string): void {
   expect(error).toMatchObject({
-    code,
+    status: code,
     ...(message
       ? { response: { error: expect.stringContaining(message) } }
       : {}),

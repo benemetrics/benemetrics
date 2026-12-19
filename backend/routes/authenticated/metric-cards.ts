@@ -21,37 +21,29 @@ const cardParams = arktype({
 });
 
 // The app's Performance tab cards. Not paged: an app holds at most 12.
-export const metricCardRoutes = new Elysia<"/metric-cards", AppScoped>({
+export const metricCardRoutes = new Elysia<"/metric-cards", "local", AppScoped>({
   prefix: "/metric-cards",
 })
   .get("/", ({ app }) => metricCardDAO.list(app.id))
   .post(
     "/",
+    { body: card.onUndeclaredKey("reject") },
     async ({ app, body }) =>
       (await metricCardDAO.create(app.id, {
         ...body,
         dimension: body.dimension ?? null,
         suffix: body.suffix ?? "",
       })) ?? status(409, { error: "An app has at most 12 metric cards" }),
-    { body: card.onUndeclaredKey("reject") },
   )
   .post("/reset", ({ app }) => metricCardDAO.reset(app.id))
   .patch(
     "/:cardId",
-    ({ app, params: { cardId }, body }) =>
-      assertFound(metricCardDAO.update(app.id, cardId, body)),
     {
       params: cardParams,
-      body: card
-        .partial()
-        .merge({ "position?": "number" })
-        .onUndeclaredKey("reject"),
+      body: card.partial().merge({ "position?": "number" }).onUndeclaredKey("reject"),
     },
+    ({ app, params: { cardId }, body }) => assertFound(metricCardDAO.update(app.id, cardId, body)),
   )
-  .delete(
-    "/:cardId",
-    async ({ app, params: { cardId } }) => {
-      await metricCardDAO.delete(app.id, cardId);
-    },
-    { params: cardParams },
-  );
+  .delete("/:cardId", { params: cardParams }, async ({ app, params: { cardId } }) => {
+    await metricCardDAO.delete(app.id, cardId);
+  });

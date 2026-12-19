@@ -19,6 +19,12 @@ const original = async (advisory: { json: <T>() => T }) =>
 export const deadEventRoutes = new Elysia({ prefix: "/dead-events" })
   .get(
     "/",
+    {
+      query: arktype({
+        "cursor?": seqType,
+        "limit?": arktype("string.integer.parse").to("1 <= number <= 100"),
+      }),
+    },
     async ({ query: { limit = 20, cursor } }) => {
       const entries = [];
       for (const message of await advisories(MAX_DELIVERIES.events, {
@@ -29,23 +35,13 @@ export const deadEventRoutes = new Elysia({ prefix: "/dead-events" })
         entries.push({
           seq: message.seq,
           subject: event?.subject ?? null,
-          preview: event
-            ? new TextDecoder().decode(event.data).slice(0, 500)
-            : null,
+          preview: event ? new TextDecoder().decode(event.data).slice(0, 500) : null,
           attempts: message.json<Advisory>().deliveries,
-          error: event
-            ? "max deliveries exceeded"
-            : "original event unavailable",
+          error: event ? "max deliveries exceeded" : "original event unavailable",
           failedAt: new Date(message.time).toISOString(),
         });
       }
       return entries;
-    },
-    {
-      query: arktype({
-        "cursor?": seqType,
-        "limit?": arktype("string.integer.parse").to("1 <= number <= 100"),
-      }),
     },
   )
   .group("/:seq", { params: arktype({ seq: seqType }) }, (entry) =>
@@ -56,23 +52,15 @@ export const deadEventRoutes = new Elysia({ prefix: "/dead-events" })
         if (!advisory) return;
         const event = await original(advisory);
         if (event)
-          await (await manager.streams.get(STREAMS.CONSUMERS)).deleteMessage(
-            event.seq,
-            true,
-          );
+          await (await manager.streams.get(STREAMS.CONSUMERS)).deleteMessage(event.seq, true);
         await dlq.deleteMessage(seq, true);
       })
       .post("/resend", async ({ params: { seq } }) => {
         const dlq = await manager.streams.get(STREAMS.DLQ);
-        const advisory = await assertFound(
-          dlq.getMessage({ seq }).catch(() => null),
-        );
+        const advisory = await assertFound(dlq.getMessage({ seq }).catch(() => null));
         const event = await assertFound(original(advisory));
         await natsStream.publish(event.subject, event.data);
-        await (await manager.streams.get(STREAMS.CONSUMERS)).deleteMessage(
-          event.seq,
-          true,
-        );
+        await (await manager.streams.get(STREAMS.CONSUMERS)).deleteMessage(event.seq, true);
         await dlq.deleteMessage(seq, true);
       }),
   );

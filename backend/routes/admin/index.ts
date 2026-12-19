@@ -16,12 +16,11 @@ import { adminJobRoutes } from "./jobs";
 export type Admin = {
   decorator: {};
   store: {};
-  derive: {};
-  resolve: { user: User };
+  derive: { user: User };
 };
 
 export const adminRoutes = new Elysia({ name: "admin-routes" })
-  .resolve(async ({ request }) => {
+  .derive(async ({ request }) => {
     const user = await bearerUser(request);
     if (!user.groups.has((env.OIDC_ADMIN_GROUP ?? "admin").toLowerCase()))
       return status(403, { error: "Admin access required" });

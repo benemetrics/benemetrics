@@ -88,7 +88,7 @@ const PAGE_SIZE = 24;
 async function projectsPage(cursor: string, signal?: AbortSignal) {
   const projects = await call(
     client.api.projects.get({
-      query: { limit: PAGE_SIZE, ...(cursor && { cursor }) },
+      query: { limit: String(PAGE_SIZE), ...(cursor && { cursor }) },
       ...abortable(signal),
     }),
   );
@@ -122,7 +122,7 @@ const APPS_PAGE_SIZE = 48;
 async function appsPage(projectId: string, cursor: string, signal?: AbortSignal) {
   const apps = await call(
     client.api.projects({ projectId }).apps.get({
-      query: { limit: APPS_PAGE_SIZE, ...(cursor && { cursor }) },
+      query: { limit: String(APPS_PAGE_SIZE), ...(cursor && { cursor }) },
       ...abortable(signal),
     }),
   );

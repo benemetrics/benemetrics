@@ -9,7 +9,7 @@ const PAGE_SIZE = 50;
 async function channelsPage(projectId: string, cursor: string, signal?: AbortSignal) {
   const channels = await call(
     client.api.projects({ projectId }).channels.get({
-      query: { limit: PAGE_SIZE, ...(cursor && { cursor }) },
+      query: { limit: String(PAGE_SIZE), ...(cursor && { cursor }) },
       ...abortable(signal),
     }),
   );

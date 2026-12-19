@@ -1,7 +1,8 @@
 import "./arktype-config";
-import { Elysia } from "elysia";
+import { Elysia, NotFound } from "elysia";
+import { autoHead } from "elysia/auto-head";
 import { api } from "./api";
-import { staticPlugin } from "@elysiajs/static";
+import { staticPlugin } from "@elysia/static";
 import { initClickHouse, retentionCutoff, retentionDAO } from "clickhouse";
 import { setBucketTtlWhenReady } from "./s3-ttl";
 import { join } from "node:path";
@@ -25,8 +26,14 @@ await permissionRuleDAO.setAdminGroup(process.env.OIDC_ADMIN_GROUP ?? "admin");
 await forget(keys.scopes);
 
 export const app = new Elysia()
-  // First: its global error mapping applies only to routes registered after
-  // it, and the static plugin's routes must answer 404 as JSON too.
+  // A wildcard route would take precedence over a trailing-slash alias.
+  // Use the unmatched request handler for browser navigation.
+  .onError(NotFound, ({ request }) => {
+    if (request.method !== "GET" && request.method !== "HEAD") return;
+    const path = new URL(request.url).pathname;
+    if (path === "/api" || path.startsWith("/api/") || path.startsWith("/assets/")) return;
+    return renderPage(request.url, oidcMetadata, request.method);
+  })
   .use(api)
   .use(
     await staticPlugin({
@@ -46,12 +53,8 @@ export const app = new Elysia()
     maxAge: 0,
     directive: "no-cache",
   }))
-  .get("/", ({ request }) => renderPage(request.url, oidcMetadata))
-  .get("/*", ({ request, status }) => {
-    const path = new URL(request.url).pathname;
-    if (path === "/api" || path.startsWith("/api/") || path.startsWith("/assets/")) return status(404, { error: "Not found" });
-    return renderPage(request.url, oidcMetadata);
-  });
+  .get("/", ({ request }) => renderPage(request.url, oidcMetadata, request.method))
+  .use(autoHead());
 
 if (import.meta.main) {
   try {

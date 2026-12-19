@@ -24,7 +24,7 @@ export function useDeadLetters() {
     setError(null);
     void call(
       client.api.notifications.dlq.get({
-        query: { limit: PAGE_SIZE },
+        query: { limit: String(PAGE_SIZE) },
         ...abortable(controller.signal),
       }),
     )
@@ -60,7 +60,7 @@ export function useDeadLetters() {
     setLoadingMore(true);
     try {
       const rows = await call(
-        client.api.notifications.dlq.get({ query: { limit: PAGE_SIZE, cursor: last.seq } }),
+        client.api.notifications.dlq.get({ query: { limit: String(PAGE_SIZE), cursor: String(last.seq) } }),
       );
       setItems((current) => [...current, ...rows]);
       setHasMore(rows.length === PAGE_SIZE);

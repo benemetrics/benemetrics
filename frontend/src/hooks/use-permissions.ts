@@ -31,7 +31,7 @@ async function searchPage(
     client.api.projects.search.get({
       query: {
         q: query,
-        limit: PAGE_SIZE,
+        limit: String(PAGE_SIZE),
         ...(source && { source }),
         ...(last && { cursor: last.id, cursorName: last.name }),
       },
@@ -78,7 +78,7 @@ async function linkedPage(
 ): Promise<{ projects: SearchedProject[]; more: boolean }> {
   const projects = await call(
     client.api.permissions[kind]({ id }).projects.get({
-      query: { limit: PAGE_SIZE, ...(cursor && { cursor }) },
+      query: { limit: String(PAGE_SIZE), ...(cursor && { cursor }) },
       ...abortable(signal),
     }),
   );
@@ -113,7 +113,7 @@ export function useLinkedProjects(kind: ScopeKind, id: string) {
 async function rulesPage(cursor: string, signal?: AbortSignal) {
   const rules = await call(
     client.api.permissions.rules.get({
-      query: { limit: PAGE_SIZE, ...(cursor && { cursor }) },
+      query: { limit: String(PAGE_SIZE), ...(cursor && { cursor }) },
       ...abortable(signal),
     }),
   );
@@ -144,7 +144,7 @@ async function grantsPage(query: string, last?: PermissionGrantRecord, signal?: 
     client.api.permissions.grants.get({
       query: {
         q: query,
-        limit: PAGE_SIZE,
+        limit: String(PAGE_SIZE),
         ...(last && { cursor: last.id, cursorIdentity: last.identityId }),
       },
       ...abortable(signal),

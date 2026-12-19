@@ -14,10 +14,7 @@ interface Advisory {
   deliveries: number;
 }
 
-async function readMessage(
-  stream: Awaited<ReturnType<typeof manager.streams.get>>,
-  seq: number,
-) {
+async function readMessage(stream: Awaited<ReturnType<typeof manager.streams.get>>, seq: number) {
   try {
     return await stream.getMessage({ seq });
   } catch {
@@ -32,6 +29,12 @@ export const notificationRoutes = new Elysia({
 })
   .get(
     "/dlq",
+    {
+      query: arktype({
+        "cursor?": seqType,
+        "limit?": arktype("string.integer.parse").to("1 <= number <= 100"),
+      }),
+    },
     async ({ query: { limit = 20, cursor } }) => {
       const dead = await advisories(MAX_DELIVERIES.notifications, {
         limit,
@@ -53,9 +56,7 @@ export const notificationRoutes = new Elysia({
           channel: delivery?.channel ?? null,
           attempts: advisory.deliveries,
           preview:
-            original && !delivery
-              ? new TextDecoder().decode(original.data).slice(0, 500)
-              : null,
+            original && !delivery ? new TextDecoder().decode(original.data).slice(0, 500) : null,
           error: delivery
             ? "max deliveries exceeded"
             : original
@@ -66,12 +67,6 @@ export const notificationRoutes = new Elysia({
       }
       return entries;
     },
-    {
-      query: arktype({
-        "cursor?": seqType,
-        "limit?": arktype("string.integer.parse").to("1 <= number <= 100"),
-      }),
-    },
   )
   .group("/dlq/:seq", { params: arktype({ seq: seqType }) }, (dlq) =>
     dlq
@@ -80,10 +75,7 @@ export const notificationRoutes = new Elysia({
         const message = await readMessage(stream, seq);
         if (!message) return;
         const queue = await manager.streams.get(STREAMS.QUEUE);
-        const original = await readMessage(
-          queue,
-          message.json<Advisory>().stream_seq,
-        );
+        const original = await readMessage(queue, message.json<Advisory>().stream_seq);
         if (original) await queue.deleteMessage(original.seq, true);
         await stream.deleteMessage(seq, true);
       })
@@ -91,9 +83,7 @@ export const notificationRoutes = new Elysia({
         const stream = await manager.streams.get(STREAMS.DLQ);
         const message = await assertFound(readMessage(stream, seq));
         const queue = await manager.streams.get(STREAMS.QUEUE);
-        const original = await assertFound(
-          readMessage(queue, message.json<Advisory>().stream_seq),
-        );
+        const original = await assertFound(readMessage(queue, message.json<Advisory>().stream_seq));
         await natsStream.publish(TOPICS.NOTIFY, original.data);
         // The original sat unacked in QUEUE after max_deliver; the
         // republished copy replaces it.

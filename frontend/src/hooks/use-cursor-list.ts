@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 // appends the next one. A change of `deps` or a reload starts again from the
 // first page, and aborts any page still loading for the old one.
 export function useCursorList<T>(
-  load: (page: { limit: number; cursor?: string }, signal: AbortSignal) => Promise<T[]>,
+  load: (page: { limit: string; cursor?: string }, signal: AbortSignal) => Promise<T[]>,
   deps: readonly unknown[],
   cursorOf: (row: T) => string,
   pageSize: number,
@@ -22,7 +22,7 @@ export function useCursorList<T>(
   const reload = useCallback(() => setReloadKey((key) => key + 1), []);
 
   const loadPage = (signal: AbortSignal, cursor?: string) =>
-    load({ limit: pageSize, ...(cursor && { cursor }) }, signal);
+    load({ limit: String(pageSize), ...(cursor && { cursor }) }, signal);
 
   useEffect(() => {
     const controller = new AbortController();

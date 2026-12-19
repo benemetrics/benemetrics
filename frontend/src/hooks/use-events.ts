@@ -55,7 +55,7 @@ export function useAppEvents(
     setNotFound(false);
     void call(
       client.api.apps({ appId }).events.get({
-        query: { limit: EVENT_PAGE_SIZE, ...filter },
+        query: { limit: String(EVENT_PAGE_SIZE), ...filter },
         ...abortable(controller.signal),
       }),
     )
@@ -89,7 +89,7 @@ export function useAppEvents(
       const page = await call(
         client.api.apps({ appId }).events.get({
           query: {
-            limit: EVENT_PAGE_SIZE,
+            limit: String(EVENT_PAGE_SIZE),
             cursor: last.id,
             before: last.receivedAt,
             ...filter,

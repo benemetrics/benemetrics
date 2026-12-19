@@ -1,5 +1,5 @@
 # Build stage
-FROM oven/bun:1.4.5 AS base
+FROM oven/bun:1.5.0 AS base
 WORKDIR /usr/src/app
 
 # Install dependencies (root + the frontend package, which owns the UI deps)
@@ -22,7 +22,7 @@ RUN bun run build
 RUN cp -r db/migrations dist/migrations
 
 # Production stage
-FROM oven/bun:1.4.5-slim
+FROM oven/bun:1.5.0-slim
 WORKDIR /usr/src/app
 
 COPY --from=base /usr/src/app/dist ./

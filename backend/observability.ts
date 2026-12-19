@@ -8,7 +8,7 @@ import {
   getActiveSpan,
   getCurrentScope,
   getRootSpan,
-  makeNodeTransport,
+  makeFetchTransport,
   startSpan,
   withScope,
 } from "@sentry/bun";
@@ -45,7 +45,7 @@ export function createObservability(dsn: string | undefined): Observability {
     dsn,
     tracesSampleRate: 1,
     integrations: [],
-    transport: makeNodeTransport,
+    transport: makeFetchTransport,
     stackParser: defaultStackParser,
   });
   client.init();

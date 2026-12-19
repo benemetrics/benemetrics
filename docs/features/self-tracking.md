@@ -82,6 +82,8 @@ it would make every report create another one.
 - Blind spot: reports travel through the same ingestion this reports on. If
   ingestion is down, the errors that explain why are lost with it. Watch the
   process logs, which keep every message the reports are made from.
+  A flush that fails while sending reports returns false so a reporting outage
+  does not interrupt shutdown.
 
 ## E2E
 

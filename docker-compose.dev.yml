@@ -191,7 +191,7 @@ services:
   # The API in dev mode: `bun --hot` watches the mounted source tree and
   # reloads on every change. Authentication is OIDC-only via Keycloak.
   backend:
-    image: oven/bun:1.4.5
+    image: oven/bun:1.5.0
     working_dir: /usr/src/app
     volumes:
       - .:/usr/src/app

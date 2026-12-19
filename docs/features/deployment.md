@@ -14,6 +14,11 @@ the chart's `appVersion` is that tag, release candidates included
 (`release-version.sh`, run by the image workflow), so the chart's default
 image is always the release it ships with.
 
+The image build uses Bun's ahead-of-time compiler for the API and consumer.
+Both executables embed the Postgres migrations. The API also embeds the
+frontend assets. The image accepts the `index.js` and `consumer-entry.js`
+commands that existing Helm charts use.
+
 The bundled RustFS deployment is one server with one persistent volume. It
 does not provide host-level high availability. Back up its bucket and test
 restores; use a separately managed redundant object store when those guarantees

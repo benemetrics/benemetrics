@@ -8,7 +8,7 @@ import {
   getActiveSpan,
   getCurrentScope,
   getRootSpan,
-  makeNodeTransport,
+  makeFetchTransport,
   startSpan,
   withScope,
 } from "@sentry/bun";
@@ -45,7 +45,7 @@ export function createObservability(dsn: string | undefined): Observability {
     dsn,
     tracesSampleRate: 1,
     integrations: [],
-    transport: makeNodeTransport,
+    transport: makeFetchTransport,
     stackParser: defaultStackParser,
   });
   client.init();
@@ -110,7 +110,13 @@ export function createObservability(dsn: string | undefined): Observability {
     annotate: (attributes) => {
       if (getCurrentScope().getClient() === client) getActiveSpan()?.setAttributes(attributes);
     },
-    flush: async (timeoutMs = 2000) => client.flush(timeoutMs),
+    flush: async (timeoutMs = 2000) => {
+      try {
+        return await client.flush(timeoutMs);
+      } catch {
+        return false;
+      }
+    },
   };
 }
 

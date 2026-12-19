@@ -12,6 +12,8 @@ export const appAiSettings = pgTable(
       .references(() => apps.id, { onDelete: "cascade" }),
     dailyLimit: integer("daily_limit"),
     autoMinRate: real("auto_min_rate"),
+    quotaAt: isoTimestamp("quota_at"),
+    quotaIssueIds: uuid("quota_issue_ids").array().notNull().default(sql`'{}'::uuid[]`),
   },
   (t) => [
     check(

@@ -564,7 +564,6 @@ describe("issue suggestion routes", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(row);
     expect(find).toHaveBeenCalledWith(issueId, appId);
-    expect((await call("POST", path)).status).toBe(403);
   });
 
   it("answers 404 when no suggestion exists and validates the issue ID", async () => {
@@ -574,20 +573,26 @@ describe("issue suggestion routes", () => {
     expect((await call("GET", path.replace(issueId, "bad"))).status).toBe(400);
   });
 
-  it("queues a generation and reports claim failures", async () => {
-    reach();
+  it("uses one authorization and claim call, without the app scope lookup", async () => {
+    signIn({ groups: ["team"] });
+    const scope = spyOn(scopeDAO, "app");
     const model = spyOn(ai, "aiModel").mockReturnValue(null);
-    const claim = spyOn(issueSuggestionDAO, "claim").mockResolvedValue({
-      found: true, claimed: true,
-    });
+    const claim = spyOn(issueSuggestionDAO, "claim").mockResolvedValue(503);
     expect((await call("POST", path)).status).toBe(503);
-    expect(claim).not.toHaveBeenCalled();
+    expect(claim).toHaveBeenLastCalledWith(issueId, appId, {
+      id: "user", groups: new Set(["team"]),
+    }, false);
     model.mockReturnValue("model");
-    expect((await call("POST", path)).status).toBe(202);
-    expect(claim).toHaveBeenCalledWith(issueId, appId);
-    claim.mockResolvedValue({ found: false, claimed: false });
-    expect((await call("POST", path)).status).toBe(404);
-    claim.mockResolvedValue({ found: true, claimed: false });
-    expect((await call("POST", path)).status).toBe(429);
+    for (const code of [202, 403, 404, 429] as const) {
+      claim.mockResolvedValue(code);
+      expect((await call("POST", path)).status).toBe(code);
+    }
+    expect(claim).toHaveBeenLastCalledWith(issueId, appId, {
+      id: "user", groups: new Set(["team"]),
+    }, true);
+    expect((await call("POST", path.replace(issueId, "bad"))).status).toBe(400);
+    expect((await call("POST", path.replace(appId, "bad"))).status).toBe(400);
+    expect(scope).not.toHaveBeenCalled();
+    expect(claim).toHaveBeenCalledTimes(5);
   });
 });

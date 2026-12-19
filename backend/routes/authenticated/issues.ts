@@ -12,6 +12,7 @@ import {
   PAGE_SIZE,
 } from "../../domain/issues";
 import { ISSUE_STATUSES } from "shared/issues";
+import type { Authenticated } from ".";
 import type { AppScoped } from "./apps";
 import { live, TOPICS } from "../../nats";
 
@@ -80,17 +81,6 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
     },
     { params: issueParams },
   )
-  .post(
-    "/:id/suggestion",
-    async ({ app, params: { id } }) => {
-      if (!issueParams.allows({ id })) return status(400, "Invalid issue ID");
-      if (!aiModel()) return status(503, "");
-      const { found, claimed } = await issueSuggestionDAO.claim(id, app.id);
-      if (!found) return status(404, "");
-      return status(claimed ? 202 : 429, "");
-    },
-    { params: issueParams },
-  )
   .patch(
     "/:id",
     async ({ app, params: { id }, body }) =>
@@ -103,4 +93,19 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
       params: issueParams,
       body: arktype({ status: arktype.enumerated(...ISSUE_STATUSES) }),
     },
+  );
+
+// The POST folds app authorization into the quota claim. It sits outside
+// appsRoutes so a cold scope cache cannot add a separate database query.
+const suggestionParams = arktype({ appId: "string.uuid", id: "string.uuid" });
+
+export const issueSuggestionRoutes = new Elysia<"", Authenticated>()
+  .post(
+    "/apps/:appId/issues/:id/suggestion",
+    async ({ params, user }) => {
+      if (!suggestionParams.allows(params)) return status(400, "Invalid app or issue ID");
+      const code = await issueSuggestionDAO.claim(params.id, params.appId, user, aiModel() !== null);
+      return status(code, code === 403 ? { error: "Write access required" } : "");
+    },
+    { params: suggestionParams },
   );

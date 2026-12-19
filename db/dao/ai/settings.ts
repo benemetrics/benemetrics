@@ -1,12 +1,12 @@
 import { db } from "db";
 import { and, asc, eq, gt, isNotNull, sql } from "drizzle-orm";
-import { appAiSettings, issueSuggestions } from "db/schema/ai";
+import { appAiSettings } from "db/schema/ai";
 import { activeApps } from "db/schema/apps";
-import { issues } from "db/schema/issues";
 import { activeProjects } from "db/schema/project";
 import type { AiSettings } from "shared/ai";
 import { whereNotNull } from "db/utils";
 import { MAX_LIMIT } from "../cursor";
+import { quotaIssuesAt } from "./quota";
 
 export const appAiSettingsDAO = {
   find: (appId: string): Promise<AiSettings> =>
@@ -51,7 +51,9 @@ export const appAiSettingsDAO = {
       .then(([row]) => row),
 
   listAuto: (after?: string) => {
-    const remaining = sql<number>`${appAiSettings.dailyLimit} - (select count(*)::int from ${issueSuggestions} inner join ${issues} on ${issues.id} = ${issueSuggestions.issueId} where ${issues.appId} = ${appAiSettings.appId} and ${issueSuggestions.createdAt} >= (date_trunc('day', now() at time zone 'utc') at time zone 'utc'))`;
+    const remaining = sql<number>`${appAiSettings.dailyLimit} - cardinality(
+      ${quotaIssuesAt(appAiSettings.appId, sql`statement_timestamp()`)}
+    )`;
     return db
       .select({
         appId: appAiSettings.appId,

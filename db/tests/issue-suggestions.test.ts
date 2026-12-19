@@ -6,7 +6,8 @@ import { appDAO } from "db/dao/apps";
 import { issueDAO } from "db/dao/issues";
 import { appAiSettingsDAO } from "db/dao/ai/settings";
 import { issueSuggestionDAO } from "db/dao/ai/suggestions";
-import { issueSuggestions } from "db/schema/ai";
+import { permissionGrantDAO } from "db/dao/permissions/grants";
+import { appAiSettings, issueSuggestions } from "db/schema/ai";
 import { jobs } from "db/schema/jobs";
 
 const appOf = async (projectId?: string) => {
@@ -29,6 +30,8 @@ const suggestJobs = async (issueId: string) =>
     (job) => (job.payload as unknown as { issueId: string }).issueId === issueId,
   );
 
+const claim = (issueId: string, appId: string) =>
+  issueSuggestionDAO.claim(issueId, appId, { id: "writer", groups: new Set(["admin"]) }, true);
 const dayAgo = () => new Date(Date.now() - 36 * 3_600_000).toISOString();
 
 describe("issueSuggestionDAO.find", () => {
@@ -37,7 +40,7 @@ describe("issueSuggestionDAO.find", () => {
     const other = await appOf();
     const issue = await issueOf(app.id);
     expect(await issueSuggestionDAO.find(issue.id, app.id)).toBeUndefined();
-    await issueSuggestionDAO.claim(issue.id, app.id);
+    await claim(issue.id, app.id);
     expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({
       text: null,
       model: null,
@@ -50,10 +53,7 @@ describe("issueSuggestionDAO.claim", () => {
   it("claims an issue of an app with no settings and queues its job", async () => {
     const app = await appOf();
     const issue = await issueOf(app.id);
-    expect(await issueSuggestionDAO.claim(issue.id, app.id)).toEqual({
-      found: true,
-      claimed: true,
-    });
+    expect(await claim(issue.id, app.id)).toBe(202);
     const queued = await suggestJobs(issue.id);
     expect(queued).toHaveLength(1);
     expect(queued[0]!.payload as unknown).toEqual({ appId: app.id, issueId: issue.id });
@@ -67,10 +67,7 @@ describe("issueSuggestionDAO.claim", () => {
       [crypto.randomUUID(), app.id],
       [issue.id, other.id],
     ] as const) {
-      expect(await issueSuggestionDAO.claim(id, appId)).toEqual({
-        found: false,
-        claimed: false,
-      });
+      expect(await claim(id, appId)).toBe(404);
     }
     expect(await suggestJobs(issue.id)).toHaveLength(0);
     expect(await issueSuggestionDAO.find(issue.id, app.id)).toBeUndefined();
@@ -84,19 +81,16 @@ describe("issueSuggestionDAO.claim", () => {
       await issueOf(app.id),
       await issueOf(app.id),
     ];
-    expect((await issueSuggestionDAO.claim(a.id, app.id)).claimed).toBe(true);
-    expect((await issueSuggestionDAO.claim(b.id, app.id)).claimed).toBe(true);
-    expect(await issueSuggestionDAO.claim(c.id, app.id)).toEqual({
-      found: true,
-      claimed: false,
-    });
+    expect(await claim(a.id, app.id)).toBe(202);
+    expect(await claim(b.id, app.id)).toBe(202);
+    expect(await claim(c.id, app.id)).toBe(429);
     expect(await suggestJobs(c.id)).toHaveLength(0);
-    expect((await issueSuggestionDAO.claim(a.id, app.id)).claimed).toBe(true);
-    await db
-      .update(issueSuggestions)
-      .set({ createdAt: dayAgo() })
-      .where(eq(issueSuggestions.issueId, a.id));
-    expect((await issueSuggestionDAO.claim(c.id, app.id)).claimed).toBe(true);
+    const [job] = await suggestJobs(a.id);
+    await issueSuggestionDAO.fill(a.id, "old", "model", job!);
+    expect(await claim(a.id, app.id)).toBe(202);
+    expect(await suggestJobs(a.id)).toHaveLength(2);
+    await db.update(appAiSettings).set({ quotaAt: dayAgo() }).where(eq(appAiSettings.appId, app.id));
+    expect(await claim(c.id, app.id)).toBe(202);
   });
 
   it("lets only one of ten simultaneous claims through at a limit of one", async () => {
@@ -104,9 +98,9 @@ describe("issueSuggestionDAO.claim", () => {
     await appAiSettingsDAO.set(app.id, { dailyLimit: 1, autoMinRate: null });
     const issues = await Promise.all(Array.from({ length: 10 }, () => issueOf(app.id)));
     const results = await Promise.all(
-      issues.map((issue) => issueSuggestionDAO.claim(issue.id, app.id)),
+      issues.map((issue) => claim(issue.id, app.id)),
     );
-    expect(results.filter((result) => result.claimed)).toHaveLength(1);
+    expect(results.filter((result) => result === 202)).toHaveLength(1);
   });
 });
 
@@ -114,8 +108,8 @@ describe("issueSuggestionDAO.fill and fail", () => {
   it("fills a pending row once, and fails only a pending row", async () => {
     const app = await appOf();
     const [a, b] = [await issueOf(app.id), await issueOf(app.id)];
-    await issueSuggestionDAO.claim(a.id, app.id);
-    await issueSuggestionDAO.claim(b.id, app.id);
+    await claim(a.id, app.id);
+    await claim(b.id, app.id);
     const [jobA] = await suggestJobs(a.id);
     const [jobB] = await suggestJobs(b.id);
     await issueSuggestionDAO.fill(a.id, "first", "m1", jobA!);
@@ -160,7 +154,7 @@ describe("issueSuggestionDAO.claimAuto", () => {
       resolvedAt: new Date().toISOString(),
     });
     const done = await issueOf(app.id);
-    await issueSuggestionDAO.claim(done.id, app.id);
+    await claim(done.id, app.id);
     const foreign = await issueOf(other.id);
     const fresh = await issueOf(app.id);
     const claimed = await issueSuggestionDAO.claimAuto(app.id, 1, [
@@ -191,17 +185,14 @@ describe("appAiSettingsDAO.listAuto remaining", () => {
     const app = await appOf();
     await appAiSettingsDAO.set(app.id, { dailyLimit: 2, autoMinRate: 1 });
     const [a, b] = [await issueOf(app.id), await issueOf(app.id)];
-    await issueSuggestionDAO.claim(a.id, app.id);
+    await claim(a.id, app.id);
     const remaining = async () =>
       (await appAiSettingsDAO.listAuto()).find((row) => row.appId === app.id)?.remaining;
     expect(await remaining()).toBe(1);
-    await issueSuggestionDAO.claim(b.id, app.id);
+    await claim(b.id, app.id);
     expect(await remaining()).toBeUndefined();
-    await db
-      .update(issueSuggestions)
-      .set({ createdAt: dayAgo() })
-      .where(eq(issueSuggestions.issueId, a.id));
-    expect(await remaining()).toBe(1);
+    await db.update(appAiSettings).set({ quotaAt: dayAgo() }).where(eq(appAiSettings.appId, app.id));
+    expect(await remaining()).toBe(2);
   });
 });
 
@@ -209,9 +200,9 @@ it("coalesces repeated requests while a suggestion is pending", async () => {
   const app = await appOf();
   const issue = await issueOf(app.id);
   const claims = await Promise.all(
-    Array.from({ length: 5 }, () => issueSuggestionDAO.claim(issue.id, app.id)),
+    Array.from({ length: 5 }, () => claim(issue.id, app.id)),
   );
-  expect(claims.every(({ claimed }) => claimed)).toBe(true);
+  expect(claims.every((result) => result === 202)).toBe(true);
   expect(await suggestJobs(issue.id)).toHaveLength(1);
 });
 
@@ -220,19 +211,19 @@ it("keeps a failed generation in the daily budget and allows a manual retry", as
   await appAiSettingsDAO.set(app.id, { dailyLimit: 1, autoMinRate: 1 });
   const a = await issueOf(app.id);
   const b = await issueOf(app.id);
-  await issueSuggestionDAO.claim(a.id, app.id);
+  await claim(a.id, app.id);
   const [job] = await suggestJobs(a.id);
   await issueSuggestionDAO.fail(a.id, job!);
   expect(await issueSuggestionDAO.find(a.id, app.id)).toBeUndefined();
   expect(await issueSuggestionDAO.claimAuto(app.id, 1, [a.fingerprint, b.fingerprint])).toBe(0);
-  expect((await issueSuggestionDAO.claim(b.id, app.id)).claimed).toBe(false);
-  expect((await issueSuggestionDAO.claim(a.id, app.id)).claimed).toBe(true);
+  expect(await claim(b.id, app.id)).toBe(429);
+  expect(await claim(a.id, app.id)).toBe(202);
 });
 
 it("only lets the current job claim finish a pending suggestion", async () => {
   const app = await appOf();
   const issue = await issueOf(app.id);
-  await issueSuggestionDAO.claim(issue.id, app.id);
+  await claim(issue.id, app.id);
   const [job] = await suggestJobs(issue.id);
   const current = { id: job!.id, attempts: 2 };
   await db.update(jobs).set({ attempts: current.attempts }).where(eq(jobs.id, current.id));
@@ -244,7 +235,7 @@ it("only lets the current job claim finish a pending suggestion", async () => {
   await issueSuggestionDAO.fill(issue.id, "current", "model", current);
   expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({ text: "current" });
 
-  await issueSuggestionDAO.claim(issue.id, app.id);
+  await claim(issue.id, app.id);
   await issueSuggestionDAO.fail(issue.id, current);
   expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({ text: null });
   expect(await issueSuggestionDAO.find(issue.id, app.id, current.id)).toBeUndefined();
@@ -257,4 +248,54 @@ it("discards automatic candidates selected under an outdated rate", async () => 
   expect(await issueSuggestionDAO.claimAuto(app.id, 1, [issue.fingerprint])).toBe(0);
   expect(await suggestJobs(issue.id)).toHaveLength(0);
   expect(await issueSuggestionDAO.claimAuto(app.id, 2, [issue.fingerprint])).toBe(1);
+});
+
+it("shares the final slot between concurrent manual and automatic claims", async () => {
+  const app = await appOf();
+  await appAiSettingsDAO.set(app.id, { dailyLimit: 1, autoMinRate: 1 });
+  const a = await issueOf(app.id);
+  const b = await issueOf(app.id);
+  const [manual, automatic] = await Promise.all([
+    claim(a.id, app.id),
+    issueSuggestionDAO.claimAuto(app.id, 1, [b.fingerprint]),
+  ]);
+  expect(Number(manual === 202) + automatic).toBe(1);
+  expect((await suggestJobs(a.id)).length + (await suggestJobs(b.id)).length).toBe(1);
+});
+
+it("checks app scope and writer access inside the claim", async () => {
+  const app = await appOf();
+  const issue = await issueOf(app.id);
+  const reader = { id: "quota-reader", groups: new Set<string>() };
+  await permissionGrantDAO.create({
+    identityId: reader.id, projectIds: [app.projectId], isEnabled: true,
+  });
+  expect(await issueSuggestionDAO.claim(issue.id, app.id, reader, true)).toBe(403);
+  expect(await issueSuggestionDAO.claim(issue.id, app.id, { ...reader, id: "outsider" }, true)).toBe(404);
+  expect(await issueSuggestionDAO.claim(issue.id, app.id, { id: "writer", groups: new Set(["admin"]) }, false)).toBe(503);
+  expect(await suggestJobs(issue.id)).toHaveLength(0);
+});
+
+it("seeds the new quota from existing suggestions on the upgrade day", async () => {
+  const app = await appOf();
+  const a = await issueOf(app.id);
+  const b = await issueOf(app.id);
+  await db.insert(issueSuggestions).values({ issueId: a.id, failed: true });
+  await appAiSettingsDAO.set(app.id, { dailyLimit: 1, autoMinRate: 1 });
+  expect((await appAiSettingsDAO.listAuto()).find((row) => row.appId === app.id)).toBeUndefined();
+  expect(await claim(b.id, app.id)).toBe(429);
+  expect(await claim(a.id, app.id)).toBe(202);
+  expect(await suggestJobs(a.id)).toHaveLength(1);
+});
+
+it("keeps reservations when an admin sets or changes the daily limit", async () => {
+  const app = await appOf();
+  const a = await issueOf(app.id);
+  const b = await issueOf(app.id);
+  expect(await claim(a.id, app.id)).toBe(202);
+  await appAiSettingsDAO.set(app.id, { dailyLimit: 1, autoMinRate: 1 });
+  expect(await claim(b.id, app.id)).toBe(429);
+  await appAiSettingsDAO.set(app.id, { dailyLimit: 2, autoMinRate: 1 });
+  expect(await claim(b.id, app.id)).toBe(202);
+  expect((await appAiSettingsDAO.listAuto()).find((row) => row.appId === app.id)).toBeUndefined();
 });

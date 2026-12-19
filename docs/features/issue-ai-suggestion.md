@@ -31,13 +31,16 @@ count. Only unresolved issues whose latest occurrence is error or fatal and
 that have no suggestion record qualify. A settings change invalidates any
 candidate page evaluated with the old rate. The AI phase stops starting more
 work after ten seconds so a large candidate set cannot keep the alert sweeper
-paging indefinitely. The sweeper claims suggestions and
-queues jobs together in Postgres. Manual and automatic claims take the same
-app row lock before counting usage. The claim and job insert share a single
-write statement. The consumer calls the AI provider.
+paging indefinitely. Manual requests and the sweeper reserve slots in the
+same per-app quota row in Postgres. An upsert checks the current limit,
+reserves slots, and queues accepted jobs in one statement. The manual
+statement also checks the user's app permissions. The consumer calls the
+AI provider.
 
-The budget counts distinct issues claimed on the current UTC day. Pending and
-failed generations count toward it. Requesting the same issue again on the
+The quota row stores issue IDs for the current UTC day and resets on the
+first reservation of the next day. On upgrade, the first reservation carries
+over existing suggestions created that day. Pending and failed generations
+count toward the quota. Requesting the same issue again on the
 same day uses the same slot. A request during an existing generation joins
 that pending job. The worker makes up to three attempts with queue backoff.
 If it gives up, the card offers a manual retry and the issue retains its
@@ -58,4 +61,4 @@ from the application. The card displays the response as plain text.
   returns 404.
 - `POST /api/apps/:appId/issues/:id/suggestion` accepts a generation request
   with 202 and an empty body. It returns 404 for an unknown issue, 429 when
-  the app's daily limit is reached, and 503 when AI is disabled.
+  the app's daily limit is reached, 403 for a reader, and 503 when AI is disabled.

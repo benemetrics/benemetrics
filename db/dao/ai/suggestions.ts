@@ -1,13 +1,106 @@
 import { db } from "db";
-import { and, eq, exists, gte, inArray, isNull, ne, notExists, sql } from "drizzle-orm";
-import { appAiSettings, issueSuggestions } from "db/schema/ai";
-import { activeApps } from "db/schema/apps";
+import { and, eq, exists, isNull, sql } from "drizzle-orm";
+import { issueSuggestions } from "db/schema/ai";
 import { issues } from "db/schema/issues";
 import { jobs } from "db/schema/jobs";
-import type { IssueSuggest } from "backend/protocol/issue-suggest";
-import type { JobName } from "backend/protocol/jobs";
+import { appScope } from "../permissions/scope";
+import { legacyQuotaIssues, quotaIssuesAt } from "./quota";
 
-const midnight = sql`(date_trunc('day', statement_timestamp() at time zone 'utc') at time zone 'utc')`;
+type ClaimStatus = 202 | 403 | 404 | 429 | 503;
+type ClaimUser = { id: string; groups: ReadonlySet<string> };
+type ClaimRequest =
+  | { issueId: string; user: ClaimUser; enabled: boolean }
+  | { minRate: number; fingerprints: string[] };
+
+async function claimSuggestions(appId: string, request: ClaimRequest) {
+  const app = sql`${appId}::uuid`;
+  const manual = "issueId" in request;
+  const scope = manual
+    ? appScope(request.user.id, [...request.user.groups], appId)
+    : sql`select true as writable
+            from active_apps a join active_projects p on p.id = a.project_id
+           where a.id = ${app}`;
+
+  const target = manual
+    ? sql`select i.id, 0 as position, (s.issue_id is not null and s.text is null and not s.failed) as pending
+            from issues i left join issue_suggestions s on s.issue_id = i.id
+           where i.app_id = ${app} and i.id = ${request.issueId}::uuid
+             and ${request.enabled}::boolean and (select writable from scope)`
+    : sql`select i.id, min(f.position) as position, false as pending
+            from jsonb_array_elements_text(${JSON.stringify(request.fingerprints)}::text::jsonb)
+                 with ordinality as f(fingerprint, position)
+            join issues i on i.fingerprint = f.fingerprint and i.app_id = ${app}
+           where i.status = 'unresolved'
+             and exists (select 1 from scope)
+             and not exists (select 1 from issue_suggestions s where s.issue_id = i.id)
+           group by i.id`;
+  const rate = manual ? sql`true` : sql`app_ai_settings.auto_min_rate = ${request.minRate}::real`;
+
+  // ON CONFLICT evaluates against the latest settings row after waiting for
+  // a concurrent reservation. The reservations and queue inserts commit together.
+  const [row] = await db.execute<{ result: number }>(sql`
+    with scope as (${scope}), target as (${target}), candidates as (
+      select id, position from target where not pending
+    ), quota as (
+      insert into app_ai_settings (app_id, quota_at, quota_issue_ids)
+      select ${app}, sampled.at,
+             case when exists (select 1 from app_ai_settings where app_id = ${app})
+               then '{}'::uuid[]
+               else array(
+                 select unnest(${legacyQuotaIssues(app, sql`sampled.at`)})
+                 union select id from candidates
+               )
+             end
+        from (select clock_timestamp() as at) sampled
+       where exists (select 1 from candidates)
+         ${manual ? sql`` : sql`and exists (select 1 from app_ai_settings where app_id = ${app} and ${rate})`}
+      on conflict (app_id) do update
+        set (quota_at, quota_issue_ids) = (
+          select sampled.at, prior.ids || array(
+            select c.id from candidates c
+             where not (c.id = any(prior.ids))
+             order by c.position
+             limit (case when app_ai_settings.daily_limit is not null
+                         then greatest(app_ai_settings.daily_limit - cardinality(prior.ids), 0) end)
+          )
+            from (select greatest(clock_timestamp(), app_ai_settings.quota_at) as at) sampled
+            cross join lateral (
+              select ${quotaIssuesAt(app, sql`sampled.at`)} as ids
+            ) prior
+        )
+      where ${rate}
+      returning quota_at, quota_issue_ids
+    ), admitted as (
+      select c.id, q.quota_at
+        from candidates c cross join quota q
+       where c.id = any(q.quota_issue_ids)
+    ), claimed as (
+      insert into issue_suggestions (issue_id, created_at)
+      select id, quota_at from admitted
+      on conflict (issue_id) ${manual
+        ? sql`do update set text = null, model = null, failed = false,
+                    generation_id = uuidv7(), created_at = excluded.created_at
+                 where issue_suggestions.text is not null or issue_suggestions.failed`
+        : sql`do nothing`}
+      returning issue_id, generation_id
+    ), queued as (
+      insert into jobs (id, name, payload)
+      select generation_id, 'issue.suggest', jsonb_build_object('appId', ${app}, 'issueId', issue_id)
+        from claimed
+    )
+    ${manual
+      ? sql`select case
+          when not exists (select 1 from scope) then 404
+          when not (select writable from scope) then 403
+          when not ${request.enabled}::boolean then 503
+          when not exists (select 1 from target) then 404
+          when exists (select 1 from target where pending) or exists (select 1 from admitted) then 202
+          else 429
+        end as result`
+      : sql`select count(*)::int as result from claimed`}
+  `);
+  return row!.result;
+}
 
 type SuggestionClaim = { id: string; attempts: number };
 
@@ -43,182 +136,13 @@ export const issueSuggestionDAO = {
       ))
       .then(([row]) => row),
 
-  claim: (
-    issueId: string,
-    appId: string,
-  ): Promise<{ found: boolean; claimed: boolean }> =>
-    db.transaction(async (tx) => {
-      // Take the app lock before the count so the next statement sees
-      // any claims committed by the previous lock holder.
-      const [app] = await tx
-        .select({ id: activeApps.id })
-        .from(activeApps)
-        .where(eq(activeApps.id, appId))
-        .for("no key update");
-      if (!app) return { found: false, claimed: false };
-      const used = tx.$with("used").as(
-        tx
-          .select({ n: sql<number>`count(*)::int`.as("n") })
-          .from(issueSuggestions)
-          .innerJoin(issues, eq(issues.id, issueSuggestions.issueId))
-          .where(
-            and(
-              eq(issues.appId, appId),
-              gte(issueSuggestions.createdAt, midnight),
-              ne(issueSuggestions.issueId, issueId),
-            ),
-          ),
-      );
-      const target = tx.$with("target").as(
-        tx
-          .select({
-            id: sql<string>`${issues.id}`.as("id"),
-            allowed:
-              sql<boolean>`(${appAiSettings.dailyLimit} is null or ${used.n} < ${appAiSettings.dailyLimit} or (${issueSuggestions.issueId} is not null and ${issueSuggestions.text} is null and not ${issueSuggestions.failed}))`.as(
-                "allowed",
-              ),
-          })
-          .from(issues)
-          .leftJoin(appAiSettings, eq(appAiSettings.appId, issues.appId))
-          .leftJoin(issueSuggestions, eq(issueSuggestions.issueId, issues.id))
-          .crossJoin(used)
-          .where(and(eq(issues.id, issueId), eq(issues.appId, appId))),
-      );
-      const claimed = tx.$with("claimed").as(
-        tx
-          .insert(issueSuggestions)
-          .select(
-            tx
-              .select({
-                issueId: sql<string>`${target.id}`.as("issue_id"),
-                text: sql<string | null>`null::text`.as("text"),
-                model: sql<string | null>`null::text`.as("model"),
-                createdAt: sql<string>`statement_timestamp()`.as("created_at"),
-              })
-              .from(target)
-              .where(sql`${target.allowed}`),
-          )
-          .onConflictDoUpdate({
-            target: issueSuggestions.issueId,
-            set: {
-              text: null, model: null, failed: false,
-              generationId: sql`uuidv7()`, createdAt: sql`statement_timestamp()`,
-            },
-            setWhere: sql`${issueSuggestions.text} is not null or ${issueSuggestions.failed}`,
-          })
-          .returning({
-            issueId: sql<string>`${issueSuggestions.issueId}`.as("issue_id"),
-            generationId: sql<string>`${issueSuggestions.generationId}`.as("generation_id"),
-          }),
-      );
-      const queued = tx.$with("queued").as(
-        tx.insert(jobs).select(
-          tx
-            .select({
-              id: sql<string>`${claimed.generationId}`.as("id"),
-              name: sql<JobName>`'issue.suggest'`.as("name"),
-              payload: sql<IssueSuggest>`jsonb_build_object('appId', ${appId}::uuid, 'issueId', ${claimed.issueId})`.as(
-                "payload",
-              ),
-            })
-            .from(claimed),
-        ),
-      );
-      const [row] = await tx
-        .with(used, target, claimed, queued)
-        .select({ claimed: target.allowed })
-        .from(target);
-      return { found: row !== undefined, claimed: row?.claimed ?? false };
-    }),
+  claim: (issueId: string, appId: string, user: ClaimUser, enabled: boolean) =>
+    claimSuggestions(appId, { issueId, user, enabled }) as Promise<ClaimStatus>,
 
-  claimAuto: (appId: string, minRate: number, fingerprints: string[]): Promise<number> =>
-    db.transaction(async (tx) => {
-      if (fingerprints.length === 0) return 0;
-      const [app] = await tx
-        .select({ id: activeApps.id })
-        .from(activeApps)
-        .where(eq(activeApps.id, appId))
-        .for("no key update");
-      if (!app) return 0;
-      const used = tx.$with("used").as(
-        tx
-          .select({ n: sql<number>`count(*)::int`.as("n") })
-          .from(issueSuggestions)
-          .innerJoin(issues, eq(issues.id, issueSuggestions.issueId))
-          .where(
-            and(eq(issues.appId, appId), gte(issueSuggestions.createdAt, midnight)),
-          ),
-      );
-      const listed = sql`(select jsonb_array_elements_text(${JSON.stringify(fingerprints)}::text::jsonb))`;
-      const candidates = tx.$with("candidates").as(
-        tx
-          .select({
-            id: sql<string>`${issues.id}`.as("id"),
-            rank: sql<number>`row_number() over (order by array_position(array${listed}, ${issues.fingerprint}))`.as(
-              "rank",
-            ),
-          })
-          .from(issues)
-          .where(
-            and(
-              eq(issues.appId, appId),
-              eq(issues.status, "unresolved"),
-              inArray(issues.fingerprint, listed),
-              notExists(
-                tx
-                  .select({ one: sql`1` })
-                  .from(issueSuggestions)
-                  .where(eq(issueSuggestions.issueId, issues.id)),
-              ),
-            ),
-          ),
-      );
-      const claimed = tx.$with("claimed").as(
-        tx
-          .insert(issueSuggestions)
-          .select(
-            tx
-              .select({
-                issueId: sql<string>`${candidates.id}`.as("issue_id"),
-                text: sql<string | null>`null::text`.as("text"),
-                model: sql<string | null>`null::text`.as("model"),
-                createdAt: sql<string>`statement_timestamp()`.as("created_at"),
-              })
-              .from(candidates)
-              .where(
-                sql`${candidates.rank} <= (
-                  select greatest(${appAiSettings.dailyLimit} - (select n from used), 0)
-                    from ${appAiSettings}
-                   where ${appAiSettings.appId} = ${appId}::uuid
-                     and ${appAiSettings.autoMinRate} = ${minRate}::real
-                )`,
-              ),
-          )
-          .onConflictDoNothing()
-          .returning({
-            issueId: sql<string>`${issueSuggestions.issueId}`.as("issue_id"),
-            generationId: sql<string>`${issueSuggestions.generationId}`.as("generation_id"),
-          }),
-      );
-      const queued = tx.$with("queued").as(
-        tx.insert(jobs).select(
-          tx
-            .select({
-              id: sql<string>`${claimed.generationId}`.as("id"),
-              name: sql<JobName>`'issue.suggest'`.as("name"),
-              payload: sql<IssueSuggest>`jsonb_build_object('appId', ${appId}::uuid, 'issueId', ${claimed.issueId})`.as(
-                "payload",
-              ),
-            })
-            .from(claimed),
-        ),
-      );
-      const [row] = await tx
-        .with(used, candidates, claimed, queued)
-        .select({ n: sql<number>`count(*)::int` })
-        .from(claimed);
-      return row!.n;
-    }),
+  claimAuto: (appId: string, minRate: number, fingerprints: string[]) =>
+    fingerprints.length > 0
+      ? claimSuggestions(appId, { minRate, fingerprints })
+      : Promise.resolve(0),
 
   fill: (issueId: string, text: string, model: string, job: SuggestionClaim): Promise<void> =>
     db.update(issueSuggestions)

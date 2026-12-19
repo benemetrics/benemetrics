@@ -332,7 +332,9 @@ through from the environment. For Helm, use the backend and consumer
 
 On upgrade, enable AI after all consumers support the `issue.suggest` job.
 An older consumer can claim the job and spend its retry attempts before a
-current consumer can run it.
+current consumer can run it. When upgrading from suggestion-row accounting
+to daily quota reservations, finish rolling out the API before enabling
+AI there. This keeps all suggestion claims on the same accounting path.
 
 The daily limit and rate threshold are set per app in the AI tab. See
 [AI fix suggestions](issue-ai-suggestion.md).

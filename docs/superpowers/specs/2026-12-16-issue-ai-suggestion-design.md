@@ -76,9 +76,9 @@ Admins with write access to the app can save the settings.
 cascade), `text` (null while pending), `model`, `failed`, `generation_id`, `created_at`. Migration through
 `bunx drizzle-kit generate`. Postgres is the source of truth. No Redis in
 front: it is one primary-key lookup, and a miss is never cached anyway. The
-budget is the count of the app's rows created today; no separate counter. Regenerating an
-issue replaces its row, so repeated regenerations of the same issue in a day
-count once (accepted looseness).
+app settings row stores the IDs reserved on the current UTC day. A
+conditional upsert admits new IDs up to the daily limit. Regenerating an
+issue on the same UTC day reuses its reservation.
 
 **Routes** (app-scoped authenticated routes):
 
@@ -108,10 +108,10 @@ apps with an automatic rate and a remaining budget when AI is enabled.
 
 1. One ClickHouse query returns the app's issues whose rate over the last 15
    minutes meets the rate, busiest first.
-2. The claim transaction locks the app row before reading the day’s usage.
-   Its write statement claims unresolved issues without suggestion records
-   up to the remaining limit and queues their jobs atomically. ClickHouse
-   supplies the error or fatal level filter.
+2. A single Postgres statement updates the app quota, claims unresolved
+   issues without suggestion records, and queues their jobs. The manual
+   POST uses the same quota and checks app access in its claim statement.
+   ClickHouse supplies the error or fatal level filter for automatic claims.
 3. The job worker (the consumer process) loads the event, calls the AI and
    fills the row. A failure retries with the queue's backoff, so the sweeper
    never waits on an AI call and a slow or down endpoint cannot delay alerts.

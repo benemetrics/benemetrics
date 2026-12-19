@@ -1,4 +1,4 @@
-import { Elysia } from "elysia";
+import { Elysia, NotFound } from "elysia";
 import type { Observability } from "./observability";
 import { publicRoutes } from "./routes/public";
 
@@ -14,7 +14,8 @@ export function isTraced(request: Request): boolean {
   return (
     pathname.startsWith("/api/") &&
     !publicPatterns.some(
-      ({ method, pattern }) => (method === "ALL" || method === request.method) && pattern.test({ pathname }),
+      ({ method, pattern }) =>
+        (method === "ALL" || method === request.method) && pattern.test({ pathname }),
     )
   );
 }
@@ -24,21 +25,24 @@ export function requestTracing(observability: Observability) {
   if (!observability.enabled) return plugin;
   const named = new WeakSet<Request>();
   return plugin
-    .wrap((fn: any) => (request: Request) =>
-      isTraced(request)
-        ? observability.traceRequest(request, async () => {
-            const response = await fn(request);
-            if (!named.has(request)) observability.nameRequest(`${request.method} /api/*`);
-            return response;
-          })
-        : fn(request),
+    .wrap(
+      (handle) => (request, ...rest) =>
+        isTraced(request)
+          ? observability.traceRequest(request, async () => {
+              const response = await handle(request, ...rest);
+              if (!named.has(request)) observability.nameRequest(`${request.method} /api/*`);
+              return response;
+            })
+          : handle(request, ...rest),
     )
-    .onAfterHandle({ as: "global" }, ({ request, route }) => {
+    .onAfterHandle("global", ({ request, route }) => {
       named.add(request);
       observability.nameRequest(`${request.method} ${route}`);
     })
-    .onError({ as: "global" }, ({ request, route, code }) => {
+    .onError("global", ({ request, route, error }) => {
       named.add(request);
-      observability.nameRequest(`${request.method} ${code === "NOT_FOUND" ? "/api/*" : route}`);
+      observability.nameRequest(
+        `${request.method} ${error instanceof NotFound ? "/api/*" : route}`,
+      );
     });
 }

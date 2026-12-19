@@ -180,18 +180,18 @@ describe("Issue filter mapping", () => {
       tags: ["browser:chrome"],
       types: ["error"],
       excludedText: ["TypeError"],
-      timesSeenMin: 6,
+      timesSeenMin: "6",
     });
   });
 
   it("normalizes timesSeen to a range", () => {
-    expect(parseIssueFilters("timesSeen:>5").timesSeenMin).toBe(6);
-    expect(parseIssueFilters("timesSeen:>=5").timesSeenMin).toBe(5);
-    expect(parseIssueFilters("timesSeen:<5").timesSeenMax).toBe(4);
-    expect(parseIssueFilters("timesSeen:<=5").timesSeenMax).toBe(5);
+    expect(parseIssueFilters("timesSeen:>5").timesSeenMin).toBe("6");
+    expect(parseIssueFilters("timesSeen:>=5").timesSeenMin).toBe("5");
+    expect(parseIssueFilters("timesSeen:<5").timesSeenMax).toBe("4");
+    expect(parseIssueFilters("timesSeen:<=5").timesSeenMax).toBe("5");
     expect(parseIssueFilters("timesSeen:5")).toMatchObject({
-      timesSeenMin: 5,
-      timesSeenMax: 5,
+      timesSeenMin: "5",
+      timesSeenMax: "5",
     });
   });
 

@@ -1,4 +1,4 @@
-import { Elysia, status, ElysiaCustomStatusResponse } from "elysia";
+import { Elysia, status, ElysiaStatus } from "elysia";
 import { type as arktype } from "arktype";
 import { metricsDAO } from "clickhouse";
 import type { AppScoped } from "./apps";
@@ -45,14 +45,9 @@ export function autoStepSeconds(windowMs: number): number {
   return 3600;
 }
 
-function resolveRange(
-  query: { from?: string; to?: string },
-  defaultWindowMs = 6 * 60 * 60 * 1000,
-) {
+function resolveRange(query: { from?: string; to?: string }, defaultWindowMs = 6 * 60 * 60 * 1000) {
   const to = query.to ? new Date(query.to) : new Date();
-  const from = query.from
-    ? new Date(query.from)
-    : new Date(to.getTime() - defaultWindowMs);
+  const from = query.from ? new Date(query.from) : new Date(to.getTime() - defaultWindowMs);
   if (from.getTime() > to.getTime()) {
     return status(400, { error: '"from" must not be after "to"' });
   }
@@ -70,14 +65,21 @@ const readQuery = {
   to: "string.date.iso?",
 } as const;
 
-export const metricsRoutes = new Elysia<"/metrics", AppScoped>({
+export const metricsRoutes = new Elysia<"/metrics", "local", AppScoped>({
   prefix: "/metrics",
 })
   .get(
     "/series",
+    {
+      query: arktype({
+        ...readQuery,
+        stepSeconds: "string.integer.parse?",
+        top: "string.integer.parse?",
+      }),
+    },
     async ({ query, app }) => {
       const range = resolveRange(query);
-      if (range instanceof ElysiaCustomStatusResponse) return range;
+      if (range instanceof ElysiaStatus) return range;
       const { from, to, windowMs } = range;
       const stepSeconds = query.stepSeconds ?? autoStepSeconds(windowMs);
       if (stepSeconds < 1 || stepSeconds > MAX_STEP_SECONDS)
@@ -108,19 +110,22 @@ export const metricsRoutes = new Elysia<"/metrics", AppScoped>({
         }),
       };
     },
-    {
-      query: arktype({
-        ...readQuery,
-        stepSeconds: "string.integer.parse?",
-        top: "string.integer.parse?",
-      }),
-    },
   )
   .get(
     "/stats",
+    {
+      query: arktype({
+        metric: "0 < string <= 200",
+        "dimension?": arktype("string | string[]")
+          .pipe((dimension) => (typeof dimension === "string" ? dimension : dimension.join(",")))
+          .to("string <= 200"),
+        from: "string.date.iso?",
+        to: "string.date.iso?",
+      }),
+    },
     async ({ query, app }) => {
       const range = resolveRange(query);
-      if (range instanceof ElysiaCustomStatusResponse) return range;
+      if (range instanceof ElysiaStatus) return range;
       if (range.windowMs > MAX_STATS_WINDOW_MS)
         return status(400, { error: "The window must not exceed 7 days" });
       return {
@@ -137,24 +142,18 @@ export const metricsRoutes = new Elysia<"/metrics", AppScoped>({
           })) ?? null,
       };
     },
-    {
-      query: arktype({
-        metric: "0 < string <= 200",
-        "dimension?": arktype("string | string[]")
-          .pipe((dimension) =>
-            typeof dimension === "string" ? dimension : dimension.join(","),
-          )
-          .to("string <= 200"),
-        from: "string.date.iso?",
-        to: "string.date.iso?",
-      }),
-    },
   )
   .get(
     "/breakdown",
+    {
+      query: arktype({
+        ...readQuery,
+        limit: "string.integer.parse?",
+      }),
+    },
     async ({ query, app }) => {
       const range = resolveRange(query);
-      if (range instanceof ElysiaCustomStatusResponse) return range;
+      if (range instanceof ElysiaStatus) return range;
       const { from, to } = range;
       const limit = query.limit ?? 10;
       if (limit < 1 || limit > MAX_BREAKDOWN_LIMIT)
@@ -171,11 +170,5 @@ export const metricsRoutes = new Elysia<"/metrics", AppScoped>({
         limit,
       });
       return { data };
-    },
-    {
-      query: arktype({
-        ...readQuery,
-        limit: "string.integer.parse?",
-      }),
     },
   );

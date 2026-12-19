@@ -10,7 +10,7 @@ const PAGE_SIZE = 50;
 async function jobsPage(cursor: string, signal?: AbortSignal) {
   const jobs = await call(
     client.api.jobs.get({
-      query: { limit: PAGE_SIZE, ...(cursor && { cursor }) },
+      query: { limit: String(PAGE_SIZE), ...(cursor && { cursor }) },
       ...abortable(signal),
     }),
   );

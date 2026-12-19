@@ -7,7 +7,7 @@ const PAGE_SIZE = 50;
 async function deadEventsPage(cursor: number | undefined, signal?: AbortSignal) {
   const events = await call(
     client.api["dead-events"].get({
-      query: { limit: PAGE_SIZE, ...(cursor && { cursor }) },
+      query: { limit: String(PAGE_SIZE), ...(cursor && { cursor: String(cursor) }) },
       ...abortable(signal),
     }),
   );

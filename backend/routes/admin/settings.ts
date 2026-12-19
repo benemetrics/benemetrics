@@ -11,12 +11,14 @@ export const settingsRoutes = new Elysia({ prefix: "/settings" })
   }))
   .put(
     "/events-ttl",
+    {
+      body: arktype({
+        amount: "number",
+        unit: "'day' | 'week' | 'month' | 'year'",
+      }),
+    },
     async ({ body }) => {
-      if (
-        !Number.isInteger(body.amount) ||
-        body.amount < 0 ||
-        body.amount > MAX_AMOUNT
-      ) {
+      if (!Number.isInteger(body.amount) || body.amount < 0 || body.amount > MAX_AMOUNT) {
         return status(400, {
           error: `"amount" must be an integer between 0 and ${MAX_AMOUNT}`,
         });
@@ -26,11 +28,5 @@ export const settingsRoutes = new Elysia({ prefix: "/settings" })
       // failure is reported so the UI can warn without failing the save.
       const events = await retentionDAO.set(body.amount, unit);
       return { events, s3Error: (await setBucketTtl(body.amount, unit)).error };
-    },
-    {
-      body: arktype({
-        amount: "number",
-        unit: "'day' | 'week' | 'month' | 'year'",
-      }),
     },
   );

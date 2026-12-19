@@ -216,7 +216,8 @@ export function parseIssueFilters(input: string): IssueFilter {
   const filter: IssueFilter = {};
   const terms = parseIssueQuery(input);
 
-  const add = <T>(list: T[] | undefined, ...values: T[]): T[] => [...(list ?? []), ...values];
+  const add = <T>(list: T | T[] | undefined, value: T): T[] =>
+    list === undefined ? [value] : [...(Array.isArray(list) ? list : [list]), value];
 
   for (const term of terms) {
     switch (term.kind) {
@@ -255,13 +256,13 @@ export function parseIssueFilters(input: string): IssueFilter {
         break;
       case "timesSeen": {
         const { operator, value } = term;
-        if (operator === ">") filter.timesSeenMin = value + 1;
-        else if (operator === ">=") filter.timesSeenMin = value;
-        else if (operator === "<") filter.timesSeenMax = value - 1;
-        else if (operator === "<=") filter.timesSeenMax = value;
+        if (operator === ">") filter.timesSeenMin = String(value + 1);
+        else if (operator === ">=") filter.timesSeenMin = String(value);
+        else if (operator === "<") filter.timesSeenMax = String(value - 1);
+        else if (operator === "<=") filter.timesSeenMax = String(value);
         else {
-          filter.timesSeenMin = value;
-          filter.timesSeenMax = value;
+          filter.timesSeenMin = String(value);
+          filter.timesSeenMax = String(value);
         }
         break;
       }

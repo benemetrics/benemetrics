@@ -2,6 +2,9 @@
 
 Elysia renders the requested React route to an HTML stream. Data shown in the
 application still loads from its API routes in the browser after hydration.
+The server renders deep links when Elysia finds no matching route. API and
+asset URLs keep their JSON 404 responses. HEAD requests for pages return the
+page headers without rendering React.
 The browser calls them through an Eden client typed from the backend's `App`
 type (`frontend/src/lib/client.ts`), so the types of every response, query and
 body come from the routes themselves; the frontend declares no copies. A

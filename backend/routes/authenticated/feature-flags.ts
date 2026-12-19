@@ -17,7 +17,7 @@ import {
   resolveSegments,
 } from "../../domain/flag-validation";
 import { computeResults, computeWinners } from "../../domain/flag-stats";
-import { assertFound, idCursorQuery } from "../../domain/route-schemas";
+import { collectRepeatedQuery, assertFound, idCursorQuery } from "../../domain/route-schemas";
 import {
   evaluateFlag,
   flagConfig,
@@ -29,18 +29,11 @@ import {
 // Bun's non-configurable router params.
 const idParams = arktype({ "+": "ignore", id: "string.uuid" });
 
-export const segmentRoutes = new Elysia<
-  "/feature-flags/segments",
-  ProjectScoped
->({ prefix: "/feature-flags/segments" })
+export const segmentRoutes = new Elysia<"/feature-flags/segments", "local", ProjectScoped>({
+  prefix: "/feature-flags/segments",
+})
   .post(
     "/",
-    async ({ body, project }) => {
-      assertTargetingRules(body.rules);
-      const segment = await assertFound(segmentDAO.create({ ...body, projectId: project.id }));
-      await forget(keys.flags(project.id));
-      return segment;
-    },
     {
       body: arktype({
         name: "string >= 1",
@@ -49,19 +42,23 @@ export const segmentRoutes = new Elysia<
         rules: targetingRuleSchema.array(),
       }),
     },
+    async ({ body, project }) => {
+      assertTargetingRules(body.rules);
+      const segment = await assertFound(segmentDAO.create({ ...body, projectId: project.id }));
+      await forget(keys.flags(project.id));
+      return segment;
+    },
   )
-  .get(
-    "/",
-    ({ query, project }) =>
-      segmentDAO.list({
-        projectId: project.id,
-        cursor: query.cursor,
-        limit: query.limit,
-      }),
-    { query: idCursorQuery },
+  .get("/", { query: idCursorQuery }, ({ query, project }) =>
+    segmentDAO.list({
+      projectId: project.id,
+      cursor: query.cursor,
+      limit: query.limit,
+    }),
   )
   .get(
     "/:id/flags",
+    { params: idParams, query: idCursorQuery },
     ({ params: { id }, query, project }) =>
       segmentDAO.listFlags({
         segmentId: id,
@@ -69,19 +66,9 @@ export const segmentRoutes = new Elysia<
         cursor: query.cursor,
         limit: query.limit,
       }),
-    { params: idParams, query: idCursorQuery },
   )
   .patch(
     "/:id",
-    async ({ params: { id }, project, body }) => {
-      if (body.rules !== undefined) assertTargetingRules(body.rules);
-      const updated = await assertFound(
-        segmentDAO.update(id, project.id, body),
-      );
-      if (body.rules !== undefined || body.match !== undefined)
-        await publishFlagChange(project.id);
-      return updated;
-    },
     {
       params: idParams,
       body: arktype({
@@ -91,15 +78,16 @@ export const segmentRoutes = new Elysia<
         rules: targetingRuleSchema.array().optional(),
       }),
     },
-  )
-  .delete(
-    "/:id",
-    async ({ params: { id }, project }) => {
-      if (await segmentDAO.delete(id, project.id))
-        await publishFlagChange(project.id);
+    async ({ params: { id }, project, body }) => {
+      if (body.rules !== undefined) assertTargetingRules(body.rules);
+      const updated = await assertFound(segmentDAO.update(id, project.id, body));
+      if (body.rules !== undefined || body.match !== undefined) await publishFlagChange(project.id);
+      return updated;
     },
-    { params: idParams },
-  );
+  )
+  .delete("/:id", { params: idParams }, async ({ params: { id }, project }) => {
+    if (await segmentDAO.delete(id, project.id)) await publishFlagChange(project.id);
+  });
 
 const variantsSchema = flagVariantSchema.array().optional();
 
@@ -113,16 +101,27 @@ const removedFields = {
 } as const;
 
 function badInput(error: unknown): never {
-  if (error instanceof FlagInputError)
-    throw status(400, { error: error.message });
+  if (error instanceof FlagInputError) throw status(400, { error: error.message });
   throw error;
 }
 
-export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
+export const featureFlagRoutes = new Elysia<"/feature-flags", "local", ProjectScoped>({
   prefix: "/feature-flags",
 })
   .post(
     "/",
+    {
+      body: arktype({
+        key: /^[^\s/]+$/,
+        description: "string?",
+        type: flagTypeSchema,
+        value: "string | number | boolean",
+        variants: variantsSchema,
+        segments: "string.uuid[] <= 200?",
+        primaryMetric: "string >= 1?",
+        ...removedFields,
+      }),
+    },
     async ({ body, project }) => {
       const variants = body.variants ?? [];
       assertVariants(variants, body.type);
@@ -140,30 +139,9 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
       await publishFlagChange(project.id);
       return created;
     },
-    {
-      body: arktype({
-        key: /^[^\s/]+$/,
-        description: "string?",
-        type: flagTypeSchema,
-        value: "string | number | boolean",
-        variants: variantsSchema,
-        segments: "string.uuid[] <= 200?",
-        primaryMetric: "string >= 1?",
-        ...removedFields,
-      }),
-    },
   )
   .get(
     "/",
-    ({ query, project }) =>
-      featureFlagDAO.list({
-        cursor: query.cursor,
-        limit: query.limit,
-        status: query.status,
-        type: query.type,
-        search: query.search,
-        projectId: project.id,
-      }),
     {
       query: arktype({
         cursor: "string.uuid?",
@@ -173,30 +151,48 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
         search: "string?",
       }),
     },
+    ({ query, project }) =>
+      featureFlagDAO.list({
+        cursor: query.cursor,
+        limit: query.limit,
+        status: query.status,
+        type: query.type,
+        search: query.search,
+        projectId: project.id,
+      }),
   )
   .get("/counts", ({ project }) => featureFlagDAO.countByStatus(project.id))
   .get(
     "/winners",
-    async ({ query, project }) =>
-      computeWinners(await featureFlagDAO.findByIds(query.ids, project.id)),
     {
+      transform: collectRepeatedQuery,
       query: arktype({
         ids: arktype("string.uuid | string.uuid[]")
           .pipe((ids) => (Array.isArray(ids) ? ids : [ids]))
           .to("string.uuid[] <= 50"),
       }),
     },
+    async ({ query, project }) =>
+      computeWinners(await featureFlagDAO.findByIds(query.ids, project.id)),
   )
   .group("/:id", { params: idParams }, (group) =>
     group
-      .get("/segments", ({ params: { id }, project }) =>
-        segmentDAO.listForFlag(id, project.id),
-      )
+      .get("/segments", ({ params: { id }, project }) => segmentDAO.listForFlag(id, project.id))
       .patch(
         "/",
+        {
+          body: arktype({
+            type: flagTypeSchema,
+            description: "string?",
+            value: "(string | number | boolean)?",
+            variants: variantsSchema,
+            segments: "string.uuid[] <= 200?",
+            primaryMetric: "string >= 1?",
+            ...removedFields,
+          }),
+        },
         async ({ params: { id }, project, body }) => {
-          if (body.variants !== undefined)
-            assertVariants(body.variants, body.type);
+          if (body.variants !== undefined) assertVariants(body.variants, body.type);
           if (body.value !== undefined) assertValue(body.type, body.value);
           const { value, ...rest } = body;
           const updated = await assertFound(
@@ -210,34 +206,20 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
           await publishFlagChange(project.id);
           return updated;
         },
-        {
-          body: arktype({
-            type: flagTypeSchema,
-            description: "string?",
-            value: "(string | number | boolean)?",
-            variants: variantsSchema,
-            segments: "string.uuid[] <= 200?",
-            primaryMetric: "string >= 1?",
-            ...removedFields,
-          }),
-        },
       )
       .post(
         "/status",
-        async ({ params: { id }, project, body }) => {
-          const { flag } = await assertFound(
-            featureFlagDAO.setStatus(id, project.id, body.status),
-          );
-          if (!flag)
-            throw status(400, { error: "Archived flags cannot change status" });
-          await publishFlagChange(project.id);
-          return flag;
-        },
         {
           body: arktype({ status: flagStatusSchema }),
         },
+        async ({ params: { id }, project, body }) => {
+          const { flag } = await assertFound(featureFlagDAO.setStatus(id, project.id, body.status));
+          if (!flag) throw status(400, { error: "Archived flags cannot change status" });
+          await publishFlagChange(project.id);
+          return flag;
+        },
       )
-      .resolve(async ({ params: { id }, project }) => ({
+      .derive(async ({ params: { id }, project }) => ({
         flag: await assertFound(featureFlagDAO.findById(id, project.id)),
       }))
       .get("/results", ({ flag }) => computeResults(flag))
@@ -245,9 +227,17 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
       // ignored. It never logs an exposure.
       .post(
         "/dry-run",
+        {
+          body: arktype({
+            targetingKey: "string?",
+            context: "Record<string, unknown>?",
+            variants: variantsSchema,
+            segments: "string.uuid[] <= 200?",
+            ...removedFields,
+          }),
+        },
         async ({ flag, body }) => {
-          if (body.variants !== undefined)
-            assertVariants(body.variants, flag.type);
+          if (body.variants !== undefined) assertVariants(body.variants, flag.type);
           const targetingKey = body.targetingKey ?? "";
           const segments =
             body.segments !== undefined
@@ -275,15 +265,6 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
             reason: result.reason,
           };
         },
-        {
-          body: arktype({
-            targetingKey: "string?",
-            context: "Record<string, unknown>?",
-            variants: variantsSchema,
-            segments: "string.uuid[] <= 200?",
-            ...removedFields,
-          }),
-        },
       )
       .post("/promote", async ({ flag, body }) => {
         const rawKey = (body as { key?: unknown } | undefined)?.key;
@@ -298,8 +279,7 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
         const noWinner = status(400, {
           error: "No significant winner to promote yet",
         });
-        if (!results.variants.find((v) => v.key === winnerKey)?.isSignificant)
-          throw noWinner;
+        if (!results.variants.find((v) => v.key === winnerKey)?.isSignificant) throw noWinner;
         const updated = await assertFound(
           featureFlagDAO.updateMerged(flag.id, flag.projectId, (current) => {
             if (
@@ -332,16 +312,15 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
   )
   .delete(
     "/:id",
+    {
+      params: idParams,
+    },
     async ({ params: { id }, project }) => {
       const result = await featureFlagDAO.delete(id, project.id);
       if (!result) return;
       // Removing a served flag would make SDKs get FLAG_NOT_FOUND; live
       // flags are retired by archiving.
-      if (!result.deleted)
-        throw status(400, { error: "Only draft flags can be deleted" });
+      if (!result.deleted) throw status(400, { error: "Only draft flags can be deleted" });
       await publishFlagChange(project.id);
-    },
-    {
-      params: idParams,
     },
   );

@@ -4,16 +4,11 @@ import { appQueryKeyDAO } from "db/dao/app-query-keys";
 import { forget, keys } from "../../cache";
 import type { Admin } from ".";
 
-export const adminAppQueryKeyRoutes = new Elysia<
-  "/apps/:appId/query-key",
-  Admin
->({ prefix: "/apps/:appId/query-key" })
-  .guard({ params: arktype({ appId: "string.uuid" }) })
-  .get(
-    "",
-    async ({ params: { appId } }) =>
-      (await appQueryKeyDAO.find(appId)) ?? status(404, ""),
-  )
+export const adminAppQueryKeyRoutes = new Elysia<"/apps/:appId/query-key", "local", Admin>({
+  prefix: "/apps/:appId/query-key",
+})
+  .guard({ schema: "merge", params: arktype({ appId: "string.uuid" }) })
+  .get("", async ({ params: { appId } }) => (await appQueryKeyDAO.find(appId)) ?? status(404, ""))
   .post("/rotate", async ({ params: { appId } }) => {
     const rotated = await appQueryKeyDAO.rotate(appId);
     if (!rotated) return status(404, "");

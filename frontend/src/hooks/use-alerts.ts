@@ -11,7 +11,7 @@ const PAGE_SIZE = 50;
 async function rulesPage(appId: string, cursor: string, signal?: AbortSignal) {
   const rules = await call(
     client.api.apps({ appId }).rules.get({
-      query: { limit: PAGE_SIZE, ...(cursor && { cursor }) },
+      query: { limit: String(PAGE_SIZE), ...(cursor && { cursor }) },
       ...abortable(signal),
     }),
   );
@@ -48,7 +48,7 @@ export function useMeasurements(appId: string, prefix: string, enabled: boolean)
     (signal) =>
       call(
         client.api.apps({ appId }).measurements.get({
-          query: { q: prefix, limit: 50 },
+          query: { q: prefix, limit: "50" },
           ...abortable(signal),
         }),
       ),

@@ -10,12 +10,11 @@ import { alertConnectionOptionRoutes } from "./alert-connections";
 export type Authenticated<R = {}> = {
   decorator: {};
   store: {};
-  derive: {};
-  resolve: { access: Access; keyed: boolean } & R;
+  derive: { access: Access; keyed: boolean } & R;
 };
 
 export const authenticatedRoutes = new Elysia({ name: "authenticated-routes" })
-  .resolve(async ({ request }) => {
+  .derive(async ({ request }) => {
     const scope = await keyScope(request);
     const access: Access = scope
       ? {

@@ -108,7 +108,7 @@ function ProjectCard({ p }: { p: ProjectCounts }) {
   const events = useProjectEvents(p.id);
   const apps = useResource(
     (signal) =>
-      call(client.api.projects({ projectId: p.id }).apps.get({ query: { limit: 8 }, ...abortable(signal) })),
+      call(client.api.projects({ projectId: p.id }).apps.get({ query: { limit: "8" }, ...abortable(signal) })),
     [p.id],
     // A project without apps has no names to load.
     { enabled: p.appCount > 0, fallbackError: "Failed to load the apps." },

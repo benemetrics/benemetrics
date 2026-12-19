@@ -88,7 +88,7 @@ const server = new Elysia()
   .get("/boom", () => {
     throw new Error("x");
   })
-  .get("/validated", () => "ok", { query: t.Object({ a: t.String() }) });
+  .get("/validated", { query: t.Object({ a: t.String() }) }, () => "ok");
 
 it("reports a 500 once", async () => {
   const report = spyOn(observability, "report");
@@ -128,19 +128,22 @@ it("keeps concurrent requests apart: each is named by its own route and holds it
   expect(listener.transactions().filter((transaction) => transaction.name === "GET /api/fast/:id")).toHaveLength(2);
 });
 
-it("names a request a hook answered before its handler under the unmatched bucket, never by its URL", async () => {
+it("names a request a hook answered before its handler by the matched pattern", async () => {
   const listener = startCaptureListener();
   listeners.push(listener);
   const obs = createObservability(listener.dsn);
   const app = new Elysia()
     .use(requestTracing(obs))
     .guard({}, (scope) =>
-      scope.resolve(({ request }) => (request.url.includes("denied") ? status(404, "") : {})).get("/api/things/:id", () => "ok"),
+      scope.derive(({ request }) => (request.url.includes("denied") ? status(404, "") : {})).get("/api/things/:id", () => "ok"),
     );
 
   await app.handle(get("/api/things/denied-1"));
   await app.handle(get("/api/things/denied-2"));
   await obs.flush();
 
-  expect(listener.transactions().map((transaction) => transaction.name)).toEqual(["GET /api/*", "GET /api/*"]);
+  expect(listener.transactions().map((transaction) => transaction.name)).toEqual([
+    "GET /api/things/:id",
+    "GET /api/things/:id",
+  ]);
 });

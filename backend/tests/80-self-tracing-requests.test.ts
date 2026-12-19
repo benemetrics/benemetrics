@@ -1,6 +1,6 @@
 // Request tracing against the real public routes and the real services.
 import { afterAll, expect, it } from "bun:test";
-import { Elysia, ElysiaCustomStatusResponse } from "elysia";
+import { Elysia, ElysiaStatus } from "elysia";
 import { startCaptureListener } from "../../e2e/capture-listener";
 import { createObservability } from "../observability";
 import { requestTracing } from "../request-tracing";
@@ -13,8 +13,8 @@ afterAll(() => listener.stop());
 const app = new Elysia()
   .use(requestTracing(obs))
   .onError(({ error, set }) => {
-    if (error instanceof ElysiaCustomStatusResponse) {
-      set.status = error.code;
+    if (error instanceof ElysiaStatus) {
+      set.status = error.status;
       return error.response;
     }
     obs.report(error);

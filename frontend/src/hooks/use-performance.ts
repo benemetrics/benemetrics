@@ -33,7 +33,7 @@ async function fetchBreakdown(
 ): Promise<PerfBreakdownRow[]> {
   const response = await call(
     metrics(appId).breakdown.get({
-      query: { metric, from, to, limit: 100 },
+      query: { metric, from, to, limit: "100" },
       ...abortable(signal),
     }),
   );
@@ -48,7 +48,7 @@ async function fetchTransactionSeries(
 ): Promise<SeriesPoint[]> {
   const response = await call(
     metrics(appId).series.get({
-      query: { metric: "duration", from, to, stepSeconds: 3600, top: 100 },
+      query: { metric: "duration", from, to, stepSeconds: "3600", top: "100" },
       ...abortable(signal),
     }),
   );

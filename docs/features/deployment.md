@@ -301,7 +301,7 @@ cannot be recovered.
 
 Push a tag `X.Y.Z`, or `X.Y.Z-rcN` for a release candidate, without a `v`;
 the chart's `appVersion` must be the tag. Give a release candidate's chart a
-pre-release `version` too (`1.1.1-rc1`): Helm installs a pre-release chart
+pre-release `version` too (`1.1.2-rc1`): Helm installs a pre-release chart
 only when asked for it (`--version`, or `--devel`), so a plain install never
 picks up a candidate. The image workflow then runs, in order: the test suite,
 the multi-arch image build and push (`ghcr.io/<owner>/<name>:<tag>`, and

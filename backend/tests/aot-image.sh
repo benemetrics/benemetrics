@@ -3,11 +3,12 @@ set -euo pipefail
 
 image=${1:?pass the image to test}
 network=${2:-benemetrics-test}
+nats=
 api=
 consumer=
 cleanup() {
   local status=$?
-  for container in "$api" "$consumer"; do
+  for container in "$api" "$consumer" "$nats"; do
     [[ -n "$container" ]] || continue
     if (( status != 0 )); then docker logs "$container"; fi
     docker rm -f "$container" >/dev/null
@@ -19,10 +20,15 @@ options=(
   --network "$network" --user 1000 --read-only --tmpfs /tmp
   -e DATABASE_URL=postgres://postgres:postgres@postgres-test:5432/postgres
   -e CLICKHOUSE_HOST=clickhouse -e CLICKHOUSE_NATS_PASSWORD=test
-  -e NATS_SERVERS=nats://nats:4222 -e REDIS_URL=redis://valkey:6379/15
+  -e CLICKHOUSE_DATABASE=aot_smoke -e CLICKHOUSE_NATS_URL=nats-aot:4222
+  -e NATS_SERVERS=nats://nats-aot:4222 -e REDIS_URL=redis://valkey:6379/15
   -e S3_ENDPOINT=http://rustfs:9000 -e S3_ACCESS_KEY_ID=rustfsadmin
   -e S3_SECRET_ACCESS_KEY=rustfsadmin
 )
+
+# Workqueue streams only accept one consumer per filter. Use a fresh broker
+# so the source tests' durables cannot collide with the image's durables.
+nats=$(docker run -d --network "$network" --network-alias nats-aot nats:2.15.3 -js)
 
 # Start the image the same way the chart does and check the production assets
 # without a source tree mounted into the container.

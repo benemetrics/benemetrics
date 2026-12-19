@@ -176,9 +176,7 @@ describe("issue suggest job", () => {
   });
   const load = () => {
     spyOn(issueDAO, "findById").mockResolvedValue({ fingerprint: "fp" } as never);
-    spyOn(issueEventsDAO, "list").mockResolvedValue([
-      { latest_event_id: "event-1", latest_culprit: "src/a.ts" },
-    ] as never);
+    spyOn(issueEventsDAO, "latestEnvelope").mockResolvedValue({ messageId: "envelope-1", projectId, culprit: "src/a.ts" });
     spyOn(eventsDAO, "findById").mockResolvedValue({ envelopeItems } as never);
   };
 
@@ -190,12 +188,8 @@ describe("issue suggest job", () => {
 
     await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
 
-    expect(issueEventsDAO.list).toHaveBeenCalledWith({
-      appId,
-      fingerprint: "fp",
-      limit: 1,
-    });
-    expect(eventsDAO.findById).toHaveBeenCalledWith("event-1", undefined, appId);
+    expect(issueEventsDAO.latestEnvelope).toHaveBeenCalledWith(appId, "fp");
+    expect(eventsDAO.findById).toHaveBeenCalledWith("envelope-1", projectId, appId);
     expect(complete).toHaveBeenCalledTimes(1);
     expect(complete.mock.calls[0]![1]).toContain("TypeError");
     expect(fill).toHaveBeenCalledWith(issueId, "add a null check", "m", claim());
@@ -234,11 +228,9 @@ describe("issue suggest job", () => {
     spyOn(issueDAO, "findById").mockResolvedValue(undefined);
     await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
     spyOn(issueDAO, "findById").mockResolvedValue({ fingerprint: "fp" } as never);
-    spyOn(issueEventsDAO, "list").mockResolvedValue([]);
+    spyOn(issueEventsDAO, "latestEnvelope").mockResolvedValue(undefined);
     await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
-    spyOn(issueEventsDAO, "list").mockResolvedValue([
-      { latest_event_id: "event-1", latest_culprit: "" },
-    ] as never);
+    spyOn(issueEventsDAO, "latestEnvelope").mockResolvedValue({ messageId: "envelope-1", projectId, culprit: "" });
     spyOn(eventsDAO, "findById").mockResolvedValue(undefined);
     await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
     expect(drop).toHaveBeenCalledTimes(3);

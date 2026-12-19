@@ -75,19 +75,17 @@ export const jobHandlers: JobHandlers = {
       return;
     }
     const issue = await issueDAO.findById(issueId, appId);
-    const [latest] = issue
-      ? await issueEventsDAO.list({ appId, fingerprint: issue.fingerprint, limit: 1 })
-      : [];
-    if (!latest?.latest_event_id) {
+    const latest = issue && await issueEventsDAO.latestEnvelope(appId, issue.fingerprint);
+    if (!latest?.messageId) {
       await issueSuggestionDAO.fail(issueId, job);
       return;
     }
-    const event = await eventsDAO.findById(latest.latest_event_id, undefined, appId);
+    const event = await eventsDAO.findById(latest.messageId, latest.projectId, appId);
     if (!event) {
       await issueSuggestionDAO.fail(issueId, job);
       return;
     }
-    const { system, user } = suggestionPrompt(event.envelopeItems, latest.latest_culprit);
+    const { system, user } = suggestionPrompt(event.envelopeItems, latest.culprit);
     const text = await complete(system, user);
     await issueSuggestionDAO.fill(issueId, text, model, job);
   },

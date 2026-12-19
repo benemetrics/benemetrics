@@ -53,18 +53,21 @@ export function startAlertSweeper() {
           );
         }
         if (!aiModel()) return;
+        const deadline = AbortSignal.timeout(10_000);
         for (
           let apps = await appAiSettingsDAO.listAuto();
-          apps.length > 0;
-          apps = await appAiSettingsDAO.listAuto(apps.at(-1)!.appId)
+          apps.length > 0 && !deadline.aborted;
+          apps = deadline.aborted ? [] : await appAiSettingsDAO.listAuto(apps.at(-1)!.appId)
         ) {
           const queue = apps.values();
           await Promise.all(
             Array.from({ length: concurrency }, async () => {
-              for (const app of queue)
-                await suggestBusyIssues(app).catch((err) =>
+              for (const app of queue) {
+                if (deadline.aborted) break;
+                await suggestBusyIssues(app, deadline).catch((err) =>
                   console.error(`[ai] app ${app.appId} sweep failed:`, err),
                 );
+              }
             }),
           );
         }

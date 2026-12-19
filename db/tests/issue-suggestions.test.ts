@@ -141,13 +141,13 @@ describe("issueSuggestionDAO.claimAuto", () => {
       await issueOf(app.id),
     ];
     const order = [issues[2]!, issues[0]!, issues[1]!].map((issue) => issue.fingerprint);
-    expect(await issueSuggestionDAO.claimAuto(app.id, order)).toBe(2);
+    expect(await issueSuggestionDAO.claimAuto(app.id, 1, order)).toBe(2);
     expect(await issueSuggestionDAO.find(issues[2]!.id, app.id)).toBeDefined();
     expect(await issueSuggestionDAO.find(issues[0]!.id, app.id)).toBeDefined();
     expect(await issueSuggestionDAO.find(issues[1]!.id, app.id)).toBeUndefined();
     expect(await suggestJobs(issues[2]!.id)).toHaveLength(1);
     expect(await suggestJobs(issues[1]!.id)).toHaveLength(0);
-    expect(await issueSuggestionDAO.claimAuto(app.id, order)).toBe(0);
+    expect(await issueSuggestionDAO.claimAuto(app.id, 1, order)).toBe(0);
   });
 
   it("skips resolved issues, issues that already have a row, and another app's issues", async () => {
@@ -163,7 +163,7 @@ describe("issueSuggestionDAO.claimAuto", () => {
     await issueSuggestionDAO.claim(done.id, app.id);
     const foreign = await issueOf(other.id);
     const fresh = await issueOf(app.id);
-    const claimed = await issueSuggestionDAO.claimAuto(app.id, [
+    const claimed = await issueSuggestionDAO.claimAuto(app.id, 1, [
       resolved.fingerprint,
       done.fingerprint,
       foreign.fingerprint,
@@ -178,11 +178,11 @@ describe("issueSuggestionDAO.claimAuto", () => {
   it("claims nothing for an app with no rate or no fingerprints", async () => {
     const app = await appOf();
     const issue = await issueOf(app.id);
-    expect(await issueSuggestionDAO.claimAuto(app.id, [issue.fingerprint])).toBe(0);
+    expect(await issueSuggestionDAO.claimAuto(app.id, 1, [issue.fingerprint])).toBe(0);
     await appAiSettingsDAO.set(app.id, { dailyLimit: 5, autoMinRate: null });
-    expect(await issueSuggestionDAO.claimAuto(app.id, [issue.fingerprint])).toBe(0);
+    expect(await issueSuggestionDAO.claimAuto(app.id, 1, [issue.fingerprint])).toBe(0);
     await appAiSettingsDAO.set(app.id, { dailyLimit: 5, autoMinRate: 1 });
-    expect(await issueSuggestionDAO.claimAuto(app.id, [])).toBe(0);
+    expect(await issueSuggestionDAO.claimAuto(app.id, 1, [])).toBe(0);
   });
 });
 
@@ -224,7 +224,7 @@ it("keeps a failed generation in the daily budget and allows a manual retry", as
   const [job] = await suggestJobs(a.id);
   await issueSuggestionDAO.fail(a.id, job!);
   expect(await issueSuggestionDAO.find(a.id, app.id)).toBeUndefined();
-  expect(await issueSuggestionDAO.claimAuto(app.id, [a.fingerprint, b.fingerprint])).toBe(0);
+  expect(await issueSuggestionDAO.claimAuto(app.id, 1, [a.fingerprint, b.fingerprint])).toBe(0);
   expect((await issueSuggestionDAO.claim(b.id, app.id)).claimed).toBe(false);
   expect((await issueSuggestionDAO.claim(a.id, app.id)).claimed).toBe(true);
 });
@@ -248,4 +248,13 @@ it("only lets the current job claim finish a pending suggestion", async () => {
   await issueSuggestionDAO.fail(issue.id, current);
   expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({ text: null });
   expect(await issueSuggestionDAO.find(issue.id, app.id, current.id)).toBeUndefined();
+});
+
+it("discards automatic candidates selected under an outdated rate", async () => {
+  const app = await appOf();
+  const issue = await issueOf(app.id);
+  await appAiSettingsDAO.set(app.id, { dailyLimit: 5, autoMinRate: 2 });
+  expect(await issueSuggestionDAO.claimAuto(app.id, 1, [issue.fingerprint])).toBe(0);
+  expect(await suggestJobs(issue.id)).toHaveLength(0);
+  expect(await issueSuggestionDAO.claimAuto(app.id, 2, [issue.fingerprint])).toBe(1);
 });

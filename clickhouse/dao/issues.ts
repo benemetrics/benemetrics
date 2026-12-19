@@ -197,6 +197,20 @@ function cursorWhere(
 export const issueEventsDAO = {
   insert: (rows: readonly IssueEventRow[]) => chInsert(issueEvents, rows),
 
+  async latestEnvelope(appId: string, fingerprint: string) {
+    const [row] = await chQuery<{ messageId: string; projectId: string; culprit: string }>(
+      raw(
+        `SELECT messageId, projectId, culprit
+           FROM ${issueEvents.qualifiedName}
+          WHERE appId = {appId:String} AND fingerprint = {fingerprint:String}
+          ORDER BY receivedAt DESC, eventId DESC, messageId DESC
+          LIMIT 1`,
+        { appId, fingerprint },
+      ),
+    );
+    return row;
+  },
+
   busy(options: {
     appId: string;
     minRate: number;

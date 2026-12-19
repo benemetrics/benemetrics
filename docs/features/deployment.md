@@ -330,5 +330,9 @@ through from the environment. For Helm, use the backend and consumer
 | `AI_MODEL` | Provider model ID. The URL and model are both required to enable suggestions. |
 | `AI_API_KEY` | Optional bearer token for the provider. |
 
+On upgrade, enable AI after all consumers support the `issue.suggest` job.
+An older consumer can claim the job and spend its retry attempts before a
+current consumer can run it.
+
 The daily limit and rate threshold are set per app in the AI tab. See
 [AI fix suggestions](issue-ai-suggestion.md).

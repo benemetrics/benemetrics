@@ -31,3 +31,31 @@ it("ranks recent distinct error occurrences and pages within an app", async () =
     };
   }
 });
+
+it("finds the newest envelope ID and culprit from the same occurrence", async () => {
+  const appId = crypto.randomUUID();
+  const projectId = crypto.randomUUID();
+  const fingerprint = "distinct-envelope-id";
+  const occurrence = {
+    projectId, appId, fingerprint, type: "error", level: "error",
+    title: "Error", release: "", environment: "", user: "", replayId: "", tags: {},
+  };
+  await issueEventsDAO.insert([
+    {
+      ...occurrence, eventId: "old-payload", messageId: "old-envelope", culprit: "old.ts",
+      receivedAt: "2026-12-18T10:00:00.000Z",
+    },
+    {
+      ...occurrence, eventId: "new-payload", messageId: "new-envelope", culprit: "new.ts",
+      receivedAt: "2026-12-18T10:01:00.000Z",
+    },
+    {
+      ...occurrence, appId: crypto.randomUUID(),
+      eventId: "other-payload", messageId: "other-envelope", culprit: "other.ts",
+      receivedAt: "2026-12-18T10:02:00.000Z",
+    },
+  ]);
+  expect(await issueEventsDAO.latestEnvelope(appId, fingerprint)).toEqual({
+    messageId: "new-envelope", projectId, culprit: "new.ts",
+  });
+});

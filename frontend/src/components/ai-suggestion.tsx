@@ -32,6 +32,7 @@ function SuggestionCard({ appId, issueId, canWrite }: Props) {
 
   async function generate() {
     setSubmitting(true);
+    setLimited(false);
     setPostError(null);
     try {
       await call(client.api.apps({ appId }).issues({ id: issueId }).suggestion.post());
@@ -67,10 +68,11 @@ function SuggestionCard({ appId, issueId, canWrite }: Props) {
           {text && <p className="whitespace-pre-wrap break-words text-sm">{text}</p>}
           {failed && <p role="alert" className="text-sm text-destructive">The AI endpoint failed. Try again.</p>}
           {postError && <p role="alert" className="text-sm text-destructive">{postError}</p>}
-          {limited ? (
+          {limited && (
             <p role="status" className="text-sm text-muted-foreground">Daily limit reached for this app</p>
-          ) : canWrite && (
-            <Btn onClick={generate}>{text ? "Regenerate" : "Suggest a fix"}</Btn>
+          )}
+          {canWrite && (
+            <Btn onClick={generate}>{limited ? "Try again" : text ? "Regenerate" : "Suggest a fix"}</Btn>
           )}
         </>
       )}

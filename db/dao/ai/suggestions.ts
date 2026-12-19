@@ -7,7 +7,7 @@ import { jobs } from "db/schema/jobs";
 import type { IssueSuggest } from "backend/protocol/issue-suggest";
 import type { JobName } from "backend/protocol/jobs";
 
-const midnight = sql`(date_trunc('day', now() at time zone 'utc') at time zone 'utc')`;
+const midnight = sql`(date_trunc('day', statement_timestamp() at time zone 'utc') at time zone 'utc')`;
 
 type SuggestionClaim = { id: string; attempts: number };
 
@@ -93,7 +93,7 @@ export const issueSuggestionDAO = {
                 issueId: sql<string>`${target.id}`.as("issue_id"),
                 text: sql<string | null>`null::text`.as("text"),
                 model: sql<string | null>`null::text`.as("model"),
-                createdAt: sql<string>`now()`.as("created_at"),
+                createdAt: sql<string>`statement_timestamp()`.as("created_at"),
               })
               .from(target)
               .where(sql`${target.allowed}`),
@@ -102,7 +102,7 @@ export const issueSuggestionDAO = {
             target: issueSuggestions.issueId,
             set: {
               text: null, model: null, failed: false,
-              generationId: sql`uuidv7()`, createdAt: sql`now()`,
+              generationId: sql`uuidv7()`, createdAt: sql`statement_timestamp()`,
             },
             setWhere: sql`${issueSuggestions.text} is not null or ${issueSuggestions.failed}`,
           })
@@ -131,7 +131,7 @@ export const issueSuggestionDAO = {
       return { found: row !== undefined, claimed: row?.claimed ?? false };
     }),
 
-  claimAuto: (appId: string, fingerprints: string[]): Promise<number> =>
+  claimAuto: (appId: string, minRate: number, fingerprints: string[]): Promise<number> =>
     db.transaction(async (tx) => {
       if (fingerprints.length === 0) return 0;
       const [app] = await tx
@@ -182,7 +182,7 @@ export const issueSuggestionDAO = {
                 issueId: sql<string>`${candidates.id}`.as("issue_id"),
                 text: sql<string | null>`null::text`.as("text"),
                 model: sql<string | null>`null::text`.as("model"),
-                createdAt: sql<string>`now()`.as("created_at"),
+                createdAt: sql<string>`statement_timestamp()`.as("created_at"),
               })
               .from(candidates)
               .where(
@@ -190,7 +190,7 @@ export const issueSuggestionDAO = {
                   select greatest(${appAiSettings.dailyLimit} - (select n from used), 0)
                     from ${appAiSettings}
                    where ${appAiSettings.appId} = ${appId}::uuid
-                     and ${appAiSettings.autoMinRate} is not null
+                     and ${appAiSettings.autoMinRate} = ${minRate}::real
                 )`,
               ),
           )

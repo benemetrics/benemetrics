@@ -16,7 +16,7 @@ it("continues past an ineligible page and stops when the budget is used", async 
   await suggestBusyIssues({ appId: "app", autoMinRate: 0.5, remaining: 1 });
   expect(busy).toHaveBeenCalledTimes(2);
   expect(busy.mock.calls[1]![0].cursor).toEqual(page.at(-1)!);
-  expect(claim).toHaveBeenCalledWith("app", page.map(({ fingerprint }) => fingerprint));
+  expect(claim).toHaveBeenCalledWith("app", 0.5, page.map(({ fingerprint }) => fingerprint));
 });
 
 it("does not claim an empty page", async () => {
@@ -51,4 +51,16 @@ it("skips automatic suggestions while disabled or the ClickHouse circuit is open
   circuit.mockReturnValue(false);
   await tick();
   expect(list).toHaveBeenCalledTimes(1);
+});
+
+it("stops paging when the shared sweep deadline is reached", async () => {
+  const controller = new AbortController();
+  const busy = spyOn(issueEventsDAO, "busy").mockImplementation(async () => {
+    controller.abort();
+    return Array.from({ length: MAX_LIMIT }, (_, i) => ({ fingerprint: String(i), count: 10 }));
+  });
+  const claim = spyOn(issueSuggestionDAO, "claimAuto").mockResolvedValue(0);
+  await suggestBusyIssues({ appId: "app", autoMinRate: 1, remaining: 10 }, controller.signal);
+  expect(busy).toHaveBeenCalledTimes(1);
+  expect(claim).not.toHaveBeenCalled();
 });

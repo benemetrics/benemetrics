@@ -28,7 +28,10 @@ After alert evaluation, the existing alert sweeper checks apps with a rate
 configured and budget remaining. It counts distinct occurrences from the
 last 15 minutes, divides by 15, and ranks qualifying issues by occurrence
 count. Only unresolved issues whose latest occurrence is error or fatal and
-that have no suggestion record qualify. The sweeper claims suggestions and
+that have no suggestion record qualify. A settings change invalidates any
+candidate page evaluated with the old rate. The AI phase stops starting more
+work after ten seconds so a large candidate set cannot keep the alert sweeper
+paging indefinitely. The sweeper claims suggestions and
 queues jobs together in Postgres. Manual and automatic claims take the same
 app row lock before counting usage. The claim and job insert share a single
 write statement. The consumer calls the AI provider.

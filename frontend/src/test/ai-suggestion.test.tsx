@@ -44,7 +44,8 @@ it("shows the daily limit when the server refuses a generation", async () => {
   render(<AiSuggestion appId="app" issueId="issue" canWrite />);
   fireEvent.click(await screen.findByRole("button", { name: "Suggest a fix" }));
   expect(await screen.findByText("Daily limit reached for this app")).toBeTruthy();
-  expect(screen.queryByRole("button")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(2));
   fetch.mockRestore();
 });
 

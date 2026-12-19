@@ -2,8 +2,8 @@
 FROM oven/bun:1.5.0 AS base
 WORKDIR /usr/src/app
 
-# Install dependencies (root + the frontend package, which owns the UI deps)
-COPY package.json bun.lock ./
+# Read bunfig.toml during install so a Bun peer cannot shadow the image's Bun.
+COPY package.json bun.lock bunfig.toml ./
 COPY frontend/package.json frontend/bun.lock ./frontend/
 RUN bun install --frozen-lockfile
 
@@ -14,7 +14,7 @@ COPY db/ ./db/
 COPY clickhouse/ ./clickhouse/
 COPY shared/ ./shared/
 COPY scripts/build.ts ./scripts/build.ts
-COPY tsconfig.json bunfig.toml ./
+COPY tsconfig.json ./
 
 RUN bun run build
 

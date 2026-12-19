@@ -172,7 +172,7 @@ jobs:
           # The DAO and integration suites copy a migrated template into a
           # database per test file (db/test-database.ts); TEST_DATABASE_URL
           # defaults to this server.
-          docker run -d --name postgres-test -p 5433:5432 \
+          docker run -d --name postgres-test --network benemetrics-test -p 5433:5432 \
             -e POSTGRES_PASSWORD=postgres \
             postgres:19.0-alpine3.24 -c fsync=off -c synchronous_commit=off \
             -c full_page_writes=off -c max_connections=200
@@ -211,3 +211,8 @@ jobs:
 
       - name: Run tests
         run: bun run test
+
+      - name: Smoke-test the AOT image
+        run: |
+          docker build --tag benemetrics:aot-test .
+          bash backend/tests/aot-image.sh benemetrics:aot-test

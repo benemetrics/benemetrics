@@ -62,6 +62,7 @@ jobs:
           bash helm/benemetrics/tests/backend-probes.sh
           bash helm/benemetrics/tests/init-retry.sh
           bash helm/benemetrics/tests/encryption-key.sh
+          bash helm/benemetrics/tests/bucket-init-hook.sh
 
       - name: Render the chart
         run: |

@@ -21,6 +21,8 @@ are needed. The RustFS single-node, single-drive topology cannot expand in
 place to a distributed pool: moving to one requires migrating its objects.
 The bucket initialization hook defaults to allowing any CORS origin; set
 `dependencies.objectStorage.bucket.allowedOrigins` to the actual UI origins.
+The hook runs on install only, so a later change to that list does not reach an
+existing bucket: set its CORS rule with the object store client.
 Replay URLs are presigned, so the configured S3 endpoint must also be reachable
 by the user's browser with the same host used for signing.
 

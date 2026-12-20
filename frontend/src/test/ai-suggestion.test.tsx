@@ -30,7 +30,7 @@ it("queues a fix, polls for completion, and renders the output as text", async (
   });
   const { container } = render(<AiSuggestion appId="app" issueId="issue" canWrite />);
   fireEvent.click(await screen.findByRole("button", { name: "Suggest a fix" }));
-  expect(await screen.findByText("Generating…")).toBeTruthy();
+  expect(await screen.findByText("Thinking…")).toBeTruthy();
   expect(await screen.findByText(text, {}, { timeout: 3500 })).toBeTruthy();
   expect(container.querySelector("script")).toBeNull();
   fetch.mockRestore();
@@ -94,7 +94,7 @@ const respond = (rows: object[]) => {
 it("tells the user why an attempt failed while the job retries", async () => {
   const fetch = respond([{ text: null, error: "The AI endpoint answered 502: Provider returned error", failed: false }]);
   render(<AiSuggestion appId="app" issueId="issue" canWrite />);
-  expect(await screen.findByText("Generating…")).toBeTruthy();
+  expect(await screen.findByText("Thinking…")).toBeTruthy();
   expect(await screen.findByText("The last attempt failed: The AI endpoint answered 502: Provider returned error. Retrying…")).toBeTruthy();
   fetch.mockRestore();
 });
@@ -105,7 +105,7 @@ it("shows the reason when generation gives up, offers Try again, and stops polli
     { text: null, error: "The AI endpoint ran out of tokens before answering", failed: true },
   ]);
   render(<AiSuggestion appId="app" issueId="issue" canWrite />);
-  expect(await screen.findByText("Generating…")).toBeTruthy();
+  expect(await screen.findByText("Thinking…")).toBeTruthy();
   expect(await screen.findByText("Could not generate a suggestion: The AI endpoint ran out of tokens before answering", {}, { timeout: 3500 })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   const calls = fetch.mock.calls.length;
@@ -253,6 +253,7 @@ it("shows the answer as it streams in, applying a repeated line once", async () 
   await waitFor(() => expect(container.querySelector("strong")?.textContent).toBe("guard"));
   expect(container.textContent).toContain("Use a guard.");
   expect(screen.getByText("Generating…")).toBeTruthy();
+  expect(screen.queryByText("Thinking…")).toBeNull();
   fetch.mockRestore();
 });
 

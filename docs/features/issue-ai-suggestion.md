@@ -52,7 +52,7 @@ If it gives up, the card offers a manual retry and the issue retains its
 budget record.
 
 Each failed attempt writes its reason to the row (`error`), so the card shows
-"The last attempt failed: …. Retrying…" under "Generating…" instead of waiting
+"The last attempt failed: …. Retrying…" under "Thinking…" instead of waiting
 silently. The reason is the AI endpoint's own message, cut to 200 characters, or
 "Unexpected error" for anything else, so internal details never reach the card.
 After the last attempt the row is `failed`: the card shows "Could not generate
@@ -90,8 +90,10 @@ the app, `?since=` to resume), the same way as the live issue feed: the server
 ends the stream after 5 minutes and the browser reconnects from the last line.
 Publishing is best effort and its failure is dropped.
 
-While a suggestion is pending the card opens the stream and shows the Markdown
-building up under "Generating…". A line repeated after a reconnect is applied
+While a suggestion is pending the card opens the stream. It says "Thinking…"
+until the first piece of the answer arrives (a reasoning model can take a minute;
+its reasoning is never sent), then shows the Markdown building up under
+"Generating…". A line repeated after a reconnect is applied
 once (it carries its offset), and a new attempt or regeneration starts the text
 over (a different `generationId` or `attempt`). The stream only shows progress:
 the saved text, read from the suggestion route, is what replaces it when the

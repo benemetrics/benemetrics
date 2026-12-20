@@ -116,7 +116,7 @@ function SuggestionCard({ appId, issueId, canWrite, repo }: Props) {
       ) : busy ? (
         <div className="space-y-1">
           {streamed.text && <Answer text={streamed.text} refs={[]} commit={null} />}
-          <p role="status" className="ai-shimmer text-sm">Generating…</p>
+          <p role="status" className="ai-shimmer text-sm">{streamed.text ? "Generating…" : "Thinking…"}</p>
           {data?.error && <p className="text-xs text-muted-foreground">{`The last attempt failed: ${data.error}. Retrying…`}</p>}
           {pending && data && Date.now() - Date.parse(data.createdAt) > 5 * 60_000 && (
             <p className="text-xs text-muted-foreground">This is taking longer than expected. The AI worker may be unavailable.</p>

@@ -530,6 +530,22 @@ describe("sourceMapDAO", () => {
     expect(await sourceMapDAO.deleteByApp(app.id)).toHaveLength(0);
   });
 
+  it("stores a bundle with more maps than Postgres has bind parameters in one statement", async () => {
+    const app = await appOf(await projectId(), "frontend");
+    await appSdkDAO.rotateToken(app.id);
+    const rows = await sourceMapDAO.create(
+      app.id,
+      Array.from({ length: 70_000 }, (_, i) => ({
+        release: "big",
+        dist: null,
+        filename: `${i}.js.map`,
+        debugId: null,
+        checksum: "c",
+      })),
+    );
+    expect(rows).toHaveLength(70_000);
+  });
+
   it("moves a re-uploaded map to its new debug ID", async () => {
     const app = await appOf(await projectId(), "frontend");
     await appSdkDAO.rotateToken(app.id);

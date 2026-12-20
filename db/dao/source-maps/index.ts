@@ -1,4 +1,5 @@
 import { db } from "db";
+import { apps, appSdks } from "db/schema/apps";
 import { sourceMaps } from "db/schema/source-maps";
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { MAX_LIMIT } from "../cursor";
@@ -21,36 +22,38 @@ export const sourceMapDAO = {
       checksum: string;
       sourcesChecksum?: string | null;
     }[],
-  ) =>
-    db
+  ) => {
+    // The maps go as one JSON parameter: a bundle can exceed Postgres's
+    // 65,535 bind parameters per statement. `::text` first: Bun SQL would
+    // JSON-encode a string bound straight to jsonb.
+    const rows = db.$with("maps").as(
+      db
+        .select({
+          map: sql`jsonb_array_elements(${JSON.stringify(maps)}::text::jsonb)`.as("map"),
+        })
+        .from(appSdks)
+        .where(eq(appSdks.appId, appId)),
+    );
+    const field = (name: string) => sql`${rows.map}->>${name}`;
+    return db
+      .with(rows)
       .insert(sourceMaps)
       .select(
         db
           .select({
-            appId: sql<string>`s.app_id`.as("app_id"),
-            release: sql<string | null>`m.release`.as("release"),
-            dist: sql<string | null>`m.dist`.as("dist"),
-            filename: sql<string>`m.filename`.as("filename"),
-            debugId: sql<string | null>`m.debug_id`.as("debug_id"),
-            checksum: sql<string>`m.checksum`.as("checksum"),
-            sourcesChecksum: sql<string | null>`m.sources_checksum`.as("sources_checksum"),
+            appId: appSdks.appId,
+            release: sql<string | null>`${field("release")}`.as("release"),
+            dist: sql<string | null>`${field("dist")}`.as("dist"),
+            filename: sql<string>`${field("filename")}`.as("filename"),
+            debugId: sql<string | null>`(${field("debugId")})::uuid`.as("debug_id"),
+            checksum: sql<string>`${field("checksum")}`.as("checksum"),
+            sourcesChecksum: sql<string | null>`${field("sourcesChecksum")}`.as("sources_checksum"),
           })
-          // The maps go as one JSON parameter: a bundle can exceed Postgres's
-          // 65,535 bind parameters per statement. `::text` first: Bun SQL
-          // would JSON-encode a string bound straight to jsonb.
-          .from(
-            sql`app_sdks s join active_apps a on a.id = s.app_id
-              cross join jsonb_to_recordset(${JSON.stringify(
-                maps.map(({ debugId, sourcesChecksum, ...map }) => ({
-                  ...map,
-                  debug_id: debugId,
-                  sources_checksum: sourcesChecksum ?? null,
-                })),
-              )}::text::jsonb)
-                as m(release text, dist text, filename text, debug_id uuid, checksum text, sources_checksum text)
-              where s.app_id = ${appId}
-              for share of s, a`,
-          ),
+          .from(appSdks)
+          .innerJoin(apps, and(eq(apps.id, appSdks.appId), eq(apps.active, true)))
+          .crossJoin(rows)
+          .where(eq(appSdks.appId, appId))
+          .for("share", { of: [appSdks, apps] }),
       )
       .onConflictDoUpdate({
         target: [
@@ -65,7 +68,8 @@ export const sourceMapDAO = {
           sourcesChecksum: sql`excluded.sources_checksum`,
         },
       })
-      .returning({ id: sourceMaps.id }),
+      .returning({ id: sourceMaps.id });
+  },
 
   // The maps an event's frames can use, newest first (up to 200): those of
   // its debug IDs, and the release's maps whose file (minus `.map`) has one

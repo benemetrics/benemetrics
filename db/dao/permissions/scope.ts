@@ -1,29 +1,60 @@
 import { db } from "db";
-import { sql } from "drizzle-orm";
+import { activeApps } from "db/schema/apps";
+import { activeProjects } from "db/schema/project";
+import {
+  permissionGrants,
+  permissionRules,
+  permissionsGrantsProjects,
+  permissionsRulesProjects,
+} from "db/schema/permissions";
+import { and, eq, sql } from "drizzle-orm";
+import { unionAll } from "drizzle-orm/pg-core";
 import { cursorLimit } from "../cursor";
 
 // A scope query can also be embedded in the statement that uses it.
-export const appScope = (identityId: string, groups: string[], appId: string) =>
-  db
+export const appScope = (identityId: string, groups: string[], appId: string) => {
+  const app = db.$with("app").as(
+    db
+      .select({ projectId: activeApps.projectId })
+      .from(activeApps)
+      .innerJoin(activeProjects, eq(activeProjects.id, activeApps.projectId))
+      .where(eq(activeApps.id, appId)),
+  );
+  const reach = unionAll(
+    db
+      .select({ projectId: app.projectId, canWrite: permissionGrants.canWrite })
+      .from(app)
+      .innerJoin(permissionsGrantsProjects, eq(permissionsGrantsProjects.projectId, app.projectId))
+      .innerJoin(
+        permissionGrants,
+        and(
+          eq(permissionGrants.id, permissionsGrantsProjects.permissionGrantId),
+          eq(permissionGrants.identityId, identityId),
+          eq(permissionGrants.isEnabled, true),
+        ),
+      ),
+    db
+      .select({ projectId: app.projectId, canWrite: permissionRules.canWrite })
+      .from(app)
+      .innerJoin(permissionsRulesProjects, eq(permissionsRulesProjects.projectId, app.projectId))
+      .innerJoin(
+        permissionRules,
+        and(
+          eq(permissionRules.id, permissionsRulesProjects.permissionRuleId),
+          eq(permissionRules.group, sql`any(${sql.param(groups)}::text[])`),
+          eq(permissionRules.isEnabled, true),
+        ),
+      ),
+  ).as("reach");
+  return db
+    .with(app)
     .select({
-      projectId: sql<string>`a.project_id`.as("project_id"),
-      writable: sql<boolean>`bool_or(s.can_write)`.as("writable"),
+      projectId: reach.projectId,
+      writable: sql<boolean>`bool_or(${reach.canWrite})`.as("writable"),
     })
-    .from(
-      sql`active_apps a cross join lateral (
-        select g.can_write from permission_grants g
-          join permission_grants_projects l
-            on l.permission_grant_id = g.id and l.project_id = a.project_id
-          where g.identity_id = ${identityId} and g.is_enabled
-        union all
-        select r.can_write from permission_rules r
-          join permission_rules_projects l
-            on l.permission_rule_id = r.id and l.project_id = a.project_id
-          where r."group" = any(${sql.param(groups)}::text[]) and r.is_enabled
-      ) s
-      where a.id = ${appId} and exists (select 1 from active_projects p where p.id = a.project_id)`,
-    )
-    .groupBy(sql`a.project_id`);
+    .from(reach)
+    .groupBy(reach.projectId);
+};
 
 // What a user reaches: the projects linked to their enabled grant (by
 // identity) and to the enabled rules of their groups (the admin group has a

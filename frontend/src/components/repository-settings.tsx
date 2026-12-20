@@ -37,7 +37,7 @@ export function RepositorySettings({
     }
     setSaving(true);
     try {
-      const saved = await call(client.api.apps({ appId: app.id }).patch(body));
+      const saved = await call(client.api.apps({ appId: app.id }).repository.put(body));
       setRepoUrl(saved.repoUrl ?? "");
       setRepoBranch(saved.repoBranch ?? "");
       onSaved({ repoUrl: saved.repoUrl, repoBranch: saved.repoBranch });

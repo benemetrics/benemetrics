@@ -187,7 +187,8 @@ is not rendered. The card has no separate list of referenced files.
   the key) and `DELETE` removes it.
 - `GET /api/apps/:appId/ai-settings` reads the settings (`dailyLimit`,
   `autoMinRate`, `sendSource`). An admin uses `PUT` to save all three. The
-  repository is `repoUrl` and `repoBranch` on `PATCH /api/apps/:appId`.
+  repository is `repoUrl` and `repoBranch`, saved by an admin with
+  `PUT /api/apps/:appId/repository`.
 - `GET /api/apps/:appId/issues/:id/suggestion` reads the suggestion (`text`,
   `model`, `refs`, `commit`, `error`, `failed`, `createdAt`).
   Pending suggestions have a null `text`; a failed one also has `failed: true`

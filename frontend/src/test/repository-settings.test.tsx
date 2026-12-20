@@ -40,7 +40,7 @@ it("shows the app's repository, validates it, and saves the URL and branch alone
   fireEvent.change(branch, { target: { value: "develop" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(writes).toEqual([
-    { method: "PATCH", path: "/api/apps/a1", body: { repoUrl: "https://github.com/acme/api", repoBranch: "develop" } },
+    { method: "PUT", path: "/api/apps/a1/repository", body: { repoUrl: "https://github.com/acme/api", repoBranch: "develop" } },
   ]));
   await waitFor(() => expect(saved).toEqual([{ repoUrl: "https://github.com/acme/api", repoBranch: "develop" }]));
 

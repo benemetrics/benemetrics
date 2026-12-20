@@ -13,13 +13,13 @@ globalThis.fetch = (async () =>
 
 afterEach(cleanup);
 
-const open = (platform: string) => {
+const open = (platform: string, canWrite = true) => {
   const app = { id: "a1", name: "web", platform, repoUrl: "https://github.com/acme/shop", repoBranch: "main" };
   const router = createMemoryRouter(
     [
       {
         path: "/",
-        element: <Outlet context={{ app, updateApp: () => undefined, canWrite: true, crashFree: null }} />,
+        element: <Outlet context={{ app, updateApp: () => undefined, canWrite, crashFree: null }} />,
         children: [{ index: true, element: <SettingsPage /> }],
       },
     ],
@@ -40,4 +40,11 @@ it("shows only the repository for a service app, which uploads no source maps", 
   open("service");
   await screen.findByLabelText("Repository URL");
   expect(screen.queryByText("Source map token")).toBeNull();
+});
+
+it("lets an admin save the repository even without write access to the project", async () => {
+  open("frontend", false);
+  const url = await screen.findByLabelText("Repository URL");
+  expect(url.closest("fieldset")?.disabled).toBe(false);
+  expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
 });

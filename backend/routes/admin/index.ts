@@ -10,6 +10,7 @@ import { notificationRoutes } from "./notifications";
 import { deadEventRoutes } from "./dead-events";
 import { adminProjectRoutes } from "./projects";
 import { adminAppRoutes } from "./apps";
+import { adminAppRepositoryRoutes } from "./app-repository";
 import { adminAppQueryKeyRoutes } from "./app-query-keys";
 import { adminJobRoutes } from "./jobs";
 
@@ -37,5 +38,6 @@ export const adminRoutes = new Elysia({ name: "admin-routes" })
   .use(deadEventRoutes)
   .use(adminProjectRoutes)
   .use(adminAppRoutes)
+  .use(adminAppRepositoryRoutes)
   .use(adminAppQueryKeyRoutes)
   .use(adminJobRoutes);

@@ -11,10 +11,10 @@ Benemetrics can report its own errors to one of its apps: see [self-tracking.md]
 
 | Field       | Notes                                                                                  |
 | ----------- | -------------------------------------------------------------------------------------- |
-| `name`      | Free text, trimmed, 1–200 characters. Optional in `PATCH /api/apps/:id`, so a form can change another field alone. |
+| `name`      | Free text, trimmed, 1–200 characters. `PATCH /api/apps/:id` always sends it. |
 | `platform`  | `frontend`, `backend`, `mobile` or `service`. Fixed at creation; a change is rejected. |
 | `allowedOrigins` | The origins a browser may call the key's routes from (see Sending data). Empty at creation; only a `frontend` app may list any. `PATCH` changes it with the name. |
-| `repoUrl`, `repoBranch` | The app's source repository, `https://host/owner/repo` (no credentials, query, fragment or extra segments, 255 characters at most) and a branch (no whitespace or `..`, 255 characters at most). Both optional and `null` until set in the Settings tab; `PATCH` takes either one alone, or `null` to clear it. The AI card links the files of a suggestion with them. |
+| `repoUrl`, `repoBranch` | The app's source repository, `https://host/owner/repo` (no credentials, query, fragment or extra segments, 255 characters at most) and a branch (no whitespace or `..`, 255 characters at most). Both `null` until an admin sets them in the Settings tab with `PUT /api/apps/:id/repository` (both fields, each `null` to clear; admins only, so `PATCH /api/apps/:id` refuses them). Anyone who can read the app reads them. The AI card links the files of a suggestion with them. |
 | `publicKey` | The DSN key: a uuid, shown as 32 hex characters without dashes. Rotatable.             |
 | `service`   | A service app's own state (below); `null` for the other platforms.                     |
 
@@ -391,7 +391,7 @@ live here.
   idempotent and the answer leaks nothing). Issues and metrics live under
   `/apps/:appId`, feature flags and segments under `/projects/:projectId`.
   Admin-only routes (project create, delete and duplicate, source map
-  tokens, permissions, settings, notifications) live in `routes/admin`.
+  tokens, the repository, permissions, settings, notifications) live in `routes/admin`.
 - A cached project id can outlive its app for a request already past the
   access check, so every write scopes itself to the app id and returns
   `undefined` for a missing row, and the routes answer 404.

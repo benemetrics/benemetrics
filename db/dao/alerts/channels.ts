@@ -3,38 +3,51 @@ import {
   alertChannels,
   alertRuleChannels,
   alertRules,
-  channelWithConfigFields,
 } from "db/schema/alerts";
+import { channelWithConfigFields } from "db/schema/channel-config";
 import { alertConnections } from "db/schema/alert-connections";
-import { writeChannelConfig, writtenChannelConfig } from "db/schema/channel-config";
+import { channelConfigWrites } from "./channel-config";
 import type { AlertChannelType } from "backend/protocol/alerting";
-import { and, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, exists, gt, inArray, lt, sql } from "drizzle-orm";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { whereNotNull } from "db/utils";
 import { openSecret } from "db/secret-box";
 import { projects, activeProjects } from "db/schema/project";
 
-type ChannelRow = {
-  id: string;
-  name: string;
-  type: AlertChannelType;
-  projectId: string;
-  connectionId: string | null;
-  updatedAt: string;
-  config: Record<string, unknown>;
-};
-
 export const alertChannelDAO = {
-  create: async (data: { name: string; connectionId: string; projectId: string; config?: Record<string, unknown> }) => {
-    const [created] = await db.execute<ChannelRow>(sql`with saved as (
-      insert into alert_channels (name, type, project_id, connection_id)
-        select ${data.name}, c.type, p.id, c.id from active_projects p
-          join alert_connections c on c.id = ${data.connectionId}::uuid
-          where p.id = ${data.projectId}::uuid for share of p
-        returning *
-    ), ${writeChannelConfig(data.config ?? {})}
-    select saved.id, saved.name, saved.type, saved.project_id as "projectId", saved.connection_id as "connectionId", to_char(saved.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "updatedAt", ${writtenChannelConfig()} as config from saved`);
-    return created;
+  create: (data: { name: string; connectionId: string; projectId: string; config?: Record<string, unknown> }) => {
+    const saved = db.$with("saved").as(
+      db
+        .insert(alertChannels)
+        .select(
+          db
+            .select({
+              name: sql<string>`${data.name}::text`.as("name"),
+              type: alertConnections.type,
+              projectId: projects.id,
+              connectionId: alertConnections.id,
+            })
+            .from(projects)
+            .innerJoin(alertConnections, eq(alertConnections.id, data.connectionId))
+            .where(and(eq(projects.id, data.projectId), eq(projects.active, true)))
+            .for("share", { of: [projects] }),
+        )
+        .returning(),
+    );
+    const { writes, config } = channelConfigWrites(saved, data.config ?? {});
+    return db
+      .with(saved, ...writes)
+      .select({
+        id: saved.id,
+        name: saved.name,
+        type: sql<AlertChannelType>`${saved.type}`,
+        projectId: saved.projectId,
+        connectionId: saved.connectionId,
+        updatedAt: saved.updatedAt,
+        config,
+      })
+      .from(saved)
+      .then(([row]) => row);
   },
 
   findById: (id: string) =>
@@ -89,16 +102,43 @@ export const alertChannelDAO = {
       config = {},
       ...data
     }: { name?: string; connectionId?: string; config?: Record<string, unknown> },
-  ) => db.execute<ChannelRow>(sql`with saved as (
-    update alert_channels set name = coalesce(${data.name ?? null}, name),
-      connection_id = coalesce(${data.connectionId ?? null}::uuid, connection_id),
-      type = coalesce((select type from alert_connections where id = ${data.connectionId ?? null}::uuid), type),
-      updated_at = now()
-    where project_id = ${projectId}::uuid and id = ${id}::uuid
-      and (${data.connectionId ?? null}::uuid is null or exists (select 1 from alert_connections where id = ${data.connectionId ?? null}::uuid))
-    returning *
-  ), ${writeChannelConfig(config)}
-  select saved.id, saved.name, saved.type, saved.project_id as "projectId", saved.connection_id as "connectionId", to_char(saved.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "updatedAt", ${writtenChannelConfig()} as config from saved`).then(([row]) => row),
+  ) => {
+    const saved = db.$with("saved").as(
+      db
+        .update(alertChannels)
+        .set({
+          name: data.name ?? alertChannels.name,
+          connectionId: data.connectionId ?? alertChannels.connectionId,
+          type: data.connectionId
+            ? sql`${db.select({ type: alertConnections.type }).from(alertConnections).where(eq(alertConnections.id, data.connectionId))}`
+            : alertChannels.type,
+        })
+        .where(
+          and(
+            eq(alertChannels.projectId, projectId),
+            eq(alertChannels.id, id),
+            data.connectionId
+              ? exists(db.select().from(alertConnections).where(eq(alertConnections.id, data.connectionId)))
+              : undefined,
+          ),
+        )
+        .returning(),
+    );
+    const { writes, config: written } = channelConfigWrites(saved, config);
+    return db
+      .with(saved, ...writes)
+      .select({
+        id: saved.id,
+        name: saved.name,
+        type: sql<AlertChannelType>`${saved.type}`,
+        projectId: saved.projectId,
+        connectionId: saved.connectionId,
+        updatedAt: saved.updatedAt,
+        config: written,
+      })
+      .from(saved)
+      .then(([row]) => row);
+  },
 
   /**
    * Deletes the channel unless it is the only target of some rule (that rule

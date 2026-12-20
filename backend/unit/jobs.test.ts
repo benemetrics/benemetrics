@@ -177,7 +177,7 @@ describe("issue suggest job", () => {
     },
   ]);
   beforeEach(() => {
-    spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, refs: null, commit: null, createdAt: "" });
+    spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, refs: null, commit: null, error: null, failed: false, createdAt: "" });
     spyOn(appAiSettingsDAO, "find").mockResolvedValue({ dailyLimit: null, autoMinRate: null, repoUrl: null, repoBranch: null, sendSource: true });
   });
   const load = () => {
@@ -208,6 +208,7 @@ describe("issue suggest job", () => {
     spyOn(ai, "complete").mockRejectedValue(new ai.AiError("down"));
     const drop = spyOn(issueSuggestionDAO, "fail").mockResolvedValue();
     const fill = spyOn(issueSuggestionDAO, "fill").mockResolvedValue();
+    const note = spyOn(issueSuggestionDAO, "noteError").mockResolvedValue();
 
     await expect(
       jobHandlers["issue.suggest"]({ appId, issueId }, { ...claim(), attempts: 3 }),
@@ -215,6 +216,32 @@ describe("issue suggest job", () => {
 
     expect(drop).not.toHaveBeenCalled();
     expect(fill).not.toHaveBeenCalled();
+    expect(note).toHaveBeenCalledWith(issueId, "down", { ...claim(), attempts: 3 });
+  });
+
+  it("records a generic reason for an error that is not the AI endpoint's, and still rethrows", async () => {
+    load();
+    spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
+    spyOn(ai, "complete").mockRejectedValue(new Error("password=hunter2 refused"));
+    const note = spyOn(issueSuggestionDAO, "noteError").mockResolvedValue();
+    await expect(jobHandlers["issue.suggest"]({ appId, issueId }, claim())).rejects.toThrow("hunter2");
+    expect(note).toHaveBeenCalledWith(issueId, "Unexpected error", claim());
+  });
+
+  it("rethrows the original error when recording the reason fails too", async () => {
+    load();
+    spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
+    spyOn(ai, "complete").mockRejectedValue(new ai.AiError("down"));
+    spyOn(issueSuggestionDAO, "noteError").mockRejectedValue(new Error("db down"));
+    await expect(jobHandlers["issue.suggest"]({ appId, issueId }, claim())).rejects.toThrow("down");
+  });
+
+  it("does nothing for a row that already failed", async () => {
+    load();
+    spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, refs: null, commit: null, error: "x", failed: true, createdAt: "" });
+    const complete = spyOn(ai, "complete");
+    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+    expect(complete).not.toHaveBeenCalled();
   });
 
   it("gives up on its fourth claim: drops the row and does not ask the model", async () => {
@@ -242,6 +269,7 @@ describe("issue suggest job", () => {
     spyOn(eventsDAO, "findById").mockResolvedValue(undefined);
     await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
     expect(drop).toHaveBeenCalledTimes(3);
+    expect(drop.mock.calls.every(([, , reason]) => typeof reason === "string")).toBe(true);
     expect(complete).not.toHaveBeenCalled();
   });
 });
@@ -271,7 +299,7 @@ describe("issue suggest job with source code", () => {
       },
     ]);
   const arrange = (release = "1.2.3", sendSource = true) => {
-    spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, refs: null, commit: null, createdAt: "" });
+    spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, refs: null, commit: null, error: null, failed: false, createdAt: "" });
     spyOn(appAiSettingsDAO, "find").mockResolvedValue({ dailyLimit: null, autoMinRate: null, repoUrl: null, repoBranch: null, sendSource });
     spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
     spyOn(issueDAO, "findById").mockResolvedValue({ fingerprint: "fp" } as never);
@@ -321,11 +349,11 @@ describe("issue suggest job with source code", () => {
     expect(fill).toHaveBeenCalledWith(issueId, "fix", "m", null, null, claim());
   });
 
-  it("a removed AI connection fails the row without loading anything", async () => {
+  it("a removed AI connection fails the row, with a reason, without loading anything", async () => {
     const { load, complete, fail } = arrange();
     spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(undefined);
     await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
-    expect(fail).toHaveBeenCalledWith(issueId, claim());
+    expect(fail).toHaveBeenCalledWith(issueId, claim(), "AI is not configured");
     expect(load).not.toHaveBeenCalled();
     expect(complete).not.toHaveBeenCalled();
   });

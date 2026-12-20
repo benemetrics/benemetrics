@@ -62,8 +62,8 @@ function SuggestionCard({ appId, issueId, canWrite }: Props) {
   const [accepted, setAccepted] = useState(false);
   const [postError, setPostError] = useState<string | null>(null);
   const [limited, setLimited] = useState(false);
-  const pending = !notFound && data?.text === null;
-  const failed = notFound && (accepted || data?.text === null);
+  const failed = !notFound && data?.failed === true;
+  const pending = !notFound && data?.text === null && !failed;
 
   useEffect(() => {
     if (!loading && !notFound && data?.text) setAccepted(false);
@@ -85,7 +85,7 @@ function SuggestionCard({ appId, issueId, canWrite }: Props) {
     }
   }
 
-  if (notFound && !canWrite && !failed) return null;
+  if (notFound && !canWrite) return null;
   const text = notFound ? null : data?.text;
   const busy = !error && (pending || submitting || (loading && accepted));
   return (
@@ -103,14 +103,20 @@ function SuggestionCard({ appId, issueId, canWrite }: Props) {
           <Btn onClick={reload}>Retry</Btn>
         </div>
       ) : busy ? (
-        <p role="status" className="ai-shimmer text-sm">Generating…</p>
+        <div className="space-y-1">
+          <p role="status" className="ai-shimmer text-sm">Generating…</p>
+          {data?.error && <p className="text-xs text-muted-foreground">{`The last attempt failed: ${data.error}. Retrying…`}</p>}
+          {pending && data && Date.now() - Date.parse(data.createdAt) > 5 * 60_000 && (
+            <p className="text-xs text-muted-foreground">This is taking longer than expected. The AI worker may be unavailable.</p>
+          )}
+        </div>
       ) : loading && !data ? (
         <Skeleton className="h-8 w-full" />
       ) : (
         <>
           {text && <div className="space-y-2 text-sm"><Markdown components={markdown} disallowedElements={["img"]} unwrapDisallowed>{text}</Markdown></div>}
           {text && data?.refs && data.refs.length > 0 && <CodeReferences appId={appId} refs={data.refs} commit={data.commit} />}
-          {failed && <p role="alert" className="text-sm text-destructive">The AI endpoint failed. Try again.</p>}
+          {failed && <p role="alert" className="text-sm text-destructive">{data?.error ? `Could not generate a suggestion: ${data.error}` : "Could not generate a suggestion."}</p>}
           {postError && <p role="alert" className="text-sm text-destructive">{postError}</p>}
           {limited && (
             <p role="status" className="text-sm text-muted-foreground">Daily limit reached for this app</p>
@@ -118,7 +124,7 @@ function SuggestionCard({ appId, issueId, canWrite }: Props) {
           {canWrite && (
             <Btn onClick={generate} className="border-transparent bg-gradient-to-r from-[oklch(0.58_0.22_300)] to-[oklch(0.58_0.18_250)] text-white hover:from-[oklch(0.54_0.22_300)] hover:to-[oklch(0.54_0.18_250)] hover:bg-transparent">
               <Sparkles aria-hidden className="h-3.5 w-3.5" />
-              {limited ? "Try again" : text ? "Regenerate" : "Suggest a fix"}
+              {limited || failed ? "Try again" : text ? "Regenerate" : "Suggest a fix"}
             </Btn>
           )}
         </>

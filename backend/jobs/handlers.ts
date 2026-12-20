@@ -9,7 +9,7 @@ import { issueSuggestionDAO } from "db/dao/ai/suggestions";
 import { eventsDAO, issueEventsDAO, retentionDAO } from "clickhouse";
 import { aiConnectionDAO } from "db/dao/ai/connection";
 import { appAiSettingsDAO } from "db/dao/ai/settings";
-import { complete } from "../ai";
+import { AiError, complete } from "../ai";
 import { eventOf, suggestionPrompt } from "../domain/issue-suggestion";
 import { suggestionContext } from "../domain/issue-suggestion-context";
 import { loadSources } from "../source-maps";
@@ -72,40 +72,48 @@ export const jobHandlers: JobHandlers = {
   },
   "issue.suggest": async ({ appId, issueId }, job) => {
     const pending = await issueSuggestionDAO.find(issueId, appId, job.id);
-    if (!pending || pending.text !== null) return;
+    if (!pending || pending.failed || pending.text !== null) return;
     const connection = await aiConnectionDAO.findWithKey();
-    if (job.attempts > 3 || !connection) {
+    if (job.attempts > 3) {
       await issueSuggestionDAO.fail(issueId, job);
       return;
     }
-    const issue = await issueDAO.findById(issueId, appId);
-    const latest = issue && await issueEventsDAO.latestEnvelope(appId, issue.fingerprint);
-    if (!latest?.messageId) {
-      await issueSuggestionDAO.fail(issueId, job);
+    if (!connection) {
+      await issueSuggestionDAO.fail(issueId, job, "AI is not configured");
       return;
     }
-    const event = await eventsDAO.findById(latest.messageId, latest.projectId, appId);
-    if (!event) {
-      await issueSuggestionDAO.fail(issueId, job);
-      return;
+    try {
+      const issue = await issueDAO.findById(issueId, appId);
+      const latest = issue && await issueEventsDAO.latestEnvelope(appId, issue.fingerprint);
+      const event =
+        latest?.messageId && await eventsDAO.findById(latest.messageId, latest.projectId, appId);
+      if (!latest || !event) {
+        await issueSuggestionDAO.fail(issueId, job, "The issue or its latest event is gone");
+        return;
+      }
+      const { payload, newestFirst } = eventOf(event.envelopeItems);
+      const checksums = newestFirst.flatMap((frame) => frame.sources_checksum ?? []);
+      const context =
+        checksums.length > 0 && (await appAiSettingsDAO.find(appId)).sendSource
+          ? await suggestionContext(newestFirst, await loadSources(appId, checksums))
+          : undefined;
+      const withCode = context && context.refs.length > 0 ? context : undefined;
+      const { system, user } = suggestionPrompt(event.envelopeItems, latest.culprit, withCode);
+      const text = await complete(connection, system, user);
+      const release = typeof payload?.release === "string" ? payload.release : "";
+      await issueSuggestionDAO.fill(
+        issueId,
+        text,
+        connection.model,
+        withCode?.refs ?? null,
+        /^[0-9a-f]{7,40}$/i.test(release) ? release : null,
+        job,
+      );
+    } catch (error) {
+      await issueSuggestionDAO
+        .noteError(issueId, error instanceof AiError ? error.message : "Unexpected error", job)
+        .catch(() => undefined);
+      throw error;
     }
-    const { payload, newestFirst } = eventOf(event.envelopeItems);
-    const checksums = newestFirst.flatMap((frame) => frame.sources_checksum ?? []);
-    const context =
-      checksums.length > 0 && (await appAiSettingsDAO.find(appId)).sendSource
-        ? await suggestionContext(newestFirst, await loadSources(appId, checksums))
-        : undefined;
-    const withCode = context && context.refs.length > 0 ? context : undefined;
-    const { system, user } = suggestionPrompt(event.envelopeItems, latest.culprit, withCode);
-    const text = await complete(connection, system, user);
-    const release = typeof payload?.release === "string" ? payload.release : "";
-    await issueSuggestionDAO.fill(
-      issueId,
-      text,
-      connection.model,
-      withCode?.refs ?? null,
-      /^[0-9a-f]{7,40}$/i.test(release) ? release : null,
-      job,
-    );
   },
 };

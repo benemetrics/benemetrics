@@ -43,6 +43,7 @@ export const issueSuggestions = pgTable(
     model: text("model"),
     refs: jsonb("refs").$type<SuggestionRef[]>(),
     commit: text("commit"),
+    error: text("error"),
     createdAt: isoTimestamp("created_at")
       .notNull()
       .default(sql`now()`),

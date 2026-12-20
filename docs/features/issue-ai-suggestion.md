@@ -51,6 +51,16 @@ that pending job. The worker makes up to three attempts with queue backoff.
 If it gives up, the card offers a manual retry and the issue retains its
 budget record.
 
+Each failed attempt writes its reason to the row (`error`), so the card shows
+"The last attempt failed: …. Retrying…" under "Generating…" instead of waiting
+silently. The reason is the AI endpoint's own message, cut to 200 characters, or
+"Unexpected error" for anything else, so internal details never reach the card.
+After the last attempt the row is `failed`: the card shows "Could not generate
+a suggestion: {reason}" with **Try again**, and stops polling. A suggestion
+still pending after five minutes also says that it is taking longer than
+expected and that the AI worker may be unavailable (for example a stopped
+consumer). A regeneration clears the reason.
+
 The model receives the latest event's error type, message, culprit, and up to
 20 stack frames, with in-app frames first. The request excludes structured
 tags, user fields, and replays. Error messages and paths can contain values
@@ -139,9 +149,9 @@ what the model wrote.
   `autoMinRate`, `repoUrl`, `repoBranch`, `sendSource`). An admin uses `PUT` to
   save all five.
 - `GET /api/apps/:appId/issues/:id/suggestion` reads the suggestion (`text`,
-  `model`, `refs`, `commit`, `createdAt`).
-  Pending suggestions have a null `text`. An absent or failed suggestion
-  returns 404.
+  `model`, `refs`, `commit`, `error`, `failed`, `createdAt`).
+  Pending suggestions have a null `text`; a failed one also has `failed: true`
+  and the last `error`. An absent suggestion returns 404.
 - `POST /api/apps/:appId/issues/:id/suggestion` accepts a generation request
   with 202 and an empty body. It returns 404 for an unknown issue, 429 when
   the app's daily limit is reached, 403 for a reader, and 503 when AI is disabled.

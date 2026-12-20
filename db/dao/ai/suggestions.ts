@@ -79,7 +79,7 @@ async function claimSuggestions(appId: string, request: ClaimRequest) {
       insert into issue_suggestions (issue_id, created_at)
       select id, quota_at from admitted
       on conflict (issue_id) ${manual
-        ? sql`do update set text = null, model = null, refs = null, commit = null, failed = false,
+        ? sql`do update set text = null, model = null, refs = null, commit = null, error = null, failed = false,
                     generation_id = uuidv7(), created_at = excluded.created_at
                  where issue_suggestions.text is not null or issue_suggestions.failed`
         : sql`do nothing`}
@@ -127,6 +127,8 @@ export const issueSuggestionDAO = {
         model: issueSuggestions.model,
         refs: issueSuggestions.refs,
         commit: issueSuggestions.commit,
+        error: issueSuggestions.error,
+        failed: issueSuggestions.failed,
         createdAt: issueSuggestions.createdAt,
       })
       .from(issueSuggestions)
@@ -134,7 +136,6 @@ export const issueSuggestionDAO = {
       .where(and(
         eq(issueSuggestions.issueId, issueId),
         eq(issues.appId, appId),
-        eq(issueSuggestions.failed, false),
         generationId ? eq(issueSuggestions.generationId, generationId) : undefined,
       ))
       .then(([row]) => row),
@@ -160,9 +161,15 @@ export const issueSuggestionDAO = {
       .where(pendingClaim(issueId, job))
       .then(() => undefined),
 
-  fail: (issueId: string, job: SuggestionClaim): Promise<void> =>
+  noteError: (issueId: string, error: string, job: SuggestionClaim): Promise<void> =>
     db.update(issueSuggestions)
-      .set({ failed: true })
+      .set({ error })
+      .where(pendingClaim(issueId, job))
+      .then(() => undefined),
+
+  fail: (issueId: string, job: SuggestionClaim, error?: string): Promise<void> =>
+    db.update(issueSuggestions)
+      .set({ failed: true, ...(error && { error }) })
       .where(pendingClaim(issueId, job))
       .then(() => undefined),
 };

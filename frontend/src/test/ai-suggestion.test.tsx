@@ -82,21 +82,53 @@ it("shows the daily limit when the server refuses a generation", async () => {
   fetch.mockRestore();
 });
 
-it("offers a retry when a pending suggestion disappears", async () => {
+const respond = (rows: object[]) => {
   let polls = 0;
-  const fetch = spyOn(globalThis as { fetch: (url: RequestInfo | URL) => Promise<Response> }, "fetch")
-    .mockImplementation(async (url) => {
-      if (String(url).endsWith("/api/ai")) return Response.json({ model: "model" });
-      return polls++ === 0
-        ? Response.json({ text: null, model: null, createdAt: "" })
-        : new Response(null, { status: 404 });
-    });
+  return spyOn(globalThis as { fetch: (url: RequestInfo | URL) => Promise<Response> }, "fetch").mockImplementation(async (url) =>
+    String(url).endsWith("/api/ai")
+      ? Response.json({ model: "model" })
+      : Response.json({ model: null, refs: null, commit: null, createdAt: new Date().toISOString(), ...rows[Math.min(polls++, rows.length - 1)] }),
+  );
+};
+
+it("tells the user why an attempt failed while the job retries", async () => {
+  const fetch = respond([{ text: null, error: "The AI endpoint answered 502: Provider returned error", failed: false }]);
   render(<AiSuggestion appId="app" issueId="issue" canWrite />);
   expect(await screen.findByText("Generating…")).toBeTruthy();
-  expect(await screen.findByText("The AI endpoint failed. Try again.", {}, { timeout: 3500 })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Suggest a fix" })).toBeTruthy();
+  expect(await screen.findByText("The last attempt failed: The AI endpoint answered 502: Provider returned error. Retrying…")).toBeTruthy();
   fetch.mockRestore();
-}, 5000);
+});
+
+it("shows the reason when generation gives up, offers Try again, and stops polling", async () => {
+  const fetch = respond([
+    { text: null, error: null, failed: false },
+    { text: null, error: "The AI endpoint ran out of tokens before answering", failed: true },
+  ]);
+  render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  expect(await screen.findByText("Generating…")).toBeTruthy();
+  expect(await screen.findByText("Could not generate a suggestion: The AI endpoint ran out of tokens before answering", {}, { timeout: 3500 })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  const calls = fetch.mock.calls.length;
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  expect(fetch.mock.calls.length).toBe(calls);
+  fetch.mockRestore();
+}, 8000);
+
+it("shows a generic failure when no reason was recorded, and no button for a reader", async () => {
+  const fetch = respond([{ text: null, error: null, failed: true }]);
+  render(<AiSuggestion appId="app" issueId="issue" canWrite={false} />);
+  expect(await screen.findByText("Could not generate a suggestion.")).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
+  fetch.mockRestore();
+});
+
+it("says so when a pending suggestion takes longer than five minutes", async () => {
+  const old = new Date(Date.now() - 6 * 60_000).toISOString();
+  const fetch = respond([{ text: null, error: null, failed: false, createdAt: old }]);
+  render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  expect(await screen.findByText("This is taking longer than expected. The AI worker may be unavailable.")).toBeTruthy();
+  fetch.mockRestore();
+});
 
 const withAi = (suggestion: object, settings: object | Response = { dailyLimit: null, autoMinRate: null, repoUrl: "https://github.com/acme/shop", repoBranch: "develop", sendSource: true }) =>
   spyOn(globalThis as { fetch: (url: RequestInfo | URL) => Promise<Response> }, "fetch").mockImplementation(async (url) => {

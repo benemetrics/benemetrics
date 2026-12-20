@@ -50,6 +50,46 @@ describe("issue_suggestions source columns", () => {
   });
 });
 
+describe("issueSuggestionDAO attempt errors", () => {
+  const pending = async () => {
+    const app = await appOf();
+    const issue = await issueOf(app.id);
+    await claim(issue.id, app.id);
+    const [job] = await suggestJobs(issue.id);
+    const current = { id: job!.id, attempts: 2 };
+    await db.update(jobs).set({ attempts: 2 }).where(eq(jobs.id, current.id));
+    return { app, issue, current };
+  };
+
+  it("a pending row has no error and is not failed", async () => {
+    const { app, issue } = await pending();
+    expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({ error: null, failed: false });
+  });
+
+  it("noteError records the reason on a pending row, only for the current claim", async () => {
+    const { app, issue, current } = await pending();
+    await issueSuggestionDAO.noteError(issue.id, "stale", { ...current, attempts: 1 });
+    expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({ error: null });
+    await issueSuggestionDAO.noteError(issue.id, "The AI endpoint answered 502", current);
+    expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({
+      text: null,
+      failed: false,
+      error: "The AI endpoint answered 502",
+    });
+  });
+
+  it("failing keeps the last reason, and a regeneration clears it", async () => {
+    const { app, issue, current } = await pending();
+    await issueSuggestionDAO.noteError(issue.id, "ran out of tokens", current);
+    await issueSuggestionDAO.fail(issue.id, current);
+    expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({ failed: true, error: "ran out of tokens" });
+    await issueSuggestionDAO.noteError(issue.id, "late", current);
+    expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({ error: "ran out of tokens" });
+    expect(await claim(issue.id, app.id)).toBe(202);
+    expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({ failed: false, error: null, text: null });
+  });
+});
+
 describe("issueSuggestionDAO fill with source context", () => {
   const refs = [{ path: "src/a.ts", from: 3, to: 9 }];
   const pending = async () => {
@@ -165,7 +205,7 @@ describe("issueSuggestionDAO.fill and fail", () => {
     await issueSuggestionDAO.fail(a.id, jobA!);
     await issueSuggestionDAO.fail(b.id, jobB!);
     expect(await issueSuggestionDAO.find(a.id, app.id)).toBeDefined();
-    expect(await issueSuggestionDAO.find(b.id, app.id)).toBeUndefined();
+    expect(await issueSuggestionDAO.find(b.id, app.id)).toMatchObject({ failed: true, text: null });
   });
 });
 
@@ -258,7 +298,7 @@ it("keeps a failed generation in the daily budget and allows a manual retry", as
   await claim(a.id, app.id);
   const [job] = await suggestJobs(a.id);
   await issueSuggestionDAO.fail(a.id, job!);
-  expect(await issueSuggestionDAO.find(a.id, app.id)).toBeUndefined();
+  expect(await issueSuggestionDAO.find(a.id, app.id)).toMatchObject({ failed: true, text: null });
   expect(await issueSuggestionDAO.claimAuto(app.id, 1, [a.fingerprint, b.fingerprint])).toBe(0);
   expect(await claim(b.id, app.id)).toBe(429);
   expect(await claim(a.id, app.id)).toBe(202);

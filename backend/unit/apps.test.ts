@@ -113,6 +113,7 @@ describe("app routes", () => {
       expect((await call("PATCH", `/api/apps/${appId}`, { repoUrl })).status).toBe(400);
     for (const repoBranch of ["my branch", "a\tb", "a..b", "", "x".repeat(256)])
       expect((await call("PATCH", `/api/apps/${appId}`, { repoBranch })).status).toBe(400);
+    expect((await call("PATCH", `/api/apps/${appId}`, {})).status).toBe(400);
     expect((await call("PATCH", `/api/apps/${appId}`, { repoUrl: "https://github.com/o/r", repoBranch: "main" })).status).toBe(200);
     expect(update).toHaveBeenCalledTimes(1);
   });

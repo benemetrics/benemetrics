@@ -132,7 +132,11 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
         "allowedOrigins?": allowedOriginsSchema,
         "repoUrl?": repoUrlSchema.or("null"),
         "repoBranch?": repoBranchSchema.or("null"),
-      }).onUndeclaredKey("reject"),
+      })
+        .narrow(
+          (body, ctx) => Object.keys(body).length > 0 || ctx.mustBe("a body with at least one field"),
+        )
+        .onUndeclaredKey("reject"),
     },
   )
   .get(

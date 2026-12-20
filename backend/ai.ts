@@ -17,7 +17,6 @@ export async function complete(
       },
       body: JSON.stringify({
         model: connection.model,
-        max_tokens: 8000,
         messages: [
           { role: "system", content: system },
           { role: "user", content: user },

@@ -65,11 +65,12 @@ The model receives the latest event's error type, message, culprit, and up to
 20 stack frames, with in-app frames first. The request excludes structured
 tags, user fields, and replays. Error messages and paths can contain values
 from the application. With source code on (see below) it also receives the
-code around the failing frames. The request allows up to 8000 output tokens and waits up to 150 seconds
-(the job renews its lease while it waits), so reasoning models have room to
-think and still answer. A model that runs out of tokens fails the attempt with
-that reason, which the card shows. A model that does not reason answers in a
-few seconds and is the better choice. The card renders the response as Markdown (paragraphs, lists, bold, inline
+code around the failing frames. The request sets no output-token limit and waits up to 150 seconds (the job
+renews its lease while it waits), so a reasoning model can think and still
+answer. The system prompt asks for an extremely concise answer. A model whose
+provider cuts it off anyway fails the attempt with that reason, which the card
+shows. A model that does not reason answers in a few seconds and is the better
+choice. The card renders the response as Markdown (paragraphs, lists, bold, inline
 code and code blocks). Raw HTML in the response is shown as text, never
 rendered. Images and links the model writes are not rendered either (a link
 shows its text only), so a response cannot make the browser request an

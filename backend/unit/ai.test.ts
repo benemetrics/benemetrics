@@ -19,7 +19,6 @@ describe("complete", () => {
     expect(init?.method).toBe("POST");
     expect(JSON.parse(init?.body as string)).toEqual({
       model: "m",
-      max_tokens: 8000,
       messages: [
         { role: "system", content: "be brief" },
         { role: "user", content: "boom" },

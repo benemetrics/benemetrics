@@ -75,6 +75,18 @@ describe("NATS batches", () => {
     }
   });
 
+  it("packs up to the broker limit when the packing size is raised", async () => {
+    const sent: string[] = [];
+    const bucket = new Bucket(async (_subject, payload) => { sent.push(payload); }, () => 1_048_576, 1_048_576);
+    try {
+      await bucket.push("events", Array.from({ length: 100 }, () => ({ v: "a".repeat(1000) })));
+      expect(sent).toHaveLength(1);
+      expect(Buffer.byteLength(sent[0]!)).toBeGreaterThan(65_536);
+    } finally {
+      await bucket.stop();
+    }
+  });
+
   it("rejects the batch if a later split publish fails", async () => {
     let calls = 0;
     const bucket = new Bucket(async () => {

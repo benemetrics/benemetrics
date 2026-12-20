@@ -12,4 +12,9 @@ checksum="$(sha256sum "$chart/files/clickhouse.xml")"
 grep -q "checksum/config: ${checksum%% *}" <<<"$rendered"
 
 external="$(helm template test "$chart" "${args[@]}" --set dependencies.clickhouse.enabled=false --set clickhouse.host=managed-clickhouse)"
-! grep -q 'benemetrics.xml' <<<"$external"
+if grep -q 'benemetrics.xml' <<<"$external"; then exit 1; fi
+
+for pod in templates/backend-deployment.yaml templates/consumer-deployment.yaml; do
+  grep -A1 'name: INGEST_THROUGHPUT' <<<"$(helm template test "$chart" "${args[@]}" --show-only "$pod")" | grep -q 'value: "low"'
+  grep -A1 'name: INGEST_THROUGHPUT' <<<"$(helm template test "$chart" "${args[@]}" --set config.ingestThroughput=high --show-only "$pod")" | grep -q 'value: "high"'
+done

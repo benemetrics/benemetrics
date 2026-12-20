@@ -84,14 +84,22 @@ writes new samples to `system.metric_log`.
 ClickHouse pulls from NATS on its own and acknowledges a message only after the
 block it belongs to has been inserted into every materialized view. If it falls
 behind (for example with too little CPU), whatever it has pulled but not
-acknowledged stays in its memory, parsed copies included. To bound that, the
-backend packs at most 64 KiB into one NATS message (a single larger row goes
-alone, up to the broker's payload limit) and limits each ClickHouse consumer to
-500 unacknowledged messages. The backlog then waits in NATS instead of in
-ClickHouse. In a 20,000 events/s test with 0.25 CPU this cut the peak tracked
-memory from 3.5 GiB to about 0.8 GiB. A ClickHouse with too little CPU still
-ingests slowly, and the queue in NATS grows. Raise the CPU request of the
-bundled ClickHouse before it gets there.
+acknowledged stays in its memory, parsed copies included. `INGEST_THROUGHPUT`
+(`config.ingestThroughput`, set on the API and the consumer) bounds that:
+
+| Value | NATS message | Unacknowledged per ClickHouse consumer | Held in ClickHouse |
+|---|---|---|---|
+| `low` (default) | up to 64 KiB (a larger row goes alone, up to the broker's payload limit) | 500 | about 32 MB, a few hundred MB once parsed |
+| `high` | up to the broker's payload limit (1 MiB) | 1000 | up to about 1 GB, 2 to 3 times that once parsed |
+
+With `low`, the backlog waits in NATS instead of in ClickHouse. In a 20,000
+events/s test with 0.25 CPU, `low` cut the peak tracked memory from 3.5 GiB to
+about 0.8 GiB, and with 4 CPUs it ingested about 8,000 rows/s against about
+11,000 with `high`. Use `high` only when ClickHouse has the memory to spare, and
+set it on the API and the consumer alike: both reconcile the consumers at boot.
+Any other value stops the process. A ClickHouse with too little CPU still
+ingests slowly and the queue in NATS grows; raise the CPU request of the bundled
+ClickHouse before it gets there.
 
 The Helm chart generates the backend's NATS password in its Kubernetes Secret
 when no password is supplied. The backend, consumer, and bundled NATS server

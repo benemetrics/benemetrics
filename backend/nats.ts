@@ -18,6 +18,11 @@ import { Bucket } from "./nats-bucket";
 export { MAX_DELIVERIES, STREAMS, TOPICS } from "./topics";
 export { STREAM_CONSUMERS as CONSUMERS };
 
+const throughput = env.INGEST_THROUGHPUT || "low";
+if (throughput !== "low" && throughput !== "high")
+  throw new Error(`INGEST_THROUGHPUT must be "low" or "high", got "${throughput}"`);
+const high = throughput === "high";
+
 // `waitOnFirstConnect` never gives up, so the attempts are counted here.
 const attempts = Number(env.INIT_RETRY_ATTEMPTS) || 5;
 const delayMs = Number(env.INIT_RETRY_DELAY_MS) || 1000;
@@ -183,7 +188,7 @@ const consumerConfigs: Array<{
       stream: STREAMS.CONSUMERS,
       name: spec.consumer,
       subject: spec.subject,
-      maxAckPending: 500,
+      maxAckPending: high ? 1000 : 500,
     }),
   ),
 ];
@@ -212,9 +217,9 @@ for (const { stream, name, subject, maxDeliver, maxAckPending } of consumerConfi
   }
 }
 
-export const events = new Bucket((subject, payload) => natsStream.publish(subject, payload), () => nats.info?.max_payload ?? 1_048_576);
+export const events = new Bucket((subject, payload) => natsStream.publish(subject, payload), () => nats.info?.max_payload ?? 1_048_576, high ? Infinity : undefined);
 
-export const metrics = new Bucket((subject, payload) => natsStream.publish(subject, payload), () => nats.info?.max_payload ?? 1_048_576);
+export const metrics = new Bucket((subject, payload) => natsStream.publish(subject, payload), () => nats.info?.max_payload ?? 1_048_576, high ? Infinity : undefined);
 
 /**
  * Closes the shared connection and stops the batch timers. The test preload

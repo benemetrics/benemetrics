@@ -265,7 +265,8 @@
       "properties": {
         "alertEvaluationCron": { "type": "string", "minLength": 1 },
         "initRetryAttempts": { "type": "integer", "minimum": 1 },
-        "initRetryDelayMs": { "type": "integer", "minimum": 1 }
+        "initRetryDelayMs": { "type": "integer", "minimum": 1 },
+        "ingestThroughput": { "enum": ["low", "high"] }
       }
     },
     "dependencies": {

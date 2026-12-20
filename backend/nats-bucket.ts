@@ -21,6 +21,7 @@ export class Bucket {
   constructor(
     private publish: (subject: string, payload: string) => Promise<unknown>,
     private maxPayload: () => number = () => Infinity,
+    private packBytes = 65_536,
   ) {}
 
   push(subject: string, value: unknown): Promise<void> {
@@ -54,7 +55,7 @@ export class Bucket {
         let bytes = 0;
         for (const line of batch.values) {
           const length = Buffer.byteLength(line);
-          if (bytes && bytes + length > Math.min(this.maxPayload(), 65_536)) {
+          if (bytes && bytes + length > Math.min(this.maxPayload(), this.packBytes)) {
             await this.publish(subject, payload);
             payload = "";
             bytes = 0;

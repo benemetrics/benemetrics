@@ -264,6 +264,10 @@ config:
   # cover an image pull on a cold node.
   initRetryAttempts: 60
   initRetryDelayMs: 2000
+  # `low` (default) bounds what ClickHouse may hold from NATS to about 32 MB per
+  # consumer; `high` allows about 1 GB per consumer for bigger insert blocks, for
+  # a ClickHouse with the memory to spare.
+  ingestThroughput: low
 
 # --- The bundled services ---------------------------------------------------
 # Every dependency ships a StatefulSet, a Service and a PersistentVolumeClaim.

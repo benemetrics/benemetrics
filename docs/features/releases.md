@@ -95,6 +95,12 @@ It shows in three places, all from the same definition:
   which also returns the app's events per hour over the last 24 hours for the
   card's sparkline, for the current page of apps.
 
+`GET /api/apps/:id/crash-free`, `GET /api/apps/:id/releases/totals` and each
+app's entry on the project overview are cached in Redis for 300 seconds, per
+app. ClickHouse is filled asynchronously from NATS, so nothing can invalidate
+them on write: new sessions and events show up within five minutes. A miss
+(an app with no data) is not cached.
+
 The browser turns the counts into a percentage and fills the hours without
 events with 0. Individual session updates carrying a session ID are deduplicated
 by ID within each release, including in the app-wide totals. The project overview

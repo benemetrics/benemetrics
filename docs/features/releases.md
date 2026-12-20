@@ -34,7 +34,7 @@ first-seen time between requests, so pagination is not a snapshot. Per release:
 | Field                  | Where it comes from                                                                         |
 | ---------------------- | ------------------------------------------------------------------------------------------- |
 | `firstSeen`/`lastSeen` | Earliest and latest event or session sample with that version.                      |
-| `eventCount`           | Distinct events with that version (any type: errors, transactions…).                        |
+| `eventCount`           | Distinct events with that version (any type: errors, transactions…). Approximate, see below. |
 | `trend`                | Events per hour over the last 24 hours; the frontend fills empty hours with 0.              |
 | `issueCount`           | Issues with an event in that release that still exist in Postgres.                          |
 | `newIssueCount`        | Of those, issues whose first release is this one, unless they also regressed in it.         |
@@ -58,11 +58,19 @@ since sessions record no environment.
 `GET /api/apps/:id/releases` runs one ClickHouse statement (the list, joined
 to the issue, session and trend aggregates of the listed releases only) and
 one Postgres query for the state of the issues it found. The release page CTE
-is materialized once per request. ClickHouse aggregate projections hold exact
-distinct event states and first/last timestamps per release, plus hourly event
-states for the trend; they add storage and ingest work. The results still need
-aggregation and sorting before pagination. Materialized CTEs require ClickHouse
+is materialized once per request and holds only first and last seen, so the
+event counts, issues, sessions and trend are computed for the listed releases
+alone. ClickHouse aggregate projections hold distinct event states and
+first/last timestamps per release, plus hourly event states for the trend; they
+add storage and ingest work. The results still need aggregation and sorting
+before pagination. Materialized CTEs require ClickHouse
 26.11.20.21, the version pinned in the bundled deployment configurations.
+
+Event counts (per release, in the totals and in the hourly trend) count an event
+ID once even when an SDK retried it, using `uniq`: exact up to 65,536 distinct
+IDs per count and within about 1% above that. Exact distinct states
+(`uniqExact`) held every ID and cost hundreds of milliseconds per request at
+millions of events.
 
 ## App crash-free sessions
 

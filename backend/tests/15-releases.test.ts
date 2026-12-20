@@ -193,7 +193,7 @@ describe("Releases (auto-created from ingestion)", () => {
     const marker = crypto.randomUUID();
     await ingestStore(projectId, publicKey, { event_id: marker, release: "projection", message: "marker" });
     await waitForStoredEvent(marker);
-    const query = `SELECT release, toString(toStartOfHour(receivedAt)) AS bucket, uniqExact(id) AS count
+    const query = `SELECT release, toString(toStartOfHour(receivedAt)) AS bucket, uniq(id) AS count
       FROM ${events.qualifiedName}
       WHERE projectId = {projectId:String} AND appId = {appId:String}
         AND toStartOfHour(receivedAt) >= toStartOfHour(now64(3)) - INTERVAL 23 HOUR
@@ -203,6 +203,25 @@ describe("Releases (auto-created from ingestion)", () => {
     const original = await chQuery(raw(`${query} SETTINGS optimize_use_projections=0`, params));
     expect(projected).toEqual(original);
     expect(projected.reduce<number>((sum, row) => sum + Number((row as { count: number }).count), 0)).toBe(2);
+  });
+
+  it("uses the release list projection without changing counts", async () => {
+    const { projectId, appId, publicKey } = await startTestApp();
+    const eventId = crypto.randomUUID();
+    for (let i = 0; i < 2; i++)
+      await ingestStore(projectId, publicKey, { event_id: eventId, release: "projection", message: "projection" });
+    const marker = crypto.randomUUID();
+    await ingestStore(projectId, publicKey, { event_id: marker, release: "projection", message: "marker" });
+    await waitForStoredEvent(marker);
+    const query = `SELECT release, uniq(id) AS count, min(receivedAt) AS first_seen, max(receivedAt) AS last_seen
+      FROM ${events.qualifiedName}
+      WHERE projectId = {projectId:String} AND appId = {appId:String} AND release != ''
+      GROUP BY release`;
+    const params = { projectId, appId };
+    const projected = await chQuery(raw(`${query} SETTINGS force_optimize_projection_name='release_list'`, params));
+    const original = await chQuery(raw(`${query} SETTINGS optimize_use_projections=0`, params));
+    expect(projected).toEqual(original);
+    expect(projected.map((row) => Number((row as { count: number }).count))).toEqual([2]);
   });
 
   it("lists each event release in a multi-event envelope", async () => {

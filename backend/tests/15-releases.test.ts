@@ -21,7 +21,7 @@ import { describe, it, expect } from "bun:test";
 import { metricsDAO } from "clickhouse";
 import { chQuery } from "clickhouse/client";
 import { raw } from "clickhouse/params";
-import { events } from "clickhouse/schema/events";
+import { events, issueEvents } from "clickhouse/schema/events";
 import {
   handleFetch as fetch,
   TEST_ORIGIN,
@@ -222,6 +222,26 @@ describe("Releases (auto-created from ingestion)", () => {
     const original = await chQuery(raw(`${query} SETTINGS optimize_use_projections=0`, params));
     expect(projected).toEqual(original);
     expect(projected.map((row) => Number((row as { count: number }).count))).toEqual([2]);
+  });
+
+  it("uses the first release projection without changing the first release", async () => {
+    const { projectId, appId, publicKey } = await startTestApp();
+    const message = `first release ${uniq()}`;
+    const first = crypto.randomUUID();
+    const second = crypto.randomUUID();
+    await ingestStore(projectId, publicKey, { event_id: first, release: "1.0.0", message });
+    await waitForStoredEvent(first);
+    await ingestStore(projectId, publicKey, { event_id: second, release: "2.0.0", message });
+    await waitForStoredEvent(second);
+    const query = `SELECT fingerprint, argMin(release, tuple(receivedAt, eventId)) AS first_release
+      FROM ${issueEvents.qualifiedName}
+      WHERE appId = {appId:String}
+      GROUP BY fingerprint`;
+    const params = { appId };
+    const projected = await chQuery(raw(`${query} SETTINGS force_optimize_projection_name='first_release'`, params));
+    const original = await chQuery(raw(`${query} SETTINGS optimize_use_projections=0`, params));
+    expect(projected).toEqual(original);
+    expect(projected.map((row) => (row as { first_release: string }).first_release)).toEqual(["1.0.0"]);
   });
 
   it("lists each event release in a multi-event envelope", async () => {

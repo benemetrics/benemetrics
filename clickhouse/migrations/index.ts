@@ -15,6 +15,7 @@ import { migration as flagTablesNats } from "./0014_flag_tables_nats";
 import { migration as flagMeasurementVersions } from "./0017_flag_measurement_versions";
 import { migration as eventsAppKey } from "./0018_events_app_key";
 import { migration as releaseUniqProjections } from "./0019_release_uniq_projections";
+import { migration as issueFirstReleaseProjection } from "./0020_issue_first_release_projection";
 import { migration as releaseListProjections } from "./0016_release_list_projections";
 import { migration as releaseProjections } from "./0015_release_projections";
 
@@ -39,6 +40,7 @@ export const CLICKHOUSE_MIGRATIONS = [
   flagMeasurementVersions,
   eventsAppKey,
   releaseUniqProjections,
+  issueFirstReleaseProjection,
 ];
 
 export { readEventsInterval } from "./ttl";

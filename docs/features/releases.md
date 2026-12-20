@@ -61,8 +61,10 @@ one Postgres query for the state of the issues it found. The release page CTE
 is materialized once per request and holds only first and last seen, so the
 event counts, issues, sessions and trend are computed for the listed releases
 alone. ClickHouse aggregate projections hold distinct event states and
-first/last timestamps per release, plus hourly event states for the trend; they
-add storage and ingest work. The results still need aggregation and sorting
+first/last timestamps per release, plus hourly event states for the trend. A
+projection on the issue events keeps each issue's earliest-event release, so the
+first release needs no scan of every issue event. They add storage and ingest
+work. The results still need aggregation and sorting
 before pagination. Materialized CTEs require ClickHouse
 26.11.20.21, the version pinned in the bundled deployment configurations.
 

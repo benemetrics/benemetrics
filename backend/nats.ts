@@ -161,6 +161,7 @@ const consumerConfigs: Array<{
   name: string;
   subject: string;
   maxDeliver?: number;
+  maxAckPending?: number;
 }> = [
   {
     stream: STREAMS.CONSUMERS,
@@ -182,15 +183,17 @@ const consumerConfigs: Array<{
       stream: STREAMS.CONSUMERS,
       name: spec.consumer,
       subject: spec.subject,
+      maxAckPending: 500,
     }),
   ),
 ];
-for (const { stream, name, subject, maxDeliver } of consumerConfigs) {
+for (const { stream, name, subject, maxDeliver, maxAckPending } of consumerConfigs) {
   const config = {
     durable_name: name,
     filter_subject: subject,
     ack_policy: AckPolicy.Explicit,
     ...(maxDeliver !== undefined ? { max_deliver: maxDeliver } : {}),
+    ...(maxAckPending !== undefined ? { max_ack_pending: maxAckPending } : {}),
   };
   try {
     await manager.consumers.add(stream, config);

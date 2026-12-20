@@ -54,7 +54,7 @@ export class Bucket {
         let bytes = 0;
         for (const line of batch.values) {
           const length = Buffer.byteLength(line);
-          if (bytes && bytes + length > this.maxPayload()) {
+          if (bytes && bytes + length > Math.min(this.maxPayload(), 65_536)) {
             await this.publish(subject, payload);
             payload = "";
             bytes = 0;

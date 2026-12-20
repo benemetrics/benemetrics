@@ -60,6 +60,21 @@ describe("NATS batches", () => {
     }
   });
 
+  it("packs at most 64 KiB per message and sends a larger row alone", async () => {
+    const sent: string[] = [];
+    const bucket = new Bucket(async (_subject, payload) => { sent.push(payload); }, () => 1_048_576);
+    try {
+      const small = { v: "a".repeat(1000) };
+      const large = { v: "b".repeat(100_000) };
+      await bucket.push("events", [...Array.from({ length: 100 }, () => small), large, small]);
+      expect(sent.every((payload) => payload === `${JSON.stringify(large)}\n` || Buffer.byteLength(payload) <= 65_536)).toBe(true);
+      expect(sent).toContain(`${JSON.stringify(large)}\n`);
+      expect(sent.join("").split("\n").length - 1).toBe(102);
+    } finally {
+      await bucket.stop();
+    }
+  });
+
   it("rejects the batch if a later split publish fails", async () => {
     let calls = 0;
     const bucket = new Bucket(async () => {

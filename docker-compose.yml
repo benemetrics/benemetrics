@@ -98,6 +98,7 @@ services:
     volumes:
       - clickhouse_data:/var/lib/clickhouse
       - clickhouse_logs:/var/log/clickhouse-server
+      - ./helm/benemetrics/files/clickhouse.xml:/etc/clickhouse-server/config.d/benemetrics.xml:ro
     ulimits:
       nofile:
         soft: 262144

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Sparkles } from "lucide-react";
+import Markdown, { type Components } from "react-markdown";
 import { ApiError } from "@/lib/api";
 import { call, client } from "@/lib/client";
 import { useAiModel, useSuggestion } from "@/hooks/use-ai";
@@ -18,6 +19,15 @@ export function AiSuggestion(props: Props) {
     ? <SuggestionCard key={`${props.appId}/${props.issueId}`} {...props} />
     : null;
 }
+
+const markdown: Components = {
+  p: (props) => <p {...props} className="break-words" />,
+  ul: (props) => <ul {...props} className="list-disc space-y-0.5 pl-5" />,
+  ol: (props) => <ol {...props} className="list-decimal space-y-0.5 pl-5" />,
+  pre: (props) => <pre {...props} className="overflow-x-auto rounded-md border bg-code px-3 py-2 font-mono text-xs [&_code]:bg-transparent [&_code]:p-0" />,
+  code: (props) => <code {...props} className="rounded bg-code px-1 py-0.5 font-mono text-[0.85em]" />,
+  a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" className="text-primary underline" />,
+};
 
 function SuggestionCard({ appId, issueId, canWrite }: Props) {
   const { data, error, loading, notFound, reload } = useSuggestion(appId, issueId);
@@ -71,7 +81,7 @@ function SuggestionCard({ appId, issueId, canWrite }: Props) {
         <Skeleton className="h-8 w-full" />
       ) : (
         <>
-          {text && <p className="whitespace-pre-wrap break-words text-sm">{text}</p>}
+          {text && <div className="space-y-2 text-sm"><Markdown components={markdown}>{text}</Markdown></div>}
           {failed && <p role="alert" className="text-sm text-destructive">The AI endpoint failed. Try again.</p>}
           {postError && <p role="alert" className="text-sm text-destructive">{postError}</p>}
           {limited && (

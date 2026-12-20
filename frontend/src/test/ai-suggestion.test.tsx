@@ -36,6 +36,35 @@ it("queues a fix, polls for completion, and renders the output as text", async (
   fetch.mockRestore();
 }, 5000);
 
+it("renders Markdown: bold, lists, inline code and code blocks, never raw HTML or links to scripts", async () => {
+  const text = [
+    "**Likely cause:**",
+    "`cart` is undefined.",
+    "",
+    "- guard it",
+    "- or default it",
+    "",
+    "```js",
+    "cart?.items ?? []",
+    "```",
+    "",
+    "<img src=x onerror=alert(1)> [click](javascript:alert(1))",
+  ].join("\n");
+  const fetch = spyOn(globalThis as { fetch: (url: RequestInfo | URL) => Promise<Response> }, "fetch").mockImplementation(async (url) =>
+    String(url).endsWith("/api/ai") ? Response.json({ model: "model" }) : Response.json({ text, model: "model", createdAt: "" }),
+  );
+  const { container } = render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  await screen.findByText("is undefined.", { exact: false });
+  expect(container.querySelector("p code")?.textContent).toBe("cart");
+  expect(container.querySelector("strong")?.textContent).toBe("Likely cause:");
+  expect(container.querySelectorAll("li")).toHaveLength(2);
+  expect(container.querySelector("pre code")?.textContent).toContain("cart?.items ?? []");
+  expect(container.querySelector("img")).toBeNull();
+  expect(container.querySelector("[onerror]")).toBeNull();
+  expect(container.querySelector("a[href^='javascript']")).toBeNull();
+  fetch.mockRestore();
+});
+
 it("shows the daily limit when the server refuses a generation", async () => {
   const fetch = spyOn(globalThis as { fetch: (url: RequestInfo | URL, init?: RequestInit) => Promise<Response> }, "fetch").mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) =>
     String(url).endsWith("/api/ai") ? Response.json({ model: "model" })

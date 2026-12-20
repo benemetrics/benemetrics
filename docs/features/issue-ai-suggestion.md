@@ -56,7 +56,9 @@ The model receives the latest event's error type, message, culprit, and up to
 tags, user fields, and replays. Error messages and paths can contain values
 from the application. The request allows up to 2000 output tokens, so reasoning models have room to
 think and still answer; a model that runs out fails with a clear message in the
-consumer log. The card displays the response as plain text.
+consumer log. The card renders the response as Markdown (paragraphs, lists, bold, inline
+code and code blocks). Raw HTML in the response is shown as text, never
+rendered, and links open in a new tab.
 
 ## API
 

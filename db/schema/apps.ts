@@ -6,6 +6,7 @@ import {
   jsonb,
   pgTable,
   pgView,
+  QueryBuilder,
   text,
   unique,
   uuid,
@@ -114,9 +115,10 @@ export const appPublicFields = {
 export const appKeyFields = {
   id: apps.id,
   publicKey: hexKey(apps.publicKey),
-  tokenHash: sql<
-    string | null
-  >`(select ${appSdks.tokenHash} from ${appSdks} where ${appSdks.appId} = ${apps.id})`,
+  tokenHash: sql<string | null>`${new QueryBuilder()
+    .select({ tokenHash: appSdks.tokenHash })
+    .from(appSdks)
+    .where(eq(appSdks.appId, apps.id))}`,
 };
 
 export const appServiceFields = {

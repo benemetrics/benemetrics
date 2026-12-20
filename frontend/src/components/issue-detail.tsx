@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 export function IssueDetail({
   appId,
   platform,
+  repo,
   histogram,
   events,
   selectedEventId,
@@ -29,6 +30,7 @@ export function IssueDetail({
 }: {
   appId: string | undefined;
   platform: Platform | undefined;
+  repo?: { repoUrl: string | null; repoBranch: string | null };
   histogram: number[] | null;
   events: EventItem[];
   selectedEventId?: string | undefined;
@@ -176,7 +178,7 @@ export function IssueDetail({
       )}
 
       <StackTrace key={issue.id} type={issue.type} message={issue.message} frames={issue.frames} />
-      {appId && <AiSuggestion appId={appId} issueId={issue.id} canWrite={canWrite} />}
+      {appId && <AiSuggestion appId={appId} issueId={issue.id} canWrite={canWrite} repo={repo} />}
 
       <div className="flex flex-wrap gap-1">
         {selected && (

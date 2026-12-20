@@ -32,6 +32,8 @@ const activeAppPublicFields = {
   projectId: activeApps.projectId,
   platform: activeApps.platform,
   allowedOrigins: activeApps.allowedOrigins,
+  repoUrl: activeApps.repoUrl,
+  repoBranch: activeApps.repoBranch,
   publicKey: hexKey(activeApps.publicKey),
   updatedAt: activeApps.updatedAt,
 };
@@ -109,7 +111,10 @@ export const appDAO = {
       .where(eq(activeApps.publicKey, publicKey))
       .then(([row]) => row),
 
-  update: (id: string, data: Pick<AppInsert, "name" | "allowedOrigins">) =>
+  update: (
+    id: string,
+    data: Partial<Pick<AppInsert, "name" | "allowedOrigins" | "repoUrl" | "repoBranch">>,
+  ) =>
     db
       .update(apps)
       .set(data)

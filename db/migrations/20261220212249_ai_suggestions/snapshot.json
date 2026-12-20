@@ -1,12 +1,18 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "335adccd-3608-4462-a800-8d27ec432601",
+  "id": "0f6a5a02-b076-4cd0-b74d-720c1263b4dd",
   "prevIds": [
     "04f68488-8fdf-40fa-980b-d4c8ebf158b9",
     "bda3d1f4-3530-49be-86d6-a78417009ad0"
   ],
   "ddl": [
+    {
+      "isRlsEnabled": false,
+      "name": "ai_connection",
+      "entityType": "tables",
+      "schema": "public"
+    },
     {
       "isRlsEnabled": false,
       "name": "alert_channels",
@@ -234,6 +240,58 @@
       "name": "alert_channel_webhook",
       "entityType": "tables",
       "schema": "public"
+    },
+    {
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "true",
+      "generated": null,
+      "identity": null,
+      "name": "id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "ai_connection"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "base_url",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "ai_connection"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "model",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "ai_connection"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "api_key",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "ai_connection"
     },
     {
       "type": "uuid",
@@ -652,6 +710,19 @@
       "table": "app_ai_settings"
     },
     {
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "true",
+      "generated": null,
+      "identity": null,
+      "name": "send_source",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "app_ai_settings"
+    },
+    {
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -881,6 +952,32 @@
       "generated": null,
       "identity": null,
       "name": "allowed_origins",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "apps"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "repo_url",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "apps"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "repo_branch",
       "entityType": "columns",
       "schema": "public",
       "table": "apps"
@@ -1388,6 +1485,45 @@
       "generated": null,
       "identity": null,
       "name": "model",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "issue_suggestions"
+    },
+    {
+      "type": "jsonb",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "refs",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "issue_suggestions"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "commit",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "issue_suggestions"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "error",
       "entityType": "columns",
       "schema": "public",
       "table": "issue_suggestions"
@@ -2298,6 +2434,19 @@
       "generated": null,
       "identity": null,
       "name": "checksum",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "source_maps"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "sources_checksum",
       "entityType": "columns",
       "schema": "public",
       "table": "source_maps"
@@ -3848,6 +3997,16 @@
         "id"
       ],
       "nameExplicit": false,
+      "name": "ai_connection_pkey",
+      "schema": "public",
+      "table": "ai_connection",
+      "entityType": "pks"
+    },
+    {
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
       "name": "alert_channels_pkey",
       "schema": "public",
       "table": "alert_channels",
@@ -4233,6 +4392,13 @@
       "entityType": "uniques"
     },
     {
+      "value": "\"id\"",
+      "name": "ai_connection_single",
+      "entityType": "checks",
+      "schema": "public",
+      "table": "ai_connection"
+    },
+    {
       "value": "\"auto_min_rate\" is null or \"daily_limit\" is not null",
       "name": "app_ai_settings_rate_needs_limit",
       "entityType": "checks",
@@ -4289,7 +4455,7 @@
       "table": "metric_cards"
     },
     {
-      "definition": "select \"id\", \"project_id\", \"active\", \"name\", \"platform\", \"allowed_origins\", \"public_key\", \"updated_at\" from \"apps\" where \"apps\".\"active\" = true",
+      "definition": "select \"id\", \"project_id\", \"active\", \"name\", \"platform\", \"allowed_origins\", \"repo_url\", \"repo_branch\", \"public_key\", \"updated_at\" from \"apps\" where \"apps\".\"active\" = true",
       "with": null,
       "withNoData": null,
       "using": null,

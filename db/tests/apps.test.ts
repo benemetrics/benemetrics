@@ -91,6 +91,18 @@ describe("appDAO", () => {
     ).toMatchObject({ allowedOrigins: [] });
   });
 
+  it("saves the repository on the app, updates it apart from the other fields, and clears it", async () => {
+    const app = await appOf(await projectId(), "backend");
+    expect(await appDAO.findById(app.id)).toMatchObject({ repoUrl: null, repoBranch: null });
+    const repo = { repoUrl: "https://github.com/acme/shop", repoBranch: "develop" };
+    expect(await appDAO.update(app.id, repo)).toMatchObject(repo);
+    expect(await appDAO.update(app.id, repo)).toMatchObject(repo);
+    expect(await appDAO.update(app.id, { name: "renamed" })).toMatchObject({ name: "renamed", ...repo });
+    expect(await appDAO.findById(app.id)).toMatchObject(repo);
+    expect(await appDAO.update(app.id, { repoBranch: null })).toMatchObject({ repoUrl: repo.repoUrl, repoBranch: null });
+    expect(await appDAO.update(crypto.randomUUID(), repo)).toBeUndefined();
+  });
+
   it("rejects an app whose project does not exist", async () => {
     await expect(db.insert(apps).values({ projectId: crypto.randomUUID(), name: "orphan", platform: "service" }).execute()).rejects.toThrow();
   });

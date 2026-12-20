@@ -77,6 +77,7 @@ export default function IssuePage() {
         <IssueDetail
           appId={params.appId}
           platform={app.platform}
+          repo={app}
           histogram={histogram}
           events={events}
           selectedEventId={picked?.id}

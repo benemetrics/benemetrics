@@ -78,6 +78,7 @@ const routes = [
               { path: "metrics-setup", ...page(() => import("./routes/projects.$projectId.apps.$appId.metrics-setup")) },
               { path: "performance", ...page(() => import("./routes/projects.$projectId.apps.$appId.performance")) },
               { path: "releases", ...page(() => import("./routes/projects.$projectId.apps.$appId.releases")) },
+              { path: "settings", ...page(() => import("./routes/projects.$projectId.apps.$appId.settings")) },
             ],
           },
         ],

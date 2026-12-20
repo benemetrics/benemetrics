@@ -12,18 +12,16 @@ const projectId = async () => (await projectDAO.create({ name: "p" })).id;
 const appOf = async (project: string) =>
   (await appDAO.create({ projectId: project, name: "a", platform: "backend" }))!;
 
-describe("app_ai_settings source columns", () => {
-  it("a row inserted without send_source defaults to true with null repo columns", async () => {
+describe("app_ai_settings source column", () => {
+  it("a row inserted without send_source defaults to true", async () => {
     const app = await appOf(await projectId());
     await db.insert(appAiSettings).values({ appId: app.id });
     const [row] = await db.select().from(appAiSettings).where(eq(appAiSettings.appId, app.id));
     expect(row!.sendSource).toBe(true);
-    expect(row!.repoUrl).toBeNull();
-    expect(row!.repoBranch).toBeNull();
   });
 });
 
-const source = { repoUrl: null, repoBranch: null, sendSource: true };
+const source = { sendSource: true };
 
 describe("appAiSettingsDAO", () => {
   it("finds both values null for an app with no settings", async () => {
@@ -46,13 +44,13 @@ describe("appAiSettingsDAO", () => {
     ).toEqual({ ...source, dailyLimit: 5, autoMinRate: null });
   });
 
-  it("overwrites the repo fields and the switch, and a second identical set changes nothing", async () => {
+  it("overwrites the switch, and a second identical set changes nothing", async () => {
     const app = await appOf(await projectId());
-    const saved = { dailyLimit: 5, autoMinRate: null, repoUrl: "https://github.com/acme/shop", repoBranch: "main", sendSource: false };
+    const saved = { dailyLimit: 5, autoMinRate: null, sendSource: false };
     expect(await appAiSettingsDAO.set(app.id, saved)).toEqual(saved);
     expect(await appAiSettingsDAO.set(app.id, saved)).toEqual(saved);
     expect(await appAiSettingsDAO.find(app.id)).toEqual(saved);
-    expect(await appAiSettingsDAO.set(app.id, { ...saved, repoUrl: null, repoBranch: null, sendSource: true })).toEqual({ ...saved, repoUrl: null, repoBranch: null, sendSource: true });
+    expect(await appAiSettingsDAO.set(app.id, { ...saved, sendSource: true })).toEqual({ ...saved, sendSource: true });
   });
 
   it("refuses a rate without a limit", async () => {

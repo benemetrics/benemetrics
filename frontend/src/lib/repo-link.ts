@@ -1,4 +1,4 @@
-import { validRepoUrl } from "shared/ai";
+import { validRepoUrl } from "shared/repo";
 
 export function repoPath(path: string): string | null {
   const segments = path

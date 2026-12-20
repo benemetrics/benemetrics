@@ -163,8 +163,10 @@ there is found only when the original path survives in the source map.
 
 ### Links
 
-The app's AI tab also takes a **Repository URL** (`https://host/owner/repo`, no
-credentials, query, fragment or extra segments) and a **Branch**. The card
+The app's **Settings** tab takes a **Repository URL** (`https://host/owner/repo`,
+no credentials, query, fragment or extra segments) and a **Branch**; they are
+fields of the app, not of the AI settings, and the issue page reads them from the
+app it already loaded. The card
 renders a `diff` block in the answer as a diff: a file header, old and new line
 numbers, and added and removed lines in green and red. When the diff's file is
 one of the files stored with the suggestion (`refs`) and the app has a
@@ -184,8 +186,8 @@ is not rendered. The card has no separate list of referenced files.
   `keyConfigured`. `PUT` saves it (`apiKey` is optional; an empty string clears
   the key) and `DELETE` removes it.
 - `GET /api/apps/:appId/ai-settings` reads the settings (`dailyLimit`,
-  `autoMinRate`, `repoUrl`, `repoBranch`, `sendSource`). An admin uses `PUT` to
-  save all five.
+  `autoMinRate`, `sendSource`). An admin uses `PUT` to save all three. The
+  repository is `repoUrl` and `repoBranch` on `PATCH /api/apps/:appId`.
 - `GET /api/apps/:appId/issues/:id/suggestion` reads the suggestion (`text`,
   `model`, `refs`, `commit`, `error`, `failed`, `createdAt`).
   Pending suggestions have a null `text`; a failed one also has `failed: true`

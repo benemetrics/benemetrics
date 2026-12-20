@@ -1,1 +1,0 @@
-ALTER TABLE "issue_suggestions" ADD COLUMN "error" text;

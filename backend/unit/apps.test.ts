@@ -17,6 +17,8 @@ const app = {
   name: "web",
   platform: "service" as const,
   allowedOrigins: [] as string[],
+  repoUrl: null,
+  repoBranch: null,
   publicKey,
   updatedAt: "2026-12-09T00:00:00.000Z",
 };
@@ -77,6 +79,42 @@ describe("app routes", () => {
     expect(response.status).toBe(200);
     expect(update).toHaveBeenCalledWith(appId, { name: "web", allowedOrigins: origins });
     expect(forget).toHaveBeenCalledWith(cache.keys.apps.byPublicKey(publicKey));
+  });
+
+  it("saves the repository alone, or clears it, without a name", async () => {
+    signIn();
+    reach();
+    const update = spyOn(appDAO, "update").mockResolvedValue(app);
+    const repo = { repoUrl: "https://github.com/acme/shop", repoBranch: "release/1.2" };
+    expect((await call("PATCH", `/api/apps/${appId}`, repo)).status).toBe(200);
+    expect(update).toHaveBeenLastCalledWith(appId, repo);
+    const cleared = { repoUrl: null, repoBranch: null };
+    expect((await call("PATCH", `/api/apps/${appId}`, cleared)).status).toBe(200);
+    expect(update).toHaveBeenLastCalledWith(appId, cleared);
+  });
+
+  it("refuses a repository URL that is not https://host/owner/repo, and a bad branch (400)", async () => {
+    signIn();
+    reach();
+    const update = spyOn(appDAO, "update").mockResolvedValue(app);
+    for (const repoUrl of [
+      "javascript:alert(1)",
+      "http://github.com/o/r",
+      "https://user:pw@github.com/o/r",
+      "https://github.com/o/r?x=1",
+      "https://github.com/o/r#x",
+      "https://github.com/o/r/tree/main",
+      "https://github.com/o/../r",
+      "https://github.com/o",
+      "https://github.com/o/r/",
+      "https://github.com/o/r.git",
+      "",
+    ])
+      expect((await call("PATCH", `/api/apps/${appId}`, { repoUrl })).status).toBe(400);
+    for (const repoBranch of ["my branch", "a\tb", "a..b", "", "x".repeat(256)])
+      expect((await call("PATCH", `/api/apps/${appId}`, { repoBranch })).status).toBe(400);
+    expect((await call("PATCH", `/api/apps/${appId}`, { repoUrl: "https://github.com/o/r", repoBranch: "main" })).status).toBe(200);
+    expect(update).toHaveBeenCalledTimes(1);
   });
 
   it("accepts only an origin as written by a browser, 50 at most (400)", async () => {

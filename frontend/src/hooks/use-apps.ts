@@ -16,20 +16,12 @@ export interface AppOutlet {
 export function useAppDetail(projectId: string | undefined, appId: string | undefined) {
   return useResource(
     async (signal) => {
-      const [project, app, sourceMapToken] = await Promise.all([
+      const [project, app] = await Promise.all([
         call(client.api.projects({ projectId: projectId! }).get(abortable(signal))),
         call(client.api.apps({ appId: appId! }).get(abortable(signal))),
-        currentUser().isAdmin
-          ? call(
-              client.api.apps({ appId: appId! })["source-map-token"].get(abortable(signal)),
-            ).catch((cause: unknown) => {
-              if (!(cause instanceof ApiError) || cause.status !== 404) throw cause;
-              return null;
-            })
-          : null,
       ]);
       if (app.projectId !== projectId) throw new NotFoundError();
-      return { project, app, sourceMapToken };
+      return { project, app };
     },
     [projectId, appId],
     { enabled: !!projectId && !!appId, fallbackError: "Failed to load the app." },

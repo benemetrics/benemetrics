@@ -7,11 +7,9 @@ import type { AppScoped } from "./apps";
 const aiSettingsSchema = arktype({
   dailyLimit: "number | null",
   autoMinRate: "number | null",
-  repoUrl: "string | null",
-  repoBranch: "string | null",
   sendSource: "boolean",
 })
-  .narrow((settings, ctx) => validAiSettings(settings) || ctx.mustBe("a valid daily limit, event rate, repository URL and branch"))
+  .narrow((settings, ctx) => validAiSettings(settings) || ctx.mustBe("a valid daily limit and event rate"))
   .onUndeclaredKey("reject");
 
 export const aiSettingsRoutes = new Elysia<"/ai-settings", AppScoped>({

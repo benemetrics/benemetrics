@@ -11,16 +11,19 @@ Benemetrics can report its own errors to one of its apps: see [self-tracking.md]
 
 | Field       | Notes                                                                                  |
 | ----------- | -------------------------------------------------------------------------------------- |
-| `name`      | Free text, trimmed, 1–200 characters. `PATCH /api/apps/:id` always sends it.            |
+| `name`      | Free text, trimmed, 1–200 characters. Optional in `PATCH /api/apps/:id`, so a form can change another field alone. |
 | `platform`  | `frontend`, `backend`, `mobile` or `service`. Fixed at creation; a change is rejected. |
 | `allowedOrigins` | The origins a browser may call the key's routes from (see Sending data). Empty at creation; only a `frontend` app may list any. `PATCH` changes it with the name. |
+| `repoUrl`, `repoBranch` | The app's source repository, `https://host/owner/repo` (no credentials, query, fragment or extra segments, 255 characters at most) and a branch (no whitespace or `..`, 255 characters at most). Both optional and `null` until set in the Settings tab; `PATCH` takes either one alone, or `null` to clear it. The AI card links the files of a suggestion with them. |
 | `publicKey` | The DSN key: a uuid, shown as 32 hex characters without dashes. Rotatable.             |
 | `service`   | A service app's own state (below); `null` for the other platforms.                     |
 
 The platform decides what the UI shows: `service` apps get **Log setup** and
-**Metrics setup** tabs; the others get **Releases** and, for admins only, a
-source map token. Admins of every platform also get an **API** tab for the API
-key (non-admins never see it or request the key). An SDK app's header has two
+**Metrics setup** tabs; the others get **Releases**. Admins of every platform
+also get an **API** tab for the API key (non-admins never see it or request the
+key), an **AI** tab and a **Settings** tab. Settings holds the repository URL
+and branch and, on an SDK app, the source map token (create or rotate it; the
+value is shown once). The app header loads neither. An SDK app's header has two
 tabs on its ingest line: its "Sentry DSN" or its OpenTelemetry URLs (traces and
 metrics, `/api/1/otlp/v1/<signal>?sentry_key=<key>`). A service app's header
 lists its OpenTelemetry URLs for traces, metrics and logs, with no tabs; the
@@ -84,9 +87,9 @@ backend enforces the same rule.
 ## AI suggestions
 
 Admins with write access to the project see an **AI** tab on the app. It holds
-the app's daily suggestion limit, optional automatic generation threshold,
-the repository URL and branch used to link code, and the switch that sends source
-code to the AI.
+the app's daily suggestion limit, optional automatic generation threshold and
+the switch that sends source code to the AI. The repository used to link code is
+on the app itself, in the **Settings** tab.
 The model connection is global, in **Settings → Integrations**. See
 [AI fix suggestions](issue-ai-suggestion.md).
 

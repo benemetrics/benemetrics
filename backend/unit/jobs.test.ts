@@ -179,7 +179,7 @@ describe("issue suggest job", () => {
   ]);
   beforeEach(() => {
     spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, refs: null, commit: null, error: null, failed: false, createdAt: "" });
-    spyOn(appAiSettingsDAO, "find").mockResolvedValue({ dailyLimit: null, autoMinRate: null, repoUrl: null, repoBranch: null, sendSource: true });
+    spyOn(appAiSettingsDAO, "find").mockResolvedValue({ dailyLimit: null, autoMinRate: null, sendSource: true });
   });
   const load = () => {
     spyOn(issueDAO, "findById").mockResolvedValue({ fingerprint: "fp" } as never);
@@ -301,7 +301,7 @@ describe("issue suggest job with source code", () => {
     ]);
   const arrange = (release = "1.2.3", sendSource = true) => {
     spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, refs: null, commit: null, error: null, failed: false, createdAt: "" });
-    spyOn(appAiSettingsDAO, "find").mockResolvedValue({ dailyLimit: null, autoMinRate: null, repoUrl: null, repoBranch: null, sendSource });
+    spyOn(appAiSettingsDAO, "find").mockResolvedValue({ dailyLimit: null, autoMinRate: null, sendSource });
     spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
     spyOn(issueDAO, "findById").mockResolvedValue({ fingerprint: "fp" } as never);
     spyOn(issueEventsDAO, "latestEnvelope").mockResolvedValue({ messageId: "envelope-1", projectId, culprit: "src/a.ts" });

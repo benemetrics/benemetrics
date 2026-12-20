@@ -22,7 +22,7 @@ import {
   cursorQuery,
   idCursorQuery,
 } from "../../domain/route-schemas";
-import { allowedOriginsSchema, logConfigSchema } from "shared/apps";
+import { allowedOriginsSchema, logConfigSchema, repoBranchSchema, repoUrlSchema } from "shared/apps";
 import { live, TOPICS } from "../../nats";
 import type { Authenticated } from ".";
 import { issueRoutes } from "./issues";
@@ -128,8 +128,10 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
     },
     {
       body: arktype({
-        name: displayName,
+        "name?": displayName,
         "allowedOrigins?": allowedOriginsSchema,
+        "repoUrl?": repoUrlSchema.or("null"),
+        "repoBranch?": repoBranchSchema.or("null"),
       }).onUndeclaredKey("reject"),
     },
   )

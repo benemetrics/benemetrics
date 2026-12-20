@@ -30,6 +30,8 @@ export const apps = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
+    repoUrl: text("repo_url"),
+    repoBranch: text("repo_branch"),
     publicKey: uuid("public_key")
       .default(sql`gen_random_uuid()`)
       .notNull()
@@ -103,6 +105,8 @@ export const appPublicFields = {
   projectId: apps.projectId,
   platform: apps.platform,
   allowedOrigins: apps.allowedOrigins,
+  repoUrl: apps.repoUrl,
+  repoBranch: apps.repoBranch,
   publicKey: hexKey(apps.publicKey),
   updatedAt: apps.updatedAt,
 };

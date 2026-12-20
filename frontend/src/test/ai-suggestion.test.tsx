@@ -130,41 +130,42 @@ it("says so when a pending suggestion takes longer than five minutes", async () 
   fetch.mockRestore();
 });
 
-const withAi = (suggestion: object, settings: object | Response = { dailyLimit: null, autoMinRate: null, repoUrl: "https://github.com/acme/shop", repoBranch: "develop", sendSource: true }) =>
+const repo = { repoUrl: "https://github.com/acme/shop", repoBranch: "develop" };
+const noRepo = { repoUrl: null, repoBranch: null };
+
+const withAi = (suggestion: object) =>
   spyOn(globalThis as { fetch: (url: RequestInfo | URL) => Promise<Response> }, "fetch").mockImplementation(async (url) => {
     if (String(url).endsWith("/api/ai")) return Response.json({ model: "model" });
-    if (String(url).endsWith("/ai-settings")) return settings instanceof Response ? settings : Response.json(settings);
     return Response.json({ text: "Use a guard.", model: "model", createdAt: "", ...suggestion });
   });
 
 it("labels a branch link as possibly differing from the failing revision, and falls back to main", async () => {
   const refs = [{ path: "src/cart.ts", from: 3, to: 9 }];
-  let fetch = withAi({ text: fix, refs, commit: null });
-  const first = render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  const fetch = withAi({ text: fix, refs, commit: null });
+  const first = render(<AiSuggestion appId="app" issueId="issue" canWrite repo={repo} />);
   const link = await screen.findByRole("link", { name: "View src/cart.ts on GitHub" });
   expect(link.getAttribute("href")).toBe("https://github.com/acme/shop/blob/develop/src/cart.ts#L3-L9");
   expect(screen.getByText("on develop, may differ from the failing revision")).toBeTruthy();
-  fetch.mockRestore();
   first.unmount();
-  fetch = withAi({ text: fix, refs, commit: null }, { dailyLimit: null, autoMinRate: null, repoUrl: "https://github.com/acme/shop", repoBranch: null, sendSource: true });
-  render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  render(<AiSuggestion appId="app" issueId="issue" canWrite repo={{ repoUrl: repo.repoUrl, repoBranch: null }} />);
   expect((await screen.findByRole("link", { name: "View src/cart.ts on GitHub" })).getAttribute("href")).toContain("/blob/main/src/cart.ts");
   fetch.mockRestore();
 });
 
-it("has no Code referenced list, with or without refs, and reads the app settings only when refs exist", async () => {
+it("has no Code referenced list, with or without refs, and makes no request for the repository", async () => {
   let fetch = withAi({ refs: null, commit: null });
-  const first = render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  const first = render(<AiSuggestion appId="app" issueId="issue" canWrite repo={repo} />);
   await screen.findByText("Use a guard.");
   expect(screen.queryByText("Code referenced")).toBeNull();
   expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/ai-settings"))).toBe(false);
   fetch.mockRestore();
   first.unmount();
   fetch = withAi({ refs: [{ path: "a.ts", from: 1, to: 2 }], commit: null });
-  render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  render(<AiSuggestion appId="app" issueId="issue" canWrite repo={repo} />);
   await screen.findByText("Use a guard.");
   expect(screen.queryByText("Code referenced")).toBeNull();
   expect(screen.queryByRole("link")).toBeNull();
+  expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/ai-settings"))).toBe(false);
   fetch.mockRestore();
 });
 
@@ -204,7 +205,7 @@ it("renders a diff block as a diff: file header, line numbers, and added and rem
 
 it("links the diff's file to GitHub through the stored ref, never through anything the model wrote", async () => {
   const fetch = withAi({ text: fix + "\n[evil](https://evil.test)", refs: [{ path: "webpack://shop/./src/cart.ts", from: 3, to: 9 }], commit: "0123abc" });
-  const { container } = render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  const { container } = render(<AiSuggestion appId="app" issueId="issue" canWrite repo={repo} />);
   const link = await screen.findByRole("link", { name: "View src/cart.ts on GitHub" });
   expect(link.getAttribute("href")).toBe("https://github.com/acme/shop/blob/0123abc/src/cart.ts#L3-L9");
   expect(container.innerHTML).not.toContain("evil.test");
@@ -214,13 +215,13 @@ it("links the diff's file to GitHub through the stored ref, never through anythi
 it("shows the diff without a link when its file is not one that was sent, or the app has no repo", async () => {
   const other = fix.replaceAll("src/cart.ts", "src/other.ts");
   let fetch = withAi({ text: other, refs: [{ path: "src/cart.ts", from: 3, to: 9 }], commit: null });
-  const first = render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  const first = render(<AiSuggestion appId="app" issueId="issue" canWrite repo={repo} />);
   await screen.findByText("src/other.ts");
   expect(screen.queryByRole("link", { name: /View/ })).toBeNull();
   fetch.mockRestore();
   first.unmount();
-  fetch = withAi({ text: fix, refs: [{ path: "src/cart.ts", from: 3, to: 9 }], commit: null }, { dailyLimit: null, autoMinRate: null, repoUrl: null, repoBranch: null, sendSource: true });
-  render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  fetch = withAi({ text: fix, refs: [{ path: "src/cart.ts", from: 3, to: 9 }], commit: null });
+  render(<AiSuggestion appId="app" issueId="issue" canWrite repo={noRepo} />);
   await screen.findByText("src/cart.ts", { selector: "span" });
   expect(screen.queryByRole("link", { name: /View/ })).toBeNull();
   fetch.mockRestore();

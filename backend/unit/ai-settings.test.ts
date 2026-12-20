@@ -10,7 +10,7 @@ const reach = (writable = true, admin = writable) => {
   signIn({ groups: admin ? [process.env.OIDC_ADMIN_GROUP ?? "admin"] : [] });
   spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable });
 };
-const source = { repoUrl: null, repoBranch: null, sendSource: true };
+const source = { sendSource: true };
 const saved = { dailyLimit: 10, autoMinRate: 1.5, ...source };
 
 describe("app AI settings routes", () => {
@@ -62,9 +62,9 @@ describe("app AI settings routes", () => {
     expect(set).not.toHaveBeenCalled();
   });
 
-  it("saves repoUrl, repoBranch and sendSource and answers them", async () => {
+  it("saves sendSource and answers it", async () => {
     reach();
-    const body = { ...saved, repoUrl: "https://github.com/acme/shop", repoBranch: "release/1.2", sendSource: false };
+    const body = { ...saved, sendSource: false };
     const set = spyOn(appAiSettingsDAO, "set").mockResolvedValue(body);
     const response = await call("PUT", path, body);
     expect(response.status).toBe(200);
@@ -72,31 +72,10 @@ describe("app AI settings routes", () => {
     expect(set).toHaveBeenCalledWith(appId, body);
   });
 
-  it("rejects a repoUrl that is not https://host/owner/repo (400)", async () => {
+  it("no longer takes the repository, which belongs to the app (400)", async () => {
     reach();
     const set = spyOn(appAiSettingsDAO, "set");
-    for (const repoUrl of [
-      "javascript:alert(1)",
-      "http://github.com/o/r",
-      "https://user:pw@github.com/o/r",
-      "https://github.com/o/r?x=1",
-      "https://github.com/o/r#x",
-      "https://github.com/o/r/tree/main",
-      "https://github.com/o/../r",
-      "https://github.com/o",
-      "https://github.com/o/r/",
-      "https://github.com/o/r.git",
-      "",
-    ])
-      expect((await call("PUT", path, { ...saved, repoUrl })).status).toBe(400);
-    expect(set).not.toHaveBeenCalled();
-  });
-
-  it("rejects a branch with whitespace or .. (400)", async () => {
-    reach();
-    const set = spyOn(appAiSettingsDAO, "set");
-    for (const repoBranch of ["my branch", "a\tb", "a..b", ""])
-      expect((await call("PUT", path, { ...saved, repoBranch })).status).toBe(400);
+    expect((await call("PUT", path, { ...saved, repoUrl: null, repoBranch: null })).status).toBe(400);
     expect(set).not.toHaveBeenCalled();
   });
 

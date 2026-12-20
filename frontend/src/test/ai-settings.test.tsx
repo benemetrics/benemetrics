@@ -3,7 +3,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
 const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
-const source = { repoUrl: null, repoBranch: null, sendSource: true };
+const source = { sendSource: true };
 const { AppAiSettings } = await import("@/components/ai-settings");
 const { AiConnection } = await import("@/components/ai-connection");
 
@@ -49,7 +49,7 @@ it("loads the app's values, validates the rate, and saves both values together",
   fetch.mockRestore();
 });
 
-it("the AI tab shows Repository URL, Branch and the send-source switch, checked by default, and saves them", async () => {
+it("the AI tab has the send-source switch, checked by default, and saves it; the repository is not here", async () => {
   const writes: unknown[] = [];
   const fetch = mockFetch((path, init) => {
     if (path === "/api/ai") return Response.json({ model: "model" });
@@ -61,25 +61,13 @@ it("the AI tab shows Repository URL, Branch and the send-source switch, checked 
     return Response.json({ dailyLimit: 5, autoMinRate: null, ...source });
   });
   render(<AppAiSettings appId={appId} canWrite />);
-  const url = await screen.findByLabelText<HTMLInputElement>("Repository URL");
-  const branch = screen.getByLabelText<HTMLInputElement>("Branch");
-  const send = screen.getByLabelText<HTMLInputElement>("Send source code to the AI");
+  const send = await screen.findByLabelText<HTMLInputElement>("Send source code to the AI");
   expect(send.checked).toBe(true);
-  fireEvent.change(url, { target: { value: "https://github.com/o/r/tree/main" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect(writes).toEqual([]);
-  fireEvent.change(url, { target: { value: "https://github.com/acme/shop" } });
-  fireEvent.change(branch, { target: { value: "develop" } });
+  expect(screen.queryByLabelText("Repository URL")).toBeNull();
+  expect(screen.queryByLabelText("Branch")).toBeNull();
   fireEvent.click(send);
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(writes).toEqual([
-    { dailyLimit: 5, autoMinRate: null, repoUrl: "https://github.com/acme/shop", repoBranch: "develop", sendSource: false },
-  ]));
-  await screen.findByRole("button", { name: "Save" });
-  fireEvent.change(url, { target: { value: "" } });
-  fireEvent.change(branch, { target: { value: "" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(writes.at(-1)).toEqual({ dailyLimit: 5, autoMinRate: null, repoUrl: null, repoBranch: null, sendSource: false }));
+  await waitFor(() => expect(writes).toEqual([{ dailyLimit: 5, autoMinRate: null, sendSource: false }]));
   fetch.mockRestore();
 });
 

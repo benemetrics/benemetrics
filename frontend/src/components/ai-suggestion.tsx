@@ -11,10 +11,13 @@ import { useAiModel, useSuggestion } from "@/hooks/use-ai";
 import { Btn, Skeleton } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
 
+type Repo = { repoUrl: string | null; repoBranch: string | null };
+
 interface Props {
   appId: string;
   issueId: string;
   canWrite: boolean;
+  repo?: Repo;
 }
 
 export function AiSuggestion(props: Props) {
@@ -33,9 +36,8 @@ const markdown: Components = {
 };
 
 type Ref = { path: string; from: number; to: number };
-type Settings = { repoUrl: string | null; repoBranch: string | null };
 
-function Answer({ text, refs, commit, settings }: { text: string; refs: Ref[]; commit: string | null; settings?: Settings }) {
+function Answer({ text, refs, commit, repo }: { text: string; refs: Ref[]; commit: string | null; repo?: Repo }) {
   const components: Components = {
     ...markdown,
     pre: ({ children }) => {
@@ -47,22 +49,14 @@ function Answer({ text, refs, commit, settings }: { text: string; refs: Ref[]; c
         const path = repoPath(ref.path);
         return path && (path === file || path.endsWith(`/${file}`) || file.endsWith(`/${path}`));
       });
-      const href = ref && settings?.repoUrl ? repoLink(settings.repoUrl, commit ?? settings.repoBranch ?? "main", ref.path, ref.from, ref.to) : null;
-      return <DiffBlock text={body} href={href ?? undefined} note={href && !commit ? `on ${settings?.repoBranch ?? "main"}, may differ from the failing revision` : undefined} />;
+      const href = ref && repo?.repoUrl ? repoLink(repo.repoUrl, commit ?? repo.repoBranch ?? "main", ref.path, ref.from, ref.to) : null;
+      return <DiffBlock text={body} href={href ?? undefined} note={href && !commit ? `on ${repo?.repoBranch ?? "main"}, may differ from the failing revision` : undefined} />;
     },
   };
   return <div className="space-y-2 text-sm"><Markdown components={components} disallowedElements={["img"]} unwrapDisallowed>{text}</Markdown></div>;
 }
 
-function LinkedAnswer({ appId, ...props }: { appId: string; text: string; refs: Ref[]; commit: string | null }) {
-  const settings = useResource(
-    (signal) => call(client.api.apps({ appId })["ai-settings"].get(abortable(signal))),
-    [appId],
-  ).data;
-  return <Answer {...props} settings={settings ?? undefined} />;
-}
-
-function SuggestionCard({ appId, issueId, canWrite }: Props) {
+function SuggestionCard({ appId, issueId, canWrite, repo }: Props) {
   const { data, error, loading, notFound, reload } = useSuggestion(appId, issueId);
   const [submitting, setSubmitting] = useState(false);
   const [accepted, setAccepted] = useState(false);
@@ -132,7 +126,7 @@ function SuggestionCard({ appId, issueId, canWrite }: Props) {
         <Skeleton className="h-8 w-full" />
       ) : (
         <>
-          {text && (data?.refs?.length ? <LinkedAnswer appId={appId} text={text} refs={data.refs} commit={data.commit} /> : <Answer text={text} refs={[]} commit={null} />)}
+          {text && <Answer text={text} refs={data?.refs ?? []} commit={data?.commit ?? null} repo={repo} />}
           {failed && <p role="alert" className="text-sm text-destructive">{data?.error ? `Could not generate a suggestion: ${data.error}` : "Could not generate a suggestion."}</p>}
           {postError && <p role="alert" className="text-sm text-destructive">{postError}</p>}
           {limited && (

@@ -46,6 +46,13 @@ describe("App tab bar by platform", () => {
     }
   });
 
+  it("shows the Settings tab to admins on every platform and to no one else", () => {
+    for (const platform of ["service", "frontend", "backend", "mobile"] as const) {
+      expect(labels({ platform }, true)).toContain("Settings");
+      expect(labels({ platform })).not.toContain("Settings");
+    }
+  });
+
   it("calls the ingest credential a service key only for service apps", () => {
     expect(dsnLabel({ platform: "service" })).toBe("service key");
     for (const platform of ["frontend", "backend", "mobile"] as const) {

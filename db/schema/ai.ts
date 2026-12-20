@@ -15,8 +15,6 @@ export const appAiSettings = pgTable(
     autoMinRate: real("auto_min_rate"),
     quotaAt: isoTimestamp("quota_at"),
     quotaIssueIds: uuid("quota_issue_ids").array().notNull().default(sql`'{}'::uuid[]`),
-    repoUrl: text("repo_url"),
-    repoBranch: text("repo_branch"),
     sendSource: boolean("send_source").notNull().default(true),
   },
   (t) => [

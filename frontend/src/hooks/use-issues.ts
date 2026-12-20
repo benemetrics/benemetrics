@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { abortable, call, client } from "@/lib/client";
 import { parseIssueFilters, type IssueSort } from "@/lib/issue-query";
 import { useResource } from "./use-resource";
@@ -7,6 +7,9 @@ import type { IssueStatus } from "@/lib/data";
 import { mainPayload } from "@/lib/event-view";
 
 const ISSUE_PAGE_SIZE = 20;
+
+/** A list row; `liveAt` is the live batch that last added or changed it. */
+export type IssueRow = BackendIssue & { liveAt?: string };
 
 export interface LiveIssueDigest {
   eventId: string;
@@ -75,7 +78,7 @@ function sortIssues(rows: BackendIssue[], sort: IssueSort): BackendIssue[] {
 }
 
 export function useAppIssues(appId: string | undefined, query: string, sort: IssueSort) {
-  const [issues, setIssues] = useState<BackendIssue[]>([]);
+  const [issues, setIssues] = useState<IssueRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -179,6 +182,7 @@ export function useAppIssues(appId: string | undefined, query: string, sort: Iss
             eventCount: issue.eventCount + entry.count,
             lastSeen: receivedAt,
             latestEventId: entry.digest.eventId,
+            liveAt: receivedAt,
           };
         });
         return changed ? sortIssues(next, sort) : current;
@@ -203,11 +207,13 @@ export function useAppIssues(appId: string | undefined, query: string, sort: Iss
         const known = new Set(current.map(({ id }) => id));
         const added = batch.newIssues
           .filter(({ id }) => simple && !known.has(id))
-          .map((issue) => newIssueRow(appId!, issue, batch));
+          .map((issue) => ({ ...newIssueRow(appId!, issue, batch), liveAt: batch.receivedAt }));
         const status = filters.statuses?.length === 1 ? filters.statuses[0] : undefined;
         const next = [
           ...current.map((issue) =>
-            regressed.has(issue.id) ? { ...issue, status: "unresolved" as IssueStatus } : issue,
+            regressed.has(issue.id)
+              ? { ...issue, status: "unresolved" as IssueStatus, liveAt: batch.receivedAt }
+              : issue,
           ),
           ...added,
         ];
@@ -289,6 +295,76 @@ export function useIssueHistogram(appId: string | undefined, issueId: string | u
     { enabled: !!appId && !!issueId },
   );
   return resource.data && resource.data.issueId === issueId ? resource.data.counts : null;
+}
+
+export function useTracker() {
+  const resource = useResource((signal) => call(client.api.tracker.get(abortable(signal))), []);
+  return {
+    tracker: resource.notFound || resource.error ? null : resource.data,
+    loading: resource.loading,
+  };
+}
+
+export function useIssueTicket(
+  appId: string | undefined,
+  issueId: string | undefined,
+  enabled: boolean,
+) {
+  const resource = useResource(
+    async (signal) => ({
+      issueId,
+      ticket: await call(
+        client.api.apps({ appId: appId! }).issues({ id: issueId! }).ticket.get(abortable(signal)),
+      ),
+    }),
+    [appId, issueId, enabled],
+    { enabled: !!appId && !!issueId && enabled },
+  );
+  const { reload, data } = resource;
+  const ticket =
+    !resource.notFound && !resource.error && data && data.issueId === issueId
+      ? data.ticket
+      : null;
+  useEffect(() => {
+    if (ticket) return;
+    window.addEventListener("focus", reload);
+    return () => window.removeEventListener("focus", reload);
+  }, [reload, ticket]);
+  const settledFor = useRef<string | undefined>(undefined);
+  if (!resource.loading) settledFor.current = issueId;
+  return {
+    ticket,
+    failed: !!resource.error,
+    loading: resource.loading && settledFor.current !== issueId,
+  };
+}
+
+export function useIssueTagBreakdown(
+  appId: string | undefined,
+  issueId: string | undefined,
+  key: string | undefined,
+) {
+  const resource = useResource(
+    async (signal) => ({
+      issueId,
+      key,
+      rows: (
+        await call(
+          client.api
+            .apps({ appId: appId! })
+            .issues({ id: issueId! })
+            .tags({ key: key! })
+            .get({ query: { limit: 3 }, ...abortable(signal) }),
+        )
+      ).data,
+    }),
+    [appId, issueId, key],
+    { enabled: !!appId && !!issueId && !!key },
+  );
+  const { data } = resource;
+  return !resource.notFound && !resource.error && data && data.issueId === issueId && data.key === key
+    ? data.rows
+    : null;
 }
 
 export function useIssueCounts(appId: string | undefined) {

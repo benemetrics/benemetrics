@@ -1,11 +1,11 @@
-// Server-side egress guard for user-controlled URLs (scrape targets,
-// webhook-family notifiers, SMTP hosts). Vendor endpoints are hardcoded and
+// Server-side egress guard for user-controlled URLs (webhook-family
+// notifiers, SMTP hosts). Vendor endpoints are hardcoded and
 // never pass through here.
 //
 // Denied: ranges that are never legitimate targets and always dangerous —
 // link-local and cloud metadata, multicast, unspecified, broadcast. Loopback,
 // RFC1918/ULA and public addresses stay allowed: self-hosted sidecars and
-// in-cluster exporters live there (see e2e/78). Every redirect hop is
+// in-cluster services live there. Every redirect hop is
 // re-validated and DNS resolves at send time. Rebinding between the check and
 // the connect is not eliminated: pinning the IP would break TLS SNI.
 
@@ -59,18 +59,6 @@ export async function assertSafeEgressUrl(raw: string): Promise<URL> {
     throw new Error("egress denied: only http(s) URLs are allowed");
   await assertSafeEgressHost(url.hostname);
   return url;
-}
-
-export function isDisallowedLiteral(raw: string): boolean {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return true;
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") return true;
-  const host = stripBrackets(url.hostname);
-  return isIP(host) !== 0 && isDeniedIP(host);
 }
 
 /**

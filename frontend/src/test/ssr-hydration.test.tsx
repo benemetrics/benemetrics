@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-const rendered = Bun.spawnSync(["bun", "-e", 'import { renderPage } from "./server"; console.log(await (await renderPage("http://localhost/overview", {})).text());'], { cwd: import.meta.dir + "/../.." });
+const rendered = Bun.spawnSync(["bun", "-e", 'import { renderPage } from "./server"; console.log(await (await renderPage("http://localhost/overview")).text());'], { cwd: import.meta.dir + "/../..", env: { PATH: process.env.PATH ?? "" } });
 if (rendered.exitCode !== 0) throw new Error(rendered.stderr.toString());
 const html = rendered.stdout.toString();
 const { GlobalRegistrator } = await import("@happy-dom/global-registrator");

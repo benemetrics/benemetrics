@@ -36,7 +36,7 @@ done
 ssl="$(helm template test "$chart" "${base[@]}" "${managed[@]}" --set database.sslMode=require --show-only templates/backend-deployment.yaml)"
 grep -q 'benemetrics?sslmode=require"' <<<"$ssl" || fail 'The URL must carry the SSL mode'
 
-render() { helm template test "$chart" "${base[@]}" "${managed[@]}" --set clickhouse.password=ch --set nats.auth.password=app --set clickhouse.natsPassword=chnats --set objectStorage.accessKeyId=a --set objectStorage.secretAccessKey=b --set dependencies.valkey.existingSecret=cache-pw-v1 --show-only "$1"; }
+render() { helm template test "$chart" "${base[@]}" "${managed[@]}" --set encryption.key=k --set clickhouse.password=ch --set nats.auth.password=app --set clickhouse.natsPassword=chnats --set objectStorage.accessKeyId=a --set objectStorage.secretAccessKey=b --set dependencies.valkey.existingSecret=cache-pw-v1 --show-only "$1"; }
 for template in templates/dependencies/postgres.yaml templates/backend-deployment.yaml templates/secret.yaml; do
   [ "$(render "$template")" = "$(render "$template")" ] || fail "$template must not change between renders"
 done

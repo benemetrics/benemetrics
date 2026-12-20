@@ -11,6 +11,7 @@ import { aiModel } from "../ai";
 import { appAiSettingsDAO } from "db/dao/ai/settings";
 import { suggestBusyIssues } from "../issues/auto-suggest";
 import { evaluateThresholdRules } from "./evaluation";
+import { observability } from "../observability";
 
 export function startAlertSweeper() {
   return Bun.cron(
@@ -45,9 +46,10 @@ export function startAlertSweeper() {
               { length: concurrency },
               async () => {
                 for (const { appId, projectId } of queue)
-                  await evaluateThresholdRules(appId, projectId).catch((err) =>
-                    console.error(`[alerting] app ${appId} sweep failed:`, err),
-                  );
+                  await evaluateThresholdRules(appId, projectId).catch((err) => {
+                    console.error(`[alerting] app ${appId} sweep failed:`, err);
+                    observability.report(err);
+                  });
               },
             ),
           );
@@ -75,6 +77,7 @@ export function startAlertSweeper() {
         // Bun.cron treats a rejection as an unhandled rejection, which can
         // exit the process. The sweep must contain its own failures.
         console.error("[alerting] sweep failed:", err);
+        observability.report(err);
       }
     },
   ).unref();

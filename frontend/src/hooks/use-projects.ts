@@ -148,3 +148,25 @@ export function useProjectApps(projectId: string) {
   }, [data, mutate, projectId]);
   return { ...resource, loadMore };
 }
+
+export function useProjectTrackerLink(projectId: string | undefined, enabled = true) {
+  const resource = useResource(
+    (signal) => call(client.api.projects({ projectId: projectId! })["tracker-link"].get(abortable(signal))),
+    [projectId, enabled],
+    { enabled: !!projectId && enabled },
+  );
+  return {
+    link: resource.notFound || resource.error ? null : resource.data,
+    loading: resource.loading,
+    reload: resource.reload,
+  };
+}
+
+export function useTrackerOptions(projectId: string | undefined, enabled: boolean) {
+  const resource = useResource(
+    (signal) => call(client.api.projects({ projectId: projectId! })["tracker-options"].get(abortable(signal))),
+    [projectId, enabled],
+    { enabled: !!projectId && enabled, fallbackError: "Failed to load the tracker's projects." },
+  );
+  return { options: resource.data ?? [], error: resource.error };
+}

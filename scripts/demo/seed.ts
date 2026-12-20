@@ -17,7 +17,7 @@ const password = arg("password", process.env["DEMO_PASSWORD"] ?? "");
 if (!password) throw new Error("Pass the admin's password: --password, or DEMO_PASSWORD");
 
 const api = await connect(base, arg("user", "sso@example.com"), password);
-const { projectId, apps } = await ensureDemo(api, arg("metrics-url", "http://localhost:9464/metrics"));
+const { projectId, apps } = await ensureDemo(api);
 for (const app of apps)
   if (app.platform === "frontend" || app.platform === "backend")
     await uploadSourceMaps(base, api, { ...app, platform: app.platform });

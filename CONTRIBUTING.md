@@ -62,11 +62,9 @@ To fill a development platform with demo data, sign in as an admin and run:
 
 ```
 bun run demo:seed --password <admin password>     # a demo project with apps, issues, logs, replays, source maps
-bun run demo:publish --password <admin password>  # keeps sending; serves /metrics on :9464
+bun run demo:publish --password <admin password>  # keeps sending, metrics included
 ```
 
-Both take `--url` (default `http://localhost:3000`) and `--user`. The publisher
-needs to be reachable from the API as `localhost:9464`: it is the scrape target
-of the demo service app. The seed also uploads the source maps that the web and
-server errors need, and links the IdP group `frontend-team` (`--group`)
+Both take `--url` (default `http://localhost:3000`) and `--user`. The seed also
+uploads the source maps that the web and server errors need, and links the IdP group `frontend-team` (`--group`)
 read-only to the demo project, so a second user can be tried against it.

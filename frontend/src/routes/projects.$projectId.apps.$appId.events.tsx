@@ -164,7 +164,10 @@ export default function EventsPage() {
         {visible.map((event, index) => (
           <div
             key={`${event.id}:${events[index]?.receivedAt}`}
-            className="flex flex-col gap-1 border-b px-3 py-2 last:border-0 hover:bg-muted/40 md:flex-row md:items-center md:gap-3"
+            className={cn(
+              "flex flex-col gap-1 border-b px-3 py-2 last:border-0 hover:bg-muted/40 md:flex-row md:items-center md:gap-3",
+              events[index]?.live && "live-row",
+            )}
           >
             <Link
               to="/projects/$projectId/apps/$appId/events/$eventId"

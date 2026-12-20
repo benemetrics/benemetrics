@@ -14,7 +14,7 @@ import {
 import { activeProjects } from "db/schema/project";
 import { issues } from "db/schema/issues";
 import { metricCards } from "db/schema/metric-cards";
-import type { Platform, ScrapeConfig } from "shared/apps";
+import type { Platform } from "shared/apps";
 import {
   defaultMetricCards,
   type CardFormat,
@@ -300,12 +300,6 @@ export const appDAO = {
 };
 
 export const appServiceDAO = {
-  clearScrapeConfig: (appId: string) =>
-    db
-      .update(appServices)
-      .set({ scrapeConfig: null })
-      .where(and(eq(appServices.appId, appId), sql`exists (select 1 from active_apps where id = ${appId}::uuid)`)),
-
   set: (
     appId: string,
     data: Omit<typeof appServices.$inferInsert, "appId" | "platform">,
@@ -321,38 +315,6 @@ export const appServiceDAO = {
       .returning({ ...appServiceFields, publicKey: sql<string>`(select public_key from app)` })
       .then(([row]) => requiredRow(row));
   },
-
-  claimDueScrapes: () =>
-    db
-      .update(appServices)
-      .set({ scrapedAt: sql`now()` })
-      .from(apps)
-      .where(
-        and(
-          eq(apps.id, appServices.appId), eq(apps.active, true),
-          inArray(
-            appServices.appId,
-            db
-              .select({ appId: appServices.appId })
-              .from(appServices)
-              .innerJoin(activeApps, eq(activeApps.id, appServices.appId))
-              .innerJoin(activeProjects, eq(activeProjects.id, activeApps.projectId))
-              .where(
-                and(
-                  isNotNull(appServices.scrapeConfig),
-                  sql`(${appServices.scrapedAt} is null or ${appServices.scrapedAt} <= now() - make_interval(secs => (${appServices.scrapeConfig}->>'frequency')::int - 5))`,
-                ),
-              )
-              .limit(MAX_LIMIT)
-              .for("update", { of: appServices, skipLocked: true }),
-          ),
-        ),
-      )
-      .returning({
-        id: apps.id,
-        projectId: apps.projectId,
-        config: sql<ScrapeConfig>`${appServices.scrapeConfig}`,
-      }),
 };
 
 const tokenFields = {

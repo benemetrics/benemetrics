@@ -14,6 +14,11 @@ the chart's `appVersion` is that tag, release candidates included
 (`release-version.sh`, run by the image workflow), so the chart's default
 image is always the release it ships with.
 
+The image build uses Bun's ahead-of-time compiler for the API and consumer.
+Both executables embed the Postgres migrations. The API also embeds the
+frontend assets. The image accepts the `index.js` and `consumer-entry.js`
+commands that existing Helm charts use.
+
 The bundled RustFS deployment is one server with one persistent volume. It
 does not provide host-level high availability. Back up its bucket and test
 restores; use a separately managed redundant object store when those guarantees
@@ -21,6 +26,8 @@ are needed. The RustFS single-node, single-drive topology cannot expand in
 place to a distributed pool: moving to one requires migrating its objects.
 The bucket initialization hook defaults to allowing any CORS origin; set
 `dependencies.objectStorage.bucket.allowedOrigins` to the actual UI origins.
+The hook runs on install only, so a later change to that list does not reach an
+existing bucket: set its CORS rule with the object store client.
 Replay URLs are presigned, so the configured S3 endpoint must also be reachable
 by the user's browser with the same host used for signing.
 
@@ -150,6 +157,7 @@ renders the same output every time (`tests/stable-render.sh` checks it):
 | The API's NATS password | `nats.auth.existingSecret`, `existingSecretKey` |
 | The ClickHouse NATS user's password | `clickhouse.natsExistingSecret`, `natsExistingSecretKey` |
 | Object store keys | `objectStorage.existingSecret`, `existingSecretKeys` |
+| The key that seals tracker and alert credentials | `encryption.existingSecret`, `existingSecretKey` |
 
 The Valkey password is also placed into a URL without encoding, so a managed
 Valkey password follows the same rule as the Postgres one: letters, digits and
@@ -278,11 +286,22 @@ chart sets both from its Secrets. The compose files fall back to development
 passwords for local use; set `CLICKHOUSE_NATS_PASSWORD` (and the other
 passwords) in the environment before using them anywhere reachable.
 
+`SECRETS_ENCRYPTION_KEY` seals the credentials of the issue trackers and the
+alert connections (32 random bytes, base64: `openssl rand -base64 32`). The
+chart sets it on the API and the consumer, from `encryption.key` (kept in the
+chart Secret) or from the key `encryption.existingSecretKey` of the Secret
+`encryption.existingSecret`; setting both is refused. With neither set the chart
+generates a key once and reads it back from its own Secret, like its passwords.
+An upgrade that cannot read the Secret back is refused (`encryption.key` for that
+upgrade), because a new key would leave every stored credential unreadable.
+Keep a copy of the key outside the cluster: a credential sealed with a lost key
+cannot be recovered.
+
 ## Releasing
 
 Push a tag `X.Y.Z`, or `X.Y.Z-rcN` for a release candidate, without a `v`;
 the chart's `appVersion` must be the tag. Give a release candidate's chart a
-pre-release `version` too (`0.2.1-rc1`): Helm installs a pre-release chart
+pre-release `version` too (`1.1.2-rc1`): Helm installs a pre-release chart
 only when asked for it (`--version`, or `--devel`), so a plain install never
 picks up a candidate. The image workflow then runs, in order: the test suite,
 the multi-arch image build and push (`ghcr.io/<owner>/<name>:<tag>`, and

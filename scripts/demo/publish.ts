@@ -17,10 +17,9 @@ const base = arg("url", "http://localhost:3000");
 const password = arg("password", process.env["DEMO_PASSWORD"] ?? "");
 if (!password) throw new Error("Pass the admin's password: --password, or DEMO_PASSWORD");
 const rate = Number(arg("rate", "2"));
-const port = Number(arg("metrics-port", "9464"));
 
 const api = await connect(base, arg("user", "sso@example.com"), password);
-const { apps } = await ensureDemo(api, `http://localhost:${port}/metrics`);
+const { apps } = await ensureDemo(api);
 const sdk = (platform: string) => apps.find((app) => app.platform === platform) as DemoApp & { platform: "frontend" | "backend" | "mobile" };
 const web = sdk("frontend");
 const service = apps.find(({ platform }) => platform === "service")!;
@@ -32,14 +31,12 @@ const ctx = (): Ctx => ({
 });
 
 let tick = 0;
-const server = Bun.serve({
-  port,
-  fetch: () =>
-    new Response(metricsText({ ctx: ctx(), tick }), {
-      headers: { "content-type": "text/plain; version=0.0.4" },
-    }),
-});
-const metricsTimer = setInterval(() => (tick += 1), 1000);
+const metricsTimer = setInterval(() => {
+  tick += 1;
+  void send(base, service, { metrics: metricsText({ ctx: ctx(), tick }) }).catch((cause: unknown) => {
+    console.error(cause instanceof Error ? cause.message : cause);
+  });
+}, 10_000);
 
 const sent = new Map<string, number>();
 const failed = { count: 0 };
@@ -83,7 +80,7 @@ const actions: [weight: number, run: () => Promise<void>][] = [
 ];
 const total = actions.reduce((sum, [weight]) => sum + weight, 0);
 
-console.log(`Publishing ${rate}/s to ${apps.length} apps; metrics at http://localhost:${port}/metrics. Ctrl-C stops.`);
+console.log(`Publishing ${rate}/s to ${apps.length} apps, metrics every 10 s. Ctrl-C stops.`);
 let running = true;
 process.on("SIGINT", () => (running = false));
 process.on("SIGTERM", () => (running = false));
@@ -104,5 +101,4 @@ while (running) {
   await Bun.sleep((1000 / rate) * (0.5 + Math.random()));
 }
 clearInterval(metricsTimer);
-await server.stop();
 console.log("Stopped.");

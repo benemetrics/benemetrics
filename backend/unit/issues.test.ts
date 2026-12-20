@@ -493,6 +493,42 @@ describe("issue routes", () => {
     expect(histogram).toHaveBeenCalledWith({ appId, fingerprint: "a" });
   });
 
+  it("serves the top values of an issue's tag from its fingerprint", async () => {
+    signIn();
+    reach();
+    spyOn(issueDAO, "findById").mockResolvedValue(issue("a"));
+    const breakdown = spyOn(issueEventsDAO, "tagBreakdown").mockResolvedValue([
+      { value: "Chrome 131", events: 2, users: 2 },
+    ]);
+
+    const response = await call(
+      "GET",
+      `${issuesPath}/${issueId}/tags/browser?limit=3`,
+    );
+
+    expect(await response.json()).toEqual({
+      data: [{ value: "Chrome 131", events: 2, users: 2 }],
+    });
+    expect(breakdown).toHaveBeenCalledWith({
+      appId,
+      fingerprint: "a",
+      key: "browser",
+      limit: 3,
+    });
+  });
+
+  it("404s the tags of an unknown issue, without reading ClickHouse", async () => {
+    signIn();
+    reach();
+    spyOn(issueDAO, "findById").mockResolvedValue(undefined);
+    const breakdown = spyOn(issueEventsDAO, "tagBreakdown");
+
+    expect(
+      (await call("GET", `${issuesPath}/${issueId}/tags/browser`)).status,
+    ).toBe(404);
+    expect(breakdown).not.toHaveBeenCalled();
+  });
+
   it("serves an issue's events from its fingerprint", async () => {
     signIn();
     reach();

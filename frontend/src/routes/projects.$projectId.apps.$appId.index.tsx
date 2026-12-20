@@ -46,7 +46,7 @@ export default function IssuesPage() {
       : "unresolved";
 
   const [filter, setFilter] = useState<IssueStatus | "all">(initialStatus);
-  const [sort, setSort] = useState<IssueSort>("last seen");
+  const [sort, setSort] = useState<IssueSort>("most frequent");
   const [q, setQ] = useState(initialQ ?? "");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -244,13 +244,14 @@ export default function IssuesPage() {
               No {filter === "all" ? "matching" : filter} issues.
             </div>
           )}
-          {views.map((i) => (
+          {views.map((i, index) => (
             <button
-              key={i.id}
+              key={`${i.id}:${issues[index]?.liveAt ?? ""}`}
               onClick={() => setSelectedId(i.id)}
               className={cn(
                 "grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 p-3 text-left hover:bg-muted/60 sm:flex",
                 selectedId === i.id && "bg-accent",
+                issues[index]?.liveAt && "live-row",
               )}
             >
               <div className="min-w-0 flex-1">
@@ -297,6 +298,7 @@ export default function IssuesPage() {
           {selected ? (
             <IssueDetail
               appId={params.appId}
+              platform={app.platform}
               histogram={histogram}
               events={selectedEvents}
               issue={selectedView ?? selected}
@@ -322,6 +324,7 @@ export default function IssuesPage() {
           >
             <IssueDetail
               appId={params.appId}
+              platform={app.platform}
               histogram={histogram}
               events={selectedEvents}
               issue={selectedView ?? selected}

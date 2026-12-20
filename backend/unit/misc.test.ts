@@ -1,8 +1,8 @@
 /**
  * Remaining pure-domain branches: flag validation, release validation,
  * metric sample extraction, the OTLP value/kind switches, Prometheus
- * parsing, channel redaction, the egress guard, the log regex gate, the
- * scrape schedule and ClickHouse parameter composition.
+ * parsing, channel redaction, the egress guard, the log regex gate and
+ * ClickHouse parameter composition.
  */
 import { describe, it, expect, spyOn } from "bun:test";
 import {
@@ -18,16 +18,9 @@ import type { ParsedItem } from "../domain/envelope";
 import {
   assertSafeEgressUrl,
   fetchEgress,
-  isDisallowedLiteral,
 } from "../domain/egress";
 import { checkLogRegex, parseInput } from "shared/log-pipeline";
-import { appServiceDAO } from "db/dao/apps";
-import * as egress from "../domain/egress";
-import {
-  linesOf,
-  parsePrometheusText,
-  scrapeDueTargets,
-} from "../domain/prometheus";
+import { parsePrometheusText } from "../domain/prometheus";
 import { mergeParams, raw, where } from "clickhouse/params";
 
 describe("flag validation", () => {
@@ -375,17 +368,6 @@ describe("OTLP value and kind switches", () => {
 });
 
 describe("parsePrometheusText", () => {
-  it("rejects oversized scrape lines across and within chunks", async () => {
-    const stream = (chunks: string[]) => new ReadableStream<Uint8Array>({
-      start(controller) {
-        for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
-        controller.close();
-      },
-    });
-    for (const chunks of [[`${"x".repeat(65537)}\n`], ["x".repeat(65536), "x\n"], [`${"é".repeat(32769)}\n`]])
-      await expect(Array.fromAsync(linesOf(stream(chunks)))).rejects.toThrow("scrape line too long");
-    expect(await Array.fromAsync(linesOf(stream(["a\n", "é\nb"])))).toEqual(["a", "é", "b"]);
-  });
   it("skips series named like a metric derived from events", async () => {
     const samples = await parsePrometheusText([
       "error_count 7",
@@ -429,7 +411,7 @@ describe("parsePrometheusText", () => {
     ]);
   });
 
-  it("skips buckets, non-finite values, malformed lines and filters prefixes", async () => {
+  it("skips buckets, non-finite values and malformed lines", async () => {
     const lines = [
       'http_request_duration_seconds_bucket{le="0.1"} 5',
       "http_request_duration_seconds_sum 12.5",
@@ -446,14 +428,6 @@ describe("parsePrometheusText", () => {
       "http_request_duration_seconds_sum",
       "other_metric",
     ]);
-    expect(
-      (await parsePrometheusText(lines, ["http_request_duration_seconds_"]))
-        .map((s) => s.metric)
-        .sort(),
-    ).toEqual([
-      "http_request_duration_seconds_count",
-      "http_request_duration_seconds_sum",
-    ]);
   });
 
   it("unescapes label values", async () => {
@@ -465,7 +439,7 @@ describe("parsePrometheusText", () => {
 
   it("stops reading the source once it has 1000 samples", async () => {
     let read = 0;
-    async function* endless() {
+    function* endless() {
       for (;;) {
         read += 1;
         yield `metric_${read} 1`;
@@ -473,35 +447,6 @@ describe("parsePrometheusText", () => {
     }
     expect(await parsePrometheusText(endless())).toHaveLength(1000);
     expect(read).toBe(1000);
-  });
-});
-
-describe("scrapeDueTargets", () => {
-  it("logs why a scrape failed, without the target's URL", async () => {
-    const url = "http://exporter.internal/metrics?token=secret";
-    const target = (id: string) => ({
-      id,
-      projectId: "p",
-      config: { url, frequency: 60, prefixes: [] },
-    });
-    spyOn(appServiceDAO, "claimDueScrapes")
-      .mockResolvedValueOnce([target("a"), target("b"), target("c")])
-      .mockResolvedValue([]);
-    spyOn(egress, "fetchEgress")
-      .mockResolvedValueOnce(new Response("down", { status: 500 }))
-      .mockRejectedValueOnce(new Error("egress denied: invalid URL"))
-      .mockResolvedValueOnce(
-        new Response("x".repeat(70_000), { status: 200 }),
-      );
-    const logged = spyOn(console, "error").mockImplementation(() => {});
-
-    await scrapeDueTargets();
-
-    expect(logged.mock.calls.map((call) => call.join(" "))).toEqual([
-      "[metrics] scrape failed for a: HTTP 500",
-      "[metrics] scrape failed for b: egress denied: invalid URL",
-      "[metrics] scrape failed for c: scrape line too long",
-    ]);
   });
 });
 
@@ -520,7 +465,6 @@ describe("egress guard", () => {
       "http://[::ffff:224.0.0.1]/",
       "ftp://example.com/x",
     ]) {
-      expect(isDisallowedLiteral(raw)).toBe(true);
       await expect(assertSafeEgressUrl(raw)).rejects.toThrow("egress denied");
     }
   });
@@ -534,7 +478,6 @@ describe("egress guard", () => {
       "http://8.8.8.8/",
       "http://[::ffff:10.0.0.5]/",
     ]) {
-      expect(isDisallowedLiteral(raw)).toBe(false);
       // Literals need no DNS, so this stays offline-safe.
       expect((await assertSafeEgressUrl(raw)).hostname).toContain(
         raw.includes("[") ? "::" : raw.split("/")[2]!.split(":")[0]!,

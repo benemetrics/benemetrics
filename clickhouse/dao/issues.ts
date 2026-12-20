@@ -326,6 +326,33 @@ export const issueEventsDAO = {
       ),
     ),
 
+  tagBreakdown: (options: {
+    appId: string;
+    fingerprint: string;
+    key: string;
+    limit?: number;
+  }) =>
+    chQuery<{ value: string; events: number; users: number }>(
+      raw(
+        `SELECT tags[{key:String}] AS value,
+                toUInt32(uniqExact(eventId)) AS events,
+                toUInt32(uniqExactIf(user, user != '')) AS users
+           FROM ${issueEvents.qualifiedName} FINAL
+          WHERE appId = {appId:String}
+            AND fingerprint = {fingerprint:String}
+            AND mapContains(tags, {key:String})
+          GROUP BY value
+          ORDER BY events DESC, value
+          LIMIT {limit:UInt32}`,
+        {
+          appId: options.appId,
+          fingerprint: options.fingerprint,
+          key: options.key,
+          limit: chLimit(options.limit),
+        },
+      ),
+    ),
+
   async timeline(options: {
     appId: string;
     fingerprint: string;

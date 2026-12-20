@@ -1,6 +1,8 @@
 import { Elysia, ElysiaCustomStatusResponse } from "elysia";
 import { violatedConstraint } from "db/pg-errors";
 import { publicCors } from "./cors";
+import { observability } from "./observability";
+import { requestTracing } from "./request-tracing";
 import { publicRoutes } from "./routes/public";
 import { authenticatedRoutes } from "./routes/authenticated";
 import { adminRoutes } from "./routes/admin";
@@ -13,6 +15,7 @@ import { NatsPayloadTooLargeError, NatsPublishError } from "./nats-bucket";
 // `api.handle` and start nothing else. The error mapping is global, so it
 // also answers for the server's own routes.
 export const api = new Elysia({ name: "api" })
+  .use(requestTracing(observability))
   .use(publicCors)
   .get("/livez", () => new Response(null, { status: 200 }))
   .onError({ as: "global" }, ({ code, error, set }) => {
@@ -21,10 +24,12 @@ export const api = new Elysia({ name: "api" })
       return { error: "Telemetry message exceeds the broker limit" };
     }
     if (error instanceof NatsPublishError) {
+      observability.report(error);
       set.status = 503;
       return { error: "Telemetry temporarily unavailable" };
     }
     if (error instanceof ElysiaCustomStatusResponse) {
+      if (Number(error.code) >= 500) observability.report(error);
       set.status = error.code;
       return error.response;
     }
@@ -73,6 +78,7 @@ export const api = new Elysia({ name: "api" })
     console.error(
       `[${code}] ${error instanceof Error ? error.message : String(error)}`,
     );
+    observability.report(error);
     set.status = 500;
     return { error: "Internal Server Error" };
   })

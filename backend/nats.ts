@@ -124,19 +124,32 @@ export const natsStream = manager.jetstream();
  * message resumes from there. A reconnect passes the receivedAt of the last
  * line it read and gets everything since, a repeat included. Each stream
  * ends after 5 minutes, so the reconnect passes the token and access checks
- * again.
+ * again. A client that leaves aborts `signal`: the stream ends at once and its
+ * consumer is deleted, since the server keeps an abandoned one for about ten
+ * minutes and refuses new ones past 1000 per stream.
  */
-export async function* live(subject: string, since = new Date().toISOString()) {
-  const messages = await (
-    await natsStream.consumers.get("LIVE", {
-      filter_subjects: subject,
-      deliver_policy: DeliverPolicy.StartTime,
-      opt_start_time: since,
-    })
-  ).consume();
-  setTimeout(() => messages.stop(), 300_000);
-  yield new TextEncoder().encode(`${JSON.stringify({ receivedAt: since })}\n`);
-  for await (const message of messages) yield message.data;
+export async function* live(
+  subject: string,
+  since = new Date().toISOString(),
+  signal?: AbortSignal,
+) {
+  const consumer = await natsStream.consumers.get("LIVE", {
+    filter_subjects: subject,
+    deliver_policy: DeliverPolicy.StartTime,
+    opt_start_time: since,
+  });
+  const messages = await consumer.consume();
+  const timer = setTimeout(() => messages.stop(), 300_000);
+  if (signal?.aborted) messages.stop();
+  else signal?.addEventListener("abort", () => messages.stop());
+  try {
+    yield new TextEncoder().encode(`${JSON.stringify({ receivedAt: since })}\n`);
+    for await (const message of messages) yield message.data;
+  } finally {
+    clearTimeout(timer);
+    messages.stop();
+    await consumer.delete().catch(() => {});
+  }
 }
 
 // Durable consumers for the backend consumers (consumer.ts) and the

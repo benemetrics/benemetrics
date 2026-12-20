@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/react";
 import { lazy, Suspense, type ComponentType } from "react";
 import { BrowserRouter, Navigate, Outlet, StaticRouter, useParams, useRoutes } from "react-router-dom";
 import { RootLayout } from "./components/root-layout";
@@ -74,6 +75,7 @@ const routes = [
             ...page(() => import("./routes/projects.$projectId.apps.$appId")),
             children: [
               { index: true, ...page(() => import("./routes/projects.$projectId.apps.$appId.index")) },
+              { path: "api", ...page(() => import("./routes/projects.$projectId.apps.$appId.api")) },
               { path: "alerts", ...page(() => import("./routes/projects.$projectId.apps.$appId.alerts")) },
               { path: "events", ...page(() => import("./routes/projects.$projectId.apps.$appId.events")) },
               { path: "events/:eventId", ...page(() => import("./routes/projects.$projectId.apps.$appId.events.$eventId")) },
@@ -93,8 +95,10 @@ const routes = [
 
 setRoutes(routes);
 
+const useSentryRoutes = Sentry.wrapUseRoutesV7(useRoutes);
+
 function Routes() {
-  return useRoutes(routes);
+  return useSentryRoutes(routes);
 }
 
 export function App({ location }: { location?: string } = {}) {

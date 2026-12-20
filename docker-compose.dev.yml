@@ -39,6 +39,7 @@ x-app-environment: &app-environment
   OIDC_ADMIN_GROUP: admin
   OIDC_GROUPS_CLAIM: groups
   OIDC_ALLOW_INSECURE_HTTP: "true"
+  SECRETS_ENCRYPTION_KEY: ZGV2LW9ubHktc2VjcmV0cy1lbmNyeXB0aW9uLWtleSE=
 
 services:
   postgres:
@@ -193,7 +194,7 @@ services:
   # The API in dev mode: `bun --hot` watches the mounted source tree and
   # reloads on every change. Authentication is OIDC-only via Keycloak.
   backend:
-    image: oven/bun:1.4.5
+    image: oven/bun:1.5.0
     working_dir: /usr/src/app
     volumes:
       - .:/usr/src/app
@@ -308,6 +309,10 @@ configs:
         },
         "groups": [
           {
+            "name": "admin",
+            "attributes": { "group": ["admin"] }
+          },
+          {
             "name": "backend-team",
             "attributes": { "group": ["backend-team"] },
             "realmRoles": ["backend-team"]
@@ -327,7 +332,7 @@ configs:
             "firstName": "SSO",
             "lastName": "User",
             "credentials": [{ "type": "password", "value": "sentry", "temporary": false }],
-            "groups": ["/backend-team"]
+            "groups": ["/backend-team", "/admin"]
           }
         ],
         "clientScopes": [

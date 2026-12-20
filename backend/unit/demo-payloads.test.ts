@@ -168,10 +168,9 @@ describe("demo payloads", () => {
     expect((mapped.record["tags"] as Record<string, string>)["service"]).toBeTruthy();
   });
 
-  it("writes Prometheus text the scraper reads, without the series it drops", async () => {
-    const samples = await parsePrometheusText(
+  it("writes Prometheus text the push route reads, without the series it drops", async () => {
+    const samples = parsePrometheusText(
       metricsText({ ctx, tick: 7 }).split("\n"),
-      ["demo_"],
     );
     const names = new Set(samples.map(({ metric }) => metric));
     expect(names).toContain("demo_http_requests_total");

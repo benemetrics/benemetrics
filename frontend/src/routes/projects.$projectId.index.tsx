@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { AppForm, ProjectForm, type AppFormResult } from "@/components/create-forms";
 import { ConfirmAction } from "@/components/confirm-action";
 import { ProjectChannels } from "@/components/project-channels";
+import { ProjectTrackerLink } from "@/components/project-tracker-link";
 import { NotFoundPage } from "@/components/not-found";
 import { Btn, Crumbs, Pending, Pill, Sparkline, Stat } from "@/components/ui-kit";
 import { compact, crashFree, issueCount } from "@/lib/data";
@@ -116,6 +117,9 @@ export default function ProjectPage() {
           </div>
         </div>
         <p className="text-sm text-muted-foreground">{p.description}</p>
+        <div className="mt-3">
+          <ProjectTrackerLink projectId={p.id} canWrite={p.canWrite} />
+        </div>
       </div>
 
       {form === "project" && (

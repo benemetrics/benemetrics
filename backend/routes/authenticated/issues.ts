@@ -3,6 +3,9 @@ import { type as arktype } from "arktype";
 import { aiModel } from "../../ai";
 import { issueSuggestionDAO } from "db/dao/ai/suggestions";
 import { issueDAO } from "db/dao/issues";
+import { connectionDAO } from "db/dao/connections";
+import { findJiraTicket } from "../../jira";
+import { findLinearTicket } from "../../linear";
 import { issueEventsDAO } from "clickhouse";
 import { cursorQuery } from "../../domain/route-schemas";
 import {
@@ -33,7 +36,7 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
     async function* ({ app, query: { since }, request, server, set }) {
       set.headers["content-type"] = "application/x-ndjson";
       server?.timeout(request, 0);
-      yield* live(`${TOPICS.LIVE}.issues.${app.id}`, since);
+      yield* live(`${TOPICS.LIVE}.issues.${app.id}`, since, request.signal);
     },
     { query: arktype({ "since?": "string.date.iso" }) },
   )
@@ -81,6 +84,54 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
     },
     { params: issueParams },
   )
+  .get(
+    "/:id/tags/:key",
+    async ({ app, params: { id, key }, query }) => {
+      const issue = await issueDAO.findById(id, app.id);
+      if (!issue) return status(404, "");
+      return {
+        data: await issueEventsDAO.tagBreakdown({
+          appId: app.id,
+          fingerprint: issue.fingerprint,
+          key,
+          limit: query.limit,
+        }),
+      };
+    },
+    {
+      params: arktype({
+        "+": "ignore",
+        id: "string.uuid",
+        key: "0 < string <= 100",
+      }),
+      query: arktype({ "limit?": "string.integer.parse" }),
+    },
+  )
+  .get(
+    "/:id/ticket",
+    async ({ app, params: { id } }) => {
+      let name = "tracker";
+      try {
+        const tracker = await connectionDAO.trackerForIssue(app.id, id);
+        if (!tracker) return status(404, "");
+        name = tracker.type;
+        const ticket =
+          tracker.type === "jira"
+            ? await findJiraTicket(
+                { siteUrl: tracker.siteUrl, email: tracker.email, apiToken: tracker.apiToken },
+                id,
+              )
+            : await findLinearTicket(tracker.apiKey, id);
+        return ticket ?? status(404, "");
+      } catch (error) {
+        console.error(
+          `[${name}] lookup failed for issue ${id}: ${error instanceof Error ? error.message : "unknown"}`,
+        );
+        return status(502, "");
+      }
+    },
+    { params: issueParams },
+  )
   .patch(
     "/:id",
     async ({ app, params: { id }, body }) =>
@@ -103,6 +154,7 @@ export const issueSuggestionRoutes = new Elysia<"", Authenticated>()
   .post(
     "/apps/:appId/issues/:id/suggestion",
     async ({ params, user }) => {
+      if (!user) return status(403, { error: "Forbidden" });
       if (!suggestionParams.allows(params)) return status(400, "Invalid app or issue ID");
       const code = await issueSuggestionDAO.claim(params.id, params.appId, user, aiModel() !== null);
       return status(code, code === 403 ? { error: "Write access required" } : "");

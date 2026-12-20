@@ -14,7 +14,7 @@ import { useIssueDetail, useIssueHistogram } from "@/hooks/use-issues";
 
 export default function IssuePage() {
   const params = useParams();
-  const { canWrite } = useOutletContext<AppOutlet>();
+  const { app, canWrite } = useOutletContext<AppOutlet>();
   const {
     issue,
     occurrences,
@@ -76,6 +76,7 @@ export default function IssuePage() {
       <div className="panel min-w-0 w-full p-5">
         <IssueDetail
           appId={params.appId}
+          platform={app.platform}
           histogram={histogram}
           events={events}
           selectedEventId={picked?.id}

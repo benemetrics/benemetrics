@@ -10,6 +10,7 @@ import { forgetApps, isMutation } from "../../auth";
 import { purgeDelayMs } from "../../domain/app-purge";
 import type { Authenticated } from ".";
 import { featureFlagRoutes, segmentRoutes } from "./feature-flags";
+import { projectTrackerLinkRoutes } from "./project-tracker-link";
 import {
   displayName,
   assertFound,
@@ -18,8 +19,6 @@ import {
 } from "../../domain/route-schemas";
 import { appPlatform } from "shared/apps";
 
-const channelType =
-  "'email' | 'webhook' | 'slack' | 'rocketchat' | 'pagerduty' | 'opsgenie' | 'msteams' | 'victorops'";
 const channelParams = arktype({
   projectId: "string.uuid",
   channelId: "string.uuid",
@@ -48,6 +47,7 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
   })
   .use(featureFlagRoutes)
   .use(segmentRoutes)
+  .use(projectTrackerLinkRoutes)
   .get(
     "/apps",
     ({ params: { projectId: id }, query }) => appDAO.listByProject(id, query),
@@ -73,7 +73,7 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
     {
       body: arktype({
         name: displayName,
-        type: channelType,
+        connectionId: "string.uuid",
         config: "Record<string, unknown>?",
       }).onUndeclaredKey("reject"),
     },
@@ -92,7 +92,7 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
       params: channelParams,
       body: arktype({
         "name?": displayName,
-        type: `${channelType}?`,
+        connectionId: "string.uuid?",
         config: "Record<string, unknown>?",
       }).onUndeclaredKey("reject"),
     },

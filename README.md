@@ -39,8 +39,8 @@ resolved and it reopens if it happens again. New issues appear live.
 ### Performance
 
 Transaction timings, failure rates, web vitals and your own measurements,
-shown as metric cards you can edit per app. Backend services can also be
-scraped for Prometheus metrics, and OpenTelemetry (OTLP) traces are accepted.
+shown as metric cards you can edit per app. Services can push Prometheus
+metrics, and OpenTelemetry (OTLP) traces and metrics are accepted.
 
 ### Session replay and logs
 
@@ -107,6 +107,7 @@ Microsoft Entra). The command above also starts a demo login service on
 | `OIDC_CLIENT_ID`           | The name this app is registered under there                     |
 | `OIDC_ADMIN_GROUP`         | The group whose members are administrators                      |
 | `OIDC_ALLOW_INSECURE_HTTP` | `true` only for a test login without HTTPS, never in production |
+| `SECRETS_ENCRYPTION_KEY`   | Encrypts stored integration keys; `openssl rand -base64 32`      |
 
 The login address has to be reachable from your browser and from inside
 Docker, so `localhost` will not work for it. Use your machine's network address.

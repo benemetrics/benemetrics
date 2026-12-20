@@ -177,6 +177,24 @@ spec:
               value: {{ .Values.oidc.adminGroup | quote }}
             - name: OIDC_GROUPS_CLAIM
               value: {{ .Values.oidc.groupsClaim | quote }}
+            {{- with .Values.selfTracking.dsn }}
+            - name: SENTRY_DSN
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.selfTracking.frontendDsn }}
+            - name: SENTRY_DSN_FRONTEND
+              value: {{ . | quote }}
+            {{- end }}
+            - name: SECRETS_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  {{- if .Values.encryption.existingSecret }}
+                  name: {{ .Values.encryption.existingSecret | quote }}
+                  key: {{ .Values.encryption.existingSecretKey | quote }}
+                  {{- else }}
+                  name: {{ include "benemetrics.secretName" . }}
+                  key: encryption-key
+                  {{- end }}
             {{- with .Values.backend.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

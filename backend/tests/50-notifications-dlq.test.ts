@@ -39,15 +39,18 @@ const ADVISORY = `$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.QUEUE.${STREAM_CONS
 // stays in the QUEUE stream for the API to resolve. The id must be real:
 // unknown ids are dropped as unknown-channel instead of staying queued.
 async function failingChannel(name: string): Promise<Record<string, unknown>> {
+  const connection = await json<{ id: string }>(
+    await handleFetch(`${TEST_ORIGIN}/api/settings/alert-connections`, {
+      method: "POST",
+      headers: ADMIN_HEADERS,
+      body: JSON.stringify({ name, type: "webhook", secrets: { url: "http://127.0.0.1:1/hook" } }),
+    }),
+  );
   const created = await json<{ id: string }>(
     await handleFetch(`${TEST_ORIGIN}/api/projects/${app.projectId}/channels`, {
       method: "POST",
       headers: ADMIN_HEADERS,
-      body: JSON.stringify({
-        name,
-        type: "webhook",
-        config: { url: "http://127.0.0.1:1/hook" },
-      }),
+      body: JSON.stringify({ name, connectionId: connection.id }),
     }),
   );
   return { id: created.id, name, type: "webhook" };

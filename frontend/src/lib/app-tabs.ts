@@ -12,12 +12,19 @@ export const appTabs = [
     label: "Metrics setup",
     service: true,
   },
+  { to: "/projects/$projectId/apps/$appId/api", label: "API", admin: true },
 ] as const;
 
-export const visibleAppTabs = ({ platform }: { platform: Platform }) =>
+export const visibleAppTabs = ({ platform }: { platform: Platform }, isAdmin: boolean) =>
   appTabs.filter((t) =>
-    "service" in t ? platform === "service" : "sdk" in t ? platform !== "service" : true,
+    "admin" in t
+      ? isAdmin
+      : "service" in t
+        ? platform === "service"
+        : "sdk" in t
+          ? platform !== "service"
+          : true,
   );
 
 export const dsnLabel = ({ platform }: { platform: Platform }) =>
-  platform === "service" ? "Log ingest URL" : "DSN";
+  platform === "service" ? "service key" : "DSN";

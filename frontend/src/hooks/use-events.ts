@@ -26,7 +26,7 @@ export function useAppEvents(
   filter: { since?: string; until?: string; level?: Level },
   enabled = true,
 ) {
-  const [events, setEvents] = useState<StoredEventRecord[]>([]);
+  const [events, setEvents] = useState<Array<StoredEventRecord & { live?: true }>>([]);
   const [notFound, setNotFound] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -108,7 +108,7 @@ export function useAppEvents(
   // Adds a live event on top, once.
   const prepend = useCallback((record: StoredEventRecord) => {
     setEvents((current) =>
-      current.some((event) => event.id === record.id && event.receivedAt === record.receivedAt) ? current : [record, ...current],
+      current.some((event) => event.id === record.id && event.receivedAt === record.receivedAt) ? current : [{ ...record, live: true }, ...current],
     );
   }, []);
 

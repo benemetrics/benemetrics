@@ -27,6 +27,7 @@ const record = {
   latestEventId: "e1",
 };
 const requested: string[] = [];
+let batch: object | null = null;
 globalThis.fetch = (async (path: string) => {
   requested.push(path);
   if (/\/issues\/i1$/.test(path)) return Response.json({ ...record, latestEventId: null });
@@ -53,7 +54,10 @@ globalThis.fetch = (async (path: string) => {
   if (path.includes("/issues/live"))
     return new Response(
       new ReadableStream({
-        start: (controller) => controller.enqueue(new TextEncoder().encode("{}\n")),
+        start: (controller) =>
+          controller.enqueue(
+            new TextEncoder().encode(`{}\n${batch ? JSON.stringify(batch) + "\n" : ""}`),
+          ),
       }),
     );
   if (path.includes("/issues/counts"))
@@ -61,7 +65,10 @@ globalThis.fetch = (async (path: string) => {
   return Response.json({ data: [record], meta: { nextCursor: null } });
 }) as unknown as typeof fetch;
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  batch = null;
+});
 
 function show(search = "") {
   setSessionTokens({ idToken: `h.${btoa(JSON.stringify({ groups: [] }))}.s` });
@@ -114,4 +121,41 @@ it("charts how often the issue happened over the last 24 hours", async () => {
   fireEvent.click(await screen.findByRole("button", { name: /TypeError/ }));
   const [chart] = await screen.findAllByRole("img", { name: "Events in the last 24 hours" });
   expect(chart!.querySelectorAll("rect")).toHaveLength(24);
+});
+
+it("sorts by most frequent unless told otherwise", async () => {
+  show();
+  await screen.findByText("boom");
+  expect(requested.some((path) => path.includes("sort=frequent"))).toBe(true);
+});
+
+it("leaves the rows it loaded unanimated", async () => {
+  show();
+  await screen.findByText("boom");
+  expect(document.querySelector(".live-row")).toBeNull();
+});
+
+it("animates the issues a live batch adds or updates, and only those", async () => {
+  batch = {
+    receivedAt: new Date().toISOString(),
+    newIssues: [{ id: "i2", fingerprint: "fp2", title: "RangeError: fresh" }],
+    regressions: [],
+    digests: [
+      {
+        eventId: "e8",
+        fingerprint: "fp2",
+        title: "RangeError: fresh",
+        culprit: null,
+        level: "error",
+        type: "error",
+        release: null,
+        environment: null,
+        user: null,
+        tags: {},
+      },
+    ],
+  };
+  show();
+  expect((await screen.findByText("fresh")).closest(".live-row")).not.toBeNull();
+  expect(screen.getByText("boom").closest(".live-row")).toBeNull();
 });

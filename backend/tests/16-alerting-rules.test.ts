@@ -68,11 +68,17 @@ async function ingest(app: TestApp, event: Record<string, unknown>) {
 }
 
 async function ruleTo(app: TestApp, rule: Record<string, unknown>) {
+  const connection = await json<{ id: string }>(
+    await apiRequest("POST", "/api/settings/alert-connections", {
+      name: `hook-${uniq()}`,
+      type: "webhook",
+      secrets: { url: webhookUrl },
+    }),
+  );
   const channel = await json<{ id: string }>(
     await apiRequest("POST", `/api/projects/${app.projectId}/channels`, {
       name: `hook-${uniq()}`,
-      type: "webhook",
-      config: { url: webhookUrl },
+      connectionId: connection.id,
     }),
   );
   const name = `rule ${uniq()}`;

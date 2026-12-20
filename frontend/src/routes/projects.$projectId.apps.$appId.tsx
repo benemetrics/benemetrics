@@ -6,7 +6,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useCurrentUser } from "@/lib/oidc";
-import { appDsn } from "@/lib/api";
+import { appDsn, appOtlpUrl } from "@/lib/api";
 import { call, client } from "@/lib/client";
 import { appTabs, dsnLabel, visibleAppTabs } from "@/lib/app-tabs";
 import { timeAgoReal } from "@/lib/time";
@@ -59,6 +59,7 @@ export default function AppLayout() {
   const [action, setAction] = useState<"rotate" | "delete" | "token" | null>(null);
   const [editing, setEditing] = useState(false);
   const [purge, setPurge] = useState(false);
+  const [otlpAppId, setOtlpAppId] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<{ appId: string; token: string } | null>(null);
   // Service apps send no sessions.
   const { data: sessions } = useCrashFree(
@@ -96,7 +97,7 @@ export default function AppLayout() {
             <Pill>{known.platform}</Pill>
           </div>
         </div>
-        <AppTabs tabs={visibleAppTabs(known)} state={known} />
+        <AppTabs tabs={visibleAppTabs(known, user.isAdmin)} state={known} />
         <Pending loading error={null} />
       </div>
     );
@@ -105,7 +106,7 @@ export default function AppLayout() {
   const { project, app, sourceMapToken } = detail;
   const mutateApp: typeof mutate = (update) => mutate((d) => (d.app.id === app.id ? update(d) : d));
   const canWrite = project.canWrite ?? false;
-  const tabs = visibleAppTabs(app);
+  const tabs = visibleAppTabs(app, user.isAdmin);
   if (
     appTabs.some(
       (tab) =>
@@ -116,8 +117,15 @@ export default function AppLayout() {
   }
   const revealedToken = revealed?.appId === app.id ? revealed.token : null;
   const appSessions = sessions?.appId === app.id ? sessions : null;
-  const dsn = appDsn(app);
-  const ingestLabel = dsnLabel(app);
+  const service = app.platform === "service";
+  const shownOtlp = service || otlpAppId === app.id;
+  const keyLabel = dsnLabel(app);
+  const rotation = service ? keyLabel : `${keyLabel} public key`;
+  const ingestLines = shownOtlp
+    ? (service ? (["traces", "metrics", "logs"] as const) : (["traces", "metrics"] as const)).map(
+        (signal) => [`OTLP ${signal} URL`, appOtlpUrl(app, signal)],
+      )
+    : [[keyLabel, appDsn(app)]];
 
   const rotateToken = async () => {
     try {
@@ -179,27 +187,51 @@ export default function AppLayout() {
             </Pill>
           )}
         </div>
-        <div className="mt-2 grid max-w-3xl grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
-          <Btn
-            onClick={() => copyToClipboard(dsn, ingestLabel)}
-            className="min-w-0 bg-code px-2 py-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
-            title={`Copy ${ingestLabel}`}
-            aria-label={`Copy ${ingestLabel}`}
+        {!service && (
+          <div role="tablist" className="mt-2 flex gap-1 font-mono text-[11px]">
+            {[
+              ["Sentry DSN", false],
+              ["OpenTelemetry", true],
+            ].map(([label, value]) => (
+              <button
+                key={String(label)}
+                type="button"
+                role="tab"
+                aria-selected={shownOtlp === value}
+                onClick={() => setOtlpAppId(value ? app.id : null)}
+                className={`rounded-sm px-2 py-0.5 ${shownOtlp === value ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        {ingestLines.map(([label, url], index) => (
+          <div
+            key={label}
+            className="mt-1 grid max-w-3xl grid-cols-[minmax(0,1fr)_auto] items-center gap-2"
           >
-            <span className="text-primary">{ingestLabel}</span>
-            <span className="min-w-0 flex-1 truncate">{dsn}</span>
-            <Copy className="h-3 w-3 shrink-0" />
-          </Btn>
-          {canWrite && (
             <Btn
-              title={`Rotate ${ingestLabel} public key`}
-              aria-label={`Rotate ${ingestLabel} public key`}
-              onClick={() => setAction("rotate")}
+              onClick={() => copyToClipboard(url!, label!)}
+              className="min-w-0 bg-code px-2 py-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
+              title={`Copy ${label}`}
+              aria-label={`Copy ${label}`}
             >
-              <RotateCw className="h-4 w-4" />
+              <span className="text-primary">{label}</span>
+              <span className="min-w-0 flex-1 truncate">{url}</span>
+              <Copy className="h-3 w-3 shrink-0" />
             </Btn>
-          )}
-        </div>
+            {canWrite && index === 0 && (
+              <Btn
+                title={`Rotate ${rotation}`}
+                aria-label={`Rotate ${rotation}`}
+                onClick={() => setAction("rotate")}
+              >
+                <RotateCw className="h-4 w-4" />
+              </Btn>
+            )}
+          </div>
+        ))}
       </div>
 
       {editing && (
@@ -299,15 +331,15 @@ export default function AppLayout() {
       <ConfirmAction
         open={action === "rotate"}
         onClose={() => setAction(null)}
-        title={`Rotate ${ingestLabel} public key?`}
-        description={`Replace the public key. Update your app's ${ingestLabel} after rotation.`}
+        title={`Rotate ${rotation}?`}
+        description={`Replace the public key. Update your app's ${keyLabel} after rotation.`}
         label="Rotate key"
         onConfirm={async () => {
           setAction(null);
           try {
             const rotated = await call(client.api.apps({ appId: app.id })["rotate-key"].post());
             mutateApp((d) => ({ ...d, app: { ...d.app, ...rotated } }));
-            toast.success(`${ingestLabel} public key rotated`);
+            toast.success(`${rotation} rotated`);
           } catch (cause) {
             toast.error(cause instanceof Error ? cause.message : "Could not rotate the key");
           }

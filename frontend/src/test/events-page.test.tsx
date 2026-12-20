@@ -151,6 +151,12 @@ it("adds live events to the list but not replay segments", async () => {
   expect(screen.queryByText("Event")).toBeNull();
 });
 
+it("animates the live events and not the loaded ones", async () => {
+  show();
+  expect((await screen.findByText("live one")).closest(".live-row")).not.toBeNull();
+  expect(document.querySelectorAll(".live-row").length).toBe(1);
+});
+
 it("opens the issue an event belongs to, with that event selected", async () => {
   owner = "i1";
   show();

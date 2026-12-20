@@ -4,7 +4,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 GlobalRegistrator.register({ url: "http://localhost/" });
 const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
 const { createMemoryRouter, RouterProvider } = await import("react-router-dom");
-const { default: IntegrationsPage } = await import("@/routes/settings.integrations");
+const { AiSettings } = await import("@/components/ai-settings");
 const { default: SettingsLayout } = await import("@/routes/settings");
 const { App } = await import("@/App");
 
@@ -24,7 +24,7 @@ function mount(search = "") {
   const router = createMemoryRouter([{
     path: "/settings",
     element: <SettingsLayout />,
-    children: [{ path: "integrations", element: <IntegrationsPage /> }],
+    children: [{ path: "integrations", element: <AiSettings /> }],
   }], { initialEntries: [`/settings/integrations${search}`] });
   render(<RouterProvider router={router} />);
 }
@@ -59,9 +59,9 @@ it("loads values, validates the rate, and saves both values together", async () 
   );
   await screen.findByRole("option", { name: "Project" });
   expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/ai-settings"))).toBe(false);
-  fireEvent.change(screen.getByLabelText("Project"), { target: { value: projectId } });
+  fireEvent.change(screen.getByLabelText("AI project"), { target: { value: projectId } });
   await screen.findByRole("option", { name: "First app" });
-  fireEvent.change(screen.getByLabelText("App"), { target: { value: appId } });
+  fireEvent.change(screen.getByLabelText("AI app"), { target: { value: appId } });
   const limit = await screen.findByLabelText<HTMLInputElement>("Suggestions per UTC day");
   const rate = screen.getByLabelText<HTMLInputElement>("Minimum events per minute");
   expect(limit.value).toBe("5");
@@ -110,7 +110,7 @@ it("switches apps without carrying unsaved AI settings to the next app", async (
   const limit = await screen.findByLabelText<HTMLInputElement>("Suggestions per UTC day");
   expect(limit.value).toBe("5");
   fireEvent.change(limit, { target: { value: "17" } });
-  fireEvent.change(screen.getByLabelText("App"), { target: { value: otherId } });
+  fireEvent.change(screen.getByLabelText("AI app"), { target: { value: otherId } });
   await waitFor(() => {
     expect(screen.getByLabelText<HTMLInputElement>("Suggestions per UTC day").value).toBe("12");
   });
@@ -131,6 +131,6 @@ it("redirects an old app AI link to Integrations and opens the linked app", asyn
   render(<App />);
   expect((await screen.findByLabelText<HTMLInputElement>("Suggestions per UTC day")).value).toBe("9");
   expect(window.location.pathname).toBe("/settings/integrations");
-  expect((screen.getByLabelText("App") as HTMLSelectElement).selectedOptions[0]?.text).toBe("Linked app");
+  expect((screen.getByLabelText("AI app") as HTMLSelectElement).selectedOptions[0]?.text).toBe("Linked app");
   fetch.mockRestore();
 });

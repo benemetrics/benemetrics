@@ -1,0 +1,22 @@
+CREATE TABLE "app_ai_settings" (
+	"app_id" uuid PRIMARY KEY,
+	"daily_limit" integer,
+	"auto_min_rate" real,
+	"quota_at" timestamp with time zone,
+	"quota_issue_ids" uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+	CONSTRAINT "app_ai_settings_rate_needs_limit" CHECK ("auto_min_rate" is null or "daily_limit" is not null),
+	CONSTRAINT "app_ai_settings_positive" CHECK (("daily_limit" is null or "daily_limit" > 0) and ("auto_min_rate" is null or "auto_min_rate" > 0))
+);
+--> statement-breakpoint
+CREATE TABLE "issue_suggestions" (
+	"issue_id" uuid PRIMARY KEY,
+	"generation_id" uuid DEFAULT uuidv7() NOT NULL,
+	"failed" boolean DEFAULT false NOT NULL,
+	"text" text,
+	"model" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX "issue_suggestions_created_at_index" ON "issue_suggestions" ("created_at");--> statement-breakpoint
+ALTER TABLE "app_ai_settings" ADD CONSTRAINT "app_ai_settings_app_id_apps_id_fkey" FOREIGN KEY ("app_id") REFERENCES "apps"("id") ON DELETE CASCADE;--> statement-breakpoint
+ALTER TABLE "issue_suggestions" ADD CONSTRAINT "issue_suggestions_issue_id_issues_id_fkey" FOREIGN KEY ("issue_id") REFERENCES "issues"("id") ON DELETE CASCADE;

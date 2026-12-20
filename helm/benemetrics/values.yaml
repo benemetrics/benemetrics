@@ -7,8 +7,8 @@ fullnameOverride: ""
 # The image built from the repository Dockerfile.
 # The CI workflow (.github/workflows/distroless-image.yml) publishes it as
 # `ghcr.io/<owner>/<name>`:
-#   docker build -t ghcr.io/benemetrics/benemetrics:1.0.0 .
-#   docker push ghcr.io/benemetrics/benemetrics:1.0.0
+#   docker build -t ghcr.io/benemetrics/benemetrics:1.1.2 .
+#   docker push ghcr.io/benemetrics/benemetrics:1.1.2
 image:
   repository: ghcr.io/benemetrics/benemetrics
   # Defaults to the chart appVersion when empty.
@@ -26,6 +26,26 @@ oidc:
   scopes: "openid profile email"
   adminGroup: admin
   groupsClaim: groups
+
+# Benemetrics reporting its own errors and traces to one of its apps (see
+# docs/features/self-tracking.md). `dsn` is the DSN of a backend app, for the
+# API and the consumer; `frontendDsn` the DSN of a frontend app, rendered into
+# the pages the API serves. Empty: nothing is sent.
+selfTracking:
+  dsn: ""
+  frontendDsn: ""
+
+# Seals the credentials of the issue trackers and the alert connections
+# (AES-256-GCM): 32 random bytes, base64 encoded (`openssl rand -base64 32`).
+# Keep it: a credential sealed with a lost key cannot be recovered, and a
+# changed key leaves the existing ones unreadable. Empty: the chart generates
+# one the first time and reads it back from its Secret afterwards. Set `key`
+# yourself, or read it from an existing Secret, when the chart cannot read its
+# Secret back (Argo CD, `helm template`) or to restore a backup.
+encryption:
+  key: ""
+  existingSecret: ""
+  existingSecretKey: "key"
 
 backend:
   replicaCount: 2

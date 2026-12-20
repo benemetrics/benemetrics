@@ -126,7 +126,7 @@ it("fails one card on its own, and retries just that card", async () => {
   expect(screen.getAllByText("—")).toHaveLength(1);
 });
 
-it("refetches the cards every minute, for the metrics a scrape writes without an event", async () => {
+it("refetches the cards every minute, for the metrics a push writes without an event", async () => {
   const everyMinute: (() => void)[] = [];
   const setIntervalOf = globalThis.setInterval;
   globalThis.setInterval = ((handler: () => void, delay?: number, ...args: unknown[]) =>

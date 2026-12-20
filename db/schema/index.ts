@@ -1,5 +1,6 @@
 export { projects, activeProjects } from "./project";
 export { apps, activeApps, appSdks, appServices } from "./apps";
+export { appQueryKeys } from "./app-query-keys";
 export { issues, issueRegressions, issuePublicFields } from "./issues";
 export {
   featureFlags,
@@ -28,5 +29,13 @@ export { sourceMaps } from "./source-maps";
 export { jobs } from "./jobs";
 export { appAiSettings, issueSuggestions } from "./ai";
 export { metricCards } from "./metric-cards";
+export {
+  connections,
+  projectTrackerLinks,
+  connectionLinearSecrets,
+  connectionJiraConfig,
+  connectionJiraSecrets,
+} from "./connections";
 
+export { alertConnections } from "./alert-connections";
 export * from "./alert-channel-types";

@@ -5,6 +5,8 @@ a mobile app, or a log/metrics source. It belongs to exactly one project, and
 everything it sends (events, issues, metrics, replays, alert rules) is scoped
 to it.
 
+Benemetrics can report its own errors to one of its apps: see [self-tracking.md](self-tracking.md).
+
 ## What an app is
 
 | Field       | Notes                                                                                  |
@@ -16,10 +18,15 @@ to it.
 | `service`   | A service app's own state (below); `null` for the other platforms.                     |
 
 The platform decides what the UI shows: `service` apps get **Log setup** and
-**Metrics setup** tabs and a "Log ingest URL"; the others get **Releases**, a
-"DSN" and, for admins only, a source map token (non-admins never request it).
-A tab the platform lacks, opened by URL (say
-`/log-setup` on a frontend app), redirects to the app's issues.
+**Metrics setup** tabs; the others get **Releases** and, for admins only, a
+source map token. Admins of every platform also get an **API** tab for the API
+key (non-admins never see it or request the key). An SDK app's header has two
+tabs on its ingest line: its "Sentry DSN" or its OpenTelemetry URLs (traces and
+metrics, `/api/1/otlp/v1/<signal>?sentry_key=<key>`). A service app's header
+lists its OpenTelemetry URLs for traces, metrics and logs, with no tabs; the
+custom log URL (`/api/1/logs`) is only in the log setup's generated config.
+A tab the platform or the user lacks, opened by URL (say
+`/log-setup` on a frontend app, or `/api` as a non-admin), redirects to the app's issues.
 
 Creating an app also creates its platform's default metric cards for the
 Performance tab, in the same statement (a service app gets none). See
@@ -34,10 +41,9 @@ in its own table, so platforms grow independently. Service apps have
 | Field          | Notes                                                                                          |
 | -------------- | ---------------------------------------------------------------------------------------------- |
 | `logConfig`    | How log lines are parsed and mapped (log setup). `null`: logs are rejected until one is saved. |
-| `scrapeConfig` | A Prometheus endpoint to pull metrics from (metrics setup). `null` means no scraping.          |
 
 The row is created by the first save. Its foreign key carries the platform,
-and a check pins it to `service`, so the database itself refuses log or scrape
+and a check pins it to `service`, so the database itself refuses a log
 setup for any other app. The API answers such a save with a 409 (foreign
 key violated); the frontend only offers this setup on service apps. And
 `POST /api/:id/logs` rejects the keys of non-service apps with a 400: only
@@ -56,6 +62,15 @@ The row is created by the first rotation, and an upload inserts the app's
 source maps from it. A check pins its platform to the SDK platforms, so a
 service app never has one and takes no source maps; rotating a service
 app's token is a 400.
+
+### API key
+
+Any app can have one **API key**, which lets a script read that app's metrics,
+crash-free figures and releases ([API keys](api-keys.md)). It is created, rotated and revoked by
+administrators (`/api/apps/:appId/query-key`); only its SHA-256 hash and prefix
+are stored, and the key itself is shown once. A rotation or revocation applies
+at once; the key of a deleted app may answer until its cache entry expires, up
+to 300 s, like the ingest key.
 
 ## Access
 
@@ -92,7 +107,10 @@ evaluation:
 | `POST /api/:id/envelope/`      | Sentry SDK envelopes: events, transactions, spans, sessions, replays, feedback |
 | `POST /api/:id/store/`         | A single legacy Sentry event (must be a JSON object)                           |
 | `POST /api/:id/otlp/v1/traces` | OTLP/JSON traces, stored as transactions                                       |
+| `POST /api/:id/otlp/v1/metrics` | OTLP/JSON metrics (see Performance metrics)                                   |
+| `POST /api/:id/otlp/v1/logs`   | OTLP/JSON logs, service apps only: one log event per record, no log setup needed |
 | `POST /api/:id/logs`           | Newline-separated log lines, run through the app's log setup                   |
+| `POST /api/:id/metrics`        | Prometheus text exposition, service apps only (see Performance metrics)        |
 
 A browser may call the routes a key authenticates (the ingest endpoints above,
 `POST /api/benemetrics/flags/track` and the OFREP routes under `/ofrep/v1/`,
@@ -135,7 +153,7 @@ Defaults for the size limits are listed below. Each can be overridden with an
 - Items per envelope or log batch: 100, or 500 with replays.
   The Vector config the Log setup page generates batches within these
   (100 lines, 1,000,000 bytes): a rejected batch is dropped, not retried.
-- OTLP body: 4 MiB, 1000 spans.
+- OTLP body: 4 MiB, 1000 spans, 1000 metric samples, 100 log records.
 
 Every SDK `event` item becomes an issue occurrence whatever its level, as in
 Sentry, grouped by fingerprint into an issue. Fingerprints are capped at 500
@@ -169,7 +187,13 @@ event fields: `message` (required), `level` (defaults to `error`),
 - **No saved setup:** `POST /logs` answers 400 ("Logs need a service app
   with a saved log setup") until
   one is saved; the field names of a log are the app's own, so there is no
-  mapping to fall back on. Saving takes effect on the next push.
+  mapping to fall back on. Saving takes effect on the next push. OTLP logs
+  need no setup: the severity number picks the level (1-8 `debug`, 9-12
+  `info`, 13-16 `warning`, 17-20 `error`, 21-24 `fatal`; none is `info`), the
+  body is the message (a non-string body is its JSON), the time is
+  `timeUnixNano`, and resource and record attributes are tags (`service.name`
+  and `host.name` also fill `service` and `host`). A record with no body is
+  skipped.
 - **Bad lines:** a line that fails to parse or map is skipped. The batch is
   rejected (400) only when no line survives.
 
@@ -186,29 +210,15 @@ default:
 The app and its log setup are cached for up to 300 s; saving the log setup,
 rotating the key or deleting the app takes effect at once.
 
-### Metrics setup (Prometheus scraping)
+### Metrics setup (push)
 
-The app's `url` is fetched every `frequency` seconds (60 to 3600). The text
-exposition format is parsed into metric samples tagged with their labels.
-
-The scraper does **not**:
-
-- **Run more often than once a minute:** it ticks once a minute, so a 90s
-  frequency means every 2 minutes.
-- **Keep large or slow responses:** it stops at 1000 samples, times out
-  after 5 s, and refuses lines over 64 KiB.
-- **Keep histogram `_bucket` series.**
-- **Keep series named like a derived metric:** `event_count`,
-  `error_count`, `fatal_count`, `session_total`, `session_crashed`,
-  `session_started_unique`, `session_crashed_unique`, `duration` and `failure_rate`. SDK measurements named like the first five
-  are dropped too.
-- **Reach blocked addresses:** IP literals are rejected when saving, and
-  every fetch and redirect is egress-checked. Loopback is allowed.
-- **Report failures:** a failed scrape is silently retried at the next
-  interval.
-
-Set `prefixes` (at most 100) to keep only series whose names start with one
-of them.
+The tab holds no settings: it shows how a service pushes metrics to the app.
+`POST /api/:id/metrics` takes the Prometheus text exposition format, and
+`POST /api/:id/otlp/v1/metrics` takes OTLP/JSON (any app may use it; an SDK
+app finds both OTLP URLs in the **OpenTelemetry** tab of its header). See
+[Performance metrics](performance-metrics.md) for what each keeps and drops.
+The backend never fetches a metrics URL; the Prometheus scraper of earlier
+versions is gone, and its saved targets were dropped by a migration.
 
 ## Lifecycle
 
@@ -395,6 +405,11 @@ live here.
   reconnect; the browser reconnects with `?since=<receivedAt>` of the last
   line it read and applies a repeated line idempotently. Browsers never
   connect to NATS.
+- The issue list opens sorted by most frequent, so a new issue (one event)
+  joins the list by its count rather than on top. A row a live batch adds
+  or changes (new, regressed, a new event) and a live event row play a
+  short highlight (`live-row` in `styles.css`, off under
+  `prefers-reduced-motion`); rows the server returned never do.
 - Nothing filters by retention at read time. ClickHouse drops expired rows
   when it merges them away, a few hours late at most, and the daily issue
   cleanup deletes Postgres issues whose last event is older than retention.
@@ -448,26 +463,6 @@ live here.
 A release's issues are the ones it touched; it introduced those whose
 earliest retained event is in it, and regressed those an event of it reopened
 after they were resolved. See [releases](releases.md).
-
-### Scraping
-
-- The schedule is the `scraped_at` column of `app_services`. Each sweep
-  claims the due targets 200 at a time with an `UPDATE … RETURNING` that
-  stamps them, until a claim comes back short. The claim picks its rows
-  `FOR UPDATE SKIP LOCKED`, so replicas share one schedule without a lock
-  and without waiting on each other: each target goes to exactly one
-  sweeper. A deleted project's apps are never due (the claim joins
-  `projects`), so they stop being scraped at once, before the project
-  delete job reaches them. Saving a scrape setup clears `scraped_at`,
-  so a changed URL is scraped on the next sweep.
-- The sweep runs once a minute, a few milliseconds either side; due checks
-  allow 5 s of slack, or a 60 s target would be scraped every two minutes.
-- Ten targets are scraped at a time, so one slow target (up to its 5 s
-  timeout) cannot push the rest past their interval.
-- The body is streamed line by line and parsing stops at 1000 samples, which
-  cancels the rest of the download. A line over 64 KiB ends the read.
-- Every fetch and redirect is egress-checked, since the URL is writer
-  controlled; saving only checks IP literals (no DNS lookup).
 
 ### Rules and replays
 
@@ -553,5 +548,3 @@ after they were resolved. See [releases](releases.md).
   transaction and `error` for anything else.
 - Performance charts bridge an hour without samples (a null point), and rows
   are selected by name, since a live reload re-sorts them.
-- The metrics setup form checks the server's rules (`scrapeConfigSchema`)
-  before saving, so the user sees the reason, not a bare "Invalid request".

@@ -1,4 +1,5 @@
 import { createClient, type ClickHouseClient } from "@clickhouse/client";
+import { observability } from "../backend/observability";
 import { clickhouseConfig } from "./config";
 import {
   ClickHouseUnavailableError,
@@ -43,7 +44,7 @@ export function isClickHouseCircuitOpen(): boolean {
   return true;
 }
 
-async function withChRetry<T>(operation: () => Promise<T>): Promise<T> {
+async function withChRetry<T>(name: string, operation: () => Promise<T>): Promise<T> {
   if (isClickHouseCircuitOpen()) {
     throw new ClickHouseUnavailableError(
       "the ClickHouse circuit is open; queries fail fast until it closes",
@@ -57,7 +58,10 @@ async function withChRetry<T>(operation: () => Promise<T>): Promise<T> {
     attempt += 1
   ) {
     try {
-      const result = await operation();
+      const result = await observability.span(
+        { name, op: "db", attributes: { "db.system": "clickhouse" } },
+        operation,
+      );
       consecutiveFailures = 0;
       return result;
     } catch (err) {
@@ -84,7 +88,7 @@ async function withChRetry<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 export async function chQuery<T>(fragment: Fragment): Promise<T[]> {
-  return withChRetry(async () =>
+  return withChRetry(fragment.sql, async () =>
     (
       await getClickHouseClient().query({
         query: fragment.sql,
@@ -96,7 +100,7 @@ export async function chQuery<T>(fragment: Fragment): Promise<T[]> {
 }
 
 export async function chCommand(fragment: Fragment): Promise<void> {
-  await withChRetry(() =>
+  await withChRetry(fragment.sql, () =>
     getClickHouseClient().command({
       query: fragment.sql,
       query_params: fragment.params,
@@ -134,7 +138,7 @@ export async function chInsert<T extends object>(
   rows: readonly T[],
 ): Promise<void> {
   if (rows.length === 0) return;
-  await withChRetry(async () => {
+  await withChRetry(`insert ${table.qualifiedName}`, async () => {
     await getClickHouseClient().insert({
       table: table.qualifiedName,
       values: rows,

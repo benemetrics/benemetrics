@@ -98,6 +98,8 @@ kubectl rollout status "deployment/$name-backend" --timeout=120s
 secret() { kubectl get secret "$name-secrets" -o "jsonpath={.data.$1}" | base64 -d; }
 valkey_password="$(secret valkey-password)"
 test "${#valkey_password}" -eq 32 || fail 'the chart must generate a Valkey password'
+encryption_key="$(secret encryption-key)"
+test "$(printf '%s' "$encryption_key" | base64 -d | wc -c)" -eq 32 || fail 'the chart must generate a 32-byte encryption key'
 
 kubectl exec "deploy/$name-consumer" -- bun -e "fetch('http://127.0.0.1:8081/readyz').then((r) => process.exit(r.status === 200 ? 0 : 1))" || fail 'the consumer must answer /readyz'
 
@@ -139,6 +141,7 @@ fi
 
 install --set clickhouse.natsExistingSecret=ch-nats-v1
 test "$(secret valkey-password)" = "$valkey_password" || fail 'an upgrade must keep the Valkey password'
+test "$(secret encryption-key)" = "$encryption_key" || fail 'an upgrade must keep the encryption key'
 
 install --set clickhouse.natsExistingSecret=ch-nats-v2
 test "$(kubectl get "deployment/$name-backend" -o jsonpath='{.spec.strategy.type}')" = Recreate || fail 'a rotated NATS password must restart the API without overlap'

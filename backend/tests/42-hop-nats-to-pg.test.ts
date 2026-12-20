@@ -77,14 +77,20 @@ describe("Hop 3: NATS -> Postgres", () => {
     const app = await startTestApp();
     const message = `hop three ${crypto.randomUUID()}`;
 
+    const connection = (await (
+      await fetch(`${TEST_ORIGIN}/api/settings/alert-connections`, {
+        method: "POST",
+        headers: ADMIN_HEADERS,
+        body: JSON.stringify({ name: "hop3", type: "webhook", secrets: { url: webhookUrl } }),
+      })
+    ).json()) as { id: string };
     const channel = (await (
       await fetch(`${TEST_ORIGIN}/api/projects/${app.projectId}/channels`, {
         method: "POST",
         headers: ADMIN_HEADERS,
         body: JSON.stringify({
           name: `hop3-channel-${crypto.randomUUID().slice(0, 8)}`,
-          type: "webhook",
-          config: { url: webhookUrl },
+          connectionId: connection.id,
         }),
       })
     ).json()) as { id: string };

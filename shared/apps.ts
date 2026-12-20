@@ -31,11 +31,4 @@ export const logConfigSchema = arktype({
   version: "number.integer > 0",
 });
 
-export const scrapeConfigSchema = arktype({
-  url: /^https?:\/\/[^/?#\s]+/,
-  frequency: "60 <= number.integer <= 3600",
-  prefixes: arktype("string[]").atMostLength(100),
-});
-
 export type LogConfig = typeof logConfigSchema.infer;
-export type ScrapeConfig = typeof scrapeConfigSchema.infer;

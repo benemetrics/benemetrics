@@ -294,6 +294,58 @@ describe("storeSourceMaps", () => {
   });
 });
 
+describe("symbolicateFrames sources_checksum", () => {
+  const sources = { "src/app.ts": "line one" };
+  const hash = Bun.SHA256.hash(JSON.stringify(sources), "hex");
+  const frame = () => ({ filename: "app.js", lineno: 1, colno: 1 });
+
+  it("sets it on a symbolicated frame from the matched map row", async () => {
+    const release = `rel-${uniq()}`;
+    const app = { id: crypto.randomUUID() };
+    await storeSourceMaps(app.id, [
+      { release, dist: null, filename: "app.js.map", debugId: null, body: mapJson(), sources },
+    ]);
+    const payload = eventWith([frame()], { release });
+    await symbolicateFrames(app.id, payload);
+    expect(payload.exception.values[0].stacktrace.frames[0]).toMatchObject({
+      filename: "src/app.ts",
+      sources_checksum: hash,
+    });
+  });
+
+  it("sets it for a frame matched by debug ID alone", async () => {
+    const app = { id: crypto.randomUUID() };
+    const debugId = crypto.randomUUID();
+    await storeSourceMaps(app.id, [
+      { release: null, dist: null, filename: `~/${debugId}-0.js.map`, debugId, body: mapJson(), sources },
+    ]);
+    const payload = eventWith([{ ...frame(), filename: "https://cdn.example.com/app.js" }], {
+      debug_meta: { images: [{ type: "sourcemap", code_file: "https://cdn.example.com/app.js", debug_id: debugId }] },
+    });
+    await symbolicateFrames(app.id, payload);
+    expect(payload.exception.values[0].stacktrace.frames[0].sources_checksum).toBe(hash);
+  });
+
+  it("removes a client-sent value from every frame, even with no release and no debug IDs", async () => {
+    const forged = { ...frame(), sources_checksum: "aaaa" };
+    for (const extra of [{}, { release: `rel-${uniq()}` }]) {
+      const payload = eventWith([forged, { ...forged, filename: "other.js" }], extra);
+      await symbolicateFrames(crypto.randomUUID(), payload);
+      for (const f of payload.exception.values[0].stacktrace.frames)
+        expect("sources_checksum" in f).toBe(false);
+    }
+  });
+
+  it("leaves it unset when the matched row has no sources, and replaces a forged value", async () => {
+    const { app, release } = await makeArtifact(`rel-${uniq()}`);
+    const payload = eventWith([{ ...frame(), sources_checksum: "forged" }], { release });
+    await symbolicateFrames(app.id, payload);
+    const result = payload.exception.values[0].stacktrace.frames[0];
+    expect(result.filename).toBe("src/app.ts");
+    expect("sources_checksum" in result).toBe(false);
+  });
+});
+
 describe("symbolicateFrames", () => {
   it("is a no-op without a release, exception or maps", async () => {
     const frame = { filename: "app.js", lineno: 1, colno: 1 };

@@ -209,6 +209,8 @@ export async function symbolicateFrames(appId: string, payload: any) {
   const release = typeof payload.release === "string" ? payload.release : "";
   const values = payload.exception?.values;
   if (!Array.isArray(values)) return;
+  for (const value of values)
+    for (const frame of value?.stacktrace?.frames ?? []) delete frame?.sources_checksum;
 
   const debugIdOf = new Map<unknown, string>();
   const images = payload.debug_meta?.images;
@@ -296,6 +298,7 @@ export async function symbolicateFrames(appId: string, payload: any) {
     if (!source) continue;
 
     Object.assign(frame, { filename: source, lineno: line, colno: column + 1 });
+    if (artifact.sourcesChecksum) frame.sources_checksum = artifact.sourcesChecksum;
     // The SDK's context lines are minified code that no longer matches.
     for (const key of ["context_line", "pre_context", "post_context"])
       delete frame[key];

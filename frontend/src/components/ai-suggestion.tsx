@@ -26,7 +26,7 @@ const markdown: Components = {
   ol: (props) => <ol {...props} className="list-decimal space-y-0.5 pl-5" />,
   pre: (props) => <pre {...props} className="overflow-x-auto rounded-md border bg-code px-3 py-2 font-mono text-xs [&_code]:bg-transparent [&_code]:p-0" />,
   code: (props) => <code {...props} className="rounded bg-code px-1 py-0.5 font-mono text-[0.85em]" />,
-  a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" className="text-primary underline" />,
+  a: ({ children }) => <>{children}</>,
 };
 
 function SuggestionCard({ appId, issueId, canWrite }: Props) {
@@ -81,7 +81,7 @@ function SuggestionCard({ appId, issueId, canWrite }: Props) {
         <Skeleton className="h-8 w-full" />
       ) : (
         <>
-          {text && <div className="space-y-2 text-sm"><Markdown components={markdown}>{text}</Markdown></div>}
+          {text && <div className="space-y-2 text-sm"><Markdown components={markdown} disallowedElements={["img"]} unwrapDisallowed>{text}</Markdown></div>}
           {failed && <p role="alert" className="text-sm text-destructive">The AI endpoint failed. Try again.</p>}
           {postError && <p role="alert" className="text-sm text-destructive">{postError}</p>}
           {limited && (

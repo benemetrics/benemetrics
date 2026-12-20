@@ -54,7 +54,9 @@ budget record.
 The model receives the latest event's error type, message, culprit, and up to
 20 stack frames, with in-app frames first. The request excludes structured
 tags, user fields, and replays. Error messages and paths can contain values
-from the application. The card displays the response as plain text.
+from the application. The request allows up to 2000 output tokens, so reasoning models have room to
+think and still answer; a model that runs out fails with a clear message in the
+consumer log. The card displays the response as plain text.
 
 ## API
 

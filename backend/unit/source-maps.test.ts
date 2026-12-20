@@ -349,6 +349,14 @@ describe("symbolicateFrames sources_checksum", () => {
     }
   });
 
+  it("tolerates a value whose frames are not an array and still cleans the others", async () => {
+    const forged = { ...frame(), sources_checksum: "aaaa" };
+    const payload = eventWith([forged]);
+    payload.exception.values.unshift({ stacktrace: { frames: {} } }, { stacktrace: { frames: "x" } }, null);
+    await symbolicateFrames(crypto.randomUUID(), payload);
+    expect("sources_checksum" in payload.exception.values[3].stacktrace.frames[0]).toBe(false);
+  });
+
   it("leaves it unset when the matched row has no sources, and replaces a forged value", async () => {
     const { app, release } = await makeArtifact(`rel-${uniq()}`);
     const payload = eventWith([{ ...frame(), sources_checksum: "forged" }], { release });
@@ -615,6 +623,12 @@ describe("loadSources", () => {
     const loaded = await loadSources(appId, [a, "../other/" + a, "not-a-checksum", "A".repeat(64)]);
     expect({ ...loaded }).toEqual({ "a.ts": "A" });
     expect(reads.every((read) => read.includes(`sourcemaps/${appId}/`))).toBe(true);
+  });
+
+  it("drops a source named in two blobs with different content, and keeps one with the same content", async () => {
+    bodies.set(own(a), JSON.stringify({ "same.ts": "S", "clash.ts": "one", "a.ts": "A" }));
+    bodies.set(own(b), JSON.stringify({ "same.ts": "S", "clash.ts": "two", "b.ts": "B" }));
+    expect({ ...(await loadSources(appId, [a, b])) }).toEqual({ "same.ts": "S", "a.ts": "A", "b.ts": "B" });
   });
 
   it("skips an object larger than the remaining budget before buffering it", async () => {

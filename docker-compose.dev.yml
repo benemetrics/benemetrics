@@ -219,7 +219,7 @@ services:
       interval: 5s
 
   consumer:
-    image: oven/bun:1.4.5
+    image: oven/bun:1.5.0
     working_dir: /usr/src/app
     volumes:
       - .:/usr/src/app

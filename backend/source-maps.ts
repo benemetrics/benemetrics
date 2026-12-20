@@ -171,14 +171,10 @@ export async function storeSourceMaps(appId: string, maps: SourceMap[]) {
     await Promise.all(bodies.keys().map((key) => store.delete(key)));
 }
 
-/**
- * Merges the original sources stored for the given checksums, reading at most
- * 25 MB in all: an object's size is checked before it is buffered, and one
- * that no longer fits, or is gone with its app, is skipped.
- */
 export async function loadSources(appId: string, checksums: string[]) {
   const store = objectStore();
   const merged: Record<string, string> = Object.create(null);
+  const conflicts = new Set<string>();
   let remaining = 25 * 2 ** 20;
   for (const checksum of new Set(checksums)) {
     if (!/^[0-9a-f]{64}$/.test(checksum)) continue;
@@ -187,8 +183,13 @@ export async function loadSources(appId: string, checksums: string[]) {
     if (!stat || stat.size > remaining) continue;
     remaining -= stat.size;
     const text = await file.text().catch(missing);
-    if (text !== undefined) Object.assign(merged, JSON.parse(text));
+    if (text === undefined) continue;
+    for (const [path, content] of Object.entries<string>(JSON.parse(text))) {
+      if (path in merged && merged[path] !== content) conflicts.add(path);
+      merged[path] = content;
+    }
   }
+  for (const path of conflicts) delete merged[path];
   return merged;
 }
 
@@ -234,8 +235,10 @@ export async function symbolicateFrames(appId: string, payload: any) {
   const release = typeof payload.release === "string" ? payload.release : "";
   const values = payload.exception?.values;
   if (!Array.isArray(values)) return;
-  for (const value of values)
-    for (const frame of value?.stacktrace?.frames ?? []) delete frame?.sources_checksum;
+  const frames = values
+    .flatMap((value) => value?.stacktrace?.frames ?? [])
+    .filter(Boolean);
+  for (const frame of frames) delete frame.sources_checksum;
 
   const debugIdOf = new Map<unknown, string>();
   const images = payload.debug_meta?.images;
@@ -245,9 +248,6 @@ export async function symbolicateFrames(appId: string, payload: any) {
     if (debugId) debugIdOf.set(code_file, debugId);
   }
   if (!release && !debugIdOf.size) return;
-  const frames = values
-    .flatMap((value) => value?.stacktrace?.frames ?? [])
-    .filter(Boolean);
   // The path a `~/` artifact name matches on any scheme and host, as in
   // Sentry: `https://cdn/app.js` and `app:///app.js` are both `~/app.js`.
   const pathOf = (filename: string) =>

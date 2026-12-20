@@ -5,6 +5,7 @@ import { permissionRoutes } from "./permissions";
 import { settingsRoutes } from "./settings";
 import { connectionRoutes } from "./connections";
 import { alertConnectionRoutes } from "./alert-connections";
+import { aiConnectionRoutes } from "./ai-connection";
 import { notificationRoutes } from "./notifications";
 import { deadEventRoutes } from "./dead-events";
 import { adminProjectRoutes } from "./projects";
@@ -31,6 +32,7 @@ export const adminRoutes = new Elysia({ name: "admin-routes" })
   .use(settingsRoutes)
   .use(connectionRoutes)
   .use(alertConnectionRoutes)
+  .use(aiConnectionRoutes)
   .use(notificationRoutes)
   .use(deadEventRoutes)
   .use(adminProjectRoutes)

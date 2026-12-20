@@ -7,7 +7,8 @@ import { sourceMapDAO } from "db/dao/source-maps";
 import { issueDAO } from "db/dao/issues";
 import { issueSuggestionDAO } from "db/dao/ai/suggestions";
 import { eventsDAO, issueEventsDAO, retentionDAO } from "clickhouse";
-import { aiModel, complete } from "../ai";
+import { aiConnectionDAO } from "db/dao/ai/connection";
+import { complete } from "../ai";
 import { suggestionPrompt } from "../domain/issue-suggestion";
 import { appRoots } from "../auth";
 import { forget } from "../cache";
@@ -69,8 +70,8 @@ export const jobHandlers: JobHandlers = {
   "issue.suggest": async ({ appId, issueId }, job) => {
     const pending = await issueSuggestionDAO.find(issueId, appId, job.id);
     if (!pending || pending.text !== null) return;
-    const model = aiModel();
-    if (job.attempts > 3 || !model) {
+    const connection = await aiConnectionDAO.findWithKey();
+    if (job.attempts > 3 || !connection) {
       await issueSuggestionDAO.fail(issueId, job);
       return;
     }
@@ -86,7 +87,7 @@ export const jobHandlers: JobHandlers = {
       return;
     }
     const { system, user } = suggestionPrompt(event.envelopeItems, latest.culprit);
-    const text = await complete(system, user);
-    await issueSuggestionDAO.fill(issueId, text, model, job);
+    const text = await complete(connection, system, user);
+    await issueSuggestionDAO.fill(issueId, text, connection.model, job);
   },
 };

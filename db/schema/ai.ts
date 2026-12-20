@@ -43,3 +43,14 @@ export const issueSuggestions = pgTable(
   },
   (t) => [index().on(t.createdAt)],
 );
+
+export const aiConnection = pgTable(
+  "ai_connection",
+  {
+    id: boolean("id").primaryKey().default(true),
+    baseUrl: text("base_url").notNull(),
+    model: text("model").notNull(),
+    apiKey: text("api_key"),
+  },
+  (t) => [check("ai_connection_single", sql`${t.id}`)],
+);

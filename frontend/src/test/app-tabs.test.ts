@@ -29,7 +29,6 @@ describe("App tab bar by platform", () => {
       expect(labels({ platform })).toEqual(
         expect.arrayContaining(["Issues", "Events", "Performance", "Alerts"]),
       );
-      expect(labels({ platform })).not.toContain("AI");
     }
   });
 
@@ -37,6 +36,13 @@ describe("App tab bar by platform", () => {
     for (const platform of ["service", "frontend", "backend", "mobile"] as const) {
       expect(labels({ platform }, true)).toContain("API");
       expect(labels({ platform })).not.toContain("API");
+    }
+  });
+
+  it("shows the AI tab to admins on every platform and to no one else", () => {
+    for (const platform of ["service", "frontend", "backend", "mobile"] as const) {
+      expect(labels({ platform }, true)).toContain("AI");
+      expect(labels({ platform })).not.toContain("AI");
     }
   });
 

@@ -8,7 +8,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import { db } from "db";
 import { issueDAO } from "db/dao/issues";
 import { issueSuggestionDAO } from "db/dao/ai/suggestions";
-import * as ai from "../ai";
+import { aiConnectionDAO } from "db/dao/ai/connection";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import { scopeDAO } from "db/dao/permissions/scope";
@@ -612,13 +612,13 @@ describe("issue suggestion routes", () => {
   it("uses one authorization and claim call, without the app scope lookup", async () => {
     signIn({ groups: ["team"] });
     const scope = spyOn(scopeDAO, "app");
-    const model = spyOn(ai, "aiModel").mockReturnValue(null);
+    const model = spyOn(aiConnectionDAO, "find").mockResolvedValue(undefined);
     const claim = spyOn(issueSuggestionDAO, "claim").mockResolvedValue(503);
     expect((await call("POST", path)).status).toBe(503);
     expect(claim).toHaveBeenLastCalledWith(issueId, appId, {
       id: "user", groups: new Set(["team"]),
     }, false);
-    model.mockReturnValue("model");
+    model.mockResolvedValue({ baseUrl: "https://ai.test/v1", model: "model", keyConfigured: false });
     for (const code of [202, 403, 404, 429] as const) {
       claim.mockResolvedValue(code);
       expect((await call("POST", path)).status).toBe(code);

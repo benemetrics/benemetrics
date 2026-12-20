@@ -29,13 +29,13 @@ it("does not claim an empty page", async () => {
 it("skips automatic suggestions while disabled or the ClickHouse circuit is open", async () => {
   const { redis } = await import("bun");
   const clickhouse = await import("clickhouse");
-  const ai = await import("../ai");
+  const { aiConnectionDAO } = await import("db/dao/ai/connection");
   const { startAlertSweeper } = await import("../alerting/sweeper");
   const { appAiSettingsDAO } = await import("db/dao/ai/settings");
   const { alertRuleDAO } = await import("db/dao/alerts/rules");
   spyOn(redis, "send").mockResolvedValue("OK");
   const cron = spyOn(Bun, "cron").mockReturnValue({ unref() {} } as never);
-  const model = spyOn(ai, "aiModel").mockReturnValue(null);
+  const model = spyOn(aiConnectionDAO, "find").mockResolvedValue(undefined);
   const circuit = spyOn(clickhouse, "isClickHouseCircuitOpen").mockReturnValue(false);
   const list = spyOn(appAiSettingsDAO, "listAuto").mockResolvedValue([]);
   spyOn(alertRuleDAO, "listThresholdApps").mockResolvedValue([]);
@@ -43,7 +43,7 @@ it("skips automatic suggestions while disabled or the ClickHouse circuit is open
   startAlertSweeper();
   const tick = cron.mock.calls[0]![1] as unknown as () => Promise<void>;
   await tick();
-  model.mockReturnValue("model");
+  model.mockResolvedValue({ baseUrl: "https://ai.test/v1", model: "model", keyConfigured: false });
   circuit.mockReturnValue(true);
   await tick();
   expect(list).not.toHaveBeenCalled();

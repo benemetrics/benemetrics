@@ -1,21 +1,22 @@
 export class AiError extends Error {}
 
-export const aiModel = (): string | null =>
-  process.env.AI_BASE_URL && process.env.AI_MODEL ? process.env.AI_MODEL : null;
-
-export async function complete(system: string, user: string): Promise<string> {
+export async function complete(
+  connection: { baseUrl: string; model: string; apiKey: string | null },
+  system: string,
+  user: string,
+): Promise<string> {
   const response = await fetch(
-    `${process.env.AI_BASE_URL!.replace(/\/+$/, "")}/chat/completions`,
+    `${connection.baseUrl.replace(/\/+$/, "")}/chat/completions`,
     {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        ...(process.env.AI_API_KEY && {
-          authorization: `Bearer ${process.env.AI_API_KEY}`,
+        ...(connection.apiKey && {
+          authorization: `Bearer ${connection.apiKey}`,
         }),
       },
       body: JSON.stringify({
-        model: process.env.AI_MODEL,
+        model: connection.model,
         max_tokens: 400,
         messages: [
           { role: "system", content: system },

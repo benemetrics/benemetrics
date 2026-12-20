@@ -4,7 +4,7 @@ import { Btn } from "@/components/ui-kit";
 import { LinearConnectionForm } from "@/components/linear-connection-form";
 import { JiraConnectionForm } from "@/components/jira-connection-form";
 import { AlertConnections } from "@/components/alert-connections";
-import { AiSettings } from "@/components/ai-settings";
+import { AiConnection } from "@/components/ai-connection";
 import { useConnection } from "@/hooks/use-connections";
 
 const trackers = [
@@ -64,7 +64,7 @@ export default function IntegrationsPage() {
       </div>
       {active === "jira" ? <JiraConnectionForm {...form} /> : <LinearConnectionForm {...form} />}
       <AlertConnections />
-      <AiSettings />
+      <AiConnection />
     </section>
   );
 }

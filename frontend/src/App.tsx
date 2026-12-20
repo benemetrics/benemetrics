@@ -31,12 +31,6 @@ function UuidParams() {
   return uuid.test(projectId!) && (!appId || uuid.test(appId)) ? <Outlet /> : <NotFoundPage />;
 }
 
-function AiSettingsRedirect() {
-  const { projectId, appId } = useParams();
-  const search = new URLSearchParams({ projectId: projectId!, appId: appId! });
-  return <Navigate to={`/settings/integrations?${search}`} replace />;
-}
-
 const routes = [
   {
     element: <RootLayout />,
@@ -69,13 +63,13 @@ const routes = [
         children: [
           { index: true, ...page(() => import("./routes/projects.$projectId.index")) },
           { path: "flags", ...page(() => import("./routes/projects.$projectId.flags")) },
-          { path: "apps/:appId/ai", element: <AiSettingsRedirect /> },
           {
             path: "apps/:appId",
             ...page(() => import("./routes/projects.$projectId.apps.$appId")),
             children: [
               { index: true, ...page(() => import("./routes/projects.$projectId.apps.$appId.index")) },
               { path: "api", ...page(() => import("./routes/projects.$projectId.apps.$appId.api")) },
+              { path: "ai", ...page(() => import("./routes/projects.$projectId.apps.$appId.ai")) },
               { path: "alerts", ...page(() => import("./routes/projects.$projectId.apps.$appId.alerts")) },
               { path: "events", ...page(() => import("./routes/projects.$projectId.apps.$appId.events")) },
               { path: "events/:eventId", ...page(() => import("./routes/projects.$projectId.apps.$appId.events.$eventId")) },

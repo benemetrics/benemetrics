@@ -7,18 +7,19 @@ with read access can see a saved suggestion.
 
 ## Configuration
 
-Set `AI_BASE_URL` to an OpenAI-compatible API base URL, such as a URL ending
-in `/v1`, and set `AI_MODEL` to the model ID. Set `AI_API_KEY` if the provider
-requires authentication. The API and consumer use the same configuration. If
-the URL or model is missing, the card is hidden and the sweeper skips AI.
+An admin connects a model once for the whole server, in **Settings →
+Integrations**: an OpenAI-compatible base URL (such as one ending in `/v1`), a
+model ID and, if the provider requires authentication, an API key. The key is
+sealed with `SECRETS_ENCRYPTION_KEY` and is never returned by the API. Saving
+without a key keeps the stored one. **Remove AI connection** deletes the
+connection and its key. Without a connection the card is hidden and the
+sweeper skips AI.
 
-Admins configure a daily limit and an optional minimum events-per-minute rate
-in **Settings → Integrations** under **AI suggestions**. Select a project and
-app to open that app's settings. Existing links to an app's AI tab open the
-same app in Integrations. A blank rate disables automatic suggestions. A
-rate requires a daily limit. A limit by itself applies to manual suggestions.
-With both fields blank, users with write access can still request suggestions
-manually.
+Admins set the limits per app, in the app's **AI** tab: a daily limit and an
+optional minimum events-per-minute rate. A blank rate disables automatic
+suggestions. A rate requires a daily limit. A limit by itself applies to manual
+suggestions. With both fields blank, users with write access can still request
+suggestions manually.
 
 ## Generation
 
@@ -56,6 +57,9 @@ from the application. The card displays the response as plain text.
 ## API
 
 - `GET /api/ai` returns the configured model or `null`.
+- `GET /api/settings/ai` (admin) reads the connection as `baseUrl`, `model` and
+  `keyConfigured`. `PUT` saves it (`apiKey` is optional; an empty string clears
+  the key) and `DELETE` removes it.
 - `GET /api/apps/:appId/ai-settings` reads the settings. An admin uses
   `PUT` to save them.
 - `GET /api/apps/:appId/issues/:id/suggestion` reads the suggestion.

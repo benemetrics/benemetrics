@@ -1,0 +1,49 @@
+import { db } from "db";
+import { sql } from "drizzle-orm";
+import { aiConnection } from "db/schema/ai";
+import { openSecret, sealSecret } from "db/secret-box";
+
+export type AiConnection = { baseUrl: string; model: string; keyConfigured: boolean };
+
+export const aiConnectionDAO = {
+  find: (): Promise<AiConnection | undefined> =>
+    db
+      .select({
+        baseUrl: aiConnection.baseUrl,
+        model: aiConnection.model,
+        keyConfigured: sql<boolean>`${aiConnection.apiKey} is not null`,
+      })
+      .from(aiConnection)
+      .then(([row]) => row),
+
+  findWithKey: (): Promise<{ baseUrl: string; model: string; apiKey: string | null } | undefined> =>
+    db
+      .select({
+        baseUrl: aiConnection.baseUrl,
+        model: aiConnection.model,
+        apiKey: aiConnection.apiKey,
+      })
+      .from(aiConnection)
+      .then(([row]) => row && { ...row, apiKey: row.apiKey && openSecret(row.apiKey) }),
+
+  set: (data: { baseUrl: string; model: string; apiKey?: string }): Promise<AiConnection> => {
+    const apiKey = data.apiKey === undefined ? {} : { apiKey: data.apiKey === "" ? null : sealSecret(data.apiKey) };
+    return db
+      .insert(aiConnection)
+      .values({ baseUrl: data.baseUrl, model: data.model, ...apiKey })
+      .onConflictDoUpdate({
+        target: aiConnection.id,
+        set: { baseUrl: data.baseUrl, model: data.model, ...apiKey },
+      })
+      .returning({
+        baseUrl: aiConnection.baseUrl,
+        model: aiConnection.model,
+        keyConfigured: sql<boolean>`${aiConnection.apiKey} is not null`,
+      })
+      .then(([row]) => row!);
+  },
+
+  delete: async () => {
+    await db.delete(aiConnection);
+  },
+};

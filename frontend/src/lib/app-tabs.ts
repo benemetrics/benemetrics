@@ -13,6 +13,7 @@ export const appTabs = [
     service: true,
   },
   { to: "/projects/$projectId/apps/$appId/api", label: "API", admin: true },
+  { to: "/projects/$projectId/apps/$appId/ai", label: "AI", admin: true },
 ] as const;
 
 export const visibleAppTabs = ({ platform }: { platform: Platform }, isAdmin: boolean) =>

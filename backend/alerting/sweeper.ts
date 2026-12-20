@@ -7,7 +7,7 @@ import { redis } from "bun";
 import { keys } from "../cache";
 import { isClickHouseCircuitOpen } from "clickhouse";
 import { alertRuleDAO } from "db/dao/alerts/rules";
-import { aiModel } from "../ai";
+import { aiConnectionDAO } from "db/dao/ai/connection";
 import { appAiSettingsDAO } from "db/dao/ai/settings";
 import { suggestBusyIssues } from "../issues/auto-suggest";
 import { evaluateThresholdRules } from "./evaluation";
@@ -54,7 +54,7 @@ export function startAlertSweeper() {
             ),
           );
         }
-        if (!aiModel()) return;
+        if (!(await aiConnectionDAO.find())) return;
         const deadline = AbortSignal.timeout(10_000);
         for (
           let apps = await appAiSettingsDAO.listAuto();

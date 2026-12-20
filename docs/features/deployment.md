@@ -339,15 +339,9 @@ Secret is refused.
 
 ## AI fix suggestions
 
-Set these variables on both the backend and consumer. Compose passes them
-through from the environment. For Helm, use the backend and consumer
-`extraEnv` values.
-
-| Variable | Purpose |
-| --- | --- |
-| `AI_BASE_URL` | OpenAI-compatible API base URL, including any provider API prefix such as `/v1`. |
-| `AI_MODEL` | Provider model ID. The URL and model are both required to enable suggestions. |
-| `AI_API_KEY` | Optional bearer token for the provider. |
+The AI connection (base URL, model and optional API key) is set by an admin in
+**Settings → Integrations**, not through environment variables. The API key is
+sealed with `SECRETS_ENCRYPTION_KEY`, like the issue tracker credentials.
 
 On upgrade, enable AI after all consumers support the `issue.suggest` job.
 An older consumer can claim the job and spend its retry attempts before a
@@ -355,5 +349,5 @@ current consumer can run it. When upgrading from suggestion-row accounting
 to daily quota reservations, finish rolling out the API before enabling
 AI there. This keeps all suggestion claims on the same accounting path.
 
-The daily limit and rate threshold are set per app in **Settings → Integrations**. See
+The daily limit and rate threshold are set per app, in the app's **AI** tab. See
 [AI fix suggestions](issue-ai-suggestion.md).

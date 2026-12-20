@@ -3,48 +3,20 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
 const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
-const { createMemoryRouter, RouterProvider } = await import("react-router-dom");
-const { AiSettings } = await import("@/components/ai-settings");
-const { default: SettingsLayout } = await import("@/routes/settings");
-const { App } = await import("@/App");
+const { AppAiSettings } = await import("@/components/ai-settings");
+const { AiConnection } = await import("@/components/ai-connection");
 
-const { setSessionTokens, clearSession } = await import("@/lib/api");
+afterEach(cleanup);
 
-afterEach(() => {
-  cleanup();
-  clearSession();
-  window.history.replaceState(null, "", "/");
-});
-
-const projectId = "0190f5a0-0000-7000-8000-000000000001";
 const appId = "0190f5a0-0000-7000-8000-00000000000a";
-const otherId = "0190f5a0-0000-7000-8000-00000000000b";
+const mockFetch = (handler: (path: string, init?: RequestInit) => Response) =>
+  spyOn(globalThis as { fetch: (url: RequestInfo | URL, init?: RequestInit) => Promise<Response> }, "fetch")
+    .mockImplementation(async (url, init) => handler(String(url).split("?")[0]!, init));
 
-function mount(search = "") {
-  const router = createMemoryRouter([{
-    path: "/settings",
-    element: <SettingsLayout />,
-    children: [{ path: "integrations", element: <AiSettings /> }],
-  }], { initialEntries: [`/settings/integrations${search}`] });
-  render(<RouterProvider router={router} />);
-}
-
-function catalog(path: string, canWrite = true) {
-  const project = { id: projectId, name: "Project" };
-  if (path === "/api/projects") return [project];
-  if (path === `/api/projects/${projectId}`) return { ...project, canWrite };
-  if (path === `/api/projects/${projectId}/apps`) {
-    return [{ id: appId, name: "First app" }, { id: otherId, name: "Second app" }];
-  }
-}
-
-it("loads values, validates the rate, and saves both values together", async () => {
+it("loads the app's values, validates the rate, and saves both values together", async () => {
   const writes: unknown[] = [];
-  const fetch = spyOn(globalThis as { fetch: (url: RequestInfo | URL, init?: RequestInit) => Promise<Response> }, "fetch").mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) => {
-    const path = String(url).split("?")[0]!;
+  const fetch = mockFetch((path, init) => {
     if (path === "/api/ai") return Response.json({ model: "model" });
-    const listed = catalog(path);
-    if (listed) return Response.json(listed);
     if (init?.method === "PUT") {
       const body = JSON.parse(String(init.body));
       writes.push({ path, body });
@@ -52,16 +24,7 @@ it("loads values, validates the rate, and saves both values together", async () 
     }
     return Response.json({ dailyLimit: 5, autoMinRate: 1.5 });
   });
-  setSessionTokens({ idToken: `header.${btoa(JSON.stringify({ groups: ["admin"] }))}.signature` });
-  mount();
-  expect(screen.getByRole("link", { name: "Integrations" }).getAttribute("href")).toBe(
-    "/settings/integrations",
-  );
-  await screen.findByRole("option", { name: "Project" });
-  expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/ai-settings"))).toBe(false);
-  fireEvent.change(screen.getByLabelText("AI project"), { target: { value: projectId } });
-  await screen.findByRole("option", { name: "First app" });
-  fireEvent.change(screen.getByLabelText("AI app"), { target: { value: appId } });
+  render(<AppAiSettings appId={appId} canWrite />);
   const limit = await screen.findByLabelText<HTMLInputElement>("Suggestions per UTC day");
   const rate = screen.getByLabelText<HTMLInputElement>("Minimum events per minute");
   expect(limit.value).toBe("5");
@@ -85,52 +48,73 @@ it("loads values, validates the rate, and saves both values together", async () 
   fetch.mockRestore();
 });
 
-it("shows server configuration status and disables read-only inputs", async () => {
-  const fetch = spyOn(globalThis as { fetch: (url: RequestInfo | URL) => Promise<Response> }, "fetch").mockImplementation(async (url) => {
-    const path = String(url).split("?")[0]!;
-    return Response.json(path === "/api/ai" ? { model: null } : catalog(path, false) ??
-      { dailyLimit: null, autoMinRate: null });
-  });
-  setSessionTokens({ idToken: `header.${btoa(JSON.stringify({ groups: ["admin"] }))}.signature` });
-  mount(`?projectId=${projectId}&appId=${appId}`);
-  expect(await screen.findByText("AI is not configured on this server")).toBeTruthy();
+it("says AI is off until a connection is saved, and disables the inputs for a reader", async () => {
+  const fetch = mockFetch((path) =>
+    Response.json(path === "/api/ai" ? { model: null } : { dailyLimit: null, autoMinRate: null }),
+  );
+  render(<AppAiSettings appId={appId} canWrite={false} />);
+  expect(await screen.findByText(/AI is not configured/)).toBeTruthy();
   expect((await screen.findByLabelText("Suggestions per UTC day")).closest("fieldset")?.disabled).toBe(true);
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   fetch.mockRestore();
 });
 
-it("switches apps without carrying unsaved AI settings to the next app", async () => {
-  const fetch = spyOn(globalThis as { fetch: (url: RequestInfo | URL) => Promise<Response> }, "fetch").mockImplementation(async (url) => {
-    const path = String(url).split("?")[0]!;
-    return Response.json(path === "/api/ai" ? { model: "model" } : catalog(path) ??
-      { dailyLimit: path.includes(appId) ? 5 : 12, autoMinRate: null });
+it("shows the saved connection without its key, saves a changed model, and keeps the key unless one is typed", async () => {
+  const writes: unknown[] = [];
+  const fetch = mockFetch((path, init) => {
+    if (init?.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      writes.push(body);
+      return Response.json({ baseUrl: body.baseUrl, model: body.model, keyConfigured: true });
+    }
+    return Response.json({ baseUrl: "https://ai.test/v1", model: "m", keyConfigured: true });
   });
-  setSessionTokens({ idToken: `header.${btoa(JSON.stringify({ groups: ["admin"] }))}.signature` });
-  mount(`?projectId=${projectId}&appId=${appId}`);
-  const limit = await screen.findByLabelText<HTMLInputElement>("Suggestions per UTC day");
-  expect(limit.value).toBe("5");
-  fireEvent.change(limit, { target: { value: "17" } });
-  fireEvent.change(screen.getByLabelText("AI app"), { target: { value: otherId } });
-  await waitFor(() => {
-    expect(screen.getByLabelText<HTMLInputElement>("Suggestions per UTC day").value).toBe("12");
-  });
+  render(<AiConnection />);
+  const url = await screen.findByLabelText<HTMLInputElement>("AI base URL");
+  expect(url.value).toBe("https://ai.test/v1");
+  expect(screen.getByLabelText<HTMLInputElement>("AI model").value).toBe("m");
+  const key = screen.getByLabelText<HTMLInputElement>("AI API key");
+  expect(key.value).toBe("");
+  expect(key.placeholder).toBe("Saved. Leave blank to keep it");
+  fireEvent.change(screen.getByLabelText("AI model"), { target: { value: "n" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save AI connection" }));
+  await waitFor(() => expect(writes).toEqual([{ baseUrl: "https://ai.test/v1", model: "n" }]));
+  fireEvent.change(key, { target: { value: "sk-new" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save AI connection" }));
+  await waitFor(() => expect(writes.at(-1)).toEqual({ baseUrl: "https://ai.test/v1", model: "n", apiKey: "sk-new" }));
+  await waitFor(() => expect(key.value).toBe(""));
   fetch.mockRestore();
 });
 
-it("redirects an old app AI link to Integrations and opens the linked app", async () => {
-  const fetch = spyOn(globalThis as { fetch: (url: RequestInfo | URL) => Promise<Response> }, "fetch").mockImplementation(async (url) => {
-    const path = String(url).split("?")[0]!;
-    if (path === "/api/ai") return Response.json({ model: "model" });
-    if (path === `/api/projects/${projectId}/apps`) return Response.json([]);
-    if (path === `/api/apps/${appId}`) return Response.json({ id: appId, projectId, name: "Linked app" });
-    if (path === `/api/apps/${appId}/ai-settings`) return Response.json({ dailyLimit: 9, autoMinRate: null });
-    const data = catalog(path);
-    return data ? Response.json(data) : new Response(null, { status: 404 });
+it("starts empty, needs a URL and a model, and removes a saved connection", async () => {
+  let saved = false;
+  const calls: string[] = [];
+  const fetch = mockFetch((_, init) => {
+    calls.push(init?.method ?? "GET");
+    if (init?.method === "DELETE") {
+      saved = false;
+      return new Response(null, { status: 200 });
+    }
+    return Response.json(saved
+      ? { baseUrl: "https://ai.test/v1", model: "m", keyConfigured: false }
+      : { baseUrl: "", model: "", keyConfigured: false });
   });
-  window.history.replaceState(null, "", `/projects/${projectId}/apps/${appId}/ai`);
-  render(<App />);
-  expect((await screen.findByLabelText<HTMLInputElement>("Suggestions per UTC day")).value).toBe("9");
-  expect(window.location.pathname).toBe("/settings/integrations");
-  expect((screen.getByLabelText("AI app") as HTMLSelectElement).selectedOptions[0]?.text).toBe("Linked app");
+  render(<AiConnection />);
+  await screen.findByLabelText("AI base URL");
+  expect(screen.queryByRole("button", { name: "Remove AI connection" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Save AI connection" }));
+  expect(calls).not.toContain("PUT");
   fetch.mockRestore();
+  saved = true;
+  const again = mockFetch((_, init) => {
+    calls.push(init?.method ?? "GET");
+    return init?.method === "DELETE"
+      ? new Response(null, { status: 200 })
+      : Response.json({ baseUrl: "https://ai.test/v1", model: "m", keyConfigured: false });
+  });
+  cleanup();
+  render(<AiConnection />);
+  fireEvent.click(await screen.findByRole("button", { name: "Remove AI connection" }));
+  await waitFor(() => expect(calls).toContain("DELETE"));
+  again.mockRestore();
 });

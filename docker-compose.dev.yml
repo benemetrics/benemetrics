@@ -10,9 +10,6 @@
 # OIDC_ISSUER/OIDC_CLIENT_ID/OIDC_ALLOW_INSECURE_HTTP are set so the backend
 # accepts provider JWTs issued by the local realm.
 x-app-environment: &app-environment
-  AI_BASE_URL: ${AI_BASE_URL:-}
-  AI_API_KEY: ${AI_API_KEY:-}
-  AI_MODEL: ${AI_MODEL:-}
   NODE_ENV: development
   DATABASE_URL: postgres://postgres:mysecretpassword@postgres:5432/benemetrics
   REDIS_URL: redis://valkey:6379

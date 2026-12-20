@@ -9,6 +9,9 @@ import { issueDAO } from "db/dao/issues";
 import { issueSuggestionDAO } from "db/dao/ai/suggestions";
 import { eventsDAO, issueEventsDAO, retentionDAO } from "clickhouse";
 import * as ai from "../ai";
+import { aiConnectionDAO } from "db/dao/ai/connection";
+
+const connection = { baseUrl: "https://ai.test/v1", model: "m", apiKey: null };
 import * as cache from "../cache";
 import * as objectStore from "../object-store";
 import * as ingest from "../domain/ingest";
@@ -182,7 +185,7 @@ describe("issue suggest job", () => {
 
   it("loads the latest event, asks the model once and fills the row", async () => {
     load();
-    spyOn(ai, "aiModel").mockReturnValue("m");
+    spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
     const complete = spyOn(ai, "complete").mockResolvedValue("add a null check");
     const fill = spyOn(issueSuggestionDAO, "fill").mockResolvedValue();
 
@@ -191,13 +194,14 @@ describe("issue suggest job", () => {
     expect(issueEventsDAO.latestEnvelope).toHaveBeenCalledWith(appId, "fp");
     expect(eventsDAO.findById).toHaveBeenCalledWith("envelope-1", projectId, appId);
     expect(complete).toHaveBeenCalledTimes(1);
-    expect(complete.mock.calls[0]![1]).toContain("TypeError");
+    expect(complete.mock.calls[0]![0]).toBe(connection);
+    expect(complete.mock.calls[0]![2]).toContain("TypeError");
     expect(fill).toHaveBeenCalledWith(issueId, "add a null check", "m", claim());
   });
 
   it("fails and keeps the pending row while attempts remain, so the queue retries", async () => {
     load();
-    spyOn(ai, "aiModel").mockReturnValue("m");
+    spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
     spyOn(ai, "complete").mockRejectedValue(new ai.AiError("down"));
     const drop = spyOn(issueSuggestionDAO, "fail").mockResolvedValue();
     const fill = spyOn(issueSuggestionDAO, "fill").mockResolvedValue();
@@ -212,6 +216,7 @@ describe("issue suggest job", () => {
 
   it("gives up on its fourth claim: drops the row and does not ask the model", async () => {
     load();
+    spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
     const complete = spyOn(ai, "complete");
     const drop = spyOn(issueSuggestionDAO, "fail").mockResolvedValue();
 
@@ -222,7 +227,7 @@ describe("issue suggest job", () => {
   });
 
   it("drops the row when the issue or its latest event is gone", async () => {
-    spyOn(ai, "aiModel").mockReturnValue("m");
+    spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
     const complete = spyOn(ai, "complete");
     const drop = spyOn(issueSuggestionDAO, "fail").mockResolvedValue();
     spyOn(issueDAO, "findById").mockResolvedValue(undefined);

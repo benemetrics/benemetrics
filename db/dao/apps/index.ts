@@ -20,7 +20,7 @@ import {
   type CardFormat,
   type CardSummary,
 } from "shared/metric-cards";
-import { eq, and, asc, gt, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import { eq, and, asc, exists, gt, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { requiredRow, whereNotNull } from "db/utils";
 import type { JobClaim } from "backend/jobs";
@@ -59,29 +59,36 @@ export const appDAO = {
           publicKey: hexKey(apps.publicKey).as("publicKey"),
         }),
     );
+    const defaults = db.$with("defaults").as(
+      db
+        .select({
+          card: sql`jsonb_array_elements(${JSON.stringify(
+            defaultMetricCards[data.platform as Platform].map((card, index) => ({ ...card, position: index + 1 })),
+          )}::text::jsonb)`.as("card"),
+        })
+        .from(app),
+    );
     const cards = db.$with("cards").as(
       db.insert(metricCards).select(
         db
           .select({
             appId: app.id,
-            position: sql<number>`defaults.ordinality`.as("position"),
-            label: sql<string>`defaults.card->>'label'`.as("label"),
-            metric: sql<string>`defaults.card->>'metric'`.as("metric"),
-            dimension: sql<string | null>`defaults.card->>'dimension'`.as(
+            position: sql<number>`(${defaults.card}->>'position')::int`.as("position"),
+            label: sql<string>`${defaults.card}->>'label'`.as("label"),
+            metric: sql<string>`${defaults.card}->>'metric'`.as("metric"),
+            dimension: sql<string | null>`${defaults.card}->>'dimension'`.as(
               "dimension",
             ),
-            summary: sql<CardSummary>`defaults.card->>'summary'`.as("summary"),
-            format: sql<CardFormat>`defaults.card->>'format'`.as("format"),
-            suffix: sql<string>`defaults.card->>'suffix'`.as("suffix"),
+            summary: sql<CardSummary>`${defaults.card}->>'summary'`.as("summary"),
+            format: sql<CardFormat>`${defaults.card}->>'format'`.as("format"),
+            suffix: sql<string>`${defaults.card}->>'suffix'`.as("suffix"),
           })
           .from(app)
-          .crossJoin(
-            sql`jsonb_array_elements(${JSON.stringify(defaultMetricCards[data.platform as Platform])}::text::jsonb) with ordinality as defaults(card, ordinality)`,
-          ),
+          .crossJoin(defaults),
       ),
     );
     return db
-      .with(app, cards)
+      .with(app, defaults, cards)
       .select()
       .from(app)
       .then(([row]) => row);
@@ -130,8 +137,16 @@ export const appDAO = {
     db
       .select({
         ...activeAppPublicFields,
-        openIssues: sql<number>`(select count(*)::int from (select 1 from issues i
-          where i.app_id = active_apps.id and i.status = 'unresolved' limit 1000) i)`,
+        openIssues: sql<number>`${db
+          .select({ count: sql`count(*)::int` })
+          .from(
+            db
+              .select({ one: sql`1`.as("one") })
+              .from(issues)
+              .where(and(eq(issues.appId, activeApps.id), eq(issues.status, "unresolved")))
+              .limit(1000)
+              .as("i"),
+          )}`,
       })
       .from(activeApps)
       .where(
@@ -235,7 +250,7 @@ export const appDAO = {
     const moved = db.$with("moved").as(
       db
         .update(jobs)
-        .set({ cursor: sql`(select app_id::text from next)` })
+        .set({ cursor: sql`${db.select({ appId: sql`${next.appId}::text` }).from(next)}` })
         .where(and(eq(jobs.id, job.id), eq(jobs.attempts, job.attempts)))
         .returning({ cursor: jobs.cursor }),
     );
@@ -245,9 +260,9 @@ export const appDAO = {
         .set({ active: false })
         .where(
           and(
-            sql`${apps.id} = (select app_id from next)`,
+            eq(apps.id, db.select({ appId: next.appId }).from(next)),
             eq(apps.projectId, projectId), eq(apps.active, true),
-            sql`exists (select 1 from moved)`,
+            exists(db.select({ cursor: moved.cursor }).from(moved)),
           ),
         )
         .returning({
@@ -315,9 +330,9 @@ export const appServiceDAO = {
     );
     return db.with(app)
       .insert(appServices)
-      .values({ appId: sql`(select id from app)`, ...data })
+      .values({ appId: sql`${db.select({ id: app.id }).from(app)}`, ...data })
       .onConflictDoUpdate({ target: appServices.appId, set: data })
-      .returning({ ...appServiceFields, publicKey: sql<string>`(select public_key from app)` })
+      .returning({ ...appServiceFields, publicKey: sql<string>`${db.select({ publicKey: app.publicKey }).from(app)}` })
       .then(([row]) => requiredRow(row));
   },
 };
@@ -409,7 +424,7 @@ export const appSdkDAO = {
       .where(
         and(
           eq(appSdks.appId, appId),
-          sql`exists (select 1 from active_apps where id = ${appId}::uuid)`,
+          exists(db.select({ id: activeApps.id }).from(activeApps).where(eq(activeApps.id, appId))),
           sql`coalesce(${appSdks.lastUsedAt}, '-infinity') < now() - interval '1 minute'`,
         ),
       ),

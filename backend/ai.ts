@@ -30,8 +30,16 @@ export async function complete(
       `The AI endpoint could not be reached: ${cause instanceof Error ? cause.message : String(cause)}`,
     );
   });
-  if (!response.ok)
-    throw new AiError(`The AI endpoint answered ${response.status}`);
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    let reason = text;
+    try {
+      reason = JSON.parse(text).error?.message ?? text;
+    } catch {}
+    throw new AiError(
+      `The AI endpoint answered ${response.status}${reason ? `: ${String(reason).slice(0, 200)}` : ""}`,
+    );
+  }
   const body = (await response.json().catch(() => null)) as {
     choices?: { message?: { content?: unknown } }[];
   } | null;

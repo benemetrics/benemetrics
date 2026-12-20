@@ -36,6 +36,15 @@ describe("complete", () => {
     );
   });
 
+  it("reports the provider's own error text with a failed status", async () => {
+    answer({ error: { type: "invalid_request_error", message: "model: unknown model" } }, 400);
+    await expect(complete(connection, "s", "u")).rejects.toThrow("The AI endpoint answered 400: model: unknown model");
+    spyOn(globalThis, "fetch").mockResolvedValue(new Response("<html>bad gateway</html>", { status: 502 }));
+    await expect(complete(connection, "s", "u")).rejects.toThrow("The AI endpoint answered 502: <html>bad gateway</html>");
+    spyOn(globalThis, "fetch").mockResolvedValue(new Response("x".repeat(500), { status: 500 }));
+    await expect(complete(connection, "s", "u")).rejects.toThrow(`The AI endpoint answered 500: ${"x".repeat(200)}`);
+  });
+
   it("throws an AiError for a failed status, no choices, empty content and a network failure", async () => {
     answer({ error: "no" }, 500);
     await expect(complete(connection, "s", "u")).rejects.toBeInstanceOf(AiError);

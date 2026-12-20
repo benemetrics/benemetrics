@@ -124,7 +124,7 @@ export async function suggestionContext(
   }
   const callees = [...calleeNames].slice(0, 10);
   const hitCount = new Map<string, number>();
-  const callerSections: [string, number, number, string][] = [];
+  const callerSections: [string, number, number, string, number][] = [];
   const definitions = new Map<string, [string, number, number, string]>();
   let scanned = 0;
   for (const [path, text] of Object.entries(sources)) {
@@ -139,7 +139,7 @@ export async function suggestionContext(
         if (isDeclaration || (hitCount.get(name) ?? 0) >= 3 || !hasWord(line, name, isCall)) continue;
         hitCount.set(name, (hitCount.get(name) ?? 0) + 1);
         const [from, to] = range(lines, index + 1 - 2, index + 1 + 2);
-        callerSections.push([path, from, to, `CALLED BY ${name}\n${render({ filename: path, lineno: index + 1 }, lines, from, to)}`]);
+        callerSections.push([path, from, to, `CALLED BY ${name}\n${render({ filename: path, lineno: index + 1 }, lines, from, to)}`, index + 1]);
       }
       if (!isDeclaration) continue;
       for (const name of callees) {
@@ -150,7 +150,9 @@ export async function suggestionContext(
       }
     }
   }
-  for (const [path, from, to, section] of callerSections) add(path, from, to, section);
+  const windows = [...refs];
+  for (const [path, from, to, section, line] of callerSections)
+    if (!windows.some((ref) => ref.path === path && ref.from <= line && ref.to >= line)) add(path, from, to, section);
   let included = 0;
   for (const name of callees) {
     const found = definitions.get(name);

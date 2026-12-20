@@ -75,7 +75,7 @@ export const errorKinds: ErrorKind[] = [
       ["src/pages/Checkout.tsx", "Checkout", 88, true],
       ["src/components/CartSummary.tsx", "CartSummary", 41, true],
     ],
-    code: ["function CartSummary({ cart }) {", "  const total = cart.discount ?? 0;", "  const lines = cart.items.map(toLine);", "  return <Summary lines={lines} total={total} />;"],
+    code: ["function CartSummary({ cart }) {", "  const total = cart.discount ?? 0;", "  const lines = toLines(cart.items);", "  return <Summary lines={lines} total={total} />;"],
   },
   {
     platform: "frontend",
@@ -217,13 +217,19 @@ export const errorKinds: ErrorKind[] = [
 const framesOf = (platform: Platform) =>
   errorKinds.filter((kind) => kind.platform === platform).flatMap((kind) => kind.frames);
 
+const calls = (code: string) => [...code.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)].map((match) => match[1]!);
+
 function sourcesOf(platform: Platform) {
   const files = new Map<string, Map<number, string>>();
+  const extra: [string, string, number, boolean][] = [];
   const put = (file: string, line: number, text: string) => {
     const lines = files.get(file) ?? new Map<number, string>();
     files.set(file, lines);
     if (!lines.has(line)) lines.set(line, text);
   };
+  const defined = new Set(["if", "for", "while", "switch", "catch", "return", "Array", "fetch", "Error", "ValidationError", "Promise"]);
+  let helper = 1;
+  let entry = 1;
   for (const kind of errorKinds.filter((kind) => kind.platform === platform)) {
     kind.frames.forEach(([file, fn, line, inApp], index) => {
       if (!inApp) return;
@@ -235,18 +241,35 @@ function sourcesOf(platform: Platform) {
         put(file, line + 2, "}");
         return;
       }
-      const code = kind.code.map((text) => text);
-      code.forEach((text, offset) => put(file, line - 2 + offset, text));
-      const open = code.join("\n").split("{").length - code.join("\n").split("}").length;
-      for (let extra = 0; extra < open; extra++) put(file, line + 2 + extra, "}");
+      kind.code.forEach((text, offset) => put(file, line - 2 + offset, text));
+      const code = kind.code.join("\n");
+      for (let open = code.split("{").length - code.split("}").length, extra = 0; extra < open; extra++)
+        put(file, line + 2 + extra, "}");
+      const own = fn.split(".").at(-1)!;
+      for (const name of new Set(calls(code))) {
+        if (defined.has(name) || name === own || kind.frames.some(([, other]) => other.split(".").at(-1) === name)) continue;
+        defined.add(name);
+        put(`src/lib/helpers.ts`, helper, `export function ${name}(input) {`);
+        put(`src/lib/helpers.ts`, helper + 1, "  return input;");
+        put(`src/lib/helpers.ts`, helper + 2, "}");
+        extra.push(["src/lib/helpers.ts", name, helper, true]);
+        helper += 4;
+      }
+      put("src/entry.ts", entry, `export function run${own[0]!.toUpperCase()}${own.slice(1)}(request) {`);
+      put("src/entry.ts", entry + 1, `  return ${own}(request.body);`);
+      put("src/entry.ts", entry + 2, "}");
+      extra.push(["src/entry.ts", `run${own[0]!.toUpperCase()}${own.slice(1)}`, entry, true]);
+      entry += 4;
     });
   }
-  return files;
+  return { files, extra };
 }
 
+const sources = { frontend: sourcesOf("frontend"), backend: sourcesOf("backend") };
+
 export const bundles = {
-  frontend: minify(framesOf("frontend"), "https://shop.example.com/assets/app.min.js", "~/assets/app.min.js", sourcesOf("frontend")),
-  backend: minify(framesOf("backend"), "/srv/orders-api/dist/server.min.js", "~/server.min.js", sourcesOf("backend")),
+  frontend: minify([...framesOf("frontend"), ...sources.frontend.extra], "https://shop.example.com/assets/app.min.js", "~/assets/app.min.js", sources.frontend.files),
+  backend: minify([...framesOf("backend"), ...sources.backend.extra], "/srv/orders-api/dist/server.min.js", "~/server.min.js", sources.backend.files),
 };
 
 const breadcrumbs = (now: number, route: string) => ({

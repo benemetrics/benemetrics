@@ -8,13 +8,37 @@ import {
 } from "db/schema/project";
 import { apps, activeApps } from "db/schema/apps";
 import { adminRuleId, permissionsRulesProjects, permissionsGrantsProjects } from "db/schema/permissions";
-import { and, eq, desc, gt, inArray, sql } from "drizzle-orm";
+import { and, eq, desc, exists, gt, inArray, isNull, notExists, or, sql } from "drizzle-orm";
+import { QueryBuilder } from "drizzle-orm/pg-core";
+import { alertChannels } from "db/schema/alerts";
+import { featureFlags, segments } from "db/schema/feature-flags";
+import { issues } from "db/schema/issues";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { requiredRow, whereNotNull } from "db/utils";
 import type { Scope } from "../permissions/scope";
 import type { JobClaim } from "backend/jobs";
 import { jobs } from "db/schema/jobs";
 import { metricCards } from "db/schema/metric-cards";
+
+const openIssues = new QueryBuilder()
+  .select({ one: sql`1`.as("one") })
+  .from(activeApps)
+  .innerJoin(issues, eq(issues.appId, activeApps.id))
+  .where(and(eq(activeApps.projectId, activeProjects.id), eq(issues.status, "unresolved")))
+  .limit(1000)
+  .as("i");
+
+const projectCounts = {
+  appCount: sql<number>`${new QueryBuilder()
+    .select({ count: sql`count(*)::int` })
+    .from(activeApps)
+    .where(eq(activeApps.projectId, activeProjects.id))}`,
+  openIssues: sql<number>`${new QueryBuilder().select({ count: sql`count(*)::int` }).from(openIssues)}`,
+  flags: sql<number>`${new QueryBuilder()
+    .select({ count: sql`count(*)::int` })
+    .from(featureFlags)
+    .where(eq(featureFlags.projectId, activeProjects.id))}`,
+};
 
 export const projectDAO = {
   create: (data: ProjectInsert) => {
@@ -121,7 +145,7 @@ export const projectDAO = {
         .where(
           and(
             eq(activeApps.projectId, sourceId),
-            sql`exists (select 1 from active_projects p where p.id = ${sourceId}::uuid)`,
+            exists(db.select({ id: activeProjects.id }).from(activeProjects).where(eq(activeProjects.id, sourceId))),
             whereNotNull(gt, activeApps.id, job.cursor ?? undefined),
           ),
         )
@@ -139,13 +163,18 @@ export const projectDAO = {
       db
         .update(jobs)
         .set({
-          cursor: sql`(select source_id::text from page order by source_id desc limit 1)`,
+          cursor: sql`${db
+            .select({ cursor: sql`${page.sourceId}::text` })
+            .from(page)
+            .orderBy(desc(page.sourceId))
+            .limit(1)}`,
         })
         .where(
           and(
             eq(jobs.id, job.id),
             eq(jobs.attempts, job.attempts),
-            sql`exists (select 1 from page) and exists (select 1 from target)`,
+            exists(db.select({ id: page.sourceId }).from(page)),
+            exists(db.select({ id: target.targetId }).from(target)),
           ),
         )
         .returning({ cursor: jobs.cursor }),
@@ -209,41 +238,44 @@ export const projectDAO = {
    * counted when read, so the progress stays right while the source changes
    * (the copy is not a snapshot). Undefined once the job is done, or for a
    * project that is not being copied. The job is found by the
-   * `jobs_project_id_index`. The subqueries name the job's columns raw:
-   * Drizzle drops table names in a single-table select.
+   * `jobs_project_id_index`.
    */
   duplication: (id: string) =>
     db
       .select({
-        copied: sql<number>`(select count(*)::int from active_apps a where a.project_id = ${id})`,
-        remaining: sql<number>`(select count(*)::int from active_apps a
-          where a.project_id = (jobs.payload->>'sourceId')::uuid
-            and (jobs.cursor is null or a.id > jobs.cursor::uuid))`,
+        copied: sql<number>`${db
+          .select({ count: sql`count(*)::int` })
+          .from(activeApps)
+          .where(eq(activeApps.projectId, id))}`,
+        remaining: sql<number>`${db
+          .select({ count: sql`count(*)::int` })
+          .from(activeApps)
+          .where(
+            and(
+              eq(activeApps.projectId, sql`(${jobs.payload}->>'sourceId')::uuid`),
+              or(isNull(jobs.cursor), gt(activeApps.id, sql`${jobs.cursor}::uuid`)),
+            ),
+          )}`,
       })
       .from(jobs)
       .where(
         and(
           sql`${jobs.payload}->>'projectId' = ${id}`,
           eq(jobs.name, "project.duplicate"),
-          sql`exists (select 1 from active_projects p where p.id = ${id}::uuid)`,
+          exists(db.select({ id: activeProjects.id }).from(activeProjects).where(eq(activeProjects.id, id))),
         ),
       )
       .limit(1)
       .then(([row]) => row),
 
   /**
-   * The project, with its app count, unresolved issues and flag count. The
-   * subqueries alias their tables: Drizzle drops table names from columns in
-   * a single-table select, which makes correlated references ambiguous.
+   * The project, with its app count, unresolved issues and flag count.
    */
   findById: (id: string) =>
     db
       .select({
         ...activeProjectPublicFields,
-        appCount: sql<number>`(select count(*)::int from active_apps a where a.project_id = active_projects.id)`,
-        openIssues: sql<number>`(select count(*)::int from (select 1 from active_apps a join issues i on i.app_id = a.id
-          where a.project_id = active_projects.id and i.status = 'unresolved' limit 1000) i)`,
-        flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = active_projects.id)`,
+        ...projectCounts,
       })
       .from(activeProjects)
       .where(eq(activeProjects.id, id))
@@ -270,10 +302,7 @@ export const projectDAO = {
       .with(scope)
       .select({
         ...activeProjectPublicFields,
-        appCount: sql<number>`(select count(*)::int from active_apps a where a.project_id = active_projects.id)`,
-        openIssues: sql<number>`(select count(*)::int from (select 1 from active_apps a join issues i on i.app_id = a.id
-          where a.project_id = active_projects.id and i.status = 'unresolved' limit 1000) i)`,
-        flags: sql<number>`(select count(*)::int from feature_flags f where f.project_id = active_projects.id)`,
+        ...projectCounts,
         canWrite: scope.writable,
       })
       .from(scope)
@@ -293,9 +322,7 @@ export const projectDAO = {
    * With a `source` (a rule or grant id), each row says whether it links the
    * project, so a picker shows every link checked, not only the 8 its
    * row names. A source's links sit in one of the two tables; the probe of
-   * the other finds nothing. The probes name `projects.id` raw: Drizzle
-   * drops table names in a single-table select, and a bare `id` would be
-   * the link table's own.
+   * the other finds nothing.
    */
   search: (
     prefix: string,
@@ -311,11 +338,30 @@ export const projectDAO = {
         id: activeProjects.id,
         name: activeProjects.name,
         ...(page.source && {
-          linked: sql<boolean>`(
-            exists (select 1 from permission_rules_projects l
-                     where l.permission_rule_id = ${page.source} and l.project_id = active_projects.id)
-            or exists (select 1 from permission_grants_projects l
-                     where l.permission_grant_id = ${page.source} and l.project_id = active_projects.id))`,
+          linked: sql<boolean>`${or(
+            exists(
+              db
+                .select({ id: permissionsRulesProjects.id })
+                .from(permissionsRulesProjects)
+                .where(
+                  and(
+                    eq(permissionsRulesProjects.permissionRuleId, page.source),
+                    eq(permissionsRulesProjects.projectId, activeProjects.id),
+                  ),
+                ),
+            ),
+            exists(
+              db
+                .select({ id: permissionsGrantsProjects.id })
+                .from(permissionsGrantsProjects)
+                .where(
+                  and(
+                    eq(permissionsGrantsProjects.permissionGrantId, page.source),
+                    eq(permissionsGrantsProjects.projectId, activeProjects.id),
+                  ),
+                ),
+            ),
+          )}`,
         }),
       })
       .from(activeProjects)
@@ -381,16 +427,16 @@ export const projectDAO = {
     db.delete(projects).where(and(
       eq(projects.id, id),
       eq(projects.active, false),
-      sql`not exists (select 1 from apps where project_id = ${id}::uuid)`,
-      sql`exists (select 1 from jobs where id = ${job.id}::uuid and attempts = ${job.attempts})`,
+      notExists(db.select({ id: apps.id }).from(apps).where(eq(apps.projectId, id))),
+      exists(db.select({ id: jobs.id }).from(jobs).where(and(eq(jobs.id, job.id), eq(jobs.attempts, job.attempts)))),
     )),
 
   deleteInactiveIfEmpty: (id: string) =>
     db.delete(projects).where(and(
       eq(projects.id, id), eq(projects.active, false),
-      sql`not exists (select 1 from apps where project_id = ${id}::uuid)`,
-      sql`not exists (select 1 from feature_flags where project_id = ${id}::uuid)`,
-      sql`not exists (select 1 from segments where project_id = ${id}::uuid)`,
-      sql`not exists (select 1 from alert_channels where project_id = ${id}::uuid)`,
+      notExists(db.select({ id: apps.id }).from(apps).where(eq(apps.projectId, id))),
+      notExists(db.select({ id: featureFlags.id }).from(featureFlags).where(eq(featureFlags.projectId, id))),
+      notExists(db.select({ id: segments.id }).from(segments).where(eq(segments.projectId, id))),
+      notExists(db.select({ id: alertChannels.id }).from(alertChannels).where(eq(alertChannels.projectId, id))),
     )),
 };

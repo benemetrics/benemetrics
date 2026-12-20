@@ -1,4 +1,16 @@
 {{- if .Values.dependencies.clickhouse.enabled }}
+{{- $config := .Files.Get "files/clickhouse.xml" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "benemetrics.fullname" . }}-clickhouse
+  labels:
+    {{- include "benemetrics.labels" . | nindent 4 }}
+    app.kubernetes.io/component: clickhouse
+data:
+  benemetrics.xml: |
+    {{- $config | nindent 4 }}
+---
 apiVersion: v1
 kind: Service
 metadata:
@@ -35,10 +47,11 @@ spec:
       app.kubernetes.io/component: clickhouse
   template:
     metadata:
-      {{- if not .Values.clickhouse.existingSecret }}
       annotations:
+        checksum/config: {{ $config | sha256sum }}
+        {{- if not .Values.clickhouse.existingSecret }}
         checksum/credentials: {{ include "benemetrics.clickhousePassword" . | sha256sum }}
-      {{- end }}
+        {{- end }}
       labels:
         {{- include "benemetrics.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: clickhouse
@@ -86,6 +99,10 @@ spec:
               mountPath: /var/lib/clickhouse
             - name: logs
               mountPath: /var/log/clickhouse-server
+            - name: config
+              mountPath: /etc/clickhouse-server/config.d/benemetrics.xml
+              subPath: benemetrics.xml
+              readOnly: true
           readinessProbe:
             httpGet:
               path: /ping
@@ -106,6 +123,9 @@ spec:
           {{- end }}
         - name: logs
           emptyDir: {}
+        - name: config
+          configMap:
+            name: {{ include "benemetrics.fullname" . }}-clickhouse
   {{- if .Values.dependencies.clickhouse.persistence.enabled }}
   volumeClaimTemplates:
     - metadata:

@@ -68,8 +68,9 @@ backend enforces the same rule.
 
 ## AI suggestions
 
-The **AI** tab shows the app’s daily suggestion limit and optional automatic
-generation threshold. Admins can save these settings for each app. See
+Select a project and app in **Settings → Integrations** to view the app’s
+daily suggestion limit and optional automatic generation threshold. Admins
+with write access to the project can save these settings. See
 [AI fix suggestions](issue-ai-suggestion.md).
 
 ## Sending data

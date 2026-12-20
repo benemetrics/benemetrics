@@ -13,7 +13,9 @@ requires authentication. The API and consumer use the same configuration. If
 the URL or model is missing, the card is hidden and the sweeper skips AI.
 
 Admins configure a daily limit and an optional minimum events-per-minute rate
-under the app's **AI** tab. A blank rate disables automatic suggestions. A
+in **Settings → Integrations** under **AI suggestions**. Select a project and
+app to open that app's settings. Existing links to an app's AI tab open the
+same app in Integrations. A blank rate disables automatic suggestions. A
 rate requires a daily limit. A limit by itself applies to manual suggestions.
 With both fields blank, users with write access can still request suggestions
 manually.

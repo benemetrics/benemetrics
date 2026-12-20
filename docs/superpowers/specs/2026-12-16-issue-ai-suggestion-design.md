@@ -123,9 +123,9 @@ States: loading (inline skeleton), none ("Suggest a fix" button, hidden for
 read-only viewers), shown (plain text, model name, "Regenerate" for
 writers), generating, error (inline message with retry), budget spent
 (message, no button). The suggestion is rendered as text, never as raw HTML.
-The app settings form gets two fields: "At most N suggestions a day" and
-"Suggest fixes automatically for issues with at least N events per minute"
-(blank = off; the second requires the first).
+In **Settings → Integrations**, select a project and app to edit the daily
+limit and minimum events-per-minute rate. A blank rate disables automatic
+generation. Setting a rate requires a daily limit.
 
 **Docs.** New `docs/features/issue-ai-suggestion.md`; the three env vars added to
 `docs/features/deployment.md`, the compose files and documented for Helm through `extraEnv`; the app

@@ -26,8 +26,9 @@ describe("App tab bar by platform", () => {
   it("always shows issues, events, performance and alerts", () => {
     for (const platform of ["service", "frontend"] as const) {
       expect(labels({ platform })).toEqual(
-        expect.arrayContaining(["Issues", "Events", "Performance", "Alerts", "AI"]),
+        expect.arrayContaining(["Issues", "Events", "Performance", "Alerts"]),
       );
+      expect(labels({ platform })).not.toContain("AI");
     }
   });
 

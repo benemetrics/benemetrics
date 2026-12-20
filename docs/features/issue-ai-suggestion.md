@@ -39,7 +39,8 @@ work after ten seconds so a large candidate set cannot keep the alert sweeper
 paging indefinitely. Manual requests and the sweeper reserve slots in the
 same per-app quota row in Postgres, which holds the UTC day and how many
 suggestions that day has taken. One statement, built with the query builder,
-checks the current limit, takes the slots and queues the accepted jobs; the
+checks the current limit, queues the accepted jobs and takes a slot only for a
+job it queued; the
 manual one also checks the user's app permissions. The consumer calls the AI
 provider.
 
@@ -47,9 +48,10 @@ A new suggestion, a regeneration of a finished one, and each sweeper claim take
 one slot, and the count starts again at the first claim of the next UTC day.
 Retrying a failed suggestion takes none, since it already took its own, so a
 failed generation stays in the day's budget. A request during an existing
-generation joins that pending job and takes none. Two claims racing for the
-same issue (a manual one and the sweeper) can both take a slot though only one
-suggestion is queued. The worker makes up to three attempts with queue backoff.
+generation joins that pending job and takes none, and requests racing for the
+same issue all answer 202 and take one slot between them. The limit is checked
+before the slot is taken, so claims for different issues racing at the limit can
+each pass and take the count over it by at most the number of racers. The worker makes up to three attempts with queue backoff.
 If it gives up, the card offers a manual retry.
 
 Each failed attempt writes its reason to the row (`error`), so the card shows

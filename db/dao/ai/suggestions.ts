@@ -1,5 +1,5 @@
 import { db } from "db";
-import { and, count, eq, exists, gt, inArray, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
+import { and, count, eq, exists, gt, gte, inArray, isNotNull, isNull, lt, lte, not, notExists, or, sql } from "drizzle-orm";
 import type { SuggestionRef } from "shared/ai";
 import { aiConnection, appAiSettings, issueSuggestions } from "db/schema/ai";
 import { activeApps } from "db/schema/apps";
@@ -81,25 +81,11 @@ export const issueSuggestionDAO = {
           ),
         ),
     );
-    const quota = db.$with("quota").as(
+    const reached = exists(
       db
-        .insert(appAiSettings)
-        .select(
-          db
-            .select({
-              appId: sql<string>`${appId}::uuid`.as("app_id"),
-              quotaDay: sql<string>`${today}::date`.as("quota_day"),
-              quotaUsed: sql<number>`1`.as("quota_used"),
-            })
-            .from(candidate)
-            .where(eq(candidate.charged, true)),
-        )
-        .onConflictDoUpdate({
-          target: appAiSettings.appId,
-          set: { quotaDay: today, quotaUsed: sql`${used} + 1` },
-          setWhere: or(isNull(appAiSettings.dailyLimit), lt(used, appAiSettings.dailyLimit)),
-        })
-        .returning({ appId: appAiSettings.appId }),
+        .select({ appId: appAiSettings.appId })
+        .from(appAiSettings)
+        .where(and(eq(appAiSettings.appId, appId), isNotNull(appAiSettings.dailyLimit), gte(used, appAiSettings.dailyLimit))),
     );
     const claimed = db.$with("claimed").as(
       db
@@ -108,7 +94,7 @@ export const issueSuggestionDAO = {
           db
             .select({ issueId: candidate.id })
             .from(candidate)
-            .where(or(eq(candidate.charged, false), exists(db.select({ appId: quota.appId }).from(quota)))),
+            .where(or(eq(candidate.charged, false), not(reached))),
         )
         .onConflictDoUpdate({
           target: issueSuggestions.issueId,
@@ -126,6 +112,25 @@ export const issueSuggestionDAO = {
         })
         .returning({ issueId: issueSuggestions.issueId, generationId: issueSuggestions.generationId }),
     );
+    const quota = db.$with("quota").as(
+      db
+        .insert(appAiSettings)
+        .select(
+          db
+            .select({
+              appId: sql<string>`${appId}::uuid`.as("app_id"),
+              quotaDay: sql<string>`${today}::date`.as("quota_day"),
+              quotaUsed: sql<number>`1`.as("quota_used"),
+            })
+            .from(candidate)
+            .where(and(eq(candidate.charged, true), exists(db.select({ issueId: claimed.issueId }).from(claimed)))),
+        )
+        .onConflictDoUpdate({
+          target: appAiSettings.appId,
+          set: { quotaDay: today, quotaUsed: sql`${used} + 1` },
+        })
+        .returning({ appId: appAiSettings.appId }),
+    );
     const queued = db.$with("queued").as(
       db
         .insert(jobs)
@@ -141,7 +146,7 @@ export const issueSuggestionDAO = {
         .returning({ id: jobs.id }),
     );
     const [facts] = await db
-      .with(scope, target, candidate, quota, claimed, queued)
+      .with(scope, target, candidate, claimed, quota, queued)
       .select({
         scoped: sql<boolean>`${exists(db.select({ projectId: scope.projectId }).from(scope))}`,
         writable: sql<boolean>`${exists(db.select({ projectId: scope.projectId }).from(scope).where(eq(scope.writable, true)))}`,
@@ -149,6 +154,12 @@ export const issueSuggestionDAO = {
         found: sql<boolean>`${exists(db.select({ id: target.id }).from(target))}`,
         pending: sql<boolean>`${exists(db.select({ id: target.id }).from(target).where(eq(target.pending, true)))}`,
         claimed: sql<boolean>`${exists(db.select({ issueId: claimed.issueId }).from(claimed))}`,
+        queueable: sql<boolean>`${exists(
+          db
+            .select({ id: candidate.id })
+            .from(candidate)
+            .where(or(eq(candidate.charged, false), not(reached))),
+        )}`,
       })
       .from(activeApps)
       .where(eq(activeApps.id, appId));
@@ -156,7 +167,7 @@ export const issueSuggestionDAO = {
     if (!facts.writable) return 403;
     if (!facts.connected) return 503;
     if (!facts.found) return 404;
-    return facts.pending || facts.claimed ? 202 : 429;
+    return facts.pending || facts.claimed || facts.queueable ? 202 : 429;
   },
 
   /**

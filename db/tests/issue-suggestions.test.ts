@@ -292,6 +292,20 @@ it("coalesces repeated requests while a suggestion is pending", async () => {
   expect(await suggestJobs(issue.id)).toHaveLength(1);
 });
 
+it("answers every concurrent request for one issue 202 and charges one slot, even at the limit", async () => {
+  const app = await appOf();
+  await appAiSettingsDAO.set(app.id, { dailyLimit: 1, autoMinRate: null, sendSource: true });
+  for (let round = 0; round < 10; round++) {
+    const issue = await issueOf(app.id);
+    await db.update(appAiSettings).set({ quotaUsed: 0 }).where(eq(appAiSettings.appId, app.id));
+    const claims = await Promise.all(Array.from({ length: 5 }, () => claim(issue.id, app.id)));
+    expect(claims).toEqual([202, 202, 202, 202, 202]);
+    expect(await suggestJobs(issue.id)).toHaveLength(1);
+    const [settings] = await db.select().from(appAiSettings).where(eq(appAiSettings.appId, app.id));
+    expect(settings!.quotaUsed).toBe(1);
+  }
+});
+
 it("keeps a failed generation in the daily budget and allows a manual retry", async () => {
   const app = await appOf();
   await appAiSettingsDAO.set(app.id, { dailyLimit: 1, autoMinRate: 1, sendSource: true });

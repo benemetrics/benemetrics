@@ -53,10 +53,18 @@ export function minify(
     at = next;
     source += `function ${fn.replace(/\W/g, "_")}(a){return a}`;
   }
+  const sourcesContent = sources.map((file) => {
+    const failing = new Map(unique.filter(([, [path]]) => path === file).map(([, [, fn, line]]) => [line, fn]));
+    return Array.from({ length: Math.max(...failing.keys()) + 2 }, (_, index) => {
+      const fn = failing.get(index + 1);
+      return fn ? `export function ${fn.replace(/\W/g, "_")}(input) { return input.items.length; }` : `// ${file}:${index + 1}`;
+    }).join("\n");
+  });
   const map = JSON.stringify({
     version: 3,
     file: artifact.split("/").at(-1),
     sources,
+    sourcesContent,
     names,
     mappings: segments.join(","),
   });

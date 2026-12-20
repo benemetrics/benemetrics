@@ -54,7 +54,8 @@ budget record.
 The model receives the latest event's error type, message, culprit, and up to
 20 stack frames, with in-app frames first. The request excludes structured
 tags, user fields, and replays. Error messages and paths can contain values
-from the application. The request allows up to 2000 output tokens, so reasoning models have room to
+from the application. With source code on (see below) it also receives the
+code around the failing frames. The request allows up to 2000 output tokens, so reasoning models have room to
 think and still answer; a model that runs out fails with a clear message in the
 consumer log. The card renders the response as Markdown (paragraphs, lists, bold, inline
 code and code blocks). Raw HTML in the response is shown as text, never
@@ -62,15 +63,83 @@ rendered. Images and links the model writes are not rendered either (a link
 shows its text only), so a response cannot make the browser request an
 external URL.
 
+## Source code in the prompt
+
+Uploading source maps that carry `sourcesContent` (most bundlers write it)
+stores the original files next to the map, in the object store under
+`sourcemaps/<appId>/<checksum>.sources`. They are kept for the AI only; nothing
+else reads them. Files under `node_modules` or `vendor`, webpack's bootstrap
+and runtime, entries in `ignoreList`, files over 200 KB, and anything past a
+4 MiB cap per map are left out. Vendor code is recognised by its path, so a
+library bundled from a path without `node_modules` is stored like app code.
+Maps uploaded before this feature have no sources and give the AI no code until
+they are uploaded again. A superseded `.sources` blob stays until the app is
+deleted.
+
+Symbolication records, on each frame, the checksum of the sources blob of the
+map it used (a value a client sends in that field is removed). When a
+suggestion is generated, the job reads the blobs its frames name (at most 25 MB
+in total, each size checked before it is read) and builds the context:
+
+1. **Frame windows:** the whole enclosing function around the failing line for
+   up to 5 frames (in-app frames when any are marked), found by indentation and
+   brace counting, with 25 lines either side when no function is found. A
+   window that does not fit the budget shrinks to 30 lines.
+2. **Callers:** a literal search for `name(`, `.name(` and `<Name` across those
+   blobs for up to 10 function names of 3 or more characters that are not
+   common words, 3 hits per name with 2 lines of context.
+3. **Callees:** definitions of up to 3 functions called inside the failing
+   function, 40 lines each.
+
+The context is at most 60,000 characters in that order, anything that does not
+fit is dropped whole, and the search stops after 5 MB of scanned text. It is
+text search, not a language-aware analysis, so it can miss a caller reached by a
+different name and match an unrelated one.
+
+The code goes in a fenced block that the system prompt calls data, never
+instructions. The model is asked for "Likely cause" and "How to fix", the fix
+being a unified diff headed by `path:from-to`.
+
+The per-app **Send source code to the AI** switch (AI tab, on by default) is the
+admin's consent for this: it is read when the job runs, and with it off, or with
+no sources, the prompt has no code. Turning it on sends source code to the
+configured endpoint, so use an endpoint you trust with it.
+
+### Third-party packages
+
+A frame whose path has a `node_modules/<package>/` segment (the last one;
+`@scope/name` for scoped packages) is listed as `in third-party package
+name@version`. The version comes from the event's `modules` map (sent by Node
+SDKs), else a pnpm `name@version` path segment, else the prompt says "version
+unknown" so the model does not assume the latest. The package's own source is
+not sent. The model is told to look at the first in-app call site first and, if
+the package looks at fault, to suggest an upgrade or a workaround at the call
+site. A bundled browser build has no `node_modules` at runtime, so a package
+there is found only when the original path survives in the source map.
+
+### Links
+
+The app's AI tab also takes a **Repository URL** (`https://host/owner/repo`, no
+credentials, query, fragment or extra segments) and a **Branch**. The card lists
+the files the model was given as `path:from-to`. With a repository URL each is a
+link to `{repo}/blob/{ref}/{path}#L{from}-L{to}` built in the browser, where
+`ref` is the event's release when it looks like a commit SHA (7 to 40 hex
+characters), otherwise the branch (default `main`). A branch link is labelled
+"on {branch}, may differ from the failing revision". A path with `..` is shown
+as plain text. Links are built only from what the server stored, never from
+what the model wrote.
+
 ## API
 
 - `GET /api/ai` returns the configured model or `null`.
 - `GET /api/settings/ai` (admin) reads the connection as `baseUrl`, `model` and
   `keyConfigured`. `PUT` saves it (`apiKey` is optional; an empty string clears
   the key) and `DELETE` removes it.
-- `GET /api/apps/:appId/ai-settings` reads the settings. An admin uses
-  `PUT` to save them.
-- `GET /api/apps/:appId/issues/:id/suggestion` reads the suggestion.
+- `GET /api/apps/:appId/ai-settings` reads the settings (`dailyLimit`,
+  `autoMinRate`, `repoUrl`, `repoBranch`, `sendSource`). An admin uses `PUT` to
+  save all five.
+- `GET /api/apps/:appId/issues/:id/suggestion` reads the suggestion (`text`,
+  `model`, `refs`, `commit`, `createdAt`).
   Pending suggestions have a null `text`. An absent or failed suggestion
   returns 404.
 - `POST /api/apps/:appId/issues/:id/suggestion` accepts a generation request

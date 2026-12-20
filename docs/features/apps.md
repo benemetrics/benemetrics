@@ -84,7 +84,9 @@ backend enforces the same rule.
 ## AI suggestions
 
 Admins with write access to the project see an **AI** tab on the app. It holds
-the app's daily suggestion limit and optional automatic generation threshold.
+the app's daily suggestion limit, optional automatic generation threshold,
+the repository URL and branch used to link code, and the switch that sends source
+code to the AI.
 The model connection is global, in **Settings → Integrations**. See
 [AI fix suggestions](issue-ai-suggestion.md).
 
@@ -293,7 +295,11 @@ live here.
   changes: a re-upload with another body names another object. An
   assemble stores every body, then the bundle's rows in one statement
   (the last map wins a repeated identity, as one statement cannot update
-  a row twice).
+  a row twice). When a map has `sourcesContent`, the original files are also
+  stored as one JSON blob at `sourcemaps/<appId>/<sha256>.sources`, its
+  checksum in `source_maps.sources_checksum`, and symbolication copies that
+  checksum onto each frame it resolves (removing any a client sent). Only the AI
+  reads these blobs; see [AI fix suggestions](issue-ai-suggestion.md).
 - Symbolication reads only the maps an event's frames can use, newest
   first and at most 200: those of its debug IDs, and the release's maps
   whose file, minus `.map`, has the basename of a frame's file or of its

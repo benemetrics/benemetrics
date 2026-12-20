@@ -39,6 +39,17 @@ const claim = (issueId: string, appId: string) =>
   issueSuggestionDAO.claim(issueId, appId, { id: "writer", groups: new Set(["admin"]) });
 const dayAgo = () => new Date(Date.now() - 36 * 3_600_000).toISOString();
 
+describe("issue_suggestions source columns", () => {
+  it("a new suggestion row has null refs and commit", async () => {
+    const app = await appOf();
+    const issue = await issueOf(app.id);
+    await claim(issue.id, app.id);
+    const [row] = await db.select().from(issueSuggestions).where(eq(issueSuggestions.issueId, issue.id));
+    expect(row!.refs).toBeNull();
+    expect(row!.commit).toBeNull();
+  });
+});
+
 describe("issueSuggestionDAO.find", () => {
   it("finds nothing before a claim, and nothing through another app", async () => {
     const app = await appOf();

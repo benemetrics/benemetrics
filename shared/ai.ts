@@ -1,3 +1,5 @@
+export type SuggestionRef = { path: string; from: number; to: number };
+
 export interface AiSettings {
   dailyLimit: number | null;
   autoMinRate: number | null;

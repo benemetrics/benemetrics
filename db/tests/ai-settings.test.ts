@@ -3,11 +3,25 @@ import { projectDAO } from "db/dao/projects";
 import { appDAO } from "db/dao/apps";
 import { appAiSettingsDAO } from "db/dao/ai/settings";
 import { violatedConstraint } from "db/pg-errors";
+import { db } from "db";
+import { eq } from "drizzle-orm";
+import { appAiSettings } from "db/schema/ai";
 
 const projectId = async () => (await projectDAO.create({ name: "p" })).id;
 
 const appOf = async (project: string) =>
   (await appDAO.create({ projectId: project, name: "a", platform: "backend" }))!;
+
+describe("app_ai_settings source columns", () => {
+  it("a row inserted without send_source defaults to true with null repo columns", async () => {
+    const app = await appOf(await projectId());
+    await db.insert(appAiSettings).values({ appId: app.id });
+    const [row] = await db.select().from(appAiSettings).where(eq(appAiSettings.appId, app.id));
+    expect(row!.sendSource).toBe(true);
+    expect(row!.repoUrl).toBeNull();
+    expect(row!.repoBranch).toBeNull();
+  });
+});
 
 describe("appAiSettingsDAO", () => {
   it("finds both values null for an app with no settings", async () => {

@@ -1,4 +1,5 @@
-import { boolean, check, index, integer, pgTable, real, text, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, jsonb, pgTable, real, text, uuid } from "drizzle-orm/pg-core";
+import type { SuggestionRef } from "shared/ai";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
 import { apps } from "./apps";
@@ -14,6 +15,9 @@ export const appAiSettings = pgTable(
     autoMinRate: real("auto_min_rate"),
     quotaAt: isoTimestamp("quota_at"),
     quotaIssueIds: uuid("quota_issue_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    repoUrl: text("repo_url"),
+    repoBranch: text("repo_branch"),
+    sendSource: boolean("send_source").notNull().default(true),
   },
   (t) => [
     check(
@@ -37,6 +41,8 @@ export const issueSuggestions = pgTable(
     failed: boolean("failed").notNull().default(false),
     text: text("text"),
     model: text("model"),
+    refs: jsonb("refs").$type<SuggestionRef[]>(),
+    commit: text("commit"),
     createdAt: isoTimestamp("created_at")
       .notNull()
       .default(sql`now()`),

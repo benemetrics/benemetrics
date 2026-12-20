@@ -16,6 +16,7 @@ export const sourceMaps = pgTable(
     filename: text("filename").notNull(),
     debugId: uuid("debug_id"),
     checksum: text("checksum").notNull(),
+    sourcesChecksum: text("sources_checksum"),
   },
   (table) => [
     // `dist` is part of the identity: the same filename can exist once per

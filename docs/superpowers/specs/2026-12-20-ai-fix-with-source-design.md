@@ -27,7 +27,8 @@ line range to GitHub.
 
 ## Anti-goals
 
-- Never send node_modules or vendor code to the provider.
+- Never send node_modules or vendor code to the provider (only the package name
+  and version are sent).
 - Never render model output as HTML (unchanged: `react-markdown`, no raw HTML).
 - A hallucinated line must not produce a wrong link: links come from the frames
   and the files given to the model, not from the model's text. The card renders
@@ -135,6 +136,25 @@ symbolicated frames (newest first) and the merged sources map:
 
 The result is `{ text, refs }`: the prompt sections and the `{ path, from, to }`
 ranges that were included.
+
+### Third-party frames
+
+A bundled build has no `node_modules` at runtime, but a symbolicated frame's
+`filename` keeps the original path, so a `node_modules/<package>/` segment
+names the package (the last such segment; `@scope/name` for scoped packages).
+For each frame with such a path, the prompt says "frame N is in third-party
+package `name@version`", with the version taken from, in order:
+
+1. the event's `modules` map (sent by Node SDKs), by package name;
+2. a pnpm-style path segment (`.pnpm/name@version/`);
+3. otherwise "version unknown", so the model does not assume the latest.
+
+The vendor source itself is not sent. The system prompt tells the model to look
+at the first in-app call site first, and, if the library itself looks at fault,
+to suggest an upgrade or a workaround at the call site, since `node_modules`
+cannot be patched, and to use what it knows of that package's types for that
+version. A frame that does not symbolicate has no package. Lockfile upload for
+exact browser versions is a possible follow-up, not part of this design.
 
 ### The job
 

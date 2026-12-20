@@ -101,12 +101,13 @@ await ensureStream({
 // LIVE: what the browser's live views read, per app, as JSON lines: the
 // issue tracker's batches on `benemetrics.live.issues.<appId>` and the
 // ingested events (as the event routes return them) on
-// `benemetrics.live.events.<appId>`. A reader that reconnects resumes from
+// `benemetrics.live.events.<appId>`, and an AI suggestion's pieces on
+// `benemetrics.live.suggestions.<appId>.<issueId>`. A reader that reconnects resumes from
 // the last line it saw, so it is kept 5 minutes; past the byte cap the
 // oldest messages go, since live views are best effort.
 await ensureStream({
   name: "LIVE",
-  subjects: [`${TOPICS.LIVE}.*.*`],
+  subjects: [`${TOPICS.LIVE}.*.*`, `${TOPICS.LIVE}.suggestions.*.*`],
   retention: RetentionPolicy.Limits,
   storage: StorageType.Memory,
   max_age: 5 * 60 * 1_000_000_000,

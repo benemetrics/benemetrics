@@ -12,6 +12,7 @@ import * as ai from "../ai";
 import { aiConnectionDAO } from "db/dao/ai/connection";
 import { appAiSettingsDAO } from "db/dao/ai/settings";
 import * as sourceMaps from "../source-maps";
+import { natsStream } from "../nats";
 
 const connection = { baseUrl: "https://ai.test/v1", model: "m", apiKey: null };
 import * as cache from "../cache";
@@ -339,6 +340,34 @@ describe("issue suggest job with source code", () => {
     expect(complete.mock.calls[0]![2]).not.toContain("CODE");
     expect(complete.mock.calls[0]![1]).not.toContain("unified diff");
     expect(fill).toHaveBeenCalledWith(issueId, "fix", "m", null, null, claim());
+  });
+
+  it("streams the answer's pieces to the suggestion's live subject and flushes before filling", async () => {
+    const { complete, fill } = arrange();
+    const order: string[] = [];
+    const publish = spyOn(natsStream, "publish").mockImplementation((async () => void order.push("publish")) as never);
+    complete.mockImplementation(async (_c, _s, _u, onDelta) => {
+      onDelta?.("Use a ");
+      onDelta?.("guard.");
+      return "Use a guard.";
+    });
+    fill.mockImplementation(async () => void order.push("fill"));
+    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+    expect(order).toEqual(["publish", "fill"]);
+    expect(publish.mock.calls[0]![0]).toBe(`benemetrics.live.suggestions.${appId}.${issueId}`);
+    expect(JSON.parse(String(publish.mock.calls[0]![1]))).toMatchObject({ generationId: "job", attempt: 1, offset: 0, text: "Use a guard." });
+  });
+
+  it("flushes the pieces received before a failed attempt, then rethrows", async () => {
+    const { complete } = arrange();
+    const publish = spyOn(natsStream, "publish").mockResolvedValue(undefined as never);
+    complete.mockImplementation(async (_c, _s, _u, onDelta) => {
+      onDelta?.("half");
+      throw new ai.AiError("cut off");
+    });
+    spyOn(issueSuggestionDAO, "noteError").mockResolvedValue();
+    await expect(jobHandlers["issue.suggest"]({ appId, issueId }, claim())).rejects.toThrow("cut off");
+    expect(publish).toHaveBeenCalledTimes(1);
   });
 
   it("a blob missing from the store degrades to the no-code prompt", async () => {

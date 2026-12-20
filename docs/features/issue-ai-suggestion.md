@@ -65,8 +65,8 @@ The model receives the latest event's error type, message, culprit, and up to
 20 stack frames, with in-app frames first. The request excludes structured
 tags, user fields, and replays. Error messages and paths can contain values
 from the application. With source code on (see below) it also receives the
-code around the failing frames. The request sets no output-token limit and waits up to 150 seconds (the job
-renews its lease while it waits), so a reasoning model can think and still
+code around the failing frames. The request sets no output-token limit and the job renews its lease while it
+waits (see Streaming for the timeout), so a reasoning model can think and still
 answer. The system prompt asks for an extremely concise answer. A model whose
 provider cuts it off anyway fails the attempt with that reason, which the card
 shows. A model that does not reason answers in a few seconds and is the better
@@ -75,6 +75,31 @@ code and code blocks). Raw HTML in the response is shown as text, never
 rendered. Images and links the model writes are not rendered either (a link
 shows its text only), so a response cannot make the browser request an
 external URL.
+
+## Streaming
+
+The job asks the provider for a stream (`stream: true`) and passes the answer's
+pieces on as they arrive. The reasoning a model streams before it answers is
+dropped: only the answer is shown. The pieces are published, batched every
+100 ms, to the `LIVE` NATS stream on
+`benemetrics.live.suggestions.<appId>.<issueId>`, one JSON line each:
+`{ receivedAt, generationId, attempt, offset, text }`, where `offset` is the
+character position of `text` in the answer so far. The backend serves them at
+`GET /api/apps/:appId/issues/:id/suggestion/stream` (JSON lines, read access to
+the app, `?since=` to resume), the same way as the live issue feed: the server
+ends the stream after 5 minutes and the browser reconnects from the last line.
+Publishing is best effort and its failure is dropped.
+
+While a suggestion is pending the card opens the stream and shows the Markdown
+building up under "Generating…". A line repeated after a reconnect is applied
+once (it carries its offset), and a new attempt or regeneration starts the text
+over (a different `generationId` or `attempt`). The stream only shows progress:
+the saved text, read from the suggestion route, is what replaces it when the
+job finishes, so a reload or another viewer sees the final answer. A provider
+that ignores `stream` and answers with plain JSON still works: the whole answer
+arrives as one piece. The wait is an idle timeout of 60 seconds without any
+bytes from the provider (reasoning pieces count), not a limit on the whole
+answer; without streaming it is 150 seconds in total.
 
 ## Source code in the prompt
 

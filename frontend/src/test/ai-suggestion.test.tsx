@@ -233,3 +233,40 @@ it("styles a diff that has only +/- lines and no headers", async () => {
   expect(container.querySelectorAll("[data-diff=del]")).toHaveLength(1);
   fetch.mockRestore();
 });
+
+const streaming = (lines: object[], suggestion: object = { text: null, failed: false, error: null }) =>
+  spyOn(globalThis as { fetch: (url: RequestInfo | URL) => Promise<Response> }, "fetch").mockImplementation(async (url) => {
+    const path = String(url);
+    if (path.endsWith("/api/ai")) return Response.json({ model: "model" });
+    if (path.includes("/suggestion/stream"))
+      return new Response([{ receivedAt: "2026-12-20T10:00:00.000Z" }, ...lines].map((line) => `${JSON.stringify(line)}\n`).join(""));
+    return Response.json({ model: null, refs: null, commit: null, createdAt: new Date().toISOString(), ...suggestion });
+  });
+const piece = (offset: number, text: string, attempt = 1) => ({
+  receivedAt: new Date().toISOString(), generationId: "g", attempt, offset, text,
+});
+
+it("shows the answer as it streams in, applying a repeated line once", async () => {
+  const fetch = streaming([piece(0, "Use a "), piece(0, "Use a "), piece(6, "**guard**.")]);
+  const { container } = render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  await waitFor(() => expect(container.querySelector("strong")?.textContent).toBe("guard"));
+  expect(container.textContent).toContain("Use a guard.");
+  expect(screen.getByText("Generating…")).toBeTruthy();
+  fetch.mockRestore();
+});
+
+it("starts over when a new attempt streams from the beginning", async () => {
+  const fetch = streaming([piece(0, "stale answer"), piece(0, "fresh answer", 2)]);
+  render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  expect(await screen.findByText("fresh answer")).toBeTruthy();
+  expect(screen.queryByText("stale answer", { exact: false })).toBeNull();
+  fetch.mockRestore();
+});
+
+it("does not open the stream once the suggestion is final", async () => {
+  const fetch = streaming([piece(0, "x")], { text: "Final answer.", failed: false, error: null });
+  render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  await screen.findByText("Final answer.");
+  expect(fetch.mock.calls.some(([url]) => String(url).includes("/suggestion/stream"))).toBe(false);
+  fetch.mockRestore();
+});

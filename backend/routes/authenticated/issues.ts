@@ -83,6 +83,20 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
     },
     { params: issueParams },
   )
+  // The suggestion's pieces as the job publishes them (see `live`).
+  .get(
+    "/:id/suggestion/stream",
+    async function* ({ app, params: { id }, query: { since }, request, server, set }) {
+      set.headers["content-type"] = "application/x-ndjson";
+      server?.timeout(request, 0);
+      yield* live(`${TOPICS.LIVE}.suggestions.${app.id}.${id}`, since, request.signal);
+    },
+    {
+      params: issueParams,
+      query: arktype({ "since?": "string.date.iso" }),
+      beforeHandle: ({ params }) => (issueParams.allows(params) ? undefined : status(400, "Invalid issue ID")),
+    },
+  )
   .get(
     "/:id/tags/:key",
     async ({ app, params: { id, key }, query }) => {

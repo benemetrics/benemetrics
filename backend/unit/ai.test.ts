@@ -63,6 +63,71 @@ describe("complete", () => {
   });
 });
 
+const sse = (chunks: string[], init: ResponseInit = {}) =>
+  spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+          controller.close();
+        },
+      }),
+      { headers: { "content-type": "text/event-stream" }, ...init },
+    ),
+  );
+const data = (delta: object, finish: string | null = null) =>
+  `data: ${JSON.stringify({ choices: [{ delta, finish_reason: finish }] })}\n\n`;
+
+describe("complete streaming", () => {
+  it("asks for a stream, passes each answer delta on, ignores reasoning and comments, and answers the trimmed whole", async () => {
+    const fetched = sse([
+      ": keep-alive\n\n",
+      data({ reasoning: "hmm" }),
+      data({ content: "  Use a " }),
+      data({ content: "guard.\n" }, "stop"),
+      "data: [DONE]\n\n",
+    ]);
+    const deltas: string[] = [];
+    expect(await complete(connection, "s", "u", (text) => deltas.push(text))).toBe("Use a guard.");
+    expect(deltas).toEqual(["  Use a ", "guard.\n"]);
+    expect(JSON.parse(fetched.mock.calls[0]![1]?.body as string).stream).toBe(true);
+  });
+
+  it("reads events split across network chunks", async () => {
+    const event = data({ content: "whole" });
+    sse([event.slice(0, 20), event.slice(20, 45), event.slice(45)]);
+    const deltas: string[] = [];
+    expect(await complete(connection, "s", "u", (text) => deltas.push(text))).toBe("whole");
+    expect(deltas).toEqual(["whole"]);
+  });
+
+  it("still works when the provider ignores stream and answers JSON, passing the whole text once", async () => {
+    answer({ choices: [{ message: { content: " fix " } }] });
+    const deltas: string[] = [];
+    expect(await complete(connection, "s", "u", (text) => deltas.push(text))).toBe("fix");
+    expect(deltas).toEqual([" fix "]);
+  });
+
+  it("fails with the provider's message when the stream carries an error", async () => {
+    sse([data({ content: "part" }), `data: ${JSON.stringify({ error: { message: "upstream broke" } })}\n\n`]);
+    const error = await complete(connection, "s", "u", () => {}).catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(AiError);
+    expect((error as Error).message).toContain("upstream broke");
+  });
+
+  it("says when the stream ends having only reasoned, or had no answer", async () => {
+    sse([data({ reasoning: "thinking" }, "length")]);
+    await expect(complete(connection, "s", "u", () => {})).rejects.toThrow("ran out of tokens before answering");
+    sse([data({}, "stop")]);
+    await expect(complete(connection, "s", "u", () => {})).rejects.toThrow("answered without a message");
+  });
+
+  it("reports a failed status as before", async () => {
+    answer({ error: { message: "bad key" } }, 401);
+    await expect(complete(connection, "s", "u", () => {})).rejects.toThrow("The AI endpoint answered 401: bad key");
+  });
+});
+
 describe("GET /api/ai", () => {
   it("answers the model, or null when AI is off", async () => {
     signIn();

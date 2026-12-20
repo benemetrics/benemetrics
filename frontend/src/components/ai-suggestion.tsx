@@ -6,6 +6,7 @@ import { abortable, call, client } from "@/lib/client";
 import { repoLink, repoPath } from "@/lib/repo-link";
 import { DiffBlock, diffFile } from "@/components/diff-block";
 import { useResource } from "@/hooks/use-resource";
+import { useLive } from "@/hooks/use-live";
 import { useAiModel, useSuggestion } from "@/hooks/use-ai";
 import { Btn, Skeleton } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
@@ -67,8 +68,18 @@ function SuggestionCard({ appId, issueId, canWrite }: Props) {
   const [accepted, setAccepted] = useState(false);
   const [postError, setPostError] = useState<string | null>(null);
   const [limited, setLimited] = useState(false);
+  const [streamed, setStreamed] = useState({ key: "", text: "" });
   const failed = !notFound && data?.failed === true;
   const pending = !notFound && data?.text === null && !failed;
+  useLive<{ receivedAt: string; generationId: string; attempt: number; offset: number; text: string }>(
+    pending ? `/api/apps/${appId}/issues/${issueId}/suggestion/stream` : undefined,
+    (line) =>
+      setStreamed((current) => {
+        const key = `${line.generationId}:${line.attempt}`;
+        const text = current.key === key ? current.text : "";
+        return line.offset > text.length ? current : { key, text: text + line.text.slice(text.length - line.offset) };
+      }),
+  );
 
   useEffect(() => {
     if (!loading && !notFound && data?.text) setAccepted(false);
@@ -76,6 +87,7 @@ function SuggestionCard({ appId, issueId, canWrite }: Props) {
 
   async function generate() {
     setSubmitting(true);
+    setStreamed({ key: "", text: "" });
     setLimited(false);
     setPostError(null);
     try {
@@ -109,6 +121,7 @@ function SuggestionCard({ appId, issueId, canWrite }: Props) {
         </div>
       ) : busy ? (
         <div className="space-y-1">
+          {streamed.text && <Answer text={streamed.text} refs={[]} commit={null} />}
           <p role="status" className="ai-shimmer text-sm">Generating…</p>
           {data?.error && <p className="text-xs text-muted-foreground">{`The last attempt failed: ${data.error}. Retrying…`}</p>}
           {pending && data && Date.now() - Date.parse(data.createdAt) > 5 * 60_000 && (

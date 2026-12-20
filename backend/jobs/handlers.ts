@@ -12,6 +12,7 @@ import { appAiSettingsDAO } from "db/dao/ai/settings";
 import { AiError, complete } from "../ai";
 import { eventOf, suggestionPrompt } from "../domain/issue-suggestion";
 import { suggestionContext } from "../domain/issue-suggestion-context";
+import { suggestionStream } from "../domain/suggestion-stream";
 import { loadSources } from "../source-maps";
 import { appRoots } from "../auth";
 import { forget } from "../cache";
@@ -99,7 +100,8 @@ export const jobHandlers: JobHandlers = {
           : undefined;
       const withCode = context && context.refs.length > 0 ? context : undefined;
       const { system, user } = suggestionPrompt(event.envelopeItems, latest.culprit, withCode);
-      const text = await complete(connection, system, user);
+      const stream = suggestionStream(appId, issueId, job);
+      const text = await complete(connection, system, user, stream.push).finally(stream.flush);
       const release = typeof payload?.release === "string" ? payload.release : "";
       await issueSuggestionDAO.fill(
         issueId,

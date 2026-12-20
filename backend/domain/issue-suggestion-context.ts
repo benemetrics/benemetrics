@@ -89,7 +89,7 @@ export async function suggestionContext(
   const add = (path: string, from: number, to: number, section: string) => {
     if (
       used + section.length > 60_000 ||
-      refs.some((ref) => ref.path === path && ref.from === from && ref.to === to)
+      refs.some((ref) => ref.path === path && ref.from <= from && ref.to >= to)
     )
       return false;
     used += section.length + 2;

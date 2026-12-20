@@ -165,6 +165,20 @@ describe("suggestionContext callers", () => {
   });
 });
 
+describe("suggestionContext overlap", () => {
+  it("skips a caller or callee range already inside an included window", async () => {
+    const page = Array.from({ length: 20 }, (_, i) => (i === 9 ? "run(CartSummary(1));" : `x${i}`)).join("\n");
+    const sources = { "cart.ts": summary, "page.ts": page };
+    const frames = [
+      { filename: "cart.ts", lineno: 2, function: "CartSummary", in_app: true },
+      { filename: "page.ts", lineno: 10, function: "Page", in_app: true },
+    ];
+    const { text, refs } = await suggestionContext(frames, sources);
+    expect(text).not.toContain("CALLED BY");
+    expect(refs.filter((ref) => ref.path === "page.ts")).toHaveLength(1);
+  });
+});
+
 describe("suggestionContext callers budget", () => {
   it("drops caller sections that do not fit in 60000 characters", async () => {
     const names = Array.from({ length: 10 }, (_, i) => `caller${i}`);

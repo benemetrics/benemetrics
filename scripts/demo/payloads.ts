@@ -217,9 +217,36 @@ export const errorKinds: ErrorKind[] = [
 const framesOf = (platform: Platform) =>
   errorKinds.filter((kind) => kind.platform === platform).flatMap((kind) => kind.frames);
 
+function sourcesOf(platform: Platform) {
+  const files = new Map<string, Map<number, string>>();
+  const put = (file: string, line: number, text: string) => {
+    const lines = files.get(file) ?? new Map<number, string>();
+    files.set(file, lines);
+    if (!lines.has(line)) lines.set(line, text);
+  };
+  for (const kind of errorKinds.filter((kind) => kind.platform === platform)) {
+    kind.frames.forEach(([file, fn, line, inApp], index) => {
+      if (!inApp) return;
+      const callee = kind.frames[index + 1];
+      if (callee) {
+        put(file, line - 1, `export function ${fn}(props) {`);
+        put(file, line, `  const result = ${callee[1].split(".").at(-1)}(props);`);
+        put(file, line + 1, "  return result;");
+        put(file, line + 2, "}");
+        return;
+      }
+      const code = kind.code.map((text) => text);
+      code.forEach((text, offset) => put(file, line - 2 + offset, text));
+      const open = code.join("\n").split("{").length - code.join("\n").split("}").length;
+      for (let extra = 0; extra < open; extra++) put(file, line + 2 + extra, "}");
+    });
+  }
+  return files;
+}
+
 export const bundles = {
-  frontend: minify(framesOf("frontend"), "https://shop.example.com/assets/app.min.js", "~/assets/app.min.js"),
-  backend: minify(framesOf("backend"), "/srv/orders-api/dist/server.min.js", "~/server.min.js"),
+  frontend: minify(framesOf("frontend"), "https://shop.example.com/assets/app.min.js", "~/assets/app.min.js", sourcesOf("frontend")),
+  backend: minify(framesOf("backend"), "/srv/orders-api/dist/server.min.js", "~/server.min.js", sourcesOf("backend")),
 };
 
 const breadcrumbs = (now: number, route: string) => ({

@@ -47,7 +47,7 @@ function SettingsForm({ appId, settings, canWrite }: { appId: string; settings: 
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    const body = { dailyLimit: limit === "" ? null : Number(limit), autoMinRate: rate === "" ? null : Number(rate) };
+    const body = { ...settings, dailyLimit: limit === "" ? null : Number(limit), autoMinRate: rate === "" ? null : Number(rate) };
     if (!validAiSettings(body)) {
       toast.error("Enter a positive daily limit before setting an event rate.");
       return;

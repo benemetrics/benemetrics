@@ -91,7 +91,7 @@ describe("issueSuggestionDAO.claim", () => {
 
   it("refuses past the app's daily limit, lets the same issue be regenerated, and ignores yesterday", async () => {
     const app = await appOf();
-    await appAiSettingsDAO.set(app.id, { dailyLimit: 2, autoMinRate: null });
+    await appAiSettingsDAO.set(app.id, { dailyLimit: 2, autoMinRate: null, repoUrl: null, repoBranch: null, sendSource: true });
     const [a, b, c] = [
       await issueOf(app.id),
       await issueOf(app.id),
@@ -111,7 +111,7 @@ describe("issueSuggestionDAO.claim", () => {
 
   it("lets only one of ten simultaneous claims through at a limit of one", async () => {
     const app = await appOf();
-    await appAiSettingsDAO.set(app.id, { dailyLimit: 1, autoMinRate: null });
+    await appAiSettingsDAO.set(app.id, { dailyLimit: 1, autoMinRate: null, repoUrl: null, repoBranch: null, sendSource: true });
     const issues = await Promise.all(Array.from({ length: 10 }, () => issueOf(app.id)));
     const results = await Promise.all(
       issues.map((issue) => claim(issue.id, app.id)),
@@ -144,7 +144,7 @@ describe("issueSuggestionDAO.fill and fail", () => {
 describe("issueSuggestionDAO.claimAuto", () => {
   it("claims the first eligible issues in the given order, up to what is left of the limit", async () => {
     const app = await appOf();
-    await appAiSettingsDAO.set(app.id, { dailyLimit: 2, autoMinRate: 1 });
+    await appAiSettingsDAO.set(app.id, { dailyLimit: 2, autoMinRate: 1, repoUrl: null, repoBranch: null, sendSource: true });
     const issues = [
       await issueOf(app.id),
       await issueOf(app.id),
@@ -163,7 +163,7 @@ describe("issueSuggestionDAO.claimAuto", () => {
   it("skips resolved issues, issues that already have a row, and another app's issues", async () => {
     const app = await appOf();
     const other = await appOf();
-    await appAiSettingsDAO.set(app.id, { dailyLimit: 10, autoMinRate: 1 });
+    await appAiSettingsDAO.set(app.id, { dailyLimit: 10, autoMinRate: 1, repoUrl: null, repoBranch: null, sendSource: true });
     const resolved = await issueOf(app.id);
     await issueDAO.update(resolved.id, app.id, {
       status: "resolved",
@@ -189,9 +189,9 @@ describe("issueSuggestionDAO.claimAuto", () => {
     const app = await appOf();
     const issue = await issueOf(app.id);
     expect(await issueSuggestionDAO.claimAuto(app.id, 1, [issue.fingerprint])).toBe(0);
-    await appAiSettingsDAO.set(app.id, { dailyLimit: 5, autoMinRate: null });
+    await appAiSettingsDAO.set(app.id, { dailyLimit: 5, autoMinRate: null, repoUrl: null, repoBranch: null, sendSource: true });
     expect(await issueSuggestionDAO.claimAuto(app.id, 1, [issue.fingerprint])).toBe(0);
-    await appAiSettingsDAO.set(app.id, { dailyLimit: 5, autoMinRate: 1 });
+    await appAiSettingsDAO.set(app.id, { dailyLimit: 5, autoMinRate: 1, repoUrl: null, repoBranch: null, sendSource: true });
     expect(await issueSuggestionDAO.claimAuto(app.id, 1, [])).toBe(0);
   });
 });
@@ -199,7 +199,7 @@ describe("issueSuggestionDAO.claimAuto", () => {
 describe("appAiSettingsDAO.listAuto remaining", () => {
   it("subtracts today's suggestions and leaves out an app whose limit is spent", async () => {
     const app = await appOf();
-    await appAiSettingsDAO.set(app.id, { dailyLimit: 2, autoMinRate: 1 });
+    await appAiSettingsDAO.set(app.id, { dailyLimit: 2, autoMinRate: 1, repoUrl: null, repoBranch: null, sendSource: true });
     const [a, b] = [await issueOf(app.id), await issueOf(app.id)];
     await claim(a.id, app.id);
     const remaining = async () =>
@@ -224,7 +224,7 @@ it("coalesces repeated requests while a suggestion is pending", async () => {
 
 it("keeps a failed generation in the daily budget and allows a manual retry", async () => {
   const app = await appOf();
-  await appAiSettingsDAO.set(app.id, { dailyLimit: 1, autoMinRate: 1 });
+  await appAiSettingsDAO.set(app.id, { dailyLimit: 1, autoMinRate: 1, repoUrl: null, repoBranch: null, sendSource: true });
   const a = await issueOf(app.id);
   const b = await issueOf(app.id);
   await claim(a.id, app.id);
@@ -260,7 +260,7 @@ it("only lets the current job claim finish a pending suggestion", async () => {
 it("discards automatic candidates selected under an outdated rate", async () => {
   const app = await appOf();
   const issue = await issueOf(app.id);
-  await appAiSettingsDAO.set(app.id, { dailyLimit: 5, autoMinRate: 2 });
+  await appAiSettingsDAO.set(app.id, { dailyLimit: 5, autoMinRate: 2, repoUrl: null, repoBranch: null, sendSource: true });
   expect(await issueSuggestionDAO.claimAuto(app.id, 1, [issue.fingerprint])).toBe(0);
   expect(await suggestJobs(issue.id)).toHaveLength(0);
   expect(await issueSuggestionDAO.claimAuto(app.id, 2, [issue.fingerprint])).toBe(1);
@@ -268,7 +268,7 @@ it("discards automatic candidates selected under an outdated rate", async () => 
 
 it("shares the final slot between concurrent manual and automatic claims", async () => {
   const app = await appOf();
-  await appAiSettingsDAO.set(app.id, { dailyLimit: 1, autoMinRate: 1 });
+  await appAiSettingsDAO.set(app.id, { dailyLimit: 1, autoMinRate: 1, repoUrl: null, repoBranch: null, sendSource: true });
   const a = await issueOf(app.id);
   const b = await issueOf(app.id);
   const [manual, automatic] = await Promise.all([
@@ -299,7 +299,7 @@ it("seeds the new quota from existing suggestions on the upgrade day", async () 
   const a = await issueOf(app.id);
   const b = await issueOf(app.id);
   await db.insert(issueSuggestions).values({ issueId: a.id, failed: true });
-  await appAiSettingsDAO.set(app.id, { dailyLimit: 1, autoMinRate: 1 });
+  await appAiSettingsDAO.set(app.id, { dailyLimit: 1, autoMinRate: 1, repoUrl: null, repoBranch: null, sendSource: true });
   expect((await appAiSettingsDAO.listAuto()).find((row) => row.appId === app.id)).toBeUndefined();
   expect(await claim(b.id, app.id)).toBe(429);
   expect(await claim(a.id, app.id)).toBe(202);
@@ -311,9 +311,9 @@ it("keeps reservations when an admin sets or changes the daily limit", async () 
   const a = await issueOf(app.id);
   const b = await issueOf(app.id);
   expect(await claim(a.id, app.id)).toBe(202);
-  await appAiSettingsDAO.set(app.id, { dailyLimit: 1, autoMinRate: 1 });
+  await appAiSettingsDAO.set(app.id, { dailyLimit: 1, autoMinRate: 1, repoUrl: null, repoBranch: null, sendSource: true });
   expect(await claim(b.id, app.id)).toBe(429);
-  await appAiSettingsDAO.set(app.id, { dailyLimit: 2, autoMinRate: 1 });
+  await appAiSettingsDAO.set(app.id, { dailyLimit: 2, autoMinRate: 1, repoUrl: null, repoBranch: null, sendSource: true });
   expect(await claim(b.id, app.id)).toBe(202);
   expect((await appAiSettingsDAO.listAuto()).find((row) => row.appId === app.id)).toBeUndefined();
 });

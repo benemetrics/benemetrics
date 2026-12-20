@@ -14,10 +14,16 @@ export const appAiSettingsDAO = {
       .select({
         dailyLimit: appAiSettings.dailyLimit,
         autoMinRate: appAiSettings.autoMinRate,
+        repoUrl: appAiSettings.repoUrl,
+        repoBranch: appAiSettings.repoBranch,
+        sendSource: appAiSettings.sendSource,
       })
       .from(appAiSettings)
       .where(eq(appAiSettings.appId, appId))
-      .then(([row]) => row ?? { dailyLimit: null, autoMinRate: null }),
+      .then(
+        ([row]) =>
+          row ?? { dailyLimit: null, autoMinRate: null, repoUrl: null, repoBranch: null, sendSource: true },
+      ),
 
   set: (appId: string, settings: AiSettings): Promise<AiSettings | undefined> =>
     db
@@ -32,6 +38,9 @@ export const appAiSettingsDAO = {
             autoMinRate: sql<number | null>`${settings.autoMinRate}::real`.as(
               "auto_min_rate",
             ),
+            repoUrl: sql<string | null>`${settings.repoUrl}::text`.as("repo_url"),
+            repoBranch: sql<string | null>`${settings.repoBranch}::text`.as("repo_branch"),
+            sendSource: sql<boolean>`${settings.sendSource}::boolean`.as("send_source"),
           })
           .from(activeApps)
           .where(eq(activeApps.id, appId))
@@ -42,11 +51,17 @@ export const appAiSettingsDAO = {
         set: {
           dailyLimit: sql`excluded.daily_limit`,
           autoMinRate: sql`excluded.auto_min_rate`,
+          repoUrl: sql`excluded.repo_url`,
+          repoBranch: sql`excluded.repo_branch`,
+          sendSource: sql`excluded.send_source`,
         },
       })
       .returning({
         dailyLimit: appAiSettings.dailyLimit,
         autoMinRate: appAiSettings.autoMinRate,
+        repoUrl: appAiSettings.repoUrl,
+        repoBranch: appAiSettings.repoBranch,
+        sendSource: appAiSettings.sendSource,
       })
       .then(([row]) => row),
 

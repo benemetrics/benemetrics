@@ -88,7 +88,7 @@ describe("an app's query key reads its metrics", () => {
     expect((await get(`issues/${issueId}/suggestion`)).status).toBe(403);
     expect((await get("ai-settings")).status).toBe(403);
     expect(
-      (await call("PUT", `/api/apps/${appId}/ai-settings`, { dailyLimit: 1, autoMinRate: null }, headers)).status,
+      (await call("PUT", `/api/apps/${appId}/ai-settings`, { dailyLimit: 1, autoMinRate: null, repoUrl: null, repoBranch: null, sendSource: true }, headers)).status,
     ).toBe(403);
     expect([claim, find, settings].map((spy) => spy.mock.calls.length)).toEqual([0, 0, 0]);
   });

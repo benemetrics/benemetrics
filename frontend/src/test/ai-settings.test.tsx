@@ -3,6 +3,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
 const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
+const source = { repoUrl: null, repoBranch: null, sendSource: true };
 const { AppAiSettings } = await import("@/components/ai-settings");
 const { AiConnection } = await import("@/components/ai-connection");
 
@@ -22,7 +23,7 @@ it("loads the app's values, validates the rate, and saves both values together",
       writes.push({ path, body });
       return Response.json(body);
     }
-    return Response.json({ dailyLimit: 5, autoMinRate: 1.5 });
+    return Response.json({ dailyLimit: 5, autoMinRate: 1.5, ...source });
   });
   render(<AppAiSettings appId={appId} canWrite />);
   const limit = await screen.findByLabelText<HTMLInputElement>("Suggestions per UTC day");
@@ -36,21 +37,21 @@ it("loads the app's values, validates the rate, and saves both values together",
   fireEvent.change(rate, { target: { value: "2" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(writes).toEqual([{
-    path: `/api/apps/${appId}/ai-settings`, body: { dailyLimit: 10, autoMinRate: 2 },
+    path: `/api/apps/${appId}/ai-settings`, body: { dailyLimit: 10, autoMinRate: 2, ...source },
   }]));
   await screen.findByRole("button", { name: "Save" });
   fireEvent.change(limit, { target: { value: "" } });
   fireEvent.change(rate, { target: { value: "" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(writes.at(-1)).toEqual({
-    path: `/api/apps/${appId}/ai-settings`, body: { dailyLimit: null, autoMinRate: null },
+    path: `/api/apps/${appId}/ai-settings`, body: { dailyLimit: null, autoMinRate: null, ...source },
   }));
   fetch.mockRestore();
 });
 
 it("says AI is off until a connection is saved, and disables the inputs for a reader", async () => {
   const fetch = mockFetch((path) =>
-    Response.json(path === "/api/ai" ? { model: null } : { dailyLimit: null, autoMinRate: null }),
+    Response.json(path === "/api/ai" ? { model: null } : { dailyLimit: null, autoMinRate: null, ...source }),
   );
   render(<AppAiSettings appId={appId} canWrite={false} />);
   expect(await screen.findByText(/AI is not configured/)).toBeTruthy();

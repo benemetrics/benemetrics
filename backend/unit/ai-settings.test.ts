@@ -10,7 +10,8 @@ const reach = (writable = true, admin = writable) => {
   signIn({ groups: admin ? [process.env.OIDC_ADMIN_GROUP ?? "admin"] : [] });
   spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable });
 };
-const saved = { dailyLimit: 10, autoMinRate: 1.5 };
+const source = { repoUrl: null, repoBranch: null, sendSource: true };
+const saved = { dailyLimit: 10, autoMinRate: 1.5, ...source };
 
 describe("app AI settings routes", () => {
   it("answers the app's settings", async () => {
@@ -37,8 +38,8 @@ describe("app AI settings routes", () => {
       async (_, settings) => settings,
     );
     for (const body of [
-      { dailyLimit: 3, autoMinRate: null },
-      { dailyLimit: null, autoMinRate: null },
+      { dailyLimit: 3, autoMinRate: null, ...source },
+      { dailyLimit: null, autoMinRate: null, ...source },
     ])
       expect((await call("PUT", path, body)).status).toBe(200);
     expect(set).toHaveBeenCalledTimes(2);
@@ -48,15 +49,54 @@ describe("app AI settings routes", () => {
     reach();
     const set = spyOn(appAiSettingsDAO, "set");
     for (const body of [
-      { dailyLimit: null, autoMinRate: 1 },
-      { dailyLimit: 0, autoMinRate: null },
-      { dailyLimit: 1.5, autoMinRate: null },
-      { dailyLimit: 5, autoMinRate: 0 },
-      { dailyLimit: 5, autoMinRate: -1 },
-      { dailyLimit: 5, autoMinRate: null, extra: true },
-      { dailyLimit: 5 },
+      { ...source, dailyLimit: null, autoMinRate: 1 },
+      { ...source, dailyLimit: 0, autoMinRate: null },
+      { ...source, dailyLimit: 1.5, autoMinRate: null },
+      { ...source, dailyLimit: 5, autoMinRate: 0 },
+      { ...source, dailyLimit: 5, autoMinRate: -1 },
+      { ...source, dailyLimit: 5, autoMinRate: null, extra: true },
+      { dailyLimit: 5, autoMinRate: null },
+      { ...source, dailyLimit: 5, autoMinRate: null, sendSource: "yes" },
     ])
       expect((await call("PUT", path, body)).status).toBe(400);
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it("saves repoUrl, repoBranch and sendSource and answers them", async () => {
+    reach();
+    const body = { ...saved, repoUrl: "https://github.com/acme/shop", repoBranch: "release/1.2", sendSource: false };
+    const set = spyOn(appAiSettingsDAO, "set").mockResolvedValue(body);
+    const response = await call("PUT", path, body);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(body);
+    expect(set).toHaveBeenCalledWith(appId, body);
+  });
+
+  it("rejects a repoUrl that is not https://host/owner/repo (400)", async () => {
+    reach();
+    const set = spyOn(appAiSettingsDAO, "set");
+    for (const repoUrl of [
+      "javascript:alert(1)",
+      "http://github.com/o/r",
+      "https://user:pw@github.com/o/r",
+      "https://github.com/o/r?x=1",
+      "https://github.com/o/r#x",
+      "https://github.com/o/r/tree/main",
+      "https://github.com/o/../r",
+      "https://github.com/o",
+      "https://github.com/o/r/",
+      "https://github.com/o/r.git",
+      "",
+    ])
+      expect((await call("PUT", path, { ...saved, repoUrl })).status).toBe(400);
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it("rejects a branch with whitespace or .. (400)", async () => {
+    reach();
+    const set = spyOn(appAiSettingsDAO, "set");
+    for (const repoBranch of ["my branch", "a\tb", "a..b", ""])
+      expect((await call("PUT", path, { ...saved, repoBranch })).status).toBe(400);
     expect(set).not.toHaveBeenCalled();
   });
 

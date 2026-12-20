@@ -487,6 +487,18 @@ describe("sourceMapDAO", () => {
     expect(await sourceMapDAO.find(app.id, "1", [], ["a.js"])).toEqual([]);
   });
 
+  it("stores sources_checksum, returns it from find, and a re-upload without sources clears it", async () => {
+    const app = await appOf(await projectId(), "frontend");
+    await appSdkDAO.rotateToken(app.id);
+    const map = { release: "1", dist: null, filename: "a.js.map", debugId: null, checksum: "c" };
+    await sourceMapDAO.create(app.id, [{ ...map, sourcesChecksum: "s1" }]);
+    expect((await sourceMapDAO.find(app.id, "1", [], ["a.js"]))[0]!.sourcesChecksum).toBe("s1");
+    await sourceMapDAO.create(app.id, [{ ...map, sourcesChecksum: "s2" }]);
+    expect((await sourceMapDAO.find(app.id, "1", [], ["a.js"]))[0]!.sourcesChecksum).toBe("s2");
+    await sourceMapDAO.create(app.id, [map]);
+    expect((await sourceMapDAO.find(app.id, "1", [], ["a.js"]))[0]!.sourcesChecksum).toBeNull();
+  });
+
   it("deletes an app's maps 1000 at a time", async () => {
     const app = await appOf(await projectId(), "frontend");
     await appSdkDAO.rotateToken(app.id);

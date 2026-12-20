@@ -19,6 +19,7 @@ export const sourceMapDAO = {
       filename: string;
       debugId: string | null;
       checksum: string;
+      sourcesChecksum?: string | null;
     }[],
   ) =>
     db
@@ -32,6 +33,7 @@ export const sourceMapDAO = {
             filename: sql<string>`m.filename`.as("filename"),
             debugId: sql<string | null>`m.debug_id`.as("debug_id"),
             checksum: sql<string>`m.checksum`.as("checksum"),
+            sourcesChecksum: sql<string | null>`m.sources_checksum`.as("sources_checksum"),
           })
           // The maps go as one JSON parameter: a bundle can exceed Postgres's
           // 65,535 bind parameters per statement. `::text` first: Bun SQL
@@ -39,12 +41,13 @@ export const sourceMapDAO = {
           .from(
             sql`app_sdks s join active_apps a on a.id = s.app_id
               cross join jsonb_to_recordset(${JSON.stringify(
-                maps.map(({ debugId, ...map }) => ({
+                maps.map(({ debugId, sourcesChecksum, ...map }) => ({
                   ...map,
                   debug_id: debugId,
+                  sources_checksum: sourcesChecksum ?? null,
                 })),
               )}::text::jsonb)
-                as m(release text, dist text, filename text, debug_id uuid, checksum text)
+                as m(release text, dist text, filename text, debug_id uuid, checksum text, sources_checksum text)
               where s.app_id = ${appId}
               for share of s, a`,
           ),
@@ -59,6 +62,7 @@ export const sourceMapDAO = {
         set: {
           debugId: sql`excluded.debug_id`,
           checksum: sql`excluded.checksum`,
+          sourcesChecksum: sql`excluded.sources_checksum`,
         },
       })
       .returning({ id: sourceMaps.id }),

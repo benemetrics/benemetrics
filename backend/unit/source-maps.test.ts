@@ -7,6 +7,7 @@
 import { beforeEach, describe, it, expect, spyOn } from "bun:test";
 import {
   sourceMapForStorage,
+  sourcesFromMap,
   storeSourceMaps,
   symbolicateFrames,
 } from "../source-maps";
@@ -160,7 +161,102 @@ const eventWith = (
   extra: Record<string, unknown> = {},
 ): any => ({ ...extra, exception: { values: [{ stacktrace: { frames } }] } });
 
+const flat = (sources: string[], contents: (string | null)[], extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ version: 3, sources, sourcesContent: contents, names: [], mappings: "AAAA", ...extra });
+
+describe("sourcesFromMap", () => {
+  it("keys the sources exactly as symbolication names a frame's file (sourceRoot, webpack prefixes)", async () => {
+    for (const map of [
+      flat(["a.ts"], ["A"], { sourceRoot: "src/" }),
+      flat(["webpack:///./src/b.ts"], ["B"]),
+      flat(["../../src/c.ts"], ["C"]),
+    ]) {
+      const { app } = await makeArtifact("r", null, map);
+      const payload = {
+        release: "r",
+        exception: { values: [{ stacktrace: { frames: [{ filename: "app.js", lineno: 1, colno: 1 }] } }] },
+      };
+      await symbolicateFrames(app.id, payload);
+      const [key] = Object.keys(sourcesFromMap(map)!);
+      expect(payload.exception.values[0]!.stacktrace.frames[0]!.filename).toBe(key);
+    }
+  });
+
+  it("skips node_modules, vendor, webpack runtime, ignoreList entries, null content and files over 200 KB", () => {
+    const big = "x".repeat(200_001);
+    expect(
+      sourcesFromMap(
+        flat(
+          ["src/ok.ts", "../node_modules/zod/a.js", "vendor/b.js", "webpack:///webpack/bootstrap", "src/ignored.ts", "src/null.ts", "src/big.ts"],
+          ["ok", "z", "v", "w", "ig", null, big],
+          { ignoreList: [4] },
+        ),
+      ),
+    ).toEqual({ "src/ok.ts": "ok" });
+    expect(sourcesFromMap(flat(["a.ts"], ["a"], { x_google_ignoreList: [0] }))).toBeUndefined();
+  });
+
+  it("drops a key that appears twice with different content and keeps an identical repeat", () => {
+    expect(
+      sourcesFromMap(flat(["a.ts", "a.ts", "b.ts", "b.ts"], ["one", "two", "same", "same"])),
+    ).toEqual({ "b.ts": "same" });
+  });
+
+  it("reads an indexed map's sections and skips a section whose sources and sourcesContent lengths differ", () => {
+    const section = (map: object) => ({ offset: { line: 0, column: 0 }, map });
+    const map = JSON.stringify({
+      version: 3,
+      sections: [
+        section({ version: 3, sources: ["bad1.ts", "bad2.ts"], sourcesContent: [], names: [], mappings: "AAAA" }),
+        section({ version: 3, sources: ["good.ts"], sourcesContent: ["G"], names: [], mappings: "AAAA" }),
+      ],
+    });
+    expect(sourcesFromMap(map)).toEqual({ "good.ts": "G" });
+  });
+
+  it("returns undefined when nothing is left or the text is not a map", () => {
+    expect(sourcesFromMap(flat(["a.ts"], [null]))).toBeUndefined();
+    expect(sourcesFromMap("not json")).toBeUndefined();
+    expect(sourcesFromMap(JSON.stringify({ version: 3, sources: ["a.ts"], mappings: "AAAA" }))).toBeUndefined();
+  });
+
+  it("caps the serialized blob at 4 MB, keeping the first files", () => {
+    const names = Array.from({ length: 25 }, (_, i) => `f${i}.ts`);
+    const result = sourcesFromMap(flat(names, names.map(() => "y".repeat(190_000))))!;
+    const keys = Object.keys(result);
+    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(4 * 2 ** 20);
+    expect(keys.length).toBeGreaterThan(18);
+    expect(keys.length).toBeLessThan(25);
+    expect(keys).toEqual(names.slice(0, keys.length));
+  });
+});
+
 describe("storeSourceMaps", () => {
+  it("writes the sources blob named by its own hash and sets sourcesChecksum, null without sources", async () => {
+    const appId = crypto.randomUUID();
+    const sources = { "src/a.ts": "const a = 1;" };
+    await storeSourceMaps(appId, [
+      { release: "1", dist: null, filename: "a.js.map", debugId: null, body: "{}", sources },
+      { release: "1", dist: null, filename: "b.js.map", debugId: null, body: "{}", sources: undefined },
+    ]);
+    const hash = Bun.SHA256.hash(JSON.stringify(sources), "hex");
+    expect(bodies.get(`sourcemaps/${appId}/${hash}.sources`)).toBe(JSON.stringify(sources));
+    const byName = Object.fromEntries(rows.map((row) => [row.filename, row]));
+    expect(byName["a.js.map"]!.sourcesChecksum).toBe(hash);
+    expect(byName["b.js.map"]!.sourcesChecksum ?? null).toBeNull();
+    expect("sources" in byName["a.js.map"]!).toBe(false);
+  });
+
+  it("clears sourcesChecksum when a re-upload has no sources", async () => {
+    const appId = crypto.randomUUID();
+    const map = { release: "1", dist: null, filename: "a.js.map", debugId: null, body: "{}" };
+    await storeSourceMaps(appId, [{ ...map, sources: { "a.ts": "x" } }]);
+    expect(rows[0]!.sourcesChecksum).not.toBeNull();
+    await storeSourceMaps(appId, [map]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.sourcesChecksum ?? null).toBeNull();
+  });
+
   it("stores the bodies once, and deletes them again for a deleted app", async () => {
     const appId = crypto.randomUUID();
     await storeSourceMaps(appId, [

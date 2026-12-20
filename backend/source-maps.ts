@@ -8,6 +8,7 @@ type SourceMap = {
   filename: string;
   debugId: string | null;
   body: string;
+  sources?: Record<string, string>;
 };
 
 export function sourceMapForStorage(text: string) {
@@ -19,6 +20,54 @@ export function sourceMapForStorage(text: string) {
     );
     if (map?.version === 3 && trace.AnyMap(map)) return JSON.stringify(map);
   } catch {}
+}
+
+export function sourcesFromMap(text: string) {
+  let root;
+  try {
+    root = JSON.parse(text);
+  } catch {
+    return;
+  }
+  const found = new Map<string, string | null>();
+  const visit = (map: any) => {
+    if (Array.isArray(map?.sections)) return map.sections.forEach((section: any) => visit(section?.map));
+    if (
+      map?.version !== 3 ||
+      !Array.isArray(map.sources) ||
+      !Array.isArray(map.sourcesContent) ||
+      map.sourcesContent.length !== map.sources.length
+    )
+      return;
+    const ignored = new Set([...(map.ignoreList ?? []), ...(map.x_google_ignoreList ?? [])]);
+    const { resolvedSources } = new trace.TraceMap(map);
+    resolvedSources.forEach((key, index) => {
+      const content = map.sourcesContent[index];
+      if (
+        typeof content !== "string" ||
+        ignored.has(index) ||
+        /(^|[\\/])(node_modules|vendor)([\\/]|$)/.test(key) ||
+        /(^|\/)webpack\/(bootstrap|runtime)/.test(key) ||
+        Buffer.byteLength(content) > 200_000
+      )
+        return;
+      found.set(key, found.has(key) && found.get(key) !== content ? null : content);
+    });
+  };
+  try {
+    visit(root);
+  } catch {
+    return;
+  }
+  const sources: Record<string, string> = {};
+  let bytes = 2;
+  for (const [key, content] of found) {
+    if (content === null) continue;
+    bytes += Buffer.byteLength(JSON.stringify(key)) + Buffer.byteLength(JSON.stringify(content)) + 2;
+    if (bytes > 4 * 2 ** 20) break;
+    sources[key] = content;
+  }
+  return Object.keys(sources).length > 0 ? sources : undefined;
 }
 
 const debugIdFrom = (value: unknown) =>
@@ -60,7 +109,8 @@ export function mapsFromBundle(
   const maps = [];
   for (const [path, entry] of entries) {
     if (entry?.type !== "source_map") continue;
-    const body = sourceMapForStorage(utf8.decode(files[path]));
+    const mapText = utf8.decode(files[path]);
+    const body = sourceMapForStorage(mapText);
     if (typeof entry.url !== "string" || !body)
       return `Invalid source map in bundle: ${path}`;
     const debugId = debugIdFrom(header("debug-id", entry.headers));
@@ -74,6 +124,7 @@ export function mapsFromBundle(
       filename:
         mapNames.get(URL.parse(abs(entry.url))?.pathname ?? "") ?? entry.url,
       body,
+      sources: sourcesFromMap(mapText),
       debugId,
     });
   }
@@ -90,13 +141,23 @@ export function mapsFromBundle(
 export async function storeSourceMaps(appId: string, maps: SourceMap[]) {
   const store = objectStore();
   const bodies = new Map<string, string>();
-  const rows = new Map<string, Omit<SourceMap, "body"> & { checksum: string }>();
-  for (const { body, ...map } of maps) {
+  const rows = new Map<
+    string,
+    Omit<SourceMap, "body" | "sources"> & { checksum: string; sourcesChecksum: string | null }
+  >();
+  for (const { body, sources, ...map } of maps) {
     const checksum = Bun.SHA256.hash(body, "hex");
     bodies.set(`sourcemaps/${appId}/${checksum}`, body);
+    let sourcesChecksum = null;
+    if (sources) {
+      const blob = JSON.stringify(sources);
+      sourcesChecksum = Bun.SHA256.hash(blob, "hex");
+      bodies.set(`sourcemaps/${appId}/${sourcesChecksum}.sources`, blob);
+    }
     rows.set(JSON.stringify([map.release, map.dist, map.filename]), {
       ...map,
       checksum,
+      sourcesChecksum,
     });
   }
   await Promise.all(
@@ -108,6 +169,32 @@ export async function storeSourceMaps(appId: string, maps: SourceMap[]) {
   );
   if ((await sourceMapDAO.create(appId, [...rows.values()])).length === 0)
     await Promise.all(bodies.keys().map((key) => store.delete(key)));
+}
+
+export async function loadSources(appId: string, checksums: string[]) {
+  const store = objectStore();
+  const merged: Record<string, string> = Object.create(null);
+  const conflicts = new Set<string>();
+  let remaining = 25 * 2 ** 20;
+  for (const checksum of new Set(checksums)) {
+    if (!/^[0-9a-f]{64}$/.test(checksum)) continue;
+    const file = store.file(`sourcemaps/${appId}/${checksum}.sources`);
+    const stat = await file.stat().catch(missing);
+    if (!stat || stat.size > remaining) continue;
+    remaining -= stat.size;
+    const text = await file.text().catch(missing);
+    if (text === undefined) continue;
+    for (const [path, content] of Object.entries<string>(JSON.parse(text))) {
+      if (path in merged && merged[path] !== content) conflicts.add(path);
+      merged[path] = content;
+    }
+  }
+  for (const path of conflicts) delete merged[path];
+  return merged;
+}
+
+function missing(error: { code?: string }): undefined {
+  if (error?.code !== "NoSuchKey" && error?.code !== "NotFound") throw error;
 }
 
 // Parsed maps keyed by their object, least recently used first, bounded by
@@ -143,11 +230,21 @@ async function traceMapFor(artifact: { appId: string; checksum: string }) {
   return entry.map;
 }
 
-export async function symbolicateFrames(appId: string, payload: any) {
+export async function symbolicateFrames(
+  appId: string,
+  payload: any,
+  keepChecksums = false,
+) {
   const dist = (typeof payload.dist === "string" && payload.dist) || null;
   const release = typeof payload.release === "string" ? payload.release : "";
   const values = payload.exception?.values;
   if (!Array.isArray(values)) return;
+  const all = values
+    .flatMap((value) => value?.stacktrace?.frames ?? [])
+    .filter(Boolean);
+  if (!keepChecksums) for (const frame of all) delete frame.sources_checksum;
+  const frames = all.filter((frame) => !frame.sources_checksum);
+  if (frames.length === 0) return;
 
   const debugIdOf = new Map<unknown, string>();
   const images = payload.debug_meta?.images;
@@ -157,9 +254,6 @@ export async function symbolicateFrames(appId: string, payload: any) {
     if (debugId) debugIdOf.set(code_file, debugId);
   }
   if (!release && !debugIdOf.size) return;
-  const frames = values
-    .flatMap((value) => value?.stacktrace?.frames ?? [])
-    .filter(Boolean);
   // The path a `~/` artifact name matches on any scheme and host, as in
   // Sentry: `https://cdn/app.js` and `app:///app.js` are both `~/app.js`.
   const pathOf = (filename: string) =>
@@ -235,6 +329,7 @@ export async function symbolicateFrames(appId: string, payload: any) {
     if (!source) continue;
 
     Object.assign(frame, { filename: source, lineno: line, colno: column + 1 });
+    if (artifact.sourcesChecksum) frame.sources_checksum = artifact.sourcesChecksum;
     // The SDK's context lines are minified code that no longer matches.
     for (const key of ["context_line", "pre_context", "post_context"])
       delete frame[key];

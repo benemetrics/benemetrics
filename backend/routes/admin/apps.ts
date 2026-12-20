@@ -1,20 +1,31 @@
 import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
-import { appSdkDAO } from "db/dao/apps";
+import { appDAO, appSdkDAO } from "db/dao/apps";
+import { repoBranchSchema, repoUrlSchema } from "shared/apps";
 import { forget, keys } from "../../cache";
 import type { Admin } from ".";
 
-export const adminAppRoutes = new Elysia<
-  "/apps/:appId/source-map-token",
-  Admin
->({ prefix: "/apps/:appId/source-map-token" })
+export const adminAppRoutes = new Elysia<"/apps/:appId", Admin>({
+  prefix: "/apps/:appId",
+})
   .guard({ params: arktype({ appId: "string.uuid" }) })
+  .put(
+    "/repository",
+    async ({ params: { appId }, body }) =>
+      (await appDAO.update(appId, body)) ?? status(404, ""),
+    {
+      body: arktype({
+        repoUrl: repoUrlSchema.or("null"),
+        repoBranch: repoBranchSchema.or("null"),
+      }).onUndeclaredKey("reject"),
+    },
+  )
   .get(
-    "",
+    "/source-map-token",
     async ({ params: { appId } }) =>
       (await appSdkDAO.findToken(appId)) ?? status(404, ""),
   )
-  .post("/rotate", async ({ params: { appId } }) => {
+  .post("/source-map-token/rotate", async ({ params: { appId } }) => {
     const rotated = await appSdkDAO.rotateToken(appId);
     if (rotated === undefined) return status(404, "");
     if (rotated === null)

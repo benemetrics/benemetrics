@@ -46,6 +46,7 @@ jobs:
           bash helm/benemetrics/tests/objectstorage-existing-secret.sh
           bash helm/benemetrics/tests/nats-auth-existing-secret.sh
           bash helm/benemetrics/tests/clickhouse-bundled-auth.sh
+          bash helm/benemetrics/tests/clickhouse-memory.sh
           bash helm/benemetrics/tests/clickhouse-auth-upgrade.sh
           bash helm/benemetrics/tests/clickhouse-nats-existing-secret.sh
           bash helm/benemetrics/tests/valkey-auth.sh
@@ -63,6 +64,7 @@ jobs:
           bash helm/benemetrics/tests/backend-probes.sh
           bash helm/benemetrics/tests/init-retry.sh
           bash helm/benemetrics/tests/encryption-key.sh
+          bash helm/benemetrics/tests/bucket-init-hook.sh
 
       - name: Render the chart
         run: |

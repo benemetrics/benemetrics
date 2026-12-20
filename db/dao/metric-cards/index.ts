@@ -1,7 +1,7 @@
 import { db } from "db";
 import { apps } from "db/schema/apps";
 import { metricCards, metricCardPublicFields } from "db/schema/metric-cards";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, count, eq, lt, max, sql } from "drizzle-orm";
 import { MAX_LIMIT } from "../cursor";
 import {
   defaultMetricCards,
@@ -29,7 +29,7 @@ export const metricCardDAO = {
           .select({
             appId: sql<string>`${appId}::uuid`.as("app_id"),
             position:
-              sql<number>`coalesce(max(${metricCards.position}), 0) + 1`.as(
+              sql<number>`coalesce(${max(metricCards.position)}, 0) + 1`.as(
                 "position",
               ),
             label: sql<string>`${spec.label}::text`.as("label"),
@@ -43,7 +43,7 @@ export const metricCardDAO = {
           })
           .from(metricCards)
           .where(eq(metricCards.appId, appId))
-          .having(sql`count(*) < 12`),
+          .having(lt(count(), 12)),
       )
       .returning(metricCardPublicFields)
       .then(([row]) => row),
@@ -76,27 +76,40 @@ export const metricCardDAO = {
           .where(eq(metricCards.appId, appId))
           .returning({ id: metricCards.id }),
       );
+    const defaults = db.$with("defaults").as(
+      db
+        .select({
+          card: sql`jsonb_array_elements(${JSON.stringify(
+            Object.fromEntries(
+              Object.entries(defaultMetricCards).map(([platform, cards]) => [
+                platform,
+                cards.map((card, index) => ({ ...card, position: index + 1 })),
+              ]),
+            ),
+          )}::text::jsonb -> ${apps.platform})`.as("card"),
+        })
+        .from(apps)
+        .where(eq(apps.id, appId)),
+    );
     return db
-      .with(gone)
+      .with(gone, defaults)
       .insert(metricCards)
       .select(
         db
           .select({
             appId: apps.id,
-            position: sql<number>`defaults.ordinality`.as("position"),
-            label: sql<string>`defaults.card->>'label'`.as("label"),
-            metric: sql<string>`defaults.card->>'metric'`.as("metric"),
-            dimension: sql<string | null>`defaults.card->>'dimension'`.as(
+            position: sql<number>`(${defaults.card}->>'position')::int`.as("position"),
+            label: sql<string>`${defaults.card}->>'label'`.as("label"),
+            metric: sql<string>`${defaults.card}->>'metric'`.as("metric"),
+            dimension: sql<string | null>`${defaults.card}->>'dimension'`.as(
               "dimension",
             ),
-            summary: sql<CardSummary>`defaults.card->>'summary'`.as("summary"),
-            format: sql<CardFormat>`defaults.card->>'format'`.as("format"),
-            suffix: sql<string>`defaults.card->>'suffix'`.as("suffix"),
+            summary: sql<CardSummary>`${defaults.card}->>'summary'`.as("summary"),
+            format: sql<CardFormat>`${defaults.card}->>'format'`.as("format"),
+            suffix: sql<string>`${defaults.card}->>'suffix'`.as("suffix"),
           })
           .from(apps)
-          .crossJoin(
-            sql`jsonb_array_elements(${JSON.stringify(defaultMetricCards)}::text::jsonb -> ${apps.platform}) with ordinality as defaults(card, ordinality)`,
-          )
+          .crossJoin(defaults)
           .where(eq(apps.id, appId)),
       )
       .returning(metricCardPublicFields)

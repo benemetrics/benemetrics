@@ -43,11 +43,9 @@ export const releaseEventsDAO = {
       raw(
         `WITH listed AS MATERIALIZED (
                 SELECT release,
-                       sum(event_count) AS event_count,
                        min(first_seen) AS first_seen,
                        max(last_seen) AS last_seen
                   FROM (SELECT release,
-                               uniqExact(id) AS event_count,
                                min(receivedAt) AS first_seen,
                                max(receivedAt) AS last_seen
                           FROM ${events.qualifiedName}
@@ -57,7 +55,6 @@ export const releaseEventsDAO = {
                          GROUP BY release
                         UNION ALL
                         SELECT dimension AS release,
-                               toUInt64(0) AS event_count,
                                min(receivedAt) AS first_seen,
                                max(receivedAt) AS last_seen
                           FROM ${metrics.qualifiedName}
@@ -71,7 +68,7 @@ export const releaseEventsDAO = {
                  ORDER BY first_seen DESC, release DESC
                  LIMIT {limit:UInt32})
          SELECT listed.release AS release,
-                listed.event_count AS event_count,
+                counts.event_count AS event_count,
                 listed.first_seen AS first_seen,
                 listed.last_seen AS last_seen,
                 issues.issues AS issues,
@@ -82,6 +79,12 @@ export const releaseEventsDAO = {
                 sessions.crashed_count AS crashed_count,
                 trend.trend AS trend
            FROM listed
+           LEFT JOIN (SELECT release, uniq(id) AS event_count
+                        FROM ${events.qualifiedName}
+                       WHERE projectId = {projectId:String}
+                         AND appId = {appId:String}
+                         AND release IN (SELECT release FROM listed)
+                       GROUP BY release) AS counts USING release
            LEFT JOIN (SELECT release,
                              groupArray((fingerprint, fatal, release = first_release)) AS issues,
                              arraySort(groupUniqArrayArray(environments)) AS environments,
@@ -117,7 +120,7 @@ export const releaseEventsDAO = {
            LEFT JOIN (SELECT release, groupArray((bucket_start, count)) AS trend
                         FROM (SELECT release,
                                      toString(toStartOfHour(receivedAt)) AS bucket_start,
-                                     uniqExact(id) AS count
+                                     uniq(id) AS count
                                 FROM ${events.qualifiedName}
                                WHERE projectId = {projectId:String}
                                  AND toStartOfHour(receivedAt) >= toStartOfHour(now64(3)) - INTERVAL 23 HOUR
@@ -161,7 +164,7 @@ export const releaseEventsDAO = {
               countIf(last_seen < now64(3) - INTERVAL 3 DAY) AS dead,
               sum(event_count) AS event_count
          FROM (SELECT release, sum(event_count) AS event_count, max(last_seen) AS last_seen
-                 FROM (SELECT release, uniqExact(id) AS event_count, max(receivedAt) AS last_seen
+                 FROM (SELECT release, uniq(id) AS event_count, max(receivedAt) AS last_seen
                          FROM ${events.qualifiedName}
                         WHERE projectId = {projectId:String} AND appId = {appId:String} AND release != ''
                         GROUP BY release

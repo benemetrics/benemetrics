@@ -11,8 +11,9 @@ The jobs live in Postgres, in the `jobs` table, not on NATS.
 | `project.delete`    | `{ projectId }`           | `DELETE /api/projects/:id`                               |
 | `app.delete`        | `{ appId, projectId }`    | The app delete route, and the project delete job per app |
 | `app.purge`         | `{ projectId, appId? }`   | Either delete with `purge=true`, due an hour later       |
+| `issue.suggest`     | `{ appId, issueId }`      | The suggestion route and the alert sweeper              |
 
-What each job does is in [projects.md](projects.md) and [apps.md](apps.md).
+What each job does is in [projects.md](projects.md), [apps.md](apps.md), and [AI fix suggestions](issue-ai-suggestion.md).
 
 When upgrading from the old immediate-delete schema, stop older application
 instances before starting the new version. Before applying the foreign-key
@@ -73,7 +74,8 @@ them with the undelivered notifications, and links to the Events tab.
   row.
 - Failures save their last error on the job. Admins can inspect jobs on
   their third claim or later at `GET /api/jobs` and in Settings → Jobs;
-  these jobs continue retrying until they succeed.
+  these jobs generally continue retrying until they succeed. The suggestion
+  job records a failure after three attempts and completes.
 - A job may so run more than once, or run again after a partial run: every
   job is written to be safe to repeat.
 - A job that walks rows keeps its progress in its row's `cursor`, and each

@@ -6,8 +6,8 @@ import { initClickHouse, retentionCutoff, retentionDAO } from "clickhouse";
 import { setBucketTtlWhenReady } from "./s3-ttl";
 import { join } from "node:path";
 import { renderPage } from "../frontend/server";
+import { oidcMetadata } from "./auth";
 import { startAlertSweeper } from "./alerting/sweeper";
-import { startMetricsScraper } from "./domain/prometheus";
 import { issueDAO } from "db/dao/issues";
 import { permissionRuleDAO } from "db/dao/permissions/rules";
 import { forget, keys } from "./cache";
@@ -47,11 +47,11 @@ export const app = new Elysia()
     maxAge: 0,
     directive: "no-cache",
   }))
-  .get("/", ({ request }) => renderPage(request.url))
+  .get("/", ({ request }) => renderPage(request.url, oidcMetadata))
   .get("/*", ({ request, status }) => {
     const path = new URL(request.url).pathname;
     if (path === "/api" || path.startsWith("/api/") || path.startsWith("/assets/")) return status(404, { error: "Not found" });
-    return renderPage(request.url);
+    return renderPage(request.url, oidcMetadata);
   });
 
 if (import.meta.main) {
@@ -85,7 +85,6 @@ if (import.meta.main) {
           console.error(`[s3] Failed to set the bucket lifecycle: ${error}`);
       });
     startAlertSweeper();
-    startMetricsScraper();
 
     Bun.cron(process.env.ISSUE_CLEANUP_CRON ?? "0 3 * * *", async () => {
       try {

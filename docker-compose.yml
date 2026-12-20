@@ -24,6 +24,7 @@ x-app-environment: &app-environment
   S3_REGION: us-east-1
   S3_ACCESS_KEY_ID: rustfsadmin
   S3_SECRET_ACCESS_KEY: rustfsadmin
+  INGEST_BACKLOG_MB: ${INGEST_BACKLOG_MB:-1024}
   INGEST_MAX_ENVELOPE_ITEMS: ${INGEST_MAX_ENVELOPE_ITEMS:-100}
   INGEST_MAX_REPLAY_ITEMS: ${INGEST_MAX_REPLAY_ITEMS:-500}
   INGEST_MAX_OTLP_SPANS: ${INGEST_MAX_OTLP_SPANS:-1000}
@@ -98,6 +99,7 @@ services:
     volumes:
       - clickhouse_data:/var/lib/clickhouse
       - clickhouse_logs:/var/log/clickhouse-server
+      - ./helm/benemetrics/files/clickhouse.xml:/etc/clickhouse-server/config.d/benemetrics.xml:ro
     ulimits:
       nofile:
         soft: 262144
@@ -249,6 +251,18 @@ services:
           cpus: "1.0"
           memory: 1G
 
+  consumer:
+    build:
+      context: .
+    command: ["bun", "consumer-entry.js"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      <<: *app-environment
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8081/readyz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+
 volumes:
   postgres_data:
   valkey_data:
@@ -331,6 +345,10 @@ configs:
         },
         "groups": [
           {
+            "name": "admin",
+            "attributes": { "group": ["admin"] }
+          },
+          {
             "name": "backend-team",
             "attributes": { "group": ["backend-team"] },
             "realmRoles": ["backend-team"]
@@ -350,7 +368,7 @@ configs:
             "firstName": "SSO",
             "lastName": "User",
             "credentials": [{ "type": "password", "value": "sentry", "temporary": false }],
-            "groups": ["/backend-team"]
+            "groups": ["/backend-team", "/admin"]
           }
         ],
         "clientScopes": [

@@ -39,8 +39,8 @@ resolved and it reopens if it happens again. New issues appear live.
 ### Performance
 
 Transaction timings, failure rates, web vitals and your own measurements,
-shown as metric cards you can edit per app. Backend services can also be
-scraped for Prometheus metrics, and OpenTelemetry (OTLP) traces are accepted.
+shown as metric cards you can edit per app. Services can push Prometheus
+metrics, and OpenTelemetry (OTLP) traces and metrics are accepted.
 
 ### Session replay and logs
 

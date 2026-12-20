@@ -7,8 +7,8 @@ fullnameOverride: ""
 # The image built from the repository Dockerfile.
 # The CI workflow (.github/workflows/distroless-image.yml) publishes it as
 # `ghcr.io/<owner>/<name>`:
-#   docker build -t ghcr.io/benemetrics/benemetrics:1.1.0 .
-#   docker push ghcr.io/benemetrics/benemetrics:1.1.0
+#   docker build -t ghcr.io/benemetrics/benemetrics:1.1.2 .
+#   docker push ghcr.io/benemetrics/benemetrics:1.1.2
 image:
   repository: ghcr.io/benemetrics/benemetrics
   # Defaults to the chart appVersion when empty.
@@ -266,6 +266,11 @@ config:
   # cover an image pull on a cold node.
   initRetryAttempts: 60
   initRetryDelayMs: 2000
+  # Megabytes of NATS messages each ClickHouse consumer may hold pulled but not
+  # yet inserted. A lagging ClickHouse keeps this much (2 to 3 times once
+  # parsed) in memory: lower it for a small ClickHouse, raise it for one with
+  # memory to spare.
+  ingestBacklogMb: 1024
 
 # --- The bundled services ---------------------------------------------------
 # Every dependency ships a StatefulSet, a Service and a PersistentVolumeClaim.

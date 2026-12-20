@@ -1,14 +1,39 @@
 import { db } from "db";
+import { QueryBuilder } from "drizzle-orm/pg-core";
 import {
   permissionGrantPublicFields,
   permissionGrants,
   permissionsGrantsProjects,
   type PermissionGrantInsert,
 } from "db/schema/permissions";
-import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, sql } from "drizzle-orm";
 import { activeProjects } from "db/schema/project";
 import { cursorLimit } from "../cursor";
 import { requiredRow, whereNotNull } from "db/utils";
+
+const firstLinked = new QueryBuilder()
+  .select({ id: activeProjects.id, name: activeProjects.name })
+  .from(permissionsGrantsProjects)
+  .innerJoin(activeProjects, eq(activeProjects.id, permissionsGrantsProjects.projectId))
+  .where(eq(permissionsGrantsProjects.permissionGrantId, permissionGrants.id))
+  .orderBy(permissionsGrantsProjects.projectId)
+  .limit(8)
+  .as("l");
+
+const qb = new QueryBuilder();
+
+const linkedProjects = {
+  projectCount: sql<number>`${qb
+    .select({ count: count() })
+    .from(permissionsGrantsProjects)
+    .innerJoin(activeProjects, eq(activeProjects.id, permissionsGrantsProjects.projectId))
+    .where(eq(permissionsGrantsProjects.permissionGrantId, permissionGrants.id))}`.mapWith(Number),
+  projects: sql<{ id: string; name: string }[]>`coalesce(${qb
+    .select({
+      projects: sql`jsonb_agg(jsonb_build_object('id', ${firstLinked.id}, 'name', ${firstLinked.name}) order by ${firstLinked.id})`,
+    })
+    .from(firstLinked)}, '[]'::jsonb)`,
+};
 
 export const permissionGrantDAO = {
   create: (input: PermissionGrantInsert & { projectIds?: string[] }) => {
@@ -48,9 +73,7 @@ export const permissionGrantDAO = {
    * index; the cursor is the last row's id and identity. A range of the
    * index, as for the project search (projectDAO.search). Each row carries
    * its number of links and its first 8 linked projects named, in
-   * link-index order (project id). Raw names in the subqueries: Drizzle
-   * drops table names from columns in a single-table select, which makes
-   * correlated references ambiguous.
+   * link-index order (project id).
    */
   search: (
     prefix: string,
@@ -59,18 +82,7 @@ export const permissionGrantDAO = {
     db
       .select({
         ...permissionGrantPublicFields,
-        projectCount: sql<number>`(select count(*)::int from permission_grants_projects l
-          where l.permission_grant_id = permission_grants.id and exists (select 1 from active_projects p where p.id = l.project_id))`,
-        projects: sql<{ id: string; name: string }[]>`coalesce((
-          select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
-          from (
-            select l.project_id from permission_grants_projects l
-            where l.permission_grant_id = permission_grants.id
-              and exists (select 1 from active_projects p where p.id = l.project_id)
-            order by l.project_id limit 8
-          ) l
-          join active_projects p on p.id = l.project_id
-        ), '[]'::jsonb)`,
+        ...linkedProjects,
       })
       .from(permissionGrants)
       .where(
@@ -89,18 +101,7 @@ export const permissionGrantDAO = {
     db
       .select({
         ...permissionGrantPublicFields,
-        projectCount: sql<number>`(select count(*)::int from permission_grants_projects l
-          where l.permission_grant_id = permission_grants.id and exists (select 1 from active_projects p where p.id = l.project_id))`,
-        projects: sql<{ id: string; name: string }[]>`coalesce((
-          select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
-          from (
-            select l.project_id from permission_grants_projects l
-            where l.permission_grant_id = permission_grants.id
-              and exists (select 1 from active_projects p where p.id = l.project_id)
-            order by l.project_id limit 8
-          ) l
-          join active_projects p on p.id = l.project_id
-        ), '[]'::jsonb)`,
+        ...linkedProjects,
       })
       .from(permissionGrants)
       .where(eq(permissionGrants.id, id))
@@ -155,7 +156,7 @@ export const permissionGrantDAO = {
                 permissionsGrantsProjects.permissionGrantId,
                 db.select({ id: grant.id }).from(grant),
               ),
-              sql`${permissionsGrantsProjects.projectId} = any(${sql.param(removeProjectIds)}::uuid[])`,
+              inArray(permissionsGrantsProjects.projectId, removeProjectIds),
             ),
           ),
       );

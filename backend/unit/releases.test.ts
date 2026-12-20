@@ -9,6 +9,7 @@ import { scopeDAO } from "db/dao/permissions/scope";
 import { releaseEventsDAO } from "clickhouse";
 import type { ReleaseData } from "clickhouse/dao/releases";
 import { summarizeReleases } from "../domain/releases";
+import * as cache from "../cache";
 import { call, signIn } from "./helpers";
 
 const appId = "0190f5a0-0000-7000-8000-00000000000a";
@@ -70,6 +71,22 @@ describe("release route", () => {
         ({ newIssueCount }) => newIssueCount,
       ),
     ).toEqual([1, 1]);
+  });
+
+  it("caches the crash-free figures and release totals per app", async () => {
+    signIn();
+    spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable: false });
+    spyOn(releaseEventsDAO, "crashFree").mockResolvedValue({ sessionCount: 4, crashedSessionCount: 1 });
+    spyOn(releaseEventsDAO, "totals").mockResolvedValue({ active: 1, dead: 2, eventCount: 3 });
+    const cached = spyOn(cache, "cached");
+    cached.mockClear();
+
+    expect(await (await call("GET", `/api/apps/${appId}/crash-free`)).json()).toEqual({ sessionCount: 4, crashedSessionCount: 1 });
+    expect(await (await call("GET", `/api/apps/${appId}/releases/totals`)).json()).toEqual({ active: 1, dead: 2, eventCount: 3 });
+    expect(cached.mock.calls.filter(([root]) => root.startsWith("releases:")).map(([root, loads]) => [root, Object.keys(loads)])).toEqual([
+      [`releases:${projectId}:${appId}`, ["crashFree"]],
+      [`releases:${projectId}:${appId}`, ["totals"]],
+    ]);
   });
 
   it("404s an app out of scope, such as a deleted one", async () => {

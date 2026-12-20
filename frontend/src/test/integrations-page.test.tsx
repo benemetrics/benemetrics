@@ -48,6 +48,7 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
     if (method === "DELETE") return refuseAlertDelete ?? Response.json(null);
     return Response.json(alertRow);
   }
+  if (path === "/api/settings/ai") return Response.json({ baseUrl: "", model: "", keyConfigured: false });
   if (/\/jira\/check$/.test(path)) return refuseCheck ?? Response.json(null);
   if (method === "GET") return Response.json(rows);
   if (method === "DELETE") {
@@ -156,6 +157,16 @@ const fillJira = async () => {
   fireEvent.change(screen.getByLabelText("Account email"), { target: { value: "ops@acme.com" } });
   fireEvent.change(screen.getByLabelText("API token"), { target: { value: "jira-token" } });
 };
+
+it("gives the alert connections heading an icon like the issue tracker's", async () => {
+  show();
+  const issueTracker = (await screen.findByRole("heading", { name: "Issue tracker" })).parentElement!;
+  const alerts = screen.getByRole("heading", { name: "Alert connections" }).parentElement!;
+  expect(issueTracker.querySelector("svg")).toBeTruthy();
+  expect(alerts.querySelector("svg")?.getAttribute("class")).toBe(
+    issueTracker.querySelector("svg")?.getAttribute("class")?.replace("lucide-plug", "lucide-bell-ring"),
+  );
+});
 
 it("offers Linear and Jira, and marks the connected one", async () => {
   rows = [row];

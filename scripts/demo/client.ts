@@ -24,7 +24,7 @@ const demoApps: { name: string; platform: Platform }[] = [
 async function signIn(base: string, username: string, password: string): Promise<string> {
   const page = await (await fetch(base)).text();
   const meta = (name: string) => page.match(new RegExp(`name="${name}" content="([^"]*)"`))?.[1];
-  const issuer = meta("OIDC_ISSUER");
+  const issuer = (JSON.parse(meta("OIDC_METADATA")?.replaceAll("&quot;", '"') ?? "{}") as { issuer?: string }).issuer;
   const clientId = meta("OIDC_CLIENT_ID");
   if (!issuer || !clientId) throw new Error(`${base} advertises no OIDC provider`);
   const config = (await (await fetch(`${issuer}/.well-known/openid-configuration`)).json()) as {
@@ -112,7 +112,7 @@ export async function uploadSourceMaps(base: string, api: Api, app: DemoApp & { 
   }
 }
 
-export async function ensureDemo(api: Api, metricsUrl: string) {
+export async function ensureDemo(api: Api) {
   const projects = await api<{ id: string; name: string }[]>("GET", "/api/projects?limit=100");
   const project =
     projects.find(({ name }) => name === "Demo Shop") ??
@@ -137,23 +137,20 @@ export async function ensureDemo(api: Api, metricsUrl: string) {
   }
   const service = apps.find(({ platform }) => platform === "service")!;
   await api("PUT", `/api/apps/${service.id}/log-config`, logConfig);
-  await api("PUT", `/api/apps/${service.id}/scrape-config`, {
-    url: metricsUrl,
-    frequency: 60,
-    prefixes: ["demo_"],
-  });
   return { projectId: project.id, apps };
 }
 
 export async function send(
   base: string,
   app: DemoApp,
-  body: { items: { type: string; payload: unknown }[] } | { lines: string[] },
+  body: { items: { type: string; payload: unknown }[] } | { lines: string[] } | { metrics: string },
 ) {
   const [path, text] =
     "items" in body
       ? ["envelope/", envelope(body.items)]
-      : ["logs", body.lines.join("\n")];
+      : "lines" in body
+        ? ["logs", body.lines.join("\n")]
+        : ["metrics", body.metrics];
   const response = await fetch(`${base}/api/1/${path}`, {
     method: "POST",
     headers: {

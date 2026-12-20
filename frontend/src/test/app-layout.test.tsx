@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "bun:test";
+import { afterEach, expect, it, spyOn } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
@@ -16,7 +16,6 @@ const app = (id: string) => ({
   platform: "frontend",
   publicKey: "k",
   logConfig: null,
-  scrapeConfig: null,
   updatedAt: new Date().toISOString(),
 });
 
@@ -24,19 +23,8 @@ const routes: Record<string, unknown> = {
   "GET /api/projects/p": { id: "p", name: "project" },
   "GET /api/apps/a1": app("a1"),
   "GET /api/apps/a2": app("a2"),
-  "GET /api/apps/a1/source-map-token": {
-    id: "t",
-    appId: "a1",
-    tokenPrefix: "smt_1234",
-    lastUsedAt: null,
-  },
-  "GET /api/apps/a2/source-map-token": {
-    id: "t",
-    appId: "a2",
-    tokenPrefix: "smt_5678",
-    lastUsedAt: null,
-  },
-  "POST /api/apps/a1/source-map-token/rotate": { token: "smt_secret_of_a1" },
+  "GET /api/apps/a1/query-key": { tokenPrefix: "bmq_1234", lastUsedAt: null },
+  "GET /api/apps/s1/query-key": { tokenPrefix: "bmq_5678", lastUsedAt: null },
 };
 
 const requested: string[] = [];
@@ -47,26 +35,24 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
 
 afterEach(cleanup);
 
-it("does not show an app's freshly rotated token on another app", async () => {
+it("keeps the API key off the app page and puts an API tab there for admins", async () => {
   signIn(["admin"]);
   const router = createMemoryRouter(
     [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
     { initialEntries: ["/projects/p/apps/a1"] },
   );
   render(<RouterProvider router={router} />);
+  await screen.findByRole("heading", { name: "app a1" });
 
-  fireEvent.click(await screen.findByLabelText("Rotate source map token"));
-  fireEvent.click(await screen.findByRole("button", { name: "Rotate token" }));
-  expect(await screen.findByText("smt_secret_of_a1")).toBeTruthy();
-
-  await act(() => router.navigate("/projects/p/apps/a2"));
-  await screen.findByText("smt_5678…");
-  expect(screen.queryByText("smt_secret_of_a1")).toBeNull();
+  expect(screen.getByRole("link", { name: "API" }).getAttribute("href")).toBe(
+    "/projects/p/apps/a1/api",
+  );
+  expect(screen.queryByText("API key")).toBeNull();
+  expect(screen.queryByText("bmq_1234…")).toBeNull();
 });
 
 it("redirects a tab the app's platform lacks to the app's issues", async () => {
   routes["GET /api/apps/s1"] = { ...app("s1"), platform: "service" };
-  routes["GET /api/apps/s1/source-map-token"] = null;
   const page = (name: string) => <p>{name} page</p>;
   const router = createMemoryRouter(
     [
@@ -101,7 +87,6 @@ it("redirects a tab the app's platform lacks to the app's issues", async () => {
 it("shows the app's write actions only with write access to its project", async () => {
   routes["GET /api/projects/w"] = { id: "w", name: "writable", canWrite: true };
   routes["GET /api/apps/w1"] = { ...app("w1"), projectId: "w" };
-  routes["GET /api/apps/w1/source-map-token"] = null;
   const writeButtons = () =>
     ["Edit app", "Delete app", "Rotate DSN public key"].map(
       (label) => screen.queryByLabelText(label) !== null,
@@ -119,8 +104,8 @@ it("shows the app's write actions only with write access to its project", async 
   expect(writeButtons()).toEqual([true, true, true]);
 });
 
-it("skips the source map token for non-admins", async () => {
-  signIn(["dev"]);
+it("leaves the source map token to the Settings tab: the layout neither shows nor loads it", async () => {
+  signIn(["admin"]);
   requested.length = 0;
   const router = createMemoryRouter(
     [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
@@ -129,7 +114,43 @@ it("skips the source map token for non-admins", async () => {
   render(<RouterProvider router={router} />);
   await screen.findByRole("heading", { name: "app a1" });
   expect(screen.queryByText("Source map token")).toBeNull();
-  expect(requested).not.toContain("/api/apps/a1/source-map-token");
+  expect(requested.some((path) => path.includes("source-map-token"))).toBe(false);
+  expect(screen.getByRole("link", { name: "Settings" }).getAttribute("href")).toBe(
+    "/projects/p/apps/a1/settings",
+  );
+});
+
+it("gives the API tab to admins of any app and sends everyone else to the issues", async () => {
+  routes["GET /api/apps/s1"] = { ...app("s1"), platform: "service" };
+  const open = (path: string) => {
+    const router = createMemoryRouter(
+      [
+        {
+          path: "/projects/:projectId/apps/:appId",
+          element: <AppLayout />,
+          children: [
+            { index: true, element: <p>issues page</p> },
+            { path: "api", element: <p>api page</p> },
+          ],
+        },
+      ],
+      { initialEntries: [path] },
+    );
+    render(<RouterProvider router={router} />);
+    return router;
+  };
+
+  signIn(["admin"]);
+  open("/projects/p/apps/s1/api");
+  expect(await screen.findByText("api page")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "API" })).toBeTruthy();
+  cleanup();
+
+  signIn(["dev"]);
+  const router = open("/projects/p/apps/a1/api");
+  await screen.findByText("issues page");
+  expect(router.state.location.pathname).toBe("/projects/p/apps/a1");
+  expect(screen.queryByRole("link", { name: "API" })).toBeNull();
 });
 
 it("keeps a late rotate-key response off the app navigated to", async () => {
@@ -191,4 +212,58 @@ it("hands the project it already loaded to the project page through the breadcru
   fireEvent.click(await screen.findByRole("link", { name: "project" }));
   await screen.findByText("project page");
   expect(router.state.location.state).toEqual(routes["GET /api/projects/p"]);
+});
+
+it("switches an SDK app's ingest line between the Sentry DSN and the OpenTelemetry URL", async () => {
+  const router = createMemoryRouter(
+    [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
+    { initialEntries: ["/projects/p/apps/a1"] },
+  );
+  render(<RouterProvider router={router} />);
+  await screen.findByRole("heading", { name: "app a1" });
+  expect(screen.getByLabelText("Copy DSN").textContent).toContain("http://k@localhost/1");
+
+  fireEvent.click(screen.getByRole("tab", { name: "OpenTelemetry" }));
+  expect(screen.getByLabelText("Copy OTLP traces URL").textContent).toContain(
+    "http://localhost/api/1/otlp/v1/traces?sentry_key=k",
+  );
+  expect(screen.getByLabelText("Copy OTLP metrics URL").textContent).toContain(
+    "http://localhost/api/1/otlp/v1/metrics?sentry_key=k",
+  );
+  expect(screen.queryByLabelText("Copy DSN")).toBeNull();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Sentry DSN" }));
+  expect(screen.getByLabelText("Copy DSN")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("tab", { name: "OpenTelemetry" }));
+  await act(() => router.navigate("/projects/p/apps/a2"));
+  await screen.findByRole("heading", { name: "app a2" });
+  expect(screen.getByLabelText("Copy DSN")).toBeTruthy();
+});
+
+it("shows a service app the three OpenTelemetry URLs, without tabs or a log URL", async () => {
+  routes["GET /api/apps/s1"] = { ...app("s1"), platform: "service" };
+  const router = createMemoryRouter(
+    [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
+    { initialEntries: ["/projects/p/apps/s1"] },
+  );
+  render(<RouterProvider router={router} />);
+  await screen.findByRole("heading", { name: "app s1" });
+  expect(screen.queryByRole("tab")).toBeNull();
+  expect(screen.queryByLabelText("Copy Log ingest URL")).toBeNull();
+  for (const signal of ["traces", "metrics", "logs"])
+    expect(screen.getByLabelText(`Copy OTLP ${signal} URL`).textContent).toContain(
+      `http://localhost/api/1/otlp/v1/${signal}?sentry_key=k`,
+    );
+});
+
+it("gives an SDK app no OTLP logs URL", async () => {
+  const router = createMemoryRouter(
+    [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
+    { initialEntries: ["/projects/p/apps/a1"] },
+  );
+  render(<RouterProvider router={router} />);
+  await screen.findByRole("heading", { name: "app a1" });
+  fireEvent.click(screen.getByRole("tab", { name: "OpenTelemetry" }));
+  expect(screen.queryByLabelText("Copy OTLP logs URL")).toBeNull();
 });

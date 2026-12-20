@@ -6,10 +6,9 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useCurrentUser } from "@/lib/oidc";
-import { appDsn } from "@/lib/api";
+import { appDsn, appOtlpUrl } from "@/lib/api";
 import { call, client } from "@/lib/client";
 import { appTabs, dsnLabel, visibleAppTabs } from "@/lib/app-tabs";
-import { timeAgoReal } from "@/lib/time";
 import {
   useAppDetail,
   type AppOutlet,
@@ -56,10 +55,10 @@ export default function AppLayout() {
     reload,
     mutate,
   } = useAppDetail(params.projectId, params.appId);
-  const [action, setAction] = useState<"rotate" | "delete" | "token" | null>(null);
+  const [action, setAction] = useState<"rotate" | "delete" | null>(null);
   const [editing, setEditing] = useState(false);
   const [purge, setPurge] = useState(false);
-  const [revealed, setRevealed] = useState<{ appId: string; token: string } | null>(null);
+  const [otlpAppId, setOtlpAppId] = useState<string | null>(null);
   // Service apps send no sessions.
   const { data: sessions } = useCrashFree(
     params.appId,
@@ -96,16 +95,16 @@ export default function AppLayout() {
             <Pill>{known.platform}</Pill>
           </div>
         </div>
-        <AppTabs tabs={visibleAppTabs(known)} state={known} />
+        <AppTabs tabs={visibleAppTabs(known, user.isAdmin)} state={known} />
         <Pending loading error={null} />
       </div>
     );
   }
 
-  const { project, app, sourceMapToken } = detail;
+  const { project, app } = detail;
   const mutateApp: typeof mutate = (update) => mutate((d) => (d.app.id === app.id ? update(d) : d));
   const canWrite = project.canWrite ?? false;
-  const tabs = visibleAppTabs(app);
+  const tabs = visibleAppTabs(app, user.isAdmin);
   if (
     appTabs.some(
       (tab) =>
@@ -114,26 +113,16 @@ export default function AppLayout() {
   ) {
     return <Navigate replace to={buildHref("/projects/$projectId/apps/$appId", params)} />;
   }
-  const revealedToken = revealed?.appId === app.id ? revealed.token : null;
   const appSessions = sessions?.appId === app.id ? sessions : null;
-  const dsn = appDsn(app);
-  const ingestLabel = dsnLabel(app);
-
-  const rotateToken = async () => {
-    try {
-      const rotated = await call(
-        client.api.apps({ appId: app.id })["source-map-token"].rotate.post(),
-      );
-      setRevealed({ appId: app.id, token: rotated.token });
-      mutateApp((d) => ({
-        ...d,
-        sourceMapToken: { tokenPrefix: rotated.tokenPrefix, lastUsedAt: rotated.lastUsedAt },
-      }));
-      toast.success("Source map token rotated");
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : "Could not rotate token");
-    }
-  };
+  const service = app.platform === "service";
+  const shownOtlp = service || otlpAppId === app.id;
+  const keyLabel = dsnLabel(app);
+  const rotation = service ? keyLabel : `${keyLabel} public key`;
+  const ingestLines = shownOtlp
+    ? (service ? (["traces", "metrics", "logs"] as const) : (["traces", "metrics"] as const)).map(
+        (signal) => [`OTLP ${signal} URL`, appOtlpUrl(app, signal)],
+      )
+    : [[keyLabel, appDsn(app)]];
 
   return (
     <div className="min-w-0 space-y-5">
@@ -179,27 +168,51 @@ export default function AppLayout() {
             </Pill>
           )}
         </div>
-        <div className="mt-2 grid max-w-3xl grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
-          <Btn
-            onClick={() => copyToClipboard(dsn, ingestLabel)}
-            className="min-w-0 bg-code px-2 py-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
-            title={`Copy ${ingestLabel}`}
-            aria-label={`Copy ${ingestLabel}`}
+        {!service && (
+          <div role="tablist" className="mt-2 flex gap-1 font-mono text-[11px]">
+            {[
+              ["Sentry DSN", false],
+              ["OpenTelemetry", true],
+            ].map(([label, value]) => (
+              <button
+                key={String(label)}
+                type="button"
+                role="tab"
+                aria-selected={shownOtlp === value}
+                onClick={() => setOtlpAppId(value ? app.id : null)}
+                className={`rounded-sm px-2 py-0.5 ${shownOtlp === value ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        {ingestLines.map(([label, url], index) => (
+          <div
+            key={label}
+            className="mt-1 grid max-w-3xl grid-cols-[minmax(0,1fr)_auto] items-center gap-2"
           >
-            <span className="text-primary">{ingestLabel}</span>
-            <span className="min-w-0 flex-1 truncate">{dsn}</span>
-            <Copy className="h-3 w-3 shrink-0" />
-          </Btn>
-          {canWrite && (
             <Btn
-              title={`Rotate ${ingestLabel} public key`}
-              aria-label={`Rotate ${ingestLabel} public key`}
-              onClick={() => setAction("rotate")}
+              onClick={() => copyToClipboard(url!, label!)}
+              className="min-w-0 bg-code px-2 py-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
+              title={`Copy ${label}`}
+              aria-label={`Copy ${label}`}
             >
-              <RotateCw className="h-4 w-4" />
+              <span className="text-primary">{label}</span>
+              <span className="min-w-0 flex-1 truncate">{url}</span>
+              <Copy className="h-3 w-3 shrink-0" />
             </Btn>
-          )}
-        </div>
+            {canWrite && index === 0 && (
+              <Btn
+                title={`Rotate ${rotation}`}
+                aria-label={`Rotate ${rotation}`}
+                onClick={() => setAction("rotate")}
+              >
+                <RotateCw className="h-4 w-4" />
+              </Btn>
+            )}
+          </div>
+        ))}
       </div>
 
       {editing && (
@@ -221,58 +234,6 @@ export default function AppLayout() {
         />
       )}
 
-      {["frontend", "backend", "mobile"].includes(app.platform) && user.isAdmin && (
-        <div className="panel flex flex-wrap items-center gap-3 p-3 text-xs">
-          <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
-            <div className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-              Source map token
-            </div>
-            <div className="mt-0.5 text-muted-foreground">
-              Used by build scripts to upload source maps.
-            </div>
-          </div>
-          {sourceMapToken ? (
-            <>
-              <code className="rounded-sm border bg-code px-2 py-1 font-mono">
-                {sourceMapToken.tokenPrefix}…
-              </code>
-              <span className="text-muted-foreground">
-                last used {timeAgoReal(sourceMapToken.lastUsedAt)}
-              </span>
-              <Btn
-                title="Rotate source map token"
-                aria-label="Rotate source map token"
-                onClick={() => setAction("token")}
-              >
-                <RotateCw className="h-4 w-4" />
-              </Btn>
-            </>
-          ) : (
-            <>
-              <span className="text-muted-foreground">No token yet</span>
-              <Btn variant="primary" onClick={rotateToken}>
-                Create token
-              </Btn>
-            </>
-          )}
-          {revealedToken && (
-            <div className="w-full space-y-2 rounded-md border border-warning/40 bg-warning/5 p-3">
-              <p className="text-warning">Copy now — this token is shown only once.</p>
-              <code className="block break-all rounded-sm bg-code px-2 py-1.5 font-mono">
-                {revealedToken}
-              </code>
-              <div className="flex gap-2">
-                <Btn onClick={() => copyToClipboard(revealedToken, "Source map token")}>
-                  <Copy className="h-4 w-4" />
-                  Copy token
-                </Btn>
-                <Btn onClick={() => setRevealed(null)}>Done</Btn>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
       <AppTabs tabs={tabs} />
       <Outlet
         key={app.id}
@@ -286,28 +247,17 @@ export default function AppLayout() {
         }
       />
       <ConfirmAction
-        open={action === "token"}
-        onClose={() => setAction(null)}
-        title="Rotate source map token?"
-        description="Replace the token and reveal the new value once. Update upload scripts after rotation."
-        label="Rotate token"
-        onConfirm={() => {
-          setAction(null);
-          void rotateToken();
-        }}
-      />
-      <ConfirmAction
         open={action === "rotate"}
         onClose={() => setAction(null)}
-        title={`Rotate ${ingestLabel} public key?`}
-        description={`Replace the public key. Update your app's ${ingestLabel} after rotation.`}
+        title={`Rotate ${rotation}?`}
+        description={`Replace the public key. Update your app's ${keyLabel} after rotation.`}
         label="Rotate key"
         onConfirm={async () => {
           setAction(null);
           try {
             const rotated = await call(client.api.apps({ appId: app.id })["rotate-key"].post());
             mutateApp((d) => ({ ...d, app: { ...d.app, ...rotated } }));
-            toast.success(`${ingestLabel} public key rotated`);
+            toast.success(`${rotation} rotated`);
           } catch (cause) {
             toast.error(cause instanceof Error ? cause.message : "Could not rotate the key");
           }

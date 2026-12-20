@@ -25,12 +25,6 @@ const issueOf = (appId: string, fingerprint = crypto.randomUUID()) =>
     receivedAt: new Date().toISOString(),
   });
 
-const scrape = {
-  url: "http://metrics.local/metrics",
-  frequency: 60,
-  prefixes: [],
-};
-
 const logConfig = {
   format: "json" as const,
   regex: "",
@@ -97,6 +91,18 @@ describe("appDAO", () => {
     ).toMatchObject({ allowedOrigins: [] });
   });
 
+  it("saves the repository on the app, updates it apart from the other fields, and clears it", async () => {
+    const app = await appOf(await projectId(), "backend");
+    expect(await appDAO.findById(app.id)).toMatchObject({ repoUrl: null, repoBranch: null });
+    const repo = { repoUrl: "https://github.com/acme/shop", repoBranch: "develop" };
+    expect(await appDAO.update(app.id, repo)).toMatchObject(repo);
+    expect(await appDAO.update(app.id, repo)).toMatchObject(repo);
+    expect(await appDAO.update(app.id, { name: "renamed" })).toMatchObject({ name: "renamed", ...repo });
+    expect(await appDAO.findById(app.id)).toMatchObject(repo);
+    expect(await appDAO.update(app.id, { repoBranch: null })).toMatchObject({ repoUrl: repo.repoUrl, repoBranch: null });
+    expect(await appDAO.update(crypto.randomUUID(), repo)).toBeUndefined();
+  });
+
   it("rejects an app whose project does not exist", async () => {
     await expect(db.insert(apps).values({ projectId: crypto.randomUUID(), name: "orphan", platform: "service" }).execute()).rejects.toThrow();
   });
@@ -138,7 +144,6 @@ describe("appDAO", () => {
     expect(await appDAO.findById(app.id)).toMatchObject({
       ...app,
       logConfig: null,
-      scrapeConfig: null,
     });
     expect(await appDAO.update(app.id, { name: "b" })).toMatchObject({
       name: "b",
@@ -409,13 +414,12 @@ describe("appServiceDAO", () => {
       connection.release();
     }
   });
-  it("keeps log and scrape setups to service apps", async () => {
+  it("keeps log setups to service apps", async () => {
     const project = await projectId();
     const service = await appOf(project);
     const saved = await appServiceDAO.set(service.id, { logConfig });
     expect(saved).toMatchObject({
       logConfig,
-      scrapeConfig: null,
       publicKey: service.publicKey,
     });
     expect(await appDAO.findByPublicKey(service.publicKey)).toMatchObject({
@@ -427,53 +431,6 @@ describe("appServiceDAO", () => {
     await expect(
       appServiceDAO.set(crypto.randomUUID(), { logConfig }),
     ).rejects.toThrow();
-  });
-
-  it("clears a scrape target, and nothing on an app without one", async () => {
-    const project = await projectId();
-    const app = await appOf(project);
-    await appServiceDAO.set(app.id, {
-      scrapeConfig: {
-        url: "http://metrics.local/metrics",
-        frequency: 60,
-        prefixes: [],
-      },
-    });
-    await appServiceDAO.clearScrapeConfig(app.id);
-    expect(await appDAO.findById(app.id)).toMatchObject({
-      logConfig: null,
-      scrapeConfig: null,
-    });
-    await appServiceDAO.clearScrapeConfig((await appOf(project, "backend")).id);
-  });
-
-  it("claims due scrapes 200 at a time, never a deleted project's", async () => {
-    const project = await projectId();
-    const targets = await db
-      .insert(apps)
-      .values(
-        Array.from({ length: 201 }, (_, i) => ({
-          projectId: project,
-          name: `s${i}`,
-          platform: "service" as const,
-        })),
-      )
-      .returning({ id: apps.id });
-    for (const { id } of targets)
-      await appServiceDAO.set(id, { scrapeConfig: scrape });
-    const gone = await projectId();
-    await appServiceDAO.set((await appOf(gone)).id, { scrapeConfig: scrape });
-    await projectDAO.delete(gone);
-
-    const first = await appServiceDAO.claimDueScrapes();
-    expect(first).toHaveLength(200);
-    expect(first[0]).toMatchObject({ projectId: project, config: scrape });
-    const second = await appServiceDAO.claimDueScrapes();
-    expect([...first, ...second].map(({ id }) => id).sort()).toEqual(
-      targets.map(({ id }) => id).sort(),
-    );
-    // Claimed: not due again until their frequency passes.
-    expect(await appServiceDAO.claimDueScrapes()).toEqual([]);
   });
 });
 
@@ -595,6 +552,18 @@ describe("sourceMapDAO", () => {
     expect(await sourceMapDAO.find(app.id, "1", [], ["a.js"])).toEqual([]);
   });
 
+  it("stores sources_checksum, returns it from find, and a re-upload without sources clears it", async () => {
+    const app = await appOf(await projectId(), "frontend");
+    await appSdkDAO.rotateToken(app.id);
+    const map = { release: "1", dist: null, filename: "a.js.map", debugId: null, checksum: "c" };
+    await sourceMapDAO.create(app.id, [{ ...map, sourcesChecksum: "s1" }]);
+    expect((await sourceMapDAO.find(app.id, "1", [], ["a.js"]))[0]!.sourcesChecksum).toBe("s1");
+    await sourceMapDAO.create(app.id, [{ ...map, sourcesChecksum: "s2" }]);
+    expect((await sourceMapDAO.find(app.id, "1", [], ["a.js"]))[0]!.sourcesChecksum).toBe("s2");
+    await sourceMapDAO.create(app.id, [map]);
+    expect((await sourceMapDAO.find(app.id, "1", [], ["a.js"]))[0]!.sourcesChecksum).toBeNull();
+  });
+
   it("deletes an app's maps 1000 at a time", async () => {
     const app = await appOf(await projectId(), "frontend");
     await appSdkDAO.rotateToken(app.id);
@@ -612,6 +581,22 @@ describe("sourceMapDAO", () => {
     expect(await sourceMapDAO.deleteByApp(app.id)).toHaveLength(1000);
     expect(await sourceMapDAO.deleteByApp(app.id)).toHaveLength(1);
     expect(await sourceMapDAO.deleteByApp(app.id)).toHaveLength(0);
+  });
+
+  it("stores a bundle with more maps than Postgres has bind parameters in one statement", async () => {
+    const app = await appOf(await projectId(), "frontend");
+    await appSdkDAO.rotateToken(app.id);
+    const rows = await sourceMapDAO.create(
+      app.id,
+      Array.from({ length: 70_000 }, (_, i) => ({
+        release: "big",
+        dist: null,
+        filename: `${i}.js.map`,
+        debugId: null,
+        checksum: "c",
+      })),
+    );
+    expect(rows).toHaveLength(70_000);
   });
 
   it("moves a re-uploaded map to its new debug ID", async () => {

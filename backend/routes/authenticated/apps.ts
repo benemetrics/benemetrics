@@ -13,9 +13,8 @@ import { chLimit } from "clickhouse/cursor";
 import { summarizeReleases } from "../../domain/releases";
 import { replayObjectPrefix } from "../../domain/ingest";
 import { objectStore } from "../../object-store";
-import { isDisallowedLiteral } from "../../domain/egress";
 import { checkLogRegex } from "shared/log-pipeline";
-import { forget, keys } from "../../cache";
+import { cached, forget, keys } from "../../cache";
 import { isMutation } from "../../auth";
 import {
   displayName,
@@ -23,13 +22,14 @@ import {
   cursorQuery,
   idCursorQuery,
 } from "../../domain/route-schemas";
-import { aiConfigSchema, allowedOriginsSchema, logConfigSchema, scrapeConfigSchema } from "shared/apps";
+import { aiConfigSchema, allowedOriginsSchema, logConfigSchema } from "shared/apps";
 import { live, TOPICS } from "../../nats";
 import type { Authenticated } from ".";
 import { issueRoutes } from "./issues";
 import { metricsRoutes } from "./metrics";
 import { metricCardRoutes } from "./metric-cards";
 import { llmRoutes } from "./llm";
+import { aiSettingsRoutes } from "./ai-settings";
 
 const URL_TTL_SECONDS = 900;
 
@@ -56,10 +56,68 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
       return status(403, { error: "Write access required" });
     return { app };
   })
-  .use(issueRoutes)
   .use(metricsRoutes)
+  .get(
+    "/measurements",
+    ({ app, query: { q, ...page } }) =>
+      metricsDAO.listMeasurements({
+        ...page,
+        prefix: q,
+        projectId: app.projectId,
+        appId: app.id,
+      }),
+    {
+      query: arktype({
+        "q?": "string <= 200",
+        "cursor?": "string",
+        "limit?": "string.integer.parse",
+      }),
+    },
+  )
+  .get("/releases", async ({ app, query }) => {
+    let after: { firstSeen: string; version: string } | undefined;
+    if (query.cursor) {
+      try {
+        const value = JSON.parse(Buffer.from(query.cursor, "base64url").toString("utf8"));
+        if (
+          typeof value.firstSeen !== "string" ||
+          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value.firstSeen) ||
+          !Number.isFinite(Date.parse(value.firstSeen)) ||
+          typeof value.version !== "string" ||
+          value.version.length < 1 || value.version.length > 200
+        ) throw new Error("invalid cursor");
+        after = value;
+      } catch {
+        return status(400, { error: "Invalid release cursor" });
+      }
+    }
+    const limit = chLimit(query.limit);
+    const rows = await releaseEventsDAO.list(app.projectId, app.id, { limit, after });
+    const releases = rows.slice(0, limit);
+    const data = summarizeReleases(releases, await issueDAO.findReleaseStates(app.id, [
+      ...new Set(releases.flatMap((release) => release.issues.map((issue) => issue.fingerprint))),
+    ]));
+    const last = data.at(-1);
+    return {
+      data,
+      nextCursor: rows.length > limit && last
+        ? Buffer.from(JSON.stringify({ firstSeen: last.firstSeen, version: last.version })).toString("base64url")
+        : null,
+    };
+  }, { query: cursorQuery })
+  .get("/releases/totals", async ({ app }) =>
+    (await cached(keys.releases(app.projectId, app.id), { totals: () => releaseEventsDAO.totals(app.projectId, app.id) })).totals,
+  )
+  .get("/crash-free", async ({ app }) =>
+    (await cached(keys.releases(app.projectId, app.id), { crashFree: () => releaseEventsDAO.crashFree(app.projectId, app.id) })).crashFree,
+  )
+  .onBeforeHandle(({ keyed }) => {
+    if (keyed) return status(403, { error: "Forbidden" });
+  })
+  .use(issueRoutes)
   .use(metricCardRoutes)
   .use(llmRoutes)
+  .use(aiSettingsRoutes)
   .get(
     "/",
     async ({ app }) => (await appDAO.findById(app.id)) ?? status(404, ""),
@@ -132,58 +190,6 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
     },
     { params: ruleParams },
   )
-  .get(
-    "/measurements",
-    ({ app, query: { q, ...page } }) =>
-      metricsDAO.listMeasurements({
-        ...page,
-        prefix: q,
-        projectId: app.projectId,
-        appId: app.id,
-      }),
-    {
-      query: arktype({
-        "q?": "string <= 200",
-        "cursor?": "string",
-        "limit?": "string.integer.parse",
-      }),
-    },
-  )
-  .get("/releases", async ({ app, query }) => {
-    let after: { firstSeen: string; version: string } | undefined;
-    if (query.cursor) {
-      try {
-        const value = JSON.parse(Buffer.from(query.cursor, "base64url").toString("utf8"));
-        if (
-          typeof value.firstSeen !== "string" ||
-          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value.firstSeen) ||
-          !Number.isFinite(Date.parse(value.firstSeen)) ||
-          typeof value.version !== "string" ||
-          value.version.length < 1 || value.version.length > 200
-        ) throw new Error("invalid cursor");
-        after = value;
-      } catch {
-        return status(400, { error: "Invalid release cursor" });
-      }
-    }
-    const limit = chLimit(query.limit);
-    const rows = await releaseEventsDAO.list(app.projectId, app.id, { limit, after });
-    const releases = rows.slice(0, limit);
-    const data = summarizeReleases(releases, await issueDAO.findReleaseStates(app.id, [
-      ...new Set(releases.flatMap((release) => release.issues.map((issue) => issue.fingerprint))),
-    ]));
-    const last = data.at(-1);
-    return {
-      data,
-      nextCursor: rows.length > limit && last
-        ? Buffer.from(JSON.stringify({ firstSeen: last.firstSeen, version: last.version })).toString("base64url")
-        : null,
-    };
-  }, { query: cursorQuery })
-  .get("/releases/totals", ({ app }) => releaseEventsDAO.totals(app.projectId, app.id))
-  .get("/crash-free", ({ app }) =>
-    releaseEventsDAO.crashFree(app.projectId, app.id),
-  )
   .post("/rotate-key", async ({ app }) => {
     const rotated = await appDAO.rotatePublicKey(app.id);
     if (!rotated) return status(404, "");
@@ -219,24 +225,6 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
     },
     { body: aiConfigSchema },
   )
-  .put(
-    "/scrape-config",
-    async ({ app, body: scrapeConfig }) => {
-      if (isDisallowedLiteral(scrapeConfig.url))
-        return status(400, {
-          error: "Scrape URLs must not target disallowed addresses",
-        });
-      const { publicKey: _, ...saved } = await appServiceDAO.set(app.id, {
-        scrapeConfig,
-        scrapedAt: null,
-      });
-      return saved;
-    },
-    { body: scrapeConfigSchema },
-  )
-  .delete("/scrape-config", async ({ app }) => {
-    await appServiceDAO.clearScrapeConfig(app.id);
-  })
   .get(
     "/events",
     async ({ app, query: { cursor, before, ...query } }) => {
@@ -276,7 +264,7 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
     async function* ({ app, query: { since }, request, server, set }) {
       set.headers["content-type"] = "application/x-ndjson";
       server?.timeout(request, 0);
-      yield* live(`${TOPICS.LIVE}.events.${app.id}`, since);
+      yield* live(`${TOPICS.LIVE}.events.${app.id}`, since, request.signal);
     },
     { query: arktype({ "since?": "string.date.iso" }) },
   )

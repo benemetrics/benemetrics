@@ -8,6 +8,7 @@
 import { describe, it, expect } from "bun:test";
 import { applyIngestedEvent } from "../issues/tracking";
 import { dispatchIngestedEvent } from "../domain/ingest";
+import { live as liveStream, manager, TOPICS } from "../nats";
 import type { IssueDigest } from "../domain/issue-digest";
 import {
   ADMIN_HEADERS,
@@ -84,6 +85,25 @@ describe("Hop 5: live views", () => {
       },
     ]);
     expect(line.regressions).toEqual([]);
+  });
+
+  it("frees its consumer when the client leaves", async () => {
+    const app = await startTestApp();
+    const consumers = async () =>
+      (await manager.streams.info("LIVE")).state.consumer_count;
+    const before = await consumers();
+    const controller = new AbortController();
+    const stream = liveStream(
+      `${TOPICS.LIVE}.events.${app.appId}`,
+      new Date().toISOString(),
+      controller.signal,
+    );
+    await stream.next();
+    expect(await consumers()).toBe(before + 1);
+
+    controller.abort();
+    expect((await stream.next()).done).toBe(true);
+    expect(await consumers()).toBeLessThanOrEqual(before);
   });
 
   it("streams the app's events as the event routes return them", async () => {

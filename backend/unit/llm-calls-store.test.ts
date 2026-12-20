@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { CLICKHOUSE_MIGRATIONS } from "clickhouse/migrations";
-import { migration } from "clickhouse/migrations/0019_llm_calls";
+import { migration } from "clickhouse/migrations/0021_llm_calls";
 import type { MigrationDb } from "clickhouse/migrations/db";
 import {
   llmCalls,

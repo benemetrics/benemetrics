@@ -7,6 +7,8 @@ import type { IssueStatus } from "shared/issues";
 import { describe, expect, it, spyOn } from "bun:test";
 import { db } from "db";
 import { issueDAO } from "db/dao/issues";
+import { issueSuggestionDAO } from "db/dao/ai/suggestions";
+import * as nats from "../nats";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import { scopeDAO } from "db/dao/permissions/scope";
@@ -580,5 +582,66 @@ describe("issue routes", () => {
     expect(await (await call("GET", `${issuesPath}/counts`)).json()).toEqual(
       counts,
     );
+  });
+});
+
+describe("issue suggestion routes", () => {
+  const path = `/api/apps/${appId}/issues/${issueId}/suggestion`;
+  function reach(writable = true) {
+    signIn();
+    spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable });
+  }
+
+  it("reads a pending suggestion with read access", async () => {
+    reach(false);
+    const row = { text: null, model: null, refs: null, commit: null, error: null, failed: false, createdAt: receivedAt };
+    const find = spyOn(issueSuggestionDAO, "find").mockResolvedValue(row);
+    const response = await call("GET", path);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(row);
+    expect(find).toHaveBeenCalledWith(issueId, appId);
+  });
+
+  it("answers 404 when no suggestion exists and validates the issue ID", async () => {
+    reach();
+    spyOn(issueSuggestionDAO, "find").mockResolvedValue(undefined);
+    expect((await call("GET", path)).status).toBe(404);
+    expect((await call("GET", path.replace(issueId, "bad"))).status).toBe(400);
+  });
+
+  it("streams a suggestion's pieces through its live subject, for readers of the app only", async () => {
+    const streamPath = `${path}/stream`;
+    expect((await call("GET", streamPath)).status).toBe(401);
+    signIn();
+    spyOn(scopeDAO, "app").mockResolvedValue(undefined);
+    expect((await call("GET", streamPath)).status).toBe(404);
+    spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable: false });
+    expect((await call("GET", streamPath.replace(issueId, "bad"))).status).toBe(400);
+    const lines = [new TextEncoder().encode('{"receivedAt":"x"}\n'), new TextEncoder().encode('{"offset":0}\n')];
+    const read = spyOn(nats, "live").mockImplementation(async function* () { yield* lines; } as never);
+    const response = await call("GET", `${streamPath}?since=2026-12-20T10:00:00.000Z`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("application/x-ndjson");
+    expect(await response.text()).toBe('{"receivedAt":"x"}\n{"offset":0}\n');
+    expect(read.mock.calls[0]![0]).toBe(`benemetrics.live.suggestions.${appId}.${issueId}`);
+    expect(read.mock.calls[0]![1]).toBe("2026-12-20T10:00:00.000Z");
+  });
+
+  it("uses one authorization and claim call, without the app scope lookup", async () => {
+    signIn({ groups: ["team"] });
+    const scope = spyOn(scopeDAO, "app");
+    const claim = spyOn(issueSuggestionDAO, "claim").mockResolvedValue(503);
+    expect((await call("POST", path)).status).toBe(503);
+    for (const code of [202, 403, 404, 429] as const) {
+      claim.mockResolvedValue(code);
+      expect((await call("POST", path)).status).toBe(code);
+    }
+    expect(claim).toHaveBeenLastCalledWith(issueId, appId, {
+      id: "user", groups: new Set(["team"]),
+    });
+    expect((await call("POST", path.replace(issueId, "bad"))).status).toBe(400);
+    expect((await call("POST", path.replace(appId, "bad"))).status).toBe(400);
+    expect(scope).not.toHaveBeenCalled();
+    expect(claim).toHaveBeenCalledTimes(5);
   });
 });

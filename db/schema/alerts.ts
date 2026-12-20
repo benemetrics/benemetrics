@@ -12,7 +12,6 @@ import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
 import { apps } from "./apps";
 import { projects } from "./project";
-import { channelConfig } from "./channel-config";
 import { alertConnections } from "./alert-connections";
 import type {
   AlertChannelType,
@@ -46,11 +45,6 @@ export const channelPublicFields = {
   projectId: alertChannels.projectId,
   connectionId: alertChannels.connectionId,
   updatedAt: alertChannels.updatedAt,
-};
-
-export const channelWithConfigFields = {
-  ...channelPublicFields,
-  config: channelConfig(sql`${alertChannels.id}`, sql`${alertChannels.type}`),
 };
 
 export const alertRules = pgTable(

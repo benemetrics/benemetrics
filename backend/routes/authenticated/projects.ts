@@ -6,6 +6,7 @@ import { eventsDAO } from "clickhouse";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import { notifiers } from "../../alert-channels";
 import { buildChannelTestNotification } from "../../domain/alerting/notifications";
+import { cached, keys } from "../../cache";
 import { forgetApps, isMutation } from "../../auth";
 import { purgeDelayMs } from "../../domain/app-purge";
 import type { Authenticated } from ".";
@@ -160,8 +161,14 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
   )
   .get(
     "/releases",
-    ({ params: { projectId: id }, query: { appIds } }) =>
-      eventsDAO.appReleases(id, appIds),
+    async ({ params: { projectId: id }, query: { appIds } }) =>
+      (
+        await Promise.all(
+          appIds.map(async (appId) =>
+            (await cached(keys.releases(id, appId), { card: async () => (await eventsDAO.appReleases(id, [appId]))[0] })).card,
+          ),
+        )
+      ).filter((card) => card !== null),
     {
       query: arktype({
         appIds: arktype("string.uuid | string.uuid[]")

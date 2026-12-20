@@ -27,6 +27,7 @@ export function minify(
   frames: [file: string, fn: string, line: number, ...rest: unknown[]][],
   filename: string,
   artifact: string,
+  contents: Map<string, Map<number, string>> = new Map(),
 ): Bundle {
   const unique = [...new Map(frames.map((frame) => [frameKey(...frame.slice(0, 3) as [string, string, number]), frame])).entries()]
     .sort(([a], [b]) => a.localeCompare(b));
@@ -53,10 +54,15 @@ export function minify(
     at = next;
     source += `function ${fn.replace(/\W/g, "_")}(a){return a}`;
   }
+  const sourcesContent = sources.map((file) => {
+    const lines = contents.get(file) ?? new Map<number, string>();
+    return Array.from({ length: Math.max(0, ...lines.keys()) }, (_, index) => lines.get(index + 1) ?? "").join("\n");
+  });
   const map = JSON.stringify({
     version: 3,
     file: artifact.split("/").at(-1),
     sources,
+    sourcesContent,
     names,
     mappings: segments.join(","),
   });

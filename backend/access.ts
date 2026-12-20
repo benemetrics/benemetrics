@@ -17,6 +17,7 @@ export function accessFor(user: User) {
   const groups = [...user.groups];
 
   return {
+    isAdmin: user.groups.has((process.env.OIDC_ADMIN_GROUP ?? "admin").toLowerCase()),
     project: async (projectId: string) => {
       const key = `${user.id}:${projectId}`;
       const access = (

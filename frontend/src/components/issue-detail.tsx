@@ -5,6 +5,7 @@ import { timeAgoReal } from "@/lib/time";
 import { Btn, LevelBadge, Pill, ReplayBadge, Skeleton, Sparkline, formatReplayDuration } from "@/components/ui-kit";
 import { ReplayCard, ReplaySheet } from "@/components/session-replay";
 import { StackTrace } from "@/components/stack-trace";
+import { AiSuggestion } from "@/components/ai-suggestion";
 import { buildHref, useParams } from "@/components/app-link";
 import { linearNewIssueUrl } from "@/lib/linear-link";
 import { jiraNewIssueUrl } from "@/lib/jira-link";
@@ -17,6 +18,7 @@ import { cn } from "@/lib/utils";
 export function IssueDetail({
   appId,
   platform,
+  repo,
   histogram,
   events,
   selectedEventId,
@@ -28,6 +30,7 @@ export function IssueDetail({
 }: {
   appId: string | undefined;
   platform: Platform | undefined;
+  repo?: { repoUrl: string | null; repoBranch: string | null };
   histogram: number[] | null;
   events: EventItem[];
   selectedEventId?: string | undefined;
@@ -175,6 +178,7 @@ export function IssueDetail({
       )}
 
       <StackTrace key={issue.id} type={issue.type} message={issue.message} frames={issue.frames} />
+      {appId && <AiSuggestion appId={appId} issueId={issue.id} canWrite={canWrite} repo={repo} />}
 
       <div className="flex flex-wrap gap-1">
         {selected && (

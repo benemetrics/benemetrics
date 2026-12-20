@@ -2,7 +2,8 @@ import { describe, expect, it } from "bun:test";
 import type { Platform } from "shared/apps";
 import { dsnLabel, visibleAppTabs } from "@/lib/app-tabs";
 
-const labels = (app: { platform: Platform }) => visibleAppTabs(app).map((t) => t.label);
+const labels = (app: { platform: Platform }, admin = false) =>
+  visibleAppTabs(app, admin).map((t) => t.label);
 
 describe("App tab bar by platform", () => {
   it("hides releases for service apps", () => {
@@ -44,8 +45,29 @@ describe("App tab bar by platform", () => {
     }
   });
 
-  it("calls the ingest address a log ingest URL only for service apps", () => {
-    expect(dsnLabel({ platform: "service" })).toBe("Log ingest URL");
+  it("shows the API tab to admins on every platform and to no one else", () => {
+    for (const platform of ["service", "frontend", "backend", "mobile"] as const) {
+      expect(labels({ platform }, true)).toContain("API");
+      expect(labels({ platform })).not.toContain("API");
+    }
+  });
+
+  it("shows the AI tab to admins on every platform and to no one else", () => {
+    for (const platform of ["service", "frontend", "backend", "mobile"] as const) {
+      expect(labels({ platform }, true)).toContain("AI");
+      expect(labels({ platform })).not.toContain("AI");
+    }
+  });
+
+  it("shows the Settings tab to admins on every platform and to no one else", () => {
+    for (const platform of ["service", "frontend", "backend", "mobile"] as const) {
+      expect(labels({ platform }, true)).toContain("Settings");
+      expect(labels({ platform })).not.toContain("Settings");
+    }
+  });
+
+  it("calls the ingest credential a service key only for service apps", () => {
+    expect(dsnLabel({ platform: "service" })).toBe("service key");
     for (const platform of ["frontend", "backend", "mobile"] as const) {
       expect(dsnLabel({ platform })).toBe("DSN");
     }

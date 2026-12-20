@@ -7,6 +7,8 @@
 import { beforeEach, describe, it, expect, spyOn } from "bun:test";
 import {
   sourceMapForStorage,
+  loadSources,
+  sourcesFromMap,
   storeSourceMaps,
   symbolicateFrames,
 } from "../source-maps";
@@ -16,15 +18,27 @@ import * as objectStoreModule from "../object-store";
 type Row = Awaited<ReturnType<typeof sourceMapDAO.find>>[number];
 let rows: Row[];
 let bodies: Map<string, string>;
+let sizes: Map<string, number>;
+let reads: string[];
 
 beforeEach(() => {
   rows = [];
   bodies = new Map();
+  sizes = new Map();
+  reads = [];
   spyOn(objectStoreModule, "objectStore").mockReturnValue({
     write: async (key: string, body: string) => void bodies.set(key, body),
     delete: async (key: string) => void bodies.delete(key),
     file: (key: string) => ({
+      stat: async () => {
+        reads.push(`stat ${key}`);
+        const body = bodies.get(key);
+        if (body === undefined)
+          throw Object.assign(new Error("missing"), { code: "NoSuchKey" });
+        return { size: sizes.get(key) ?? body.length };
+      },
       text: async () => {
+        reads.push(`text ${key}`);
         const body = bodies.get(key);
         if (body === undefined)
           throw Object.assign(new Error("missing"), { code: "NoSuchKey" });
@@ -160,7 +174,102 @@ const eventWith = (
   extra: Record<string, unknown> = {},
 ): any => ({ ...extra, exception: { values: [{ stacktrace: { frames } }] } });
 
+const flat = (sources: string[], contents: (string | null)[], extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ version: 3, sources, sourcesContent: contents, names: [], mappings: "AAAA", ...extra });
+
+describe("sourcesFromMap", () => {
+  it("keys the sources exactly as symbolication names a frame's file (sourceRoot, webpack prefixes)", async () => {
+    for (const map of [
+      flat(["a.ts"], ["A"], { sourceRoot: "src/" }),
+      flat(["webpack:///./src/b.ts"], ["B"]),
+      flat(["../../src/c.ts"], ["C"]),
+    ]) {
+      const { app } = await makeArtifact("r", null, map);
+      const payload = {
+        release: "r",
+        exception: { values: [{ stacktrace: { frames: [{ filename: "app.js", lineno: 1, colno: 1 }] } }] },
+      };
+      await symbolicateFrames(app.id, payload);
+      const key = Object.keys(sourcesFromMap(map)!)[0]!;
+      expect(payload.exception.values[0]!.stacktrace.frames[0]!.filename).toBe(key);
+    }
+  });
+
+  it("skips node_modules, vendor, webpack runtime, ignoreList entries, null content and files over 200 KB", () => {
+    const big = "x".repeat(200_001);
+    expect(
+      sourcesFromMap(
+        flat(
+          ["src/ok.ts", "../node_modules/zod/a.js", "vendor/b.js", "webpack:///webpack/bootstrap", "src/ignored.ts", "src/null.ts", "src/big.ts"],
+          ["ok", "z", "v", "w", "ig", null, big],
+          { ignoreList: [4] },
+        ),
+      ),
+    ).toEqual({ "src/ok.ts": "ok" });
+    expect(sourcesFromMap(flat(["a.ts"], ["a"], { x_google_ignoreList: [0] }))).toBeUndefined();
+  });
+
+  it("drops a key that appears twice with different content and keeps an identical repeat", () => {
+    expect(
+      sourcesFromMap(flat(["a.ts", "a.ts", "b.ts", "b.ts"], ["one", "two", "same", "same"])),
+    ).toEqual({ "b.ts": "same" });
+  });
+
+  it("reads an indexed map's sections and skips a section whose sources and sourcesContent lengths differ", () => {
+    const section = (map: object) => ({ offset: { line: 0, column: 0 }, map });
+    const map = JSON.stringify({
+      version: 3,
+      sections: [
+        section({ version: 3, sources: ["bad1.ts", "bad2.ts"], sourcesContent: [], names: [], mappings: "AAAA" }),
+        section({ version: 3, sources: ["good.ts"], sourcesContent: ["G"], names: [], mappings: "AAAA" }),
+      ],
+    });
+    expect(sourcesFromMap(map)).toEqual({ "good.ts": "G" });
+  });
+
+  it("returns undefined when nothing is left or the text is not a map", () => {
+    expect(sourcesFromMap(flat(["a.ts"], [null]))).toBeUndefined();
+    expect(sourcesFromMap("not json")).toBeUndefined();
+    expect(sourcesFromMap(JSON.stringify({ version: 3, sources: ["a.ts"], mappings: "AAAA" }))).toBeUndefined();
+  });
+
+  it("caps the serialized blob at 4 MB, keeping the first files", () => {
+    const names = Array.from({ length: 25 }, (_, i) => `f${i}.ts`);
+    const result = sourcesFromMap(flat(names, names.map(() => "y".repeat(190_000))))!;
+    const keys = Object.keys(result);
+    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(4 * 2 ** 20);
+    expect(keys.length).toBeGreaterThan(18);
+    expect(keys.length).toBeLessThan(25);
+    expect(keys).toEqual(names.slice(0, keys.length));
+  });
+});
+
 describe("storeSourceMaps", () => {
+  it("writes the sources blob named by its own hash and sets sourcesChecksum, null without sources", async () => {
+    const appId = crypto.randomUUID();
+    const sources = { "src/a.ts": "const a = 1;" };
+    await storeSourceMaps(appId, [
+      { release: "1", dist: null, filename: "a.js.map", debugId: null, body: "{}", sources },
+      { release: "1", dist: null, filename: "b.js.map", debugId: null, body: "{}", sources: undefined },
+    ]);
+    const hash = Bun.SHA256.hash(JSON.stringify(sources), "hex");
+    expect(bodies.get(`sourcemaps/${appId}/${hash}.sources`)).toBe(JSON.stringify(sources));
+    const byName = Object.fromEntries(rows.map((row) => [row.filename, row]));
+    expect(byName["a.js.map"]!.sourcesChecksum).toBe(hash);
+    expect(byName["b.js.map"]!.sourcesChecksum ?? null).toBeNull();
+    expect("sources" in byName["a.js.map"]!).toBe(false);
+  });
+
+  it("clears sourcesChecksum when a re-upload has no sources", async () => {
+    const appId = crypto.randomUUID();
+    const map = { release: "1", dist: null, filename: "a.js.map", debugId: null, body: "{}" };
+    await storeSourceMaps(appId, [{ ...map, sources: { "a.ts": "x" } }]);
+    expect(rows[0]!.sourcesChecksum).not.toBeNull();
+    await storeSourceMaps(appId, [map]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.sourcesChecksum ?? null).toBeNull();
+  });
+
   it("stores the bodies once, and deletes them again for a deleted app", async () => {
     const appId = crypto.randomUUID();
     await storeSourceMaps(appId, [
@@ -195,6 +304,89 @@ describe("storeSourceMaps", () => {
       },
     ]);
     expect(bodies.size).toBe(1);
+  });
+});
+
+describe("symbolicateFrames sources_checksum", () => {
+  const sources = { "src/app.ts": "line one" };
+  const hash = Bun.SHA256.hash(JSON.stringify(sources), "hex");
+  const frame = () => ({ filename: "app.js", lineno: 1, colno: 1 });
+
+  it("sets it on a symbolicated frame from the matched map row", async () => {
+    const release = `rel-${uniq()}`;
+    const app = { id: crypto.randomUUID() };
+    await storeSourceMaps(app.id, [
+      { release, dist: null, filename: "app.js.map", debugId: null, body: mapJson(), sources },
+    ]);
+    const payload = eventWith([frame()], { release });
+    await symbolicateFrames(app.id, payload);
+    expect(payload.exception.values[0].stacktrace.frames[0]).toMatchObject({
+      filename: "src/app.ts",
+      sources_checksum: hash,
+    });
+  });
+
+  it("with keepChecksums, resolves a frame left unresolved and leaves a stamped one as it is", async () => {
+    const release = `rel-${uniq()}`;
+    const app = { id: crypto.randomUUID() };
+    await storeSourceMaps(app.id, [
+      { release, dist: null, filename: "app.js.map", debugId: null, body: mapJson(), sources },
+    ]);
+    const stamped = { ...frame(), filename: "src/old.ts", sources_checksum: "earlier" };
+    const payload = eventWith([stamped, frame()], { release });
+    await symbolicateFrames(app.id, payload, true);
+    expect(payload.exception.values[0].stacktrace.frames).toMatchObject([
+      { filename: "src/old.ts", lineno: 1, sources_checksum: "earlier" },
+      { filename: "src/app.ts", sources_checksum: hash },
+    ]);
+  });
+
+  it("with keepChecksums, queries nothing when every frame is stamped", async () => {
+    const find = spyOn(sourceMapDAO, "find");
+    const payload = eventWith([{ ...frame(), sources_checksum: "earlier" }], { release: `rel-${uniq()}` });
+    await symbolicateFrames(crypto.randomUUID(), payload, true);
+    expect(find).not.toHaveBeenCalled();
+    find.mockRestore();
+  });
+
+  it("sets it for a frame matched by debug ID alone", async () => {
+    const app = { id: crypto.randomUUID() };
+    const debugId = crypto.randomUUID();
+    await storeSourceMaps(app.id, [
+      { release: null, dist: null, filename: `~/${debugId}-0.js.map`, debugId, body: mapJson(), sources },
+    ]);
+    const payload = eventWith([{ ...frame(), filename: "https://cdn.example.com/app.js" }], {
+      debug_meta: { images: [{ type: "sourcemap", code_file: "https://cdn.example.com/app.js", debug_id: debugId }] },
+    });
+    await symbolicateFrames(app.id, payload);
+    expect(payload.exception.values[0].stacktrace.frames[0].sources_checksum).toBe(hash);
+  });
+
+  it("removes a client-sent value from every frame, even with no release and no debug IDs", async () => {
+    const forged = { ...frame(), sources_checksum: "aaaa" };
+    for (const extra of [{}, { release: `rel-${uniq()}` }]) {
+      const payload = eventWith([forged, { ...forged, filename: "other.js" }], extra);
+      await symbolicateFrames(crypto.randomUUID(), payload);
+      for (const f of payload.exception.values[0].stacktrace.frames)
+        expect("sources_checksum" in f).toBe(false);
+    }
+  });
+
+  it("tolerates a value whose frames are not an array and still cleans the others", async () => {
+    const forged = { ...frame(), sources_checksum: "aaaa" };
+    const payload = eventWith([forged]);
+    payload.exception.values.unshift({ stacktrace: { frames: {} } }, { stacktrace: { frames: "x" } }, null);
+    await symbolicateFrames(crypto.randomUUID(), payload);
+    expect("sources_checksum" in payload.exception.values[3].stacktrace.frames[0]).toBe(false);
+  });
+
+  it("leaves it unset when the matched row has no sources, and replaces a forged value", async () => {
+    const { app, release } = await makeArtifact(`rel-${uniq()}`);
+    const payload = eventWith([{ ...frame(), sources_checksum: "forged" }], { release });
+    await symbolicateFrames(app.id, payload);
+    const result = payload.exception.values[0].stacktrace.frames[0];
+    expect(result.filename).toBe("src/app.ts");
+    expect("sources_checksum" in result).toBe(false);
   });
 });
 
@@ -432,5 +624,55 @@ describe("symbolicateFrames", () => {
       "src/by-name.ts",
     );
     expect(await resolve({ release }, "not-a-uuid")).toBe("src/by-name.ts");
+  });
+});
+
+describe("loadSources", () => {
+  const a = "a".repeat(64);
+  const b = "b".repeat(64);
+  const c = "c".repeat(64);
+  const appId = "0190f5a0-0000-7000-8000-0000000000a1";
+  const own = (checksum: string) => `sourcemaps/${appId}/${checksum}.sources`;
+
+  it("merges blobs and skips one missing from the store", async () => {
+    bodies.set(own(a), JSON.stringify({ "a.ts": "A" }));
+    bodies.set(own(b), JSON.stringify({ "b.ts": "B" }));
+    expect({ ...(await loadSources(appId, [a, b, c, a])) }).toEqual({ "a.ts": "A", "b.ts": "B" });
+  });
+
+  it("reads only the app's own prefix and ignores anything that is not a checksum", async () => {
+    bodies.set(`sourcemaps/other/${a}.sources`, JSON.stringify({ "x.ts": "X" }));
+    bodies.set(own(a), JSON.stringify({ "a.ts": "A" }));
+    const loaded = await loadSources(appId, [a, "../other/" + a, "not-a-checksum", "A".repeat(64)]);
+    expect({ ...loaded }).toEqual({ "a.ts": "A" });
+    expect(reads.every((read) => read.includes(`sourcemaps/${appId}/`))).toBe(true);
+  });
+
+  it("drops a source named in two blobs with different content, and keeps one with the same content", async () => {
+    bodies.set(own(a), JSON.stringify({ "same.ts": "S", "clash.ts": "one", "a.ts": "A" }));
+    bodies.set(own(b), JSON.stringify({ "same.ts": "S", "clash.ts": "two", "b.ts": "B" }));
+    expect({ ...(await loadSources(appId, [a, b])) }).toEqual({ "same.ts": "S", "a.ts": "A", "b.ts": "B" });
+  });
+
+  it("skips an object larger than the remaining budget before buffering it", async () => {
+    bodies.set(own(a), JSON.stringify({ "a.ts": "A" }));
+    bodies.set(own(b), JSON.stringify({ "b.ts": "B" }));
+    sizes.set(own(a), 26 * 2 ** 20);
+    expect({ ...(await loadSources(appId, [a, b])) }).toEqual({ "b.ts": "B" });
+    expect(reads).not.toContain(`text ${own(a)}`);
+  });
+
+  it("never reads more than 25 MB in total", async () => {
+    for (const checksum of [a, b, c]) bodies.set(own(checksum), JSON.stringify({ [`${checksum[0]}.ts`]: "x" }));
+    sizes.set(own(a), 20 * 2 ** 20);
+    sizes.set(own(b), 20 * 2 ** 20);
+    expect(Object.keys(await loadSources(appId, [a, b, c])).sort()).toEqual(["a.ts", "c.ts"]);
+  });
+
+  it("keeps a source named __proto__ as plain data", async () => {
+    bodies.set(own(a), '{"__proto__":"x","a.ts":"A"}');
+    const loaded = await loadSources(appId, [a]);
+    expect(Object.hasOwn(loaded, "__proto__")).toBe(true);
+    expect(({} as Record<string, unknown>).x).toBeUndefined();
   });
 });

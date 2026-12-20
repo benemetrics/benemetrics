@@ -14,6 +14,11 @@ the chart's `appVersion` is that tag, release candidates included
 (`release-version.sh`, run by the image workflow), so the chart's default
 image is always the release it ships with.
 
+The image build uses Bun's ahead-of-time compiler for the API and consumer.
+Both executables embed the Postgres migrations. The API also embeds the
+frontend assets. The image accepts the `index.js` and `consumer-entry.js`
+commands that existing Helm charts use.
+
 The bundled RustFS deployment is one server with one persistent volume. It
 does not provide host-level high availability. Back up its bucket and test
 restores; use a separately managed redundant object store when those guarantees
@@ -21,6 +26,8 @@ are needed. The RustFS single-node, single-drive topology cannot expand in
 place to a distributed pool: moving to one requires migrating its objects.
 The bucket initialization hook defaults to allowing any CORS origin; set
 `dependencies.objectStorage.bucket.allowedOrigins` to the actual UI origins.
+The hook runs on install only, so a later change to that list does not reach an
+existing bucket: set its CORS rule with the object store client.
 Replay URLs are presigned, so the configured S3 endpoint must also be reachable
 by the user's browser with the same host used for signing.
 
@@ -66,6 +73,39 @@ restart during that transition. If `dependencies.clickhouse.skipUserSetup` is
 explicitly enabled, the image must supply its own user configuration. When an
 external Secret supplies bundled ClickHouse credentials, restart ClickHouse,
 the backend and the consumer after changing it.
+
+Helm and Compose set the bucket count of ClickHouse's internal
+`system.metric_log` to 16, down from the image default of 128, to reduce
+merge memory. This can increase the amount of data read for a query that
+selects a single server metric. On restart with the new setting, ClickHouse
+keeps the previous history in a numbered `system.metric_log_N` table and
+writes new samples to `system.metric_log`.
+
+ClickHouse pulls from NATS on its own and acknowledges a message only after the
+block it belongs to has been inserted into every materialized view. If it falls
+behind (for example with too little CPU), whatever it has pulled but not
+acknowledged stays in its memory, parsed copies included. `INGEST_BACKLOG_MB`
+(`config.ingestBacklogMb`, 1024 by default, set on the API and the consumer)
+is the number of megabytes of NATS messages each ClickHouse consumer may hold
+that way. The backend turns it into two limits: NATS messages of at most
+budget / 500 bytes (never more than the broker's payload limit, 1 MiB; a larger
+row goes alone), and as many unacknowledged messages per consumer as the budget
+holds.
+
+| `INGEST_BACKLOG_MB` | NATS message | Unacknowledged messages per consumer |
+|---|---|---|
+| 32 | up to 64 KiB | 500 |
+| 1024 (default) | up to 1 MiB | 1024 |
+| 4096 | up to 1 MiB | 4096 |
+
+A lagging ClickHouse then holds about that many megabytes, and 2 to 3 times that
+once parsed; the rest of the backlog waits in NATS. In a 20,000 events/s test
+with 0.25 CPU, 32 cut the peak tracked memory from 3.5 GiB to about 0.8 GiB
+(with 4 CPUs it ingested about 8,000 rows/s against about 11,000 at 1024). Values
+above 1024 are untested. Set it on the API and the consumer alike: both
+reconcile the consumers at boot. A value below 1 or not a number stops the
+process. A ClickHouse with too little CPU still ingests slowly and the queue in
+NATS grows; raise the CPU request of the bundled ClickHouse before it gets there.
 
 The Helm chart generates the backend's NATS password in its Kubernetes Secret
 when no password is supplied. The backend, consumer, and bundled NATS server
@@ -304,7 +344,7 @@ cannot be recovered.
 
 Push a tag `X.Y.Z`, or `X.Y.Z-rcN` for a release candidate, without a `v`;
 the chart's `appVersion` must be the tag. Give a release candidate's chart a
-pre-release `version` too (`1.1.0-rc1`): Helm installs a pre-release chart
+pre-release `version` too (`1.1.2-rc1`): Helm installs a pre-release chart
 only when asked for it (`--version`, or `--devel`), so a plain install never
 picks up a candidate. The image workflow then runs, in order: the test suite,
 the multi-arch image build and push (`ghcr.io/<owner>/<name>:<tag>`, and
@@ -338,3 +378,17 @@ cannot reach Valkey while the chart's own pods can, Valkey refuses anonymous
 clients, the consumer is ready, an upgrade keeps the Valkey password, a new
 immutable NATS password Secret restarts the API without overlap, and a mutable
 Secret is refused.
+
+
+## AI fix suggestions
+
+The AI connection (base URL, model and optional API key) is set by an admin in
+**Settings → Integrations**, not through environment variables. The API key is
+sealed with `SECRETS_ENCRYPTION_KEY`, like the issue tracker credentials.
+
+On upgrade, enable AI after all consumers support the `issue.suggest` job.
+An older consumer can claim the job and spend its retry attempts before a
+current consumer can run it.
+
+The daily limit and rate threshold are set per app, in the app's **AI** tab. See
+[AI fix suggestions](issue-ai-suggestion.md).

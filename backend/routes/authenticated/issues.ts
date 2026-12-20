@@ -1,5 +1,6 @@
 import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
+import { issueSuggestionDAO } from "db/dao/ai/suggestions";
 import { issueDAO } from "db/dao/issues";
 import { connectionDAO } from "db/dao/connections";
 import { findJiraTicket } from "../../jira";
@@ -13,6 +14,7 @@ import {
   PAGE_SIZE,
 } from "../../domain/issues";
 import { ISSUE_STATUSES } from "shared/issues";
+import type { Authenticated } from ".";
 import type { AppScoped } from "./apps";
 import { live, TOPICS } from "../../nats";
 
@@ -33,7 +35,7 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
     async function* ({ app, query: { since }, request, server, set }) {
       set.headers["content-type"] = "application/x-ndjson";
       server?.timeout(request, 0);
-      yield* live(`${TOPICS.LIVE}.issues.${app.id}`, since);
+      yield* live(`${TOPICS.LIVE}.issues.${app.id}`, since, request.signal);
     },
     { query: arktype({ "since?": "string.date.iso" }) },
   )
@@ -72,6 +74,28 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
       };
     },
     { params: issueParams },
+  )
+  .get(
+    "/:id/suggestion",
+    async ({ app, params }) => {
+      if (!issueParams.allows(params)) return status(400, "Invalid issue ID");
+      return (await issueSuggestionDAO.find(params.id, app.id)) ?? status(404, "");
+    },
+    { params: issueParams },
+  )
+  // The suggestion's pieces as the job publishes them (see `live`).
+  .get(
+    "/:id/suggestion/stream",
+    async function* ({ app, params: { id }, query: { since }, request, server, set }) {
+      set.headers["content-type"] = "application/x-ndjson";
+      server?.timeout(request, 0);
+      yield* live(`${TOPICS.LIVE}.suggestions.${app.id}.${id}`, since, request.signal);
+    },
+    {
+      params: issueParams,
+      query: arktype({ "since?": "string.date.iso" }),
+      beforeHandle: ({ params }) => (issueParams.allows(params) ? undefined : status(400, "Invalid issue ID")),
+    },
   )
   .get(
     "/:id/tags/:key",
@@ -133,4 +157,20 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
       params: issueParams,
       body: arktype({ status: arktype.enumerated(...ISSUE_STATUSES) }),
     },
+  );
+
+// The POST folds app authorization into the quota claim. It sits outside
+// appsRoutes so a cold scope cache cannot add a separate database query.
+const suggestionParams = arktype({ appId: "string.uuid", id: "string.uuid" });
+
+export const issueSuggestionRoutes = new Elysia<"", Authenticated>()
+  .post(
+    "/apps/:appId/issues/:id/suggestion",
+    async ({ params, user }) => {
+      if (!user) return status(403, { error: "Forbidden" });
+      if (!suggestionParams.allows(params)) return status(400, "Invalid app or issue ID");
+      const code = await issueSuggestionDAO.claim(params.id, params.appId, user);
+      return status(code, code === 403 ? { error: "Write access required" } : "");
+    },
+    { params: suggestionParams },
   );

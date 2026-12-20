@@ -18,6 +18,11 @@ import { Bucket } from "./nats-bucket";
 export { MAX_DELIVERIES, STREAMS, TOPICS } from "./topics";
 export { STREAM_CONSUMERS as CONSUMERS };
 
+const backlogMb = Number(env.INGEST_BACKLOG_MB || 1024);
+if (!(backlogMb >= 1)) throw new Error(`INGEST_BACKLOG_MB must be a number of at least 1, got "${env.INGEST_BACKLOG_MB}"`);
+const packBytes = Math.floor(Math.min(1_048_576, (backlogMb * 1_048_576) / 500));
+const maxAckPending = Math.round((backlogMb * 1_048_576) / packBytes);
+
 // `waitOnFirstConnect` never gives up, so the attempts are counted here.
 const attempts = Number(env.INIT_RETRY_ATTEMPTS) || 5;
 const delayMs = Number(env.INIT_RETRY_DELAY_MS) || 1000;
@@ -103,12 +108,13 @@ await ensureStream({
 // LIVE: what the browser's live views read, per app, as JSON lines: the
 // issue tracker's batches on `benemetrics.live.issues.<appId>` and the
 // ingested events (as the event routes return them) on
-// `benemetrics.live.events.<appId>`. A reader that reconnects resumes from
+// `benemetrics.live.events.<appId>`, and an AI suggestion's pieces on
+// `benemetrics.live.suggestions.<appId>.<issueId>`. A reader that reconnects resumes from
 // the last line it saw, so it is kept 5 minutes; past the byte cap the
 // oldest messages go, since live views are best effort.
 await ensureStream({
   name: "LIVE",
-  subjects: [`${TOPICS.LIVE}.*.*`],
+  subjects: [`${TOPICS.LIVE}.*.*`, `${TOPICS.LIVE}.suggestions.*.*`],
   retention: RetentionPolicy.Limits,
   storage: StorageType.Memory,
   max_age: 5 * 60 * 1_000_000_000,
@@ -126,19 +132,32 @@ export const natsStream = manager.jetstream();
  * message resumes from there. A reconnect passes the receivedAt of the last
  * line it read and gets everything since, a repeat included. Each stream
  * ends after 5 minutes, so the reconnect passes the token and access checks
- * again.
+ * again. A client that leaves aborts `signal`: the stream ends at once and its
+ * consumer is deleted, since the server keeps an abandoned one for about ten
+ * minutes and refuses new ones past 1000 per stream.
  */
-export async function* live(subject: string, since = new Date().toISOString()) {
-  const messages = await (
-    await natsStream.consumers.get("LIVE", {
-      filter_subjects: subject,
-      deliver_policy: DeliverPolicy.StartTime,
-      opt_start_time: since,
-    })
-  ).consume();
-  setTimeout(() => messages.stop(), 300_000);
-  yield new TextEncoder().encode(`${JSON.stringify({ receivedAt: since })}\n`);
-  for await (const message of messages) yield message.data;
+export async function* live(
+  subject: string,
+  since = new Date().toISOString(),
+  signal?: AbortSignal,
+) {
+  const consumer = await natsStream.consumers.get("LIVE", {
+    filter_subjects: subject,
+    deliver_policy: DeliverPolicy.StartTime,
+    opt_start_time: since,
+  });
+  const messages = await consumer.consume();
+  const timer = setTimeout(() => messages.stop(), 300_000);
+  if (signal?.aborted) messages.stop();
+  else signal?.addEventListener("abort", () => messages.stop());
+  try {
+    yield new TextEncoder().encode(`${JSON.stringify({ receivedAt: since })}\n`);
+    for await (const message of messages) yield message.data;
+  } finally {
+    clearTimeout(timer);
+    messages.stop();
+    await consumer.delete().catch(() => {});
+  }
 }
 
 // Durable consumers for the backend consumers (consumer.ts) and the
@@ -150,6 +169,7 @@ const consumerConfigs: Array<{
   name: string;
   subject: string;
   maxDeliver?: number;
+  maxAckPending?: number;
 }> = [
   {
     stream: STREAMS.CONSUMERS,
@@ -171,15 +191,17 @@ const consumerConfigs: Array<{
       stream: STREAMS.CONSUMERS,
       name: spec.consumer,
       subject: spec.subject,
+      maxAckPending,
     }),
   ),
 ];
-for (const { stream, name, subject, maxDeliver } of consumerConfigs) {
+for (const { stream, name, subject, maxDeliver, maxAckPending } of consumerConfigs) {
   const config = {
     durable_name: name,
     filter_subject: subject,
     ack_policy: AckPolicy.Explicit,
     ...(maxDeliver !== undefined ? { max_deliver: maxDeliver } : {}),
+    ...(maxAckPending !== undefined ? { max_ack_pending: maxAckPending } : {}),
   };
   try {
     await manager.consumers.add(stream, config);
@@ -198,9 +220,9 @@ for (const { stream, name, subject, maxDeliver } of consumerConfigs) {
   }
 }
 
-export const events = new Bucket((subject, payload) => natsStream.publish(subject, payload), () => nats.info?.max_payload ?? 1_048_576);
+export const events = new Bucket((subject, payload) => natsStream.publish(subject, payload), () => nats.info?.max_payload ?? 1_048_576, packBytes);
 
-export const metrics = new Bucket((subject, payload) => natsStream.publish(subject, payload), () => nats.info?.max_payload ?? 1_048_576);
+export const metrics = new Bucket((subject, payload) => natsStream.publish(subject, payload), () => nats.info?.max_payload ?? 1_048_576, packBytes);
 
 /**
  * Closes the shared connection and stops the batch timers. The test preload

@@ -102,14 +102,32 @@ it("links a reported error to the request trace", async () => {
 });
 
 it("never throws when the endpoint is down", async () => {
-  const { listener, obs } = enabled();
-  listener.stop();
-  const response = await obs.traceRequest(request(), async () => {
-    obs.report(new Error("lost"));
-    return obs.span({ name: "q", op: "db" }, () => new Response("ok"));
+  const received = Promise.withResolvers<void>();
+  const reply = Promise.withResolvers<Response>();
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      received.resolve();
+      return reply.promise;
+    },
   });
-  expect(response.status).toBe(200);
-  await obs.flush(500);
+  try {
+    const obs = createObservability(`http://e2e@127.0.0.1:${server.port}/1`);
+    const response = await obs.traceRequest(request(), async () => {
+      obs.report(new Error("lost"));
+      return obs.span({ name: "q", op: "db" }, () => new Response("ok"));
+    });
+    expect(response.status).toBe(200);
+    await received.promise;
+    const flushed = obs.flush(500);
+    await Bun.sleep(20);
+    void server.stop(true);
+    expect(await flushed).toBe(false);
+  } finally {
+    reply.resolve(new Response());
+    await server.stop(true);
+  }
 });
 
 it("keeps reporting to its own DSN after a global Sentry.init elsewhere", async () => {

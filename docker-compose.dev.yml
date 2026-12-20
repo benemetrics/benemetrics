@@ -93,6 +93,7 @@ services:
       - "9000:9000"
     volumes:
       - clickhouse_data:/var/lib/clickhouse
+      - ./helm/benemetrics/files/clickhouse.xml:/etc/clickhouse-server/config.d/benemetrics.xml:ro
     ulimits:
       nofile:
         soft: 262144
@@ -191,7 +192,7 @@ services:
   # The API in dev mode: `bun --hot` watches the mounted source tree and
   # reloads on every change. Authentication is OIDC-only via Keycloak.
   backend:
-    image: oven/bun:1.4.5
+    image: oven/bun:1.5.0
     working_dir: /usr/src/app
     volumes:
       - .:/usr/src/app
@@ -213,6 +214,22 @@ services:
       <<: *app-environment
     ports:
       - "31337:31337"
+
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:31337/livez').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+
+  consumer:
+    image: oven/bun:1.5.0
+    working_dir: /usr/src/app
+    volumes:
+      - .:/usr/src/app
+    command: ["bun", "backend/consumer-entry.ts"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      <<: *app-environment
 
 volumes:
   postgres_data:
@@ -290,6 +307,10 @@ configs:
         },
         "groups": [
           {
+            "name": "admin",
+            "attributes": { "group": ["admin"] }
+          },
+          {
             "name": "backend-team",
             "attributes": { "group": ["backend-team"] },
             "realmRoles": ["backend-team"]
@@ -309,7 +330,7 @@ configs:
             "firstName": "SSO",
             "lastName": "User",
             "credentials": [{ "type": "password", "value": "sentry", "temporary": false }],
-            "groups": ["/backend-team"]
+            "groups": ["/backend-team", "/admin"]
           }
         ],
         "clientScopes": [

@@ -1,0 +1,160 @@
+import { afterEach, expect, it, spyOn } from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+
+GlobalRegistrator.register({ url: "http://localhost/" });
+const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
+const source = { sendSource: true };
+const { AppAiSettings } = await import("@/components/ai-settings");
+const { AiConnection } = await import("@/components/ai-connection");
+
+afterEach(cleanup);
+
+const appId = "0190f5a0-0000-7000-8000-00000000000a";
+const mockFetch = (handler: (path: string, init?: RequestInit) => Response) =>
+  spyOn(globalThis as { fetch: (url: RequestInfo | URL, init?: RequestInit) => Promise<Response> }, "fetch")
+    .mockImplementation(async (url, init) => handler(String(url).split("?")[0]!, init));
+
+it("loads the app's values, validates the rate, and saves both values together", async () => {
+  const writes: unknown[] = [];
+  const fetch = mockFetch((path, init) => {
+    if (path === "/api/ai") return Response.json({ model: "model" });
+    if (init?.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      writes.push({ path, body });
+      return Response.json(body);
+    }
+    return Response.json({ dailyLimit: 5, autoMinRate: 1.5, ...source });
+  });
+  render(<AppAiSettings appId={appId} canWrite />);
+  const limit = await screen.findByLabelText<HTMLInputElement>("Suggestions per UTC day");
+  const rate = screen.getByLabelText<HTMLInputElement>("Minimum events per minute");
+  expect(limit.value).toBe("5");
+  expect(rate.value).toBe("1.5");
+  fireEvent.change(limit, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(writes).toEqual([]);
+  fireEvent.change(limit, { target: { value: "10" } });
+  fireEvent.change(rate, { target: { value: "2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(writes).toEqual([{
+    path: `/api/apps/${appId}/ai-settings`, body: { dailyLimit: 10, autoMinRate: 2, ...source },
+  }]));
+  await screen.findByRole("button", { name: "Save" });
+  fireEvent.change(limit, { target: { value: "" } });
+  fireEvent.change(rate, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(writes.at(-1)).toEqual({
+    path: `/api/apps/${appId}/ai-settings`, body: { dailyLimit: null, autoMinRate: null, ...source },
+  }));
+  fetch.mockRestore();
+});
+
+it("the AI tab has the send-source switch, checked by default, and saves it; the repository is not here", async () => {
+  const writes: unknown[] = [];
+  const fetch = mockFetch((path, init) => {
+    if (path === "/api/ai") return Response.json({ model: "model" });
+    if (init?.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      writes.push(body);
+      return Response.json(body);
+    }
+    return Response.json({ dailyLimit: 5, autoMinRate: null, ...source });
+  });
+  render(<AppAiSettings appId={appId} canWrite />);
+  const send = await screen.findByLabelText<HTMLInputElement>("Send source code to the AI");
+  expect(send.checked).toBe(true);
+  expect(screen.queryByLabelText("Repository URL")).toBeNull();
+  expect(screen.queryByLabelText("Branch")).toBeNull();
+  fireEvent.click(send);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(writes).toEqual([{ dailyLimit: 5, autoMinRate: null, sendSource: false }]));
+  fetch.mockRestore();
+});
+
+it("says AI is off until a connection is saved, and disables the inputs for a reader", async () => {
+  const fetch = mockFetch((path) =>
+    Response.json(path === "/api/ai" ? { model: null } : { dailyLimit: null, autoMinRate: null, ...source }),
+  );
+  render(<AppAiSettings appId={appId} canWrite={false} />);
+  expect(await screen.findByText(/AI is not configured/)).toBeTruthy();
+  expect((await screen.findByLabelText("Suggestions per UTC day")).closest("fieldset")?.disabled).toBe(true);
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  fetch.mockRestore();
+});
+
+it("shows the saved connection without its key, saves a changed model, and keeps the key unless one is typed", async () => {
+  const writes: unknown[] = [];
+  const fetch = mockFetch((path, init) => {
+    if (init?.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      writes.push(body);
+      return Response.json({ baseUrl: body.baseUrl, model: body.model, keyConfigured: true });
+    }
+    return Response.json({ baseUrl: "https://ai.test/v1", model: "m", keyConfigured: true });
+  });
+  render(<AiConnection />);
+  const url = await screen.findByLabelText<HTMLInputElement>("AI base URL");
+  expect(url.value).toBe("https://ai.test/v1");
+  expect(screen.getByLabelText<HTMLInputElement>("AI model").value).toBe("m");
+  const key = screen.getByLabelText<HTMLInputElement>("AI API key");
+  expect(key.value).toBe("");
+  expect(key.placeholder).toBe("Saved. Leave blank to keep it");
+  fireEvent.change(screen.getByLabelText("AI model"), { target: { value: "n" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save AI connection" }));
+  await waitFor(() => expect(writes).toEqual([{ baseUrl: "https://ai.test/v1", model: "n" }]));
+  fireEvent.change(key, { target: { value: "sk-new" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save AI connection" }));
+  await waitFor(() => expect(writes.at(-1)).toEqual({ baseUrl: "https://ai.test/v1", model: "n", apiKey: "sk-new" }));
+  await waitFor(() => expect(key.value).toBe(""));
+  fireEvent.click(screen.getByRole("button", { name: "Clear saved key" }));
+  await waitFor(() => expect(writes.at(-1)).toEqual({ baseUrl: "https://ai.test/v1", model: "n", apiKey: "" }));
+  fetch.mockRestore();
+});
+
+it("warns that a changed base URL drops the saved key, and only then", async () => {
+  const fetch = mockFetch(() => Response.json({ baseUrl: "https://ai.test/v1", model: "m", keyConfigured: true }));
+  render(<AiConnection />);
+  const url = await screen.findByLabelText("AI base URL");
+  const warning = /Changing the base URL removes the saved key/;
+  expect(screen.queryByText(warning)).toBeNull();
+  fireEvent.change(screen.getByLabelText("AI model"), { target: { value: "n" } });
+  expect(screen.queryByText(warning)).toBeNull();
+  fireEvent.change(url, { target: { value: "https://other.test/v1" } });
+  expect(screen.getByText(warning)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("AI API key"), { target: { value: "sk-new" } });
+  expect(screen.queryByText(warning)).toBeNull();
+  fetch.mockRestore();
+});
+
+it("starts empty, needs a URL and a model, and removes a saved connection", async () => {
+  let saved = false;
+  const calls: string[] = [];
+  const fetch = mockFetch((_, init) => {
+    calls.push(init?.method ?? "GET");
+    if (init?.method === "DELETE") {
+      saved = false;
+      return new Response(null, { status: 200 });
+    }
+    return Response.json(saved
+      ? { baseUrl: "https://ai.test/v1", model: "m", keyConfigured: false }
+      : { baseUrl: "", model: "", keyConfigured: false });
+  });
+  render(<AiConnection />);
+  await screen.findByLabelText("AI base URL");
+  expect(screen.queryByRole("button", { name: "Remove AI connection" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Save AI connection" }));
+  expect(calls).not.toContain("PUT");
+  fetch.mockRestore();
+  saved = true;
+  const again = mockFetch((_, init) => {
+    calls.push(init?.method ?? "GET");
+    return init?.method === "DELETE"
+      ? new Response(null, { status: 200 })
+      : Response.json({ baseUrl: "https://ai.test/v1", model: "m", keyConfigured: false });
+  });
+  cleanup();
+  render(<AiConnection />);
+  fireEvent.click(await screen.findByRole("button", { name: "Remove AI connection" }));
+  await waitFor(() => expect(calls).toContain("DELETE"));
+  again.mockRestore();
+});

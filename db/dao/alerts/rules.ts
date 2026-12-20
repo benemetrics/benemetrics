@@ -9,10 +9,12 @@ import {
 import { activeApps, apps } from "db/schema/apps";
 import { activeProjects } from "db/schema/project";
 import type { AlertChannelType, AlertTrigger } from "backend/protocol/alerting";
+import { QueryBuilder } from "drizzle-orm/pg-core";
 import {
   and,
   desc,
   eq,
+  exists,
   gt,
   inArray,
   isNull,
@@ -36,11 +38,13 @@ const alertRuleWithChannels = {
   >`coalesce(jsonb_agg(${alertRuleChannels.channelId} order by ${alertRuleChannels.channelId}) filter (where ${alertRuleChannels.channelId} is not null), '[]'::jsonb)`,
   channels: sql<
     { id: string; name: string; type: AlertChannelType }[]
-  >`coalesce((
-    select jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name, 'type', c.type) order by c.name, c.id)
-    from alert_rule_channels rc join alert_channels c on c.id = rc.channel_id
-    where rc.rule_id = alert_rules.id
-  ), '[]'::jsonb)`,
+  >`coalesce(${new QueryBuilder()
+    .select({
+      channels: sql`jsonb_agg(jsonb_build_object('id', ${alertChannels.id}, 'name', ${alertChannels.name}, 'type', ${alertChannels.type}) order by ${alertChannels.name}, ${alertChannels.id})`,
+    })
+    .from(alertRuleChannels)
+    .innerJoin(alertChannels, eq(alertChannels.id, alertRuleChannels.channelId))
+    .where(eq(alertRuleChannels.ruleId, alertRules.id))}, '[]'::jsonb)`,
 };
 
 function selectRulesWithChannels(where?: SQL, conn: DbConn = db) {
@@ -135,8 +139,13 @@ export const alertRuleDAO = {
         eq(alertRules.trigger, trigger),
         eq(alertRules.isEnabled, true),
         whereNotNull(gt, alertRules.id, after),
-        sql`exists (select 1 from active_apps a join active_projects p on p.id = a.project_id
-          where a.id = ${appId})`,
+        exists(
+          db
+            .select({ id: activeApps.id })
+            .from(activeApps)
+            .innerJoin(activeProjects, eq(activeProjects.id, activeApps.projectId))
+            .where(eq(activeApps.id, appId)),
+        ),
       ),
       conn,
     )

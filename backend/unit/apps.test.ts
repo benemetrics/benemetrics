@@ -17,6 +17,8 @@ const app = {
   name: "web",
   platform: "service" as const,
   allowedOrigins: [] as string[],
+  repoUrl: null,
+  repoBranch: null,
   publicKey,
   updatedAt: "2026-12-09T00:00:00.000Z",
 };
@@ -26,11 +28,6 @@ const logConfig = {
   mappings: [],
   unmapped: "drop",
   version: 1,
-};
-const scrapeConfig = {
-  url: "https://metrics.example.com/metrics",
-  frequency: 60,
-  prefixes: [],
 };
 const reach = (writable = true) =>
   spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable });
@@ -82,6 +79,19 @@ describe("app routes", () => {
     expect(response.status).toBe(200);
     expect(update).toHaveBeenCalledWith(appId, { name: "web", allowedOrigins: origins });
     expect(forget).toHaveBeenCalledWith(cache.keys.apps.byPublicKey(publicKey));
+  });
+
+  it("leaves the repository to the admin route: PATCH refuses it (400)", async () => {
+    signIn();
+    reach();
+    const update = spyOn(appDAO, "update").mockResolvedValue(app);
+    for (const body of [
+      { name: "web", repoUrl: "https://github.com/o/r" },
+      { name: "web", repoBranch: "main" },
+      { repoUrl: "https://github.com/o/r" },
+    ])
+      expect((await call("PATCH", `/api/apps/${appId}`, body)).status).toBe(400);
+    expect(update).not.toHaveBeenCalled();
   });
 
   it("accepts only an origin as written by a browser, 50 at most (400)", async () => {
@@ -193,7 +203,7 @@ describe("app routes", () => {
       );
   });
 
-  it("bounds a service setup to 100 log mappings or scrape prefixes (400)", async () => {
+  it("bounds a log setup to 100 mappings (400)", async () => {
     signIn();
     reach();
     spyOn(appServiceDAO, "set").mockResolvedValue({ publicKey } as never);
@@ -205,19 +215,13 @@ describe("app routes", () => {
         source: "msg",
       })),
     });
-    const prefixes = (count: number) => ({
-      ...scrapeConfig,
-      prefixes: Array.from({ length: count }, (_, i) => `p${i}`),
-    });
 
-    for (const [path, body, status] of [
-      ["log-config", mappings(100), 200],
-      ["log-config", mappings(101), 400],
-      ["scrape-config", prefixes(100), 200],
-      ["scrape-config", prefixes(101), 400],
+    for (const [body, status] of [
+      [mappings(100), 200],
+      [mappings(101), 400],
     ] as const)
       expect(
-        (await call("PUT", `/api/apps/${appId}/${path}`, body)).status,
+        (await call("PUT", `/api/apps/${appId}/log-config`, body)).status,
       ).toBe(status);
   });
 
@@ -259,7 +263,6 @@ describe("app routes", () => {
     reach();
     const set = spyOn(appServiceDAO, "set").mockResolvedValue({
       logConfig,
-      scrapeConfig: null,
       publicKey,
     } as never);
     const forget = spyOn(cache, "forget");
@@ -271,7 +274,7 @@ describe("app routes", () => {
     });
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ logConfig, scrapeConfig: null });
+    expect(await response.json()).toEqual({ logConfig });
     expect(set.mock.calls[0]![1].logConfig!.regex).toContain("(?<msg>");
     expect(forget).toHaveBeenCalledWith(cache.keys.apps.byPublicKey(publicKey));
   });
@@ -296,22 +299,6 @@ describe("app routes", () => {
         ).status,
       ).toBe(400);
     expect(set).not.toHaveBeenCalled();
-  });
-
-  it("answers 409 for a setup on an app that is not a service app", async () => {
-    signIn();
-    reach();
-    spyOn(appServiceDAO, "set").mockRejectedValue(
-      new Error("Failed query", { cause: foreignKeyViolation }),
-    );
-
-    expect(
-      (await call("PUT", `/api/apps/${appId}/log-config`, logConfig)).status,
-    ).toBe(409);
-    expect(
-      (await call("PUT", `/api/apps/${appId}/scrape-config`, scrapeConfig))
-        .status,
-    ).toBe(409);
   });
 
   it("saves an AI setup and forgets the cached key", async () => {
@@ -362,53 +349,16 @@ describe("app routes", () => {
     ).toBe(409);
   });
 
-  it("saves a scrape target as never scraped, and clears it", async () => {
+  it("answers 409 for a setup on an app that is not a service app", async () => {
     signIn();
     reach();
-    const set = spyOn(appServiceDAO, "set").mockResolvedValue({
-      logConfig: null,
-      scrapeConfig,
-      publicKey,
-    } as never);
-    const clear = spyOn(appServiceDAO, "clearScrapeConfig").mockResolvedValue(
-      [] as never,
+    spyOn(appServiceDAO, "set").mockRejectedValue(
+      new Error("Failed query", { cause: foreignKeyViolation }),
     );
 
-    const saved = await call(
-      "PUT",
-      `/api/apps/${appId}/scrape-config`,
-      scrapeConfig,
-    );
-    expect(await saved.json()).toEqual({ logConfig: null, scrapeConfig });
-    expect(set).toHaveBeenCalledWith(appId, { scrapeConfig, scrapedAt: null });
     expect(
-      (await call("DELETE", `/api/apps/${appId}/scrape-config`)).status,
-    ).toBe(200);
-    expect(clear).toHaveBeenCalledWith(appId);
-  });
-
-  it("rejects a malformed or disallowed scrape target (400)", async () => {
-    signIn();
-    reach();
-    const set = spyOn(appServiceDAO, "set");
-
-    for (const body of [
-      { url: "http://" },
-      { url: "https:///metrics" },
-      { url: "http://169.254.169.254/latest/meta-data" },
-      { frequency: 30 },
-      { frequency: 7200 },
-      { frequency: 60.5 },
-    ])
-      expect(
-        (
-          await call("PUT", `/api/apps/${appId}/scrape-config`, {
-            ...scrapeConfig,
-            ...body,
-          })
-        ).status,
-      ).toBe(400);
-    expect(set).not.toHaveBeenCalled();
+      (await call("PUT", `/api/apps/${appId}/log-config`, logConfig)).status,
+    ).toBe(409);
   });
 
   it("deletes an app, its purge due in an hour if asked, forgetting its keys", async () => {
@@ -533,6 +483,61 @@ describe("admin source map token routes", () => {
     expect((await rotate()).status).toBe(400);
     rotateToken.mockResolvedValue(undefined);
     expect((await rotate()).status).toBe(404);
+  });
+});
+
+describe("admin app repository route", () => {
+  const path = `/api/apps/${appId}/repository`;
+  const repo = { repoUrl: "https://github.com/acme/shop", repoBranch: "release/1.2" };
+
+  it("saves the repository, or clears it, and answers it", async () => {
+    signIn({ groups: ["admin"] });
+    const update = spyOn(appDAO, "update").mockImplementation((async (_id: string, data: object) => data) as never);
+    for (const body of [repo, { repoUrl: null, repoBranch: null }, { repoUrl: repo.repoUrl, repoBranch: null }]) {
+      const response = await call("PUT", path, body);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(body);
+      expect(update).toHaveBeenLastCalledWith(appId, body);
+    }
+  });
+
+  it("is for admins only, even for a writer of the project (403)", async () => {
+    signIn();
+    reach();
+    const update = spyOn(appDAO, "update");
+    expect((await call("PUT", path, repo)).status).toBe(403);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("refuses a URL that is not https://host/owner/repo, a bad branch and a partial body (400)", async () => {
+    signIn({ groups: ["admin"] });
+    const update = spyOn(appDAO, "update").mockImplementation((async (_id: string, data: object) => data) as never);
+    for (const repoUrl of [
+      "javascript:alert(1)",
+      "http://github.com/o/r",
+      "https://user:pw@github.com/o/r",
+      "https://github.com/o/r?x=1",
+      "https://github.com/o/r#x",
+      "https://github.com/o/r/tree/main",
+      "https://github.com/o/../r",
+      "https://github.com/o",
+      "https://github.com/o/r/",
+      "https://github.com/o/r.git",
+      "",
+    ])
+      expect((await call("PUT", path, { ...repo, repoUrl })).status).toBe(400);
+    for (const repoBranch of ["my branch", "a\tb", "a..b", "", "x".repeat(256)])
+      expect((await call("PUT", path, { ...repo, repoBranch })).status).toBe(400);
+    for (const body of [{ repoUrl: repo.repoUrl }, { repoBranch: "main" }, {}, { ...repo, name: "x" }])
+      expect((await call("PUT", path, body)).status).toBe(400);
+    expect(update).not.toHaveBeenCalled();
+    expect((await call("PUT", path, repo)).status).toBe(200);
+  });
+
+  it("answers 404 when the app is gone", async () => {
+    signIn({ groups: ["admin"] });
+    spyOn(appDAO, "update").mockResolvedValue(undefined);
+    expect((await call("PUT", path, repo)).status).toBe(404);
   });
 });
 

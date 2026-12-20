@@ -1,6 +1,6 @@
 import { db } from "db";
 import { jobs as jobRows } from "db/schema/jobs";
-import { and, eq, inArray, lte, sql } from "drizzle-orm";
+import { and, eq, inArray, lte, min, sql } from "drizzle-orm";
 import type { JobName, JobPayloads } from "../protocol/jobs";
 import { observability } from "../observability";
 
@@ -104,7 +104,7 @@ export class JobQueue {
           .select({
             ms: sql<
               number | null
-            >`(extract(epoch from min(${jobRows.runAfter}) - now()) * 1000)::float8`,
+            >`(extract(epoch from ${min(jobRows.runAfter)} - now()) * 1000)::float8`,
           })
           .from(jobRows);
         await new Promise<void>((resolve) => {

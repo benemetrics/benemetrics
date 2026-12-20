@@ -23,6 +23,7 @@
 - Always run a code review on finished work. Fix every finding that does not need my input; bring me only the ones that need a decision.
 - Do not run the e2e suite on every change. Run the backend unit/integration tests for fast feedback; reserve e2e for large refactors.
 - Test each piece in the lowest layer that can show it: route logic and validation in `backend/unit/`, queries in `db/tests/`, and only flows that cross services in `backend/tests/`.
+- No handwritten SQL, except to query ClickHouse (it has no builder, so `chQuery(raw(...))` is fine there). Every Postgres query is built with the Drizzle builder: CTEs with `$with`, `insert().select()`, `onConflictDoUpdate`, `returning`, joins. Never ``db.execute(sql`...`)`` and never a statement, clause or subquery written in a ``sql`` template. A ``sql`` template is for one scalar expression the builder has no helper for (a cast, a function call such as `now()`), nothing more. Existing raw SQL is not precedent.
 - Create database migrations with `bunx drizzle-kit generate`; do not hand-write migration files.
 - Do CPU work on the frontend whenever possible: parsing, formatting, validation, query construction and other client-side concerns. The backend should own data access, authorization, business invariants and SQL. Do not spend server CPU on work the client can do.
 - Every API response except POST must be idempotent: repeating a request returns the same success status. POST creates something new on every call, so it is the exception. A delete of something already gone still returns 200, not 404.

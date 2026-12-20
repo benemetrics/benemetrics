@@ -629,6 +629,80 @@ describe("OTLP traces over protobuf", () => {
   });
 });
 
+describe("OTLP logs", () => {
+  const record = (extra: Record<string, unknown>) => ({
+    timeUnixNano: "1700000000000000000",
+    severityNumber: 17,
+    body: { stringValue: "payment failed" },
+    ...extra,
+  });
+  const body = (records: unknown[], resourceAttributes: unknown[] = []) =>
+    JSON.stringify({
+      resourceLogs: [
+        {
+          resource: { attributes: resourceAttributes },
+          scopeLogs: [{ logRecords: records }],
+        },
+      ],
+    });
+
+  it("stores each record as a log event with its level, time, tags and trace ids", async () => {
+    const { pushed } = sdkApp();
+    const response = await ingest(
+      "otlp/v1/logs",
+      body(
+        [
+          record({
+            attributes: [{ key: "order", value: { intValue: "7" } }],
+            traceId: "a".repeat(32),
+            spanId: "b".repeat(16),
+          }),
+          record({ severityNumber: 9, body: { stringValue: "started" } }),
+          record({ severityNumber: 13, body: { kvlistValue: { values: [{ key: "k", value: { stringValue: "v" } }] } } }),
+          record({ body: { stringValue: "" } }),
+        ],
+        [
+          { key: "service.name", value: { stringValue: "checkout" } },
+          { key: "host.name", value: { stringValue: "pod-a" } },
+        ],
+      ),
+    );
+    expect(response.status).toBe(200);
+    const events = stored(pushed).map((message) => {
+      const items = JSON.parse(message.envelopeItems) as { payload: Record<string, unknown> }[];
+      return items[0]!.payload;
+    });
+    expect(events).toHaveLength(3);
+    expect(events[0]).toMatchObject({
+      message: "payment failed",
+      level: "error",
+      timestamp: "2023-11-14T22:13:20.000Z",
+      trace_id: "a".repeat(32),
+      span_id: "b".repeat(16),
+      tags: { order: "7", "service.name": "checkout", service: "checkout", host: "pod-a" },
+    });
+    expect(events.map((event) => event.level)).toEqual(["error", "info", "warning"]);
+    expect(events[2]!.message).toBe('{"k":"v"}');
+  });
+
+  it("refuses an app that is not a service (400), a payload that is not OTLP/JSON (400) and more than 100 records (413)", async () => {
+    const { pushed } = sdkApp("backend");
+    expect((await ingest("otlp/v1/logs", body([record({})]))).status).toBe(400);
+    sdkApp();
+    for (const payload of ['{"foo":"bar"}', "0a120a08011200"])
+      expect((await ingest("otlp/v1/logs", payload)).status).toBe(400);
+    expect(
+      (await ingest("otlp/v1/logs", body(Array.from({ length: 101 }, () => record({}))))).status,
+    ).toBe(413);
+    expect(pushed).not.toHaveBeenCalled();
+  });
+
+  it("accepts an empty export", async () => {
+    sdkApp();
+    expect(await (await ingest("otlp/v1/logs", '{"resourceLogs":[]}')).json()).toEqual({ ids: [] });
+  });
+});
+
 describe("replay offload", () => {
   const start = 1_700_000_000_000;
   const recording = (startMs = start) => [
@@ -756,5 +830,157 @@ describe("replay offload", () => {
       ),
     ).toEqual(["event"]);
     expect(store).not.toHaveBeenCalled();
+  });
+});
+
+describe("pushed Prometheus metrics", () => {
+  const body = [
+    "# HELP queue_depth jobs waiting",
+    'queue_depth{queue="emails"} 4',
+    'queue_depth{queue="sms"} 1',
+    "duration 9",
+    "event_count 2",
+    "unrelated_total 7",
+  ].join("\n");
+
+  it("stores each series as a sample of the app under one event id", async () => {
+    const { samples } = sdkApp();
+    const response = await ingest("metrics", body);
+    expect(response.status).toBe(200);
+    const [subject, pushed] = samples.mock.calls[0]! as unknown as [
+      string,
+      { projectId: string; appId: string; eventId: string; metric: string; value: number; dimension: string }[],
+    ];
+    expect(subject).toBe(TOPICS.METRICS);
+    expect(pushed.map(({ metric, value, dimension }) => [metric, value, dimension])).toEqual([
+      ["queue_depth", 4, 'queue="emails"'],
+      ["queue_depth", 1, 'queue="sms"'],
+      ["unrelated_total", 7, ""],
+    ]);
+    expect(new Set(pushed.map((sample) => sample.eventId)).size).toBe(1);
+    expect(pushed.every((sample) => sample.appId === appId && sample.projectId === projectId)).toBe(true);
+  });
+
+  it("refuses an app that is not a service (400) and a body without samples (400)", async () => {
+    const { samples } = sdkApp("backend");
+    expect((await ingest("metrics", body)).status).toBe(400);
+    sdkApp();
+    expect((await ingest("metrics", "# only a comment\nduration 3")).status).toBe(400);
+    expect(samples).not.toHaveBeenCalled();
+  });
+
+  it("takes 1000 series and refuses more rather than dropping them silently (413)", async () => {
+    const { samples } = sdkApp();
+    const series = (count: number) =>
+      Array.from({ length: count }, (_, i) => `m{i="${i}"} 1`).join("\n");
+    expect((await ingest("metrics", series(1000))).status).toBe(200);
+    expect((await ingest("metrics", series(1001))).status).toBe(413);
+    expect(samples).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a request without a known key (401)", async () => {
+    spyOn(appDAO, "findByPublicKey").mockResolvedValue(undefined);
+    expect((await ingest("metrics", body, "sentry_key=nope")).status).toBe(401);
+  });
+});
+
+describe("OTLP metrics", () => {
+  const attrs = (record: Record<string, string | number>) =>
+    Object.entries(record).map(([key, value]) => ({
+      key,
+      value: typeof value === "number" ? { intValue: String(value) } : { stringValue: value },
+    }));
+  const request = (metrics: unknown[]) =>
+    JSON.stringify({ resourceMetrics: [{ scopeMetrics: [{ metrics }] }] });
+  const stored = (samples: ReturnType<typeof sdkApp>["samples"]) =>
+    (samples.mock.calls[0]?.[1] ?? []) as unknown as {
+      metric: string;
+      value: number;
+      dimension: string;
+      tags: Record<string, string>;
+      eventId: string;
+    }[];
+
+  it("stores gauges and cumulative sums per attribute set, and a histogram's sum and count", async () => {
+    const { samples } = sdkApp("backend");
+    const response = await ingest(
+      "otlp/v1/metrics",
+      request([
+        {
+          name: "queue.depth",
+          gauge: {
+            dataPoints: [
+              { attributes: attrs({ queue: "emails" }), asInt: "4" },
+              { attributes: attrs({ queue: "sms" }), asDouble: 1.5 },
+            ],
+          },
+        },
+        {
+          name: "orders.total",
+          sum: {
+            aggregationTemporality: 2,
+            isMonotonic: true,
+            dataPoints: [{ asInt: "42" }],
+          },
+        },
+        {
+          name: "http.duration",
+          histogram: {
+            aggregationTemporality: "AGGREGATION_TEMPORALITY_CUMULATIVE",
+            dataPoints: [{ attributes: attrs({ route: "/pay" }), count: "5", sum: 12.5 }],
+          },
+        },
+        { name: "duration", gauge: { dataPoints: [{ asInt: "9" }] } },
+      ]),
+    );
+    expect(response.status).toBe(200);
+    expect(stored(samples).map(({ metric, value, dimension }) => [metric, value, dimension])).toEqual([
+      ["queue.depth", 4, 'queue="emails"'],
+      ["queue.depth", 1.5, 'queue="sms"'],
+      ["orders.total", 42, ""],
+      ["http.duration_sum", 12.5, 'route="/pay"'],
+      ["http.duration_count", 5, 'route="/pay"'],
+    ]);
+    expect(stored(samples)[0]!.tags).toEqual({ queue: "emails" });
+    expect(new Set(stored(samples).map((sample) => sample.eventId)).size).toBe(1);
+  });
+
+  it("keeps the same series of two service instances apart", async () => {
+    const { samples } = sdkApp("backend");
+    const resource = (instance: string, value: string) => ({
+      resource: { attributes: attrs({ "service.instance.id": instance, "host.name": "h" }) },
+      scopeMetrics: [
+        { metrics: [{ name: "queue.depth", gauge: { dataPoints: [{ asInt: value }] } }] },
+      ],
+    });
+    await ingest(
+      "otlp/v1/metrics",
+      JSON.stringify({ resourceMetrics: [resource("pod-a", "4"), resource("pod-b", "6")] }),
+    );
+    expect(stored(samples).map(({ value, dimension }) => [value, dimension])).toEqual([
+      [4, 'service.instance.id="pod-a"'],
+      [6, 'service.instance.id="pod-b"'],
+    ]);
+  });
+
+  it("refuses delta temporality (400), a payload that is not OTLP/JSON (400), and more than 1000 samples (413)", async () => {
+    const { samples } = sdkApp("backend");
+    const delta = request([
+      { name: "orders", sum: { aggregationTemporality: 1, dataPoints: [{ asInt: "1" }] } },
+    ]);
+    expect((await ingest("otlp/v1/metrics", delta)).status).toBe(400);
+    for (const body of ['{"foo":"bar"}', "0a120a08011200"])
+      expect((await ingest("otlp/v1/metrics", body)).status).toBe(400);
+    const many = request([
+      { name: "m", gauge: { dataPoints: Array.from({ length: 1001 }, (_, i) => ({ attributes: attrs({ i }), asInt: "1" })) } },
+    ]);
+    expect((await ingest("otlp/v1/metrics", many)).status).toBe(413);
+    expect(samples).not.toHaveBeenCalled();
+  });
+
+  it("accepts an empty batch", async () => {
+    const { samples } = sdkApp();
+    expect((await ingest("otlp/v1/metrics", '{"resourceMetrics":[]}')).status).toBe(200);
+    expect(samples).not.toHaveBeenCalled();
   });
 });

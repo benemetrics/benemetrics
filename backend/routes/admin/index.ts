@@ -5,10 +5,12 @@ import { permissionRoutes } from "./permissions";
 import { settingsRoutes } from "./settings";
 import { connectionRoutes } from "./connections";
 import { alertConnectionRoutes } from "./alert-connections";
+import { aiConnectionRoutes } from "./ai-connection";
 import { notificationRoutes } from "./notifications";
 import { deadEventRoutes } from "./dead-events";
 import { adminProjectRoutes } from "./projects";
 import { adminAppRoutes } from "./apps";
+import { adminAppQueryKeyRoutes } from "./app-query-keys";
 import { adminJobRoutes } from "./jobs";
 
 /** The context an admin route module receives from this resolver. */
@@ -30,8 +32,10 @@ export const adminRoutes = new Elysia({ name: "admin-routes" })
   .use(settingsRoutes)
   .use(connectionRoutes)
   .use(alertConnectionRoutes)
+  .use(aiConnectionRoutes)
   .use(notificationRoutes)
   .use(deadEventRoutes)
   .use(adminProjectRoutes)
   .use(adminAppRoutes)
+  .use(adminAppQueryKeyRoutes)
   .use(adminJobRoutes);

@@ -1,7 +1,7 @@
 import { db } from "db";
 import { apps } from "db/schema/apps";
 import { metricCards, metricCardPublicFields } from "db/schema/metric-cards";
-import { and, asc, count, eq, lt, sql } from "drizzle-orm";
+import { and, asc, count, eq, lt, max, sql } from "drizzle-orm";
 import { MAX_LIMIT } from "../cursor";
 import {
   defaultMetricCards,
@@ -29,7 +29,7 @@ export const metricCardDAO = {
           .select({
             appId: sql<string>`${appId}::uuid`.as("app_id"),
             position:
-              sql<number>`coalesce(max(${metricCards.position}), 0) + 1`.as(
+              sql<number>`coalesce(${max(metricCards.position)}, 0) + 1`.as(
                 "position",
               ),
             label: sql<string>`${spec.label}::text`.as("label"),

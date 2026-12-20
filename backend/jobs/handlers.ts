@@ -13,7 +13,8 @@ import { AiError, complete } from "../ai";
 import { eventOf, suggestionPrompt } from "../domain/issue-suggestion";
 import { suggestionContext } from "../domain/issue-suggestion-context";
 import { suggestionStream } from "../domain/suggestion-stream";
-import { loadSources } from "../source-maps";
+import { loadSources, symbolicateFrames } from "../source-maps";
+import { observability } from "../observability";
 import { appRoots } from "../auth";
 import { forget } from "../cache";
 import { purgeReplays } from "../domain/ingest";
@@ -92,14 +93,20 @@ export const jobHandlers: JobHandlers = {
         await issueSuggestionDAO.fail(issueId, job, "The issue or its latest event is gone");
         return;
       }
-      const { payload, newestFirst } = eventOf(event.envelopeItems);
+      const parsed = eventOf(event.envelopeItems);
+      const { payload, newestFirst } = parsed;
+      if (payload)
+        await symbolicateFrames(appId, payload, true).catch((e) => {
+          console.error("[source-maps] symbolication failed:", e);
+          observability.report(e);
+        });
       const checksums = newestFirst.flatMap((frame) => frame.sources_checksum ?? []);
       const context =
         checksums.length > 0 && (await appAiSettingsDAO.find(appId)).sendSource
           ? await suggestionContext(newestFirst, await loadSources(appId, checksums))
           : undefined;
       const withCode = context && context.refs.length > 0 ? context : undefined;
-      const { system, user } = suggestionPrompt(event.envelopeItems, latest.culprit, withCode);
+      const { system, user } = suggestionPrompt(parsed, latest.culprit, withCode);
       const stream = suggestionStream(appId, issueId, job);
       const text = await complete(connection, system, user, stream.push).finally(stream.flush);
       const release = typeof payload?.release === "string" ? payload.release : "";

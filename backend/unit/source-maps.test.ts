@@ -326,6 +326,29 @@ describe("symbolicateFrames sources_checksum", () => {
     });
   });
 
+  it("with keepChecksums, resolves a frame left unresolved and leaves a stamped one as it is", async () => {
+    const release = `rel-${uniq()}`;
+    const app = { id: crypto.randomUUID() };
+    await storeSourceMaps(app.id, [
+      { release, dist: null, filename: "app.js.map", debugId: null, body: mapJson(), sources },
+    ]);
+    const stamped = { ...frame(), filename: "src/old.ts", sources_checksum: "earlier" };
+    const payload = eventWith([stamped, frame()], { release });
+    await symbolicateFrames(app.id, payload, true);
+    expect(payload.exception.values[0].stacktrace.frames).toMatchObject([
+      { filename: "src/old.ts", lineno: 1, sources_checksum: "earlier" },
+      { filename: "src/app.ts", sources_checksum: hash },
+    ]);
+  });
+
+  it("with keepChecksums, queries nothing when every frame is stamped", async () => {
+    const find = spyOn(sourceMapDAO, "find");
+    const payload = eventWith([{ ...frame(), sources_checksum: "earlier" }], { release: `rel-${uniq()}` });
+    await symbolicateFrames(crypto.randomUUID(), payload, true);
+    expect(find).not.toHaveBeenCalled();
+    find.mockRestore();
+  });
+
   it("sets it for a frame matched by debug ID alone", async () => {
     const app = { id: crypto.randomUUID() };
     const debugId = crypto.randomUUID();

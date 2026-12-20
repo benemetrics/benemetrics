@@ -115,8 +115,14 @@ they are uploaded again. A superseded `.sources` blob stays until the app is
 deleted.
 
 Symbolication records, on each frame, the checksum of the sources blob of the
-map it used (a value a client sends in that field is removed). When a
-suggestion is generated, the job reads the blobs its frames name (at most 25 MB
+map it used (a value a client sends in that field is removed). Every
+generation, a Regenerate included, first symbolicates again the frames the
+event still has minified (no checksum yet), against the release's maps as they
+are at that moment, so a map uploaded after the event arrived still gives the
+diff the right file and lines. A frame already resolved at ingest keeps its
+file, line and blob: its minified position is gone, and its blob is the one
+that matched the failing build. A failure of this step is logged and the
+suggestion goes on with the frames as stored. The job then reads the blobs its frames name (at most 25 MB
 in total, each size checked before it is read) and builds the context:
 
 1. **Frame windows:** the whole enclosing function around the failing line for

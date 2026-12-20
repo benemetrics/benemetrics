@@ -323,6 +323,38 @@ describe("issue suggest job with source code", () => {
     expect(fill).toHaveBeenCalledWith(issueId, "fix", "m", [{ path: "src/a.ts", from: 1, to: 3 }], "0123abc", claim());
   });
 
+  it("resolves the frames the event kept minified with the release's current maps before building the prompt", async () => {
+    const { load, complete, fill } = arrange("0123abc");
+    const minified = JSON.stringify([
+      {
+        header: { type: "event" },
+        payload: {
+          release: "0123abc",
+          exception: { values: [{ type: "TypeError", value: "boom", stacktrace: { frames: [{ filename: "app.js", lineno: 1, colno: 40, in_app: true }] } }] },
+        },
+      },
+    ]);
+    spyOn(eventsDAO, "findById").mockResolvedValue({ envelopeItems: minified } as never);
+    const symbolicate = spyOn(sourceMaps, "symbolicateFrames").mockImplementation((async (_app: string, payload: any) => {
+      Object.assign(payload.exception.values[0].stacktrace.frames[0], { filename: "src/a.ts", lineno: 2, colno: 3, function: "boom", sources_checksum: checksum });
+    }) as never);
+    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+    expect(symbolicate).toHaveBeenCalledWith(appId, expect.objectContaining({ release: "0123abc" }), true);
+    expect(load).toHaveBeenCalledWith(appId, [checksum]);
+    expect(complete.mock.calls[0]![2]).toContain("src/a.ts:2");
+    expect(complete.mock.calls[0]![2]).toContain("throw new Error('x')");
+    expect(fill.mock.calls[0]![3]).toEqual([{ path: "src/a.ts", from: 1, to: 3 }]);
+  });
+
+  it("goes on without code when resolving the frames fails", async () => {
+    const { complete, fill } = arrange();
+    spyOn(sourceMaps, "symbolicateFrames").mockRejectedValue(new Error("object store down"));
+    spyOn(console, "error").mockImplementation(() => undefined);
+    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(fill).toHaveBeenCalledTimes(1);
+  });
+
   it("stores the event release as the commit only when it looks like a SHA", async () => {
     for (const [release, commit] of [["1.2.3", null], ["v1.0.0", null], ["ABCDEF1", "ABCDEF1"], ["a".repeat(41), null], ["abcdef", null]] as const) {
       const { fill } = arrange(release);

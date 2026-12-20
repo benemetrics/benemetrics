@@ -230,15 +230,21 @@ async function traceMapFor(artifact: { appId: string; checksum: string }) {
   return entry.map;
 }
 
-export async function symbolicateFrames(appId: string, payload: any) {
+export async function symbolicateFrames(
+  appId: string,
+  payload: any,
+  keepChecksums = false,
+) {
   const dist = (typeof payload.dist === "string" && payload.dist) || null;
   const release = typeof payload.release === "string" ? payload.release : "";
   const values = payload.exception?.values;
   if (!Array.isArray(values)) return;
-  const frames = values
+  const all = values
     .flatMap((value) => value?.stacktrace?.frames ?? [])
     .filter(Boolean);
-  for (const frame of frames) delete frame.sources_checksum;
+  if (!keepChecksums) for (const frame of all) delete frame.sources_checksum;
+  const frames = all.filter((frame) => !frame.sources_checksum);
+  if (frames.length === 0) return;
 
   const debugIdOf = new Map<unknown, string>();
   const images = payload.debug_meta?.images;

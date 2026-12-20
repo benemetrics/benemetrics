@@ -19,7 +19,7 @@ describe("complete", () => {
     expect(init?.method).toBe("POST");
     expect(JSON.parse(init?.body as string)).toEqual({
       model: "m",
-      max_tokens: 400,
+      max_tokens: 2000,
       messages: [
         { role: "system", content: "be brief" },
         { role: "user", content: "boom" },
@@ -43,6 +43,13 @@ describe("complete", () => {
     await expect(complete(connection, "s", "u")).rejects.toThrow("The AI endpoint answered 502: <html>bad gateway</html>");
     spyOn(globalThis, "fetch").mockResolvedValue(new Response("x".repeat(500), { status: 500 }));
     await expect(complete(connection, "s", "u")).rejects.toThrow(`The AI endpoint answered 500: ${"x".repeat(200)}`);
+  });
+
+  it("says when the model ran out of tokens before answering", async () => {
+    answer({ choices: [{ finish_reason: "length", message: { content: null, reasoning: "thinking…" } }] });
+    await expect(complete(connection, "s", "u")).rejects.toThrow(
+      "The AI endpoint ran out of tokens before answering",
+    );
   });
 
   it("throws an AiError for a failed status, no choices, empty content and a network failure", async () => {

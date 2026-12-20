@@ -17,7 +17,7 @@ export async function complete(
       },
       body: JSON.stringify({
         model: connection.model,
-        max_tokens: 400,
+        max_tokens: 2000,
         messages: [
           { role: "system", content: system },
           { role: "user", content: user },
@@ -41,10 +41,14 @@ export async function complete(
     );
   }
   const body = (await response.json().catch(() => null)) as {
-    choices?: { message?: { content?: unknown } }[];
+    choices?: { finish_reason?: unknown; message?: { content?: unknown } }[];
   } | null;
   const content = body?.choices?.[0]?.message?.content;
   if (typeof content !== "string" || content.trim() === "")
-    throw new AiError("The AI endpoint answered without a message");
+    throw new AiError(
+      body?.choices?.[0]?.finish_reason === "length"
+        ? "The AI endpoint ran out of tokens before answering"
+        : "The AI endpoint answered without a message",
+    );
   return content.trim();
 }

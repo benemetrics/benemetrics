@@ -14,16 +14,22 @@ import {
 import { projects, activeProjects } from "db/schema/project";
 import {
   and,
+  count,
   desc,
   eq,
+  exists,
   getColumns,
   gt,
+  ilike,
   inArray,
   lt,
+  ne,
+  notInArray,
+  or,
   sql,
   type SQL,
 } from "drizzle-orm";
-import type { PgInsertValue } from "drizzle-orm/pg-core";
+import { QueryBuilder, type PgInsertValue } from "drizzle-orm/pg-core";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { requiredRow, whereNotNull } from "db/utils";
 import { violatedConstraint } from "db/pg-errors";
@@ -61,18 +67,12 @@ const featureFlagWithSegments = {
   segments: sql<
     string[]
   >`coalesce(jsonb_agg(${flagSegments.segmentId} order by ${flagSegments.position}, ${flagSegments.segmentId}) filter (where ${flagSegments.segmentId} is not null), '[]'::jsonb)`,
-  variants: sql<FeatureFlagVariant[]>`coalesce((
-    select jsonb_agg(
-      jsonb_build_object(
-        'key', ${flagVariants.key},
-        'name', ${flagVariants.name},
-        'value', ${flagVariants.value},
-        'weight', ${flagVariants.weight}
-      ) order by ${flagVariants.position}
-    )
-    from ${flagVariants}
-    where ${flagVariants.flagId} = ${featureFlags.id}
-  ), '[]'::jsonb)`,
+  variants: sql<FeatureFlagVariant[]>`coalesce(${new QueryBuilder()
+    .select({
+      variants: sql`jsonb_agg(jsonb_build_object('key', ${flagVariants.key}, 'name', ${flagVariants.name}, 'value', ${flagVariants.value}, 'weight', ${flagVariants.weight}) order by ${flagVariants.position})`,
+    })
+    .from(flagVariants)
+    .where(eq(flagVariants.flagId, featureFlags.id))}, '[]'::jsonb)`,
 };
 
 function selectFlags(where: SQL | undefined, conn: DbConn = db) {
@@ -113,51 +113,121 @@ export const featureFlagDAO = {
       variants?: FeatureFlagVariant[];
     },
   ) => {
-    const segments = [...new Set(data.segments ?? [])];
-    const [row] = await db.execute<{ invalid: string | null; flag: FeatureFlagRow | null }>(sql`
-      with project as (
-        select id from active_projects where id = ${data.projectId}::uuid for share
-      ), requested as (
-        select id, ordinality from unnest(${sql.param(segments)}::uuid[]) with ordinality as r(id, ordinality)
-      ), valid as (
-        select s.id from segments s join requested r on r.id = s.id
-        where s.project_id = ${data.projectId}::uuid for key share of s
-      ), invalid as (
-        select r.id from requested r where not exists (select 1 from valid v where v.id = r.id)
-        order by r.ordinality limit 1
-      ), saved as (
-        insert into feature_flags (id, project_id, key, description, type, value, status, primary_metric, updated_at)
-        select coalesce(${data.id ?? null}::uuid, uuidv7()), project.id, ${data.key},
-          ${data.description === undefined ? "" : data.description}, ${data.type}, ${data.value ?? ""},
-          ${data.status ?? "draft"}, ${data.primaryMetric ?? "conversion"}, coalesce(${data.updatedAt ?? null}::timestamptz, now())
-        from project where not exists (select 1 from invalid) returning *
-      ), inserted_segments as (
-        insert into flag_segments (flag_id, segment_id, position)
-        select saved.id, requested.id, (requested.ordinality - 1)::int from saved cross join requested
-        returning segment_id, position
-      ), inserted_variants as (
-        insert into flag_variants (flag_id, key, name, value, weight, position)
-        select saved.id, v.item->>'key', v.item->>'name', v.item->'value',
-          (v.item->>'weight')::real, (v.ordinality - 1)::int
-        from saved cross join jsonb_array_elements(${JSON.stringify(data.variants ?? [])}::text::jsonb) with ordinality as v(item, ordinality)
-        returning key, name, value, weight, position
-      )
-      select (select id::text from invalid) as invalid,
-        (select jsonb_build_object(
-          'id', saved.id, 'key', saved.key, 'description', saved.description,
-          'type', saved.type, 'value', saved.value, 'status', saved.status,
-          'projectId', saved.project_id, 'primaryMetric', saved.primary_metric, 'measurementVersion', saved.measurement_version,
-          'updatedAt', to_char(saved.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-          'segments', coalesce((select jsonb_agg(segment_id order by position) from inserted_segments), '[]'::jsonb),
-          'variants', coalesce((select jsonb_agg(jsonb_build_object('key', key, 'name', name, 'value', value, 'weight', weight) order by position) from inserted_variants), '[]'::jsonb)
-        ) from saved) as flag
-      from project
-    `);
-    if (row?.invalid)
+    const segmentIds = [...new Set(data.segments ?? [])];
+    const project = db.$with("project").as(
+      db
+        .select({ id: projects.id })
+        .from(projects)
+        .where(and(eq(projects.id, data.projectId), eq(projects.active, true)))
+        .for("share"),
+    );
+    const valid = db.$with("valid").as(
+      db
+        .select({ id: segments.id })
+        .from(segments)
+        .where(and(inArray(segments.id, segmentIds), eq(segments.projectId, data.projectId)))
+        .for("key share", { of: [segments] }),
+    );
+    const saved = db.$with("saved").as(
+      db
+        .insert(featureFlags)
+        .select(
+          db
+            .select({
+              id: data.id ? sql<string>`${data.id}::uuid`.as("id") : sql<string>`uuidv7()`.as("id"),
+              projectId: project.id,
+              key: sql<string>`${data.key}::text`.as("key"),
+              description: sql<string>`${data.description === undefined ? "" : data.description}::text`.as("description"),
+              type: sql<FeatureFlagType>`${data.type}::text`.as("type"),
+              value: sql<string>`${data.value ?? ""}::text`.as("value"),
+              status: sql<FeatureFlagStatus>`${data.status ?? "draft"}::text`.as("status"),
+              primaryMetric: sql<string>`${data.primaryMetric ?? "conversion"}::text`.as("primary_metric"),
+              updatedAt: (data.updatedAt ? sql<string>`${data.updatedAt}::timestamptz` : sql<string>`now()`).as("updated_at"),
+            })
+            .from(project)
+            .where(eq(db.select({ count: count() }).from(valid), segmentIds.length)),
+        )
+        .returning(),
+    );
+    const insertedSegments = db.$with("inserted_segments").as(
+      db
+        .insert(flagSegments)
+        .select(
+          db
+            .select({
+              flagId: saved.id,
+              segmentId: valid.id,
+              position: sql<number>`array_position(${sql.param(segmentIds)}::uuid[], ${valid.id}) - 1`.as("position"),
+            })
+            .from(saved)
+            .crossJoin(valid),
+        )
+        .returning({ segmentId: flagSegments.segmentId, position: flagSegments.position }),
+    );
+    const variantInput = db.$with("variant_input").as(
+      db
+        .select({
+          item: sql`jsonb_array_elements(${JSON.stringify((data.variants ?? []).map((variant, position) => ({ ...variant, position })))}::text::jsonb)`.as("item"),
+        })
+        .from(project),
+    );
+    const insertedVariants = db.$with("inserted_variants").as(
+      db
+        .insert(flagVariants)
+        .select(
+          db
+            .select({
+              flagId: saved.id,
+              key: sql<string>`${variantInput.item}->>'key'`.as("key"),
+              name: sql<string>`${variantInput.item}->>'name'`.as("name"),
+              value: sql`${variantInput.item}->'value'`.as("value"),
+              weight: sql<number>`(${variantInput.item}->>'weight')::real`.as("weight"),
+              position: sql<number>`(${variantInput.item}->>'position')::int`.as("position"),
+            })
+            .from(saved)
+            .crossJoin(variantInput),
+        )
+        .returning({
+          key: flagVariants.key,
+          name: flagVariants.name,
+          value: flagVariants.value,
+          weight: flagVariants.weight,
+          position: flagVariants.position,
+        }),
+    );
+    const [row] = await db
+      .with(project, valid, saved, insertedSegments, variantInput, insertedVariants)
+      .select({
+        validIds: sql<string[]>`coalesce(${db.select({ ids: sql`jsonb_agg(${valid.id})` }).from(valid)}, '[]'::jsonb)`,
+        id: saved.id,
+        key: saved.key,
+        description: saved.description,
+        type: saved.type,
+        value: saved.value,
+        status: saved.status,
+        projectId: saved.projectId,
+        primaryMetric: saved.primaryMetric,
+        measurementVersion: saved.measurementVersion,
+        updatedAt: saved.updatedAt,
+        segments: sql<string[]>`coalesce(${db
+          .select({ segments: sql`jsonb_agg(${insertedSegments.segmentId} order by ${insertedSegments.position})` })
+          .from(insertedSegments)}, '[]'::jsonb)`,
+        variants: sql<FeatureFlagVariant[]>`coalesce(${db
+          .select({
+            variants: sql`jsonb_agg(jsonb_build_object('key', ${insertedVariants.key}, 'name', ${insertedVariants.name}, 'value', ${insertedVariants.value}, 'weight', ${insertedVariants.weight}) order by ${insertedVariants.position})`,
+          })
+          .from(insertedVariants)}, '[]'::jsonb)`,
+      })
+      .from(project)
+      .leftJoin(saved, sql`true`);
+    const invalid = segmentIds.find((id) => !row?.validIds.includes(id));
+    if (invalid)
       throw new FlagInputError(
-        `Segment ${row.invalid} does not belong to this project`,
+        `Segment ${invalid} does not belong to this project`,
       );
-    return row?.flag ?? undefined;
+    if (!row?.id) return undefined;
+    const { validIds, ...flag } = row;
+    return flag as FeatureFlagRow;
   },
 
   findById: (id: string, projectId: string) =>
@@ -204,21 +274,16 @@ export const featureFlagDAO = {
                 'status', ${featureFlags.status},
                 'projectId', ${featureFlags.projectId},
                 'measurementVersion', ${featureFlags.measurementVersion},
-                'segments', coalesce((
-                  select jsonb_agg(${flagSegments.segmentId} order by ${flagSegments.position}, ${flagSegments.segmentId})
-                  from ${flagSegments}
-                  where ${flagSegments.flagId} = ${featureFlags.id}
-                ), '[]'::jsonb),
-                'variants', coalesce((
-                  select jsonb_agg(jsonb_build_object(
-                    'key', ${flagVariants.key},
-                    'name', ${flagVariants.name},
-                    'value', ${flagVariants.value},
-                    'weight', ${flagVariants.weight}
-                  ) order by ${flagVariants.position})
-                  from ${flagVariants}
-                  where ${flagVariants.flagId} = ${featureFlags.id}
-                ), '[]'::jsonb)
+                'segments', coalesce(${db
+                  .select({ segments: sql`jsonb_agg(${flagSegments.segmentId} order by ${flagSegments.position}, ${flagSegments.segmentId})` })
+                  .from(flagSegments)
+                  .where(eq(flagSegments.flagId, featureFlags.id))}, '[]'::jsonb),
+                'variants', coalesce(${db
+                  .select({
+                    variants: sql`jsonb_agg(jsonb_build_object('key', ${flagVariants.key}, 'name', ${flagVariants.name}, 'value', ${flagVariants.value}, 'weight', ${flagVariants.weight}) order by ${flagVariants.position})`,
+                  })
+                  .from(flagVariants)
+                  .where(eq(flagVariants.flagId, featureFlags.id))}, '[]'::jsonb)
               )`,
               stamp: sql<string>`${featureFlags.id}::text || ':' || ${featureFlags.status} || ':' || ${featureFlags.updatedAt}::text`,
             })
@@ -246,15 +311,12 @@ export const featureFlagDAO = {
               segment: sql<ServingSegment>`jsonb_build_object(
                 'id', ${segments.id},
                 'match', ${segments.match},
-                'rules', coalesce((
-                  select jsonb_agg(jsonb_build_object(
-                    'attribute', ${segmentRules.attribute},
-                    'operator', ${segmentRules.operator},
-                    'value', ${segmentRules.value}
-                  ) order by ${segmentRules.position})
-                  from ${segmentRules}
-                  where ${segmentRules.segmentId} = ${segments.id}
-                ), '[]'::jsonb)
+                'rules', coalesce(${db
+                  .select({
+                    rules: sql`jsonb_agg(jsonb_build_object('attribute', ${segmentRules.attribute}, 'operator', ${segmentRules.operator}, 'value', ${segmentRules.value}) order by ${segmentRules.position})`,
+                  })
+                  .from(segmentRules)
+                  .where(eq(segmentRules.segmentId, segments.id))}, '[]'::jsonb)
               )`,
             })
             .from(segments)
@@ -292,97 +354,222 @@ export const featureFlagDAO = {
       variants?: FeatureFlagVariant[];
     },
   ) => {
-    const segments = [...new Set(patch.segments ?? [])];
+    const segmentIds = [...new Set(patch.segments ?? [])];
     const hasSegments = patch.segments !== undefined;
     const hasVariants = patch.variants !== undefined;
+    const variants = (patch.variants ?? []).map((variant, position) => ({ ...variant, position }));
+    const target = db.$with("target").as(
+      db
+        .select({ id: featureFlags.id, type: featureFlags.type })
+        .from(featureFlags)
+        .where(and(eq(featureFlags.id, id), eq(featureFlags.projectId, projectId))),
+    );
+    const valid = db.$with("valid").as(
+      db
+        .select({ id: segments.id })
+        .from(segments)
+        .where(and(inArray(segments.id, segmentIds), eq(segments.projectId, projectId)))
+        .for("key share", { of: [segments] }),
+    );
+    const variantInput = db.$with("variant_input").as(
+      db
+        .select({
+          item: sql`jsonb_array_elements(${JSON.stringify(variants)}::text::jsonb)`.as("item"),
+        })
+        .from(featureFlags)
+        .where(eq(featureFlags.id, id)),
+    );
+    const changed = [
+      patch.value === undefined ? undefined : ne(featureFlags.value, patch.value),
+      patch.primaryMetric === undefined ? undefined : ne(featureFlags.primaryMetric, patch.primaryMetric),
+      hasSegments
+        ? sql`coalesce(${db
+            .select({
+              segments: sql`jsonb_agg(${flagSegments.segmentId}::text order by ${flagSegments.position}, ${flagSegments.segmentId})`,
+            })
+            .from(flagSegments)
+            .where(eq(flagSegments.flagId, featureFlags.id))}, '[]'::jsonb) is distinct from ${JSON.stringify(segmentIds)}::text::jsonb`
+        : undefined,
+      hasVariants
+        ? sql`coalesce(${db
+            .select({
+              variants: sql`jsonb_agg(jsonb_build_object('key', ${flagVariants.key}, 'value', ${flagVariants.value}, 'weight', ${flagVariants.weight}) order by ${flagVariants.position})`,
+            })
+            .from(flagVariants)
+            .where(eq(flagVariants.flagId, featureFlags.id))}, '[]'::jsonb) is distinct from coalesce(${db
+            .select({
+              variants: sql`jsonb_agg(jsonb_build_object('key', ${variantInput.item}->>'key', 'value', ${variantInput.item}->'value', 'weight', (${variantInput.item}->>'weight')::real) order by (${variantInput.item}->>'position')::int)`,
+            })
+            .from(variantInput)}, '[]'::jsonb)`
+        : undefined,
+    ].filter((condition) => condition !== undefined);
+    const saved = db.$with("saved").as(
+      db
+        .update(featureFlags)
+        .set({
+          description: patch.description ?? featureFlags.description,
+          value: patch.value ?? featureFlags.value,
+          primaryMetric: patch.primaryMetric ?? featureFlags.primaryMetric,
+          measurementVersion:
+            changed.length === 0
+              ? featureFlags.measurementVersion
+              : sql`case when ${or(...changed)} then gen_random_uuid()::text else ${featureFlags.measurementVersion} end`,
+          updatedAt: sql`now()`,
+        })
+        .where(
+          and(
+            eq(featureFlags.id, id),
+            eq(featureFlags.projectId, projectId),
+            eq(featureFlags.type, patch.type as FeatureFlagType),
+            hasSegments
+              ? eq(db.select({ count: count() }).from(valid), segmentIds.length)
+              : undefined,
+          ),
+        )
+        .returning(),
+    );
+    const droppedSegments = db.$with("dropped_segments").as(
+      db
+        .delete(flagSegments)
+        .where(
+          and(
+            inArray(flagSegments.flagId, db.select({ id: saved.id }).from(saved)),
+            notInArray(flagSegments.segmentId, segmentIds),
+          ),
+        )
+        .returning({ segmentId: flagSegments.segmentId }),
+    );
+    const linked = db.$with("linked").as(
+      db
+        .insert(flagSegments)
+        .select(
+          db
+            .select({
+              flagId: saved.id,
+              segmentId: valid.id,
+              position: sql<number>`array_position(${sql.param(segmentIds)}::uuid[], ${valid.id}) - 1`.as("position"),
+            })
+            .from(saved)
+            .crossJoin(valid),
+        )
+        .onConflictDoUpdate({
+          target: [flagSegments.flagId, flagSegments.segmentId],
+          set: { position: sql`excluded.position` },
+        })
+        .returning({ segmentId: flagSegments.segmentId, position: flagSegments.position }),
+    );
+    const droppedVariants = db.$with("dropped_variants").as(
+      db
+        .delete(flagVariants)
+        .where(
+          and(
+            inArray(flagVariants.flagId, db.select({ id: saved.id }).from(saved)),
+            notInArray(flagVariants.key, variants.map((variant) => variant.key)),
+          ),
+        )
+        .returning({ key: flagVariants.key }),
+    );
+    const upsertedVariants = db.$with("upserted_variants").as(
+      db
+        .insert(flagVariants)
+        .select(
+          db
+            .select({
+              flagId: saved.id,
+              key: sql<string>`${variantInput.item}->>'key'`.as("key"),
+              name: sql<string>`${variantInput.item}->>'name'`.as("name"),
+              value: sql`${variantInput.item}->'value'`.as("value"),
+              weight: sql<number>`(${variantInput.item}->>'weight')::real`.as("weight"),
+              position: sql<number>`(${variantInput.item}->>'position')::int`.as("position"),
+            })
+            .from(saved)
+            .crossJoin(variantInput),
+        )
+        .onConflictDoUpdate({
+          target: [flagVariants.flagId, flagVariants.key],
+          set: {
+            name: sql`excluded.name`,
+            value: sql`excluded.value`,
+            weight: sql`excluded.weight`,
+            position: sql`excluded.position`,
+          },
+        })
+        .returning({
+          key: flagVariants.key,
+          name: flagVariants.name,
+          value: flagVariants.value,
+          weight: flagVariants.weight,
+          position: flagVariants.position,
+        }),
+    );
+    const inputs = [...(hasSegments ? [valid] : []), ...(hasVariants ? [variantInput] : [])];
+    const writes = [
+      ...(hasSegments ? [droppedSegments, linked] : []),
+      ...(hasVariants ? [droppedVariants, upsertedVariants] : []),
+    ];
     for (let attempt = 1; ; attempt += 1) {
       try {
         const [row] = await db.transaction(
           (tx) =>
-            tx.execute<{
-              storedType: string | null;
-              invalid: string | null;
-              flag: FeatureFlagRow | null;
-            }>(sql`
-          with target as (
-            select id, type from feature_flags
-            where id = ${id}::uuid and project_id = ${projectId}::uuid
-          ), requested as (
-            select id, ordinality from unnest(${sql.param(segments)}::uuid[]) with ordinality as r(id, ordinality)
-          ), valid as (
-            select s.id from segments s join requested r on r.id = s.id
-            where s.project_id = ${projectId}::uuid for key share of s
-          ), invalid as (
-            select r.id from requested r where not exists (select 1 from valid v where v.id = r.id)
-            order by r.ordinality limit 1
-          ), saved as (
-            update feature_flags f set
-              description = coalesce(${patch.description ?? null}::text, f.description),
-              value = coalesce(${patch.value ?? null}::text, f.value),
-              primary_metric = coalesce(${patch.primaryMetric ?? null}::text, f.primary_metric),
-              measurement_version = case when
-                (${patch.value !== undefined} and f.value is distinct from ${patch.value ?? null}::text)
-                or (${patch.primaryMetric !== undefined} and f.primary_metric is distinct from ${patch.primaryMetric ?? null}::text)
-                or (${hasSegments} and coalesce((select jsonb_agg(fs.segment_id::text order by fs.position, fs.segment_id) from flag_segments fs where fs.flag_id = f.id), '[]'::jsonb) is distinct from ${JSON.stringify(segments)}::text::jsonb)
-                or (${hasVariants} and coalesce((select jsonb_agg(jsonb_build_object('key', fv.key, 'value', fv.value, 'weight', fv.weight) order by fv.position) from flag_variants fv where fv.flag_id = f.id), '[]'::jsonb) is distinct from coalesce((select jsonb_agg(jsonb_build_object('key', v.item->>'key', 'value', v.item->'value', 'weight', (v.item->>'weight')::real) order by v.ordinality) from jsonb_array_elements(${JSON.stringify(patch.variants ?? [])}::text::jsonb) with ordinality as v(item, ordinality)), '[]'::jsonb))
-                then gen_random_uuid()::text else f.measurement_version end,
-              updated_at = now()
-            from target
-            where f.id = target.id and target.type = ${patch.type}
-              and not exists (select 1 from invalid)
-            returning f.*
-          ), dropped_segments as (
-            delete from flag_segments fs using saved
-            where ${hasSegments} and fs.flag_id = saved.id
-              and fs.segment_id <> all(${sql.param(segments)}::uuid[])
-          ), linked as (
-            insert into flag_segments (flag_id, segment_id, position)
-            select saved.id, r.id, (r.ordinality - 1)::int from saved cross join requested r
-            on conflict (flag_id, segment_id) do update set position = excluded.position
-            returning segment_id, position
-          ), variant_input as (
-            select v.item, v.ordinality
-            from jsonb_array_elements(${JSON.stringify(patch.variants ?? [])}::text::jsonb) with ordinality as v(item, ordinality)
-          ), dropped_variants as (
-            delete from flag_variants fv using saved
-            where ${hasVariants} and fv.flag_id = saved.id
-              and fv.key <> all(select item->>'key' from variant_input)
-          ), upserted_variants as (
-            insert into flag_variants (flag_id, key, name, value, weight, position)
-            select saved.id, v.item->>'key', v.item->>'name', v.item->'value',
-              (v.item->>'weight')::real, (v.ordinality - 1)::int
-            from saved cross join variant_input v
-            on conflict (flag_id, key) do update set name = excluded.name,
-              value = excluded.value, weight = excluded.weight, position = excluded.position
-            returning key, name, value, weight, position
-          )
-          select (select type from target) as "storedType",
-            (select id::text from invalid) as invalid,
-            (select jsonb_build_object(
-              'id', saved.id, 'key', saved.key, 'description', saved.description,
-              'type', saved.type, 'value', saved.value, 'status', saved.status,
-              'projectId', saved.project_id, 'primaryMetric', saved.primary_metric, 'measurementVersion', saved.measurement_version,
-              'updatedAt', to_char(saved.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-              'segments', case when ${hasSegments}
-                then coalesce((select jsonb_agg(segment_id order by position) from linked), '[]'::jsonb)
-                else coalesce((select jsonb_agg(fs.segment_id order by fs.position, fs.segment_id) from flag_segments fs where fs.flag_id = saved.id), '[]'::jsonb)
-              end,
-              'variants', case when ${hasVariants}
-                then coalesce((select jsonb_agg(jsonb_build_object('key', key, 'name', name, 'value', value, 'weight', weight) order by position) from upserted_variants), '[]'::jsonb)
-                else coalesce((select jsonb_agg(jsonb_build_object('key', fv.key, 'name', fv.name, 'value', fv.value, 'weight', fv.weight) order by fv.position) from flag_variants fv where fv.flag_id = saved.id), '[]'::jsonb)
-              end
-            ) from saved) as flag
-        `),
+            tx
+              .with(target, ...inputs, saved, ...writes)
+              .select({
+                storedType: target.type,
+                validIds: hasSegments
+                  ? sql<string[]>`coalesce(${db.select({ ids: sql`jsonb_agg(${valid.id})` }).from(valid)}, '[]'::jsonb)`
+                  : sql<string[]>`'[]'::jsonb`,
+                id: saved.id,
+                key: saved.key,
+                description: saved.description,
+                type: saved.type,
+                value: saved.value,
+                status: saved.status,
+                projectId: saved.projectId,
+                primaryMetric: saved.primaryMetric,
+                measurementVersion: saved.measurementVersion,
+                updatedAt: saved.updatedAt,
+                segments: sql<string[]>`coalesce(${
+                  hasSegments
+                    ? db
+                        .select({ segments: sql`jsonb_agg(${linked.segmentId} order by ${linked.position})` })
+                        .from(linked)
+                    : db
+                        .select({
+                          segments: sql`jsonb_agg(${flagSegments.segmentId} order by ${flagSegments.position}, ${flagSegments.segmentId})`,
+                        })
+                        .from(flagSegments)
+                        .where(eq(flagSegments.flagId, saved.id))
+                }, '[]'::jsonb)`,
+                variants: sql<FeatureFlagVariant[]>`coalesce(${
+                  hasVariants
+                    ? db
+                        .select({
+                          variants: sql`jsonb_agg(jsonb_build_object('key', ${upsertedVariants.key}, 'name', ${upsertedVariants.name}, 'value', ${upsertedVariants.value}, 'weight', ${upsertedVariants.weight}) order by ${upsertedVariants.position})`,
+                        })
+                        .from(upsertedVariants)
+                    : db
+                        .select({
+                          variants: sql`jsonb_agg(jsonb_build_object('key', ${flagVariants.key}, 'name', ${flagVariants.name}, 'value', ${flagVariants.value}, 'weight', ${flagVariants.weight}) order by ${flagVariants.position})`,
+                        })
+                        .from(flagVariants)
+                        .where(eq(flagVariants.flagId, saved.id))
+                }, '[]'::jsonb)`,
+              })
+              .from(target)
+              .leftJoin(saved, eq(saved.id, target.id)),
           { isolationLevel: "repeatable read" },
         );
         if (!row?.storedType) return undefined;
         if (row.storedType !== patch.type)
           throw new FlagInputError(`This flag's type is ${row.storedType}`);
-        if (row.invalid)
+        const invalid = segmentIds.find((segmentId) => !row.validIds.includes(segmentId));
+        if (hasSegments && invalid)
           throw new FlagInputError(
-            `Segment ${row.invalid} does not belong to this project`,
+            `Segment ${invalid} does not belong to this project`,
           );
-        return row.flag ?? undefined;
+        if (!row.id) return undefined;
+        const { storedType, validIds, ...flag } = row;
+        return flag as FeatureFlagRow;
       } catch (error) {
         if (attempt < 3 && violatedConstraint(error, "40001")) continue;
         throw error;
@@ -395,33 +582,58 @@ export const featureFlagDAO = {
     projectId: string,
     status: FeatureFlagStatus,
   ) => {
+    const saved = db.$with("saved").as(
+      db
+        .update(featureFlags)
+        .set({ status, updatedAt: sql`now()` })
+        .where(
+          and(
+            eq(featureFlags.id, id),
+            eq(featureFlags.projectId, projectId),
+            status === "archived" ? undefined : ne(featureFlags.status, "archived"),
+          ),
+        )
+        .returning(),
+    );
     for (let attempt = 1; ; attempt += 1) {
       try {
         const [row] = await db.transaction(
           (tx) =>
-            tx.execute<{ found: boolean; flag: FeatureFlagRow | null }>(sql`
-          with saved as (
-            update feature_flags f set status = ${status}, updated_at = now()
-            where f.id = ${id}::uuid and f.project_id = ${projectId}::uuid
-              and (f.status <> 'archived' or ${status} = 'archived')
-            returning f.*
-          )
-          select exists (
-              select 1 from feature_flags
-              where id = ${id}::uuid and project_id = ${projectId}::uuid
-            ) as found,
-            (select jsonb_build_object(
-              'id', saved.id, 'key', saved.key, 'description', saved.description,
-              'type', saved.type, 'value', saved.value, 'status', saved.status,
-              'projectId', saved.project_id, 'primaryMetric', saved.primary_metric, 'measurementVersion', saved.measurement_version,
-              'updatedAt', to_char(saved.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-              'segments', coalesce((select jsonb_agg(fs.segment_id order by fs.position, fs.segment_id) from flag_segments fs where fs.flag_id = saved.id), '[]'::jsonb),
-              'variants', coalesce((select jsonb_agg(jsonb_build_object('key', fv.key, 'name', fv.name, 'value', fv.value, 'weight', fv.weight) order by fv.position) from flag_variants fv where fv.flag_id = saved.id), '[]'::jsonb)
-            ) from saved) as flag
-        `),
+            tx
+              .with(saved)
+              .select({
+                found: featureFlags.id,
+                id: saved.id,
+                key: saved.key,
+                description: saved.description,
+                type: saved.type,
+                value: saved.value,
+                status: saved.status,
+                projectId: saved.projectId,
+                primaryMetric: saved.primaryMetric,
+                measurementVersion: saved.measurementVersion,
+                updatedAt: saved.updatedAt,
+                segments: sql<string[]>`coalesce(${db
+                  .select({
+                    segments: sql`jsonb_agg(${flagSegments.segmentId} order by ${flagSegments.position}, ${flagSegments.segmentId})`,
+                  })
+                  .from(flagSegments)
+                  .where(eq(flagSegments.flagId, saved.id))}, '[]'::jsonb)`,
+                variants: sql<FeatureFlagVariant[]>`coalesce(${db
+                  .select({
+                    variants: sql`jsonb_agg(jsonb_build_object('key', ${flagVariants.key}, 'name', ${flagVariants.name}, 'value', ${flagVariants.value}, 'weight', ${flagVariants.weight}) order by ${flagVariants.position})`,
+                  })
+                  .from(flagVariants)
+                  .where(eq(flagVariants.flagId, saved.id))}, '[]'::jsonb)`,
+              })
+              .from(featureFlags)
+              .leftJoin(saved, eq(saved.id, featureFlags.id))
+              .where(and(eq(featureFlags.id, id), eq(featureFlags.projectId, projectId))),
           { isolationLevel: "repeatable read" },
         );
-        return row?.found ? { flag: row.flag } : undefined;
+        if (!row) return undefined;
+        const { found, ...flag } = row;
+        return { flag: row.id ? (flag as FeatureFlagRow) : null };
       } catch (error) {
         if (attempt < 3 && violatedConstraint(error, "40001")) continue;
         throw error;
@@ -476,7 +688,10 @@ export const featureFlagDAO = {
       // LIKE's own wildcards in the search are matched literally.
       const pattern = `%${options.search.toLowerCase().replace(/[\\%_]/g, "\\$&")}%`;
       filters.push(
-        sql`(lower(${featureFlags.key}) like ${pattern} or lower(coalesce(${featureFlags.description}, '')) like ${pattern})`,
+        or(
+          ilike(featureFlags.key, pattern),
+          ilike(sql`coalesce(${featureFlags.description}, '')`, pattern),
+        ),
       );
     }
 
@@ -504,7 +719,7 @@ export const featureFlagDAO = {
       .with(deleted)
       .select({
         status: featureFlags.status,
-        deleted: sql<boolean>`exists (select 1 from ${deleted})`,
+        deleted: sql<boolean>`${exists(db.select({ id: deleted.id }).from(deleted))}`,
       })
       .from(featureFlags)
       .where(
@@ -525,7 +740,12 @@ export const featureFlagDAO = {
             .where(
               and(
                 eq(featureFlags.projectId, projectId),
-                sql`exists (select 1 from ${projects} where ${projects.id} = ${projectId} and not ${projects.active})`,
+                exists(
+                  db
+                    .select({ id: projects.id })
+                    .from(projects)
+                    .where(and(eq(projects.id, projectId), eq(projects.active, false))),
+                ),
               ),
             )
             .limit(MAX_LIMIT),

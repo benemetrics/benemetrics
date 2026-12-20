@@ -19,6 +19,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
+import { QueryBuilder } from "drizzle-orm/pg-core";
 import { projects } from "db/schema/project";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { whereNotNull } from "db/utils";
@@ -34,9 +35,11 @@ export type SegmentRow = typeof segments.$inferSelect & {
   rules: TargetingRule[];
 };
 
+const qb = new QueryBuilder();
+
 const segmentWithRules = {
   ...getColumns(segments),
-  rules: sql<TargetingRule[]>`coalesce(${db
+  rules: sql<TargetingRule[]>`coalesce(${qb
     .select({
       rules: sql`jsonb_agg(jsonb_build_object('attribute', ${segmentRules.attribute}, 'operator', ${segmentRules.operator}, 'value', ${segmentRules.value}) order by ${segmentRules.position})`,
     })

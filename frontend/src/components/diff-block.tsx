@@ -51,6 +51,7 @@ export function DiffBlock({ text, href, note }: { text: string; href?: string; n
         </div>
       )}
       <div className="overflow-x-auto py-1">
+        <div className="w-max min-w-full">
         {parse(text).map((row, index) => (
           <div key={index} data-diff={row.kind} className={cn("flex whitespace-pre", style[row.kind])}>
             {row.kind !== "hunk" && (
@@ -63,6 +64,7 @@ export function DiffBlock({ text, href, note }: { text: string; href?: string; n
             <span className={row.kind === "hunk" ? "px-3" : "pr-3"}>{row.text}</span>
           </div>
         ))}
+        </div>
       </div>
     </div>
   );

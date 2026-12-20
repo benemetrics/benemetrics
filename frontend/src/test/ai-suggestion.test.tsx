@@ -203,6 +203,16 @@ it("renders a diff block as a diff: file header, line numbers, and added and rem
   fetch.mockRestore();
 });
 
+it("sizes the diff's rows to the widest line, so a horizontal scroll keeps their background", async () => {
+  const fetch = withAi({ text: fix, refs: null, commit: null });
+  const { container } = render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  await screen.findByText("src/cart.ts");
+  const scroller = container.querySelector("[data-diff]")!.parentElement!.parentElement!;
+  expect(scroller.className).toContain("overflow-x-auto");
+  expect(container.querySelector("[data-diff]")!.parentElement!.className).toContain("w-max min-w-full");
+  fetch.mockRestore();
+});
+
 it("links the diff's file to GitHub through the stored ref, never through anything the model wrote", async () => {
   const fetch = withAi({ text: fix + "\n[evil](https://evil.test)", refs: [{ path: "webpack://shop/./src/cart.ts", from: 3, to: 9 }], commit: "0123abc" });
   const { container } = render(<AiSuggestion appId="app" issueId="issue" canWrite repo={repo} />);

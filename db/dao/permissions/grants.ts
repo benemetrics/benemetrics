@@ -156,7 +156,7 @@ export const permissionGrantDAO = {
                 permissionsGrantsProjects.permissionGrantId,
                 db.select({ id: grant.id }).from(grant),
               ),
-              sql`${permissionsGrantsProjects.projectId} = any(${sql.param(removeProjectIds)}::uuid[])`,
+              inArray(permissionsGrantsProjects.projectId, removeProjectIds),
             ),
           ),
       );

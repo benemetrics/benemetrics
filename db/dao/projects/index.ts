@@ -260,7 +260,7 @@ export const projectDAO = {
       .from(jobs)
       .where(
         and(
-          sql`${jobs.payload}->>'projectId' = ${id}`,
+          eq(sql`${jobs.payload}->>'projectId'`, id),
           eq(jobs.name, "project.duplicate"),
           exists(db.select({ id: activeProjects.id }).from(activeProjects).where(eq(activeProjects.id, id))),
         ),

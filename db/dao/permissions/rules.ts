@@ -158,7 +158,7 @@ export const permissionRuleDAO = {
                 permissionsRulesProjects.permissionRuleId,
                 db.select({ id: rule.id }).from(rule),
               ),
-              sql`${permissionsRulesProjects.projectId} = any(${sql.param(removeProjectIds)}::uuid[])`,
+              inArray(permissionsRulesProjects.projectId, removeProjectIds),
             ),
           ),
       );

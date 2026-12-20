@@ -91,7 +91,7 @@ export async function cleanupLegacyOrphans(client: SQL, store = objectStore()): 
                 db
                   .select({ id: jobs.id })
                   .from(jobs)
-                  .where(and(eq(jobs.name, "app.delete"), sql`${jobs.payload}->>'appId' = ${apps.id}::text`)),
+                  .where(and(eq(jobs.name, "app.delete"), eq(sql`${jobs.payload}->>'appId'`, sql`${apps.id}::text`))),
               ),
             ),
           ),
@@ -156,7 +156,7 @@ export async function cleanupLegacyOrphans(client: SQL, store = objectStore()): 
               db
                 .select({ id: jobs.id })
                 .from(jobs)
-                .where(and(eq(jobs.name, "app.delete"), sql`${jobs.payload}->>'appId' = ${issues.appId}::text`)),
+                .where(and(eq(jobs.name, "app.delete"), eq(sql`${jobs.payload}->>'appId'`, sql`${issues.appId}::text`))),
             ),
           ),
         )
@@ -171,7 +171,7 @@ export async function cleanupLegacyOrphans(client: SQL, store = objectStore()): 
               db
                 .select({ id: jobs.id })
                 .from(jobs)
-                .where(and(eq(jobs.name, "app.delete"), sql`${jobs.payload}->>'appId' = ${sourceMaps.appId}::text`)),
+                .where(and(eq(jobs.name, "app.delete"), eq(sql`${jobs.payload}->>'appId'`, sql`${sourceMaps.appId}::text`))),
             ),
           ),
         )

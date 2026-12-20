@@ -20,7 +20,7 @@ import {
   type CardFormat,
   type CardSummary,
 } from "shared/metric-cards";
-import { eq, and, asc, count, exists, gt, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import { eq, and, asc, count, exists, gt, inArray, isNotNull, lt, ne, sql } from "drizzle-orm";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { requiredRow, whereNotNull } from "db/utils";
 import type { JobClaim } from "backend/jobs";
@@ -425,7 +425,7 @@ export const appSdkDAO = {
         and(
           eq(appSdks.appId, appId),
           exists(db.select({ id: activeApps.id }).from(activeApps).where(eq(activeApps.id, appId))),
-          sql`coalesce(${appSdks.lastUsedAt}, '-infinity') < now() - interval '1 minute'`,
+          lt(sql`coalesce(${appSdks.lastUsedAt}, '-infinity')`, sql`now() - interval '1 minute'`),
         ),
       ),
 };

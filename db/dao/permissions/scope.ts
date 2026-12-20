@@ -7,7 +7,7 @@ import {
   permissionsGrantsProjects,
   permissionsRulesProjects,
 } from "db/schema/permissions";
-import { and, desc, eq, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { unionAll } from "drizzle-orm/pg-core";
 import { cursorLimit } from "../cursor";
 
@@ -41,7 +41,7 @@ export const appScope = (identityId: string, groups: string[], appId: string) =>
         permissionRules,
         and(
           eq(permissionRules.id, permissionsRulesProjects.permissionRuleId),
-          eq(permissionRules.group, sql`any(${sql.param(groups)}::text[])`),
+          inArray(permissionRules.group, groups),
           eq(permissionRules.isEnabled, true),
         ),
       ),
@@ -88,7 +88,7 @@ export const scopeDAO = {
           permissionRules,
           and(
             eq(permissionRules.id, permissionsRulesProjects.permissionRuleId),
-            eq(permissionRules.group, sql`any(${sql.param(groups)}::text[])`),
+            inArray(permissionRules.group, groups),
             eq(permissionRules.isEnabled, true),
           ),
         ),
@@ -156,7 +156,7 @@ export const scopeDAO = {
         .crossJoinLateral(ruleLinks)
         .where(
           and(
-            eq(permissionRules.group, sql`any(${sql.param(groups)}::text[])`),
+            inArray(permissionRules.group, groups),
             eq(permissionRules.isEnabled, true),
           ),
         ),

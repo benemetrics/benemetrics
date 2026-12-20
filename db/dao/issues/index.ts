@@ -1,5 +1,5 @@
 import { db, type DbConn } from "db";
-import { and, count, eq, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
+import { and, count, eq, gte, inArray, isNotNull, lt, notInArray, sql } from "drizzle-orm";
 import {
   issuePublicFields,
   issueRegressions,
@@ -55,7 +55,7 @@ export const issueDAO = {
             })
             .from(upserted)
             .where(
-              and(upserted.regressed, sql`${data.release}::text IS NOT NULL`),
+              and(upserted.regressed, isNotNull(sql`${data.release}::text`)),
             ),
         )
         .onConflictDoNothing()

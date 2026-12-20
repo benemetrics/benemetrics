@@ -1,5 +1,5 @@
 import { db } from "db";
-import { sql } from "drizzle-orm";
+import { isNotNull, sql } from "drizzle-orm";
 import { aiConnection } from "db/schema/ai";
 import { openSecret, sealSecret } from "db/secret-box";
 
@@ -11,7 +11,7 @@ export const aiConnectionDAO = {
       .select({
         baseUrl: aiConnection.baseUrl,
         model: aiConnection.model,
-        keyConfigured: sql<boolean>`${aiConnection.apiKey} is not null`,
+        keyConfigured: sql<boolean>`${isNotNull(aiConnection.apiKey)}`,
       })
       .from(aiConnection)
       .then(([row]) => row),
@@ -47,7 +47,7 @@ export const aiConnectionDAO = {
       .returning({
         baseUrl: aiConnection.baseUrl,
         model: aiConnection.model,
-        keyConfigured: sql<boolean>`${aiConnection.apiKey} is not null`,
+        keyConfigured: sql<boolean>`${isNotNull(aiConnection.apiKey)}`,
       })
       .then(([row]) => row!);
   },

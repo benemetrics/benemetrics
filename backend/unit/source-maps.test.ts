@@ -7,6 +7,7 @@
 import { beforeEach, describe, it, expect, spyOn } from "bun:test";
 import {
   sourceMapForStorage,
+  loadSources,
   sourcesFromMap,
   storeSourceMaps,
   symbolicateFrames,
@@ -17,15 +18,27 @@ import * as objectStoreModule from "../object-store";
 type Row = Awaited<ReturnType<typeof sourceMapDAO.find>>[number];
 let rows: Row[];
 let bodies: Map<string, string>;
+let sizes: Map<string, number>;
+let reads: string[];
 
 beforeEach(() => {
   rows = [];
   bodies = new Map();
+  sizes = new Map();
+  reads = [];
   spyOn(objectStoreModule, "objectStore").mockReturnValue({
     write: async (key: string, body: string) => void bodies.set(key, body),
     delete: async (key: string) => void bodies.delete(key),
     file: (key: string) => ({
+      stat: async () => {
+        reads.push(`stat ${key}`);
+        const body = bodies.get(key);
+        if (body === undefined)
+          throw Object.assign(new Error("missing"), { code: "NoSuchKey" });
+        return { size: sizes.get(key) ?? body.length };
+      },
       text: async () => {
+        reads.push(`text ${key}`);
         const body = bodies.get(key);
         if (body === undefined)
           throw Object.assign(new Error("missing"), { code: "NoSuchKey" });
@@ -580,5 +593,49 @@ describe("symbolicateFrames", () => {
       "src/by-name.ts",
     );
     expect(await resolve({ release }, "not-a-uuid")).toBe("src/by-name.ts");
+  });
+});
+
+describe("loadSources", () => {
+  const a = "a".repeat(64);
+  const b = "b".repeat(64);
+  const c = "c".repeat(64);
+  const appId = "0190f5a0-0000-7000-8000-0000000000a1";
+  const own = (checksum: string) => `sourcemaps/${appId}/${checksum}.sources`;
+
+  it("merges blobs and skips one missing from the store", async () => {
+    bodies.set(own(a), JSON.stringify({ "a.ts": "A" }));
+    bodies.set(own(b), JSON.stringify({ "b.ts": "B" }));
+    expect({ ...(await loadSources(appId, [a, b, c, a])) }).toEqual({ "a.ts": "A", "b.ts": "B" });
+  });
+
+  it("reads only the app's own prefix and ignores anything that is not a checksum", async () => {
+    bodies.set(`sourcemaps/other/${a}.sources`, JSON.stringify({ "x.ts": "X" }));
+    bodies.set(own(a), JSON.stringify({ "a.ts": "A" }));
+    const loaded = await loadSources(appId, [a, "../other/" + a, "not-a-checksum", "A".repeat(64)]);
+    expect({ ...loaded }).toEqual({ "a.ts": "A" });
+    expect(reads.every((read) => read.includes(`sourcemaps/${appId}/`))).toBe(true);
+  });
+
+  it("skips an object larger than the remaining budget before buffering it", async () => {
+    bodies.set(own(a), JSON.stringify({ "a.ts": "A" }));
+    bodies.set(own(b), JSON.stringify({ "b.ts": "B" }));
+    sizes.set(own(a), 26 * 2 ** 20);
+    expect({ ...(await loadSources(appId, [a, b])) }).toEqual({ "b.ts": "B" });
+    expect(reads).not.toContain(`text ${own(a)}`);
+  });
+
+  it("never reads more than 25 MB in total", async () => {
+    for (const checksum of [a, b, c]) bodies.set(own(checksum), JSON.stringify({ [`${checksum[0]}.ts`]: "x" }));
+    sizes.set(own(a), 20 * 2 ** 20);
+    sizes.set(own(b), 20 * 2 ** 20);
+    expect(Object.keys(await loadSources(appId, [a, b, c])).sort()).toEqual(["a.ts", "c.ts"]);
+  });
+
+  it("keeps a source named __proto__ as plain data", async () => {
+    bodies.set(own(a), '{"__proto__":"x","a.ts":"A"}');
+    const loaded = await loadSources(appId, [a]);
+    expect(Object.hasOwn(loaded, "__proto__")).toBe(true);
+    expect(({} as Record<string, unknown>).x).toBeUndefined();
   });
 });

@@ -1,5 +1,6 @@
 import { db } from "db";
 import { and, eq, exists, isNull, sql } from "drizzle-orm";
+import type { SuggestionRef } from "shared/ai";
 import { issueSuggestions } from "db/schema/ai";
 import { issues } from "db/schema/issues";
 import { jobs } from "db/schema/jobs";
@@ -78,7 +79,7 @@ async function claimSuggestions(appId: string, request: ClaimRequest) {
       insert into issue_suggestions (issue_id, created_at)
       select id, quota_at from admitted
       on conflict (issue_id) ${manual
-        ? sql`do update set text = null, model = null, failed = false,
+        ? sql`do update set text = null, model = null, refs = null, commit = null, failed = false,
                     generation_id = uuidv7(), created_at = excluded.created_at
                  where issue_suggestions.text is not null or issue_suggestions.failed`
         : sql`do nothing`}
@@ -124,6 +125,8 @@ export const issueSuggestionDAO = {
       .select({
         text: issueSuggestions.text,
         model: issueSuggestions.model,
+        refs: issueSuggestions.refs,
+        commit: issueSuggestions.commit,
         createdAt: issueSuggestions.createdAt,
       })
       .from(issueSuggestions)
@@ -144,9 +147,16 @@ export const issueSuggestionDAO = {
       ? claimSuggestions(appId, { minRate, fingerprints })
       : Promise.resolve(0),
 
-  fill: (issueId: string, text: string, model: string, job: SuggestionClaim): Promise<void> =>
+  fill: (
+    issueId: string,
+    text: string,
+    model: string,
+    refs: SuggestionRef[] | null,
+    commit: string | null,
+    job: SuggestionClaim,
+  ): Promise<void> =>
     db.update(issueSuggestions)
-      .set({ text, model })
+      .set({ text, model, refs, commit })
       .where(pendingClaim(issueId, job))
       .then(() => undefined),
 

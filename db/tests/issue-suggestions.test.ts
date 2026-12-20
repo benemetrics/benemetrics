@@ -50,6 +50,34 @@ describe("issue_suggestions source columns", () => {
   });
 });
 
+describe("issueSuggestionDAO fill with source context", () => {
+  const refs = [{ path: "src/a.ts", from: 3, to: 9 }];
+  const pending = async () => {
+    const app = await appOf();
+    const issue = await issueOf(app.id);
+    await claim(issue.id, app.id);
+    const [job] = await suggestJobs(issue.id);
+    const current = { id: job!.id, attempts: 1 };
+    await db.update(jobs).set({ attempts: 1 }).where(eq(jobs.id, current.id));
+    return { app, issue, current };
+  };
+
+  it("fill writes text, model, refs and commit together under the generation guard, and find returns them", async () => {
+    const { app, issue, current } = await pending();
+    await issueSuggestionDAO.fill(issue.id, "old", "m", refs, "abc1234", { ...current, attempts: 2 });
+    expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({ text: null, refs: null, commit: null });
+    await issueSuggestionDAO.fill(issue.id, "fix", "m", refs, "abc1234", current);
+    expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({ text: "fix", model: "m", refs, commit: "abc1234" });
+  });
+
+  it("a regeneration clears refs and commit with the text", async () => {
+    const { app, issue, current } = await pending();
+    await issueSuggestionDAO.fill(issue.id, "fix", "m", refs, "abc1234", current);
+    expect(await claim(issue.id, app.id)).toBe(202);
+    expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({ text: null, model: null, refs: null, commit: null });
+  });
+});
+
 describe("issueSuggestionDAO.find", () => {
   it("finds nothing before a claim, and nothing through another app", async () => {
     const app = await appOf();
@@ -102,7 +130,7 @@ describe("issueSuggestionDAO.claim", () => {
     expect(await claim(c.id, app.id)).toBe(429);
     expect(await suggestJobs(c.id)).toHaveLength(0);
     const [job] = await suggestJobs(a.id);
-    await issueSuggestionDAO.fill(a.id, "old", "model", job!);
+    await issueSuggestionDAO.fill(a.id, "old", "model", null, null, job!);
     expect(await claim(a.id, app.id)).toBe(202);
     expect(await suggestJobs(a.id)).toHaveLength(2);
     await db.update(appAiSettings).set({ quotaAt: dayAgo() }).where(eq(appAiSettings.appId, app.id));
@@ -128,8 +156,8 @@ describe("issueSuggestionDAO.fill and fail", () => {
     await claim(b.id, app.id);
     const [jobA] = await suggestJobs(a.id);
     const [jobB] = await suggestJobs(b.id);
-    await issueSuggestionDAO.fill(a.id, "first", "m1", jobA!);
-    await issueSuggestionDAO.fill(a.id, "second", "m2", jobA!);
+    await issueSuggestionDAO.fill(a.id, "first", "m1", null, null, jobA!);
+    await issueSuggestionDAO.fill(a.id, "second", "m2", null, null, jobA!);
     expect(await issueSuggestionDAO.find(a.id, app.id)).toMatchObject({
       text: "first",
       model: "m1",
@@ -245,10 +273,10 @@ it("only lets the current job claim finish a pending suggestion", async () => {
   await db.update(jobs).set({ attempts: current.attempts }).where(eq(jobs.id, current.id));
   const expired = { ...current, attempts: 1 };
 
-  await issueSuggestionDAO.fill(issue.id, "old", "model", expired);
+  await issueSuggestionDAO.fill(issue.id, "old", "model", null, null, expired);
   await issueSuggestionDAO.fail(issue.id, expired);
   expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({ text: null });
-  await issueSuggestionDAO.fill(issue.id, "current", "model", current);
+  await issueSuggestionDAO.fill(issue.id, "current", "model", null, null, current);
   expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({ text: "current" });
 
   await claim(issue.id, app.id);

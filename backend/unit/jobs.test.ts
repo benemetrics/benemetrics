@@ -10,6 +10,8 @@ import { issueSuggestionDAO } from "db/dao/ai/suggestions";
 import { eventsDAO, issueEventsDAO, retentionDAO } from "clickhouse";
 import * as ai from "../ai";
 import { aiConnectionDAO } from "db/dao/ai/connection";
+import { appAiSettingsDAO } from "db/dao/ai/settings";
+import * as sourceMaps from "../source-maps";
 
 const connection = { baseUrl: "https://ai.test/v1", model: "m", apiKey: null };
 import * as cache from "../cache";
@@ -175,7 +177,8 @@ describe("issue suggest job", () => {
     },
   ]);
   beforeEach(() => {
-    spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, createdAt: "" });
+    spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, refs: null, commit: null, createdAt: "" });
+    spyOn(appAiSettingsDAO, "find").mockResolvedValue({ dailyLimit: null, autoMinRate: null, repoUrl: null, repoBranch: null, sendSource: true });
   });
   const load = () => {
     spyOn(issueDAO, "findById").mockResolvedValue({ fingerprint: "fp" } as never);
@@ -196,7 +199,7 @@ describe("issue suggest job", () => {
     expect(complete).toHaveBeenCalledTimes(1);
     expect(complete.mock.calls[0]![0]).toBe(connection);
     expect(complete.mock.calls[0]![2]).toContain("TypeError");
-    expect(fill).toHaveBeenCalledWith(issueId, "add a null check", "m", claim());
+    expect(fill).toHaveBeenCalledWith(issueId, "add a null check", "m", null, null, claim());
   });
 
   it("fails and keeps the pending row while attempts remain, so the queue retries", async () => {
@@ -242,3 +245,89 @@ describe("issue suggest job", () => {
     expect(complete).not.toHaveBeenCalled();
   });
 });
+
+describe("issue suggest job with source code", () => {
+  const issueId = "0190f5a0-0000-7000-8000-0000000000e1";
+  const checksum = "a".repeat(64);
+  const file = "function boom() {\n  throw new Error('x');\n}";
+  const eventWith = (release: string) =>
+    JSON.stringify([
+      {
+        header: { type: "event" },
+        payload: {
+          release,
+          exception: {
+            values: [
+              {
+                type: "TypeError",
+                value: "boom",
+                stacktrace: {
+                  frames: [{ filename: "src/a.ts", function: "boom", lineno: 2, in_app: true, sources_checksum: checksum }],
+                },
+              },
+            ],
+          },
+        },
+      },
+    ]);
+  const arrange = (release = "1.2.3", sendSource = true) => {
+    spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, refs: null, commit: null, createdAt: "" });
+    spyOn(appAiSettingsDAO, "find").mockResolvedValue({ dailyLimit: null, autoMinRate: null, repoUrl: null, repoBranch: null, sendSource });
+    spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
+    spyOn(issueDAO, "findById").mockResolvedValue({ fingerprint: "fp" } as never);
+    spyOn(issueEventsDAO, "latestEnvelope").mockResolvedValue({ messageId: "envelope-1", projectId, culprit: "src/a.ts" });
+    spyOn(eventsDAO, "findById").mockResolvedValue({ envelopeItems: eventWith(release) } as never);
+    return {
+      load: spyOn(sourceMaps, "loadSources").mockResolvedValue({ "src/a.ts": file }),
+      complete: spyOn(ai, "complete").mockResolvedValue("fix"),
+      fill: spyOn(issueSuggestionDAO, "fill").mockResolvedValue(),
+      fail: spyOn(issueSuggestionDAO, "fail").mockResolvedValue(),
+    };
+  };
+
+  it("loads the blobs named on the frames, builds the context and fills text, refs and commit", async () => {
+    const { load, complete, fill } = arrange("0123abc");
+    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+    expect(load).toHaveBeenCalledWith(appId, [checksum]);
+    expect(complete.mock.calls[0]![2]).toContain("throw new Error('x')");
+    expect(complete.mock.calls[0]![1]).toContain("unified diff");
+    expect(fill).toHaveBeenCalledWith(issueId, "fix", "m", [{ path: "src/a.ts", from: 1, to: 3 }], "0123abc", claim());
+  });
+
+  it("stores the event release as the commit only when it looks like a SHA", async () => {
+    for (const [release, commit] of [["1.2.3", null], ["v1.0.0", null], ["ABCDEF1", "ABCDEF1"], ["a".repeat(41), null], ["abcdef", null]] as const) {
+      const { fill } = arrange(release);
+      await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+      expect(fill.mock.calls[0]![4]).toBe(commit);
+      fill.mockRestore();
+    }
+  });
+
+  it("with the switch off sends the no-code prompt and loads no blobs, reading the switch at run time", async () => {
+    const { load, complete, fill } = arrange("1.2.3", false);
+    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+    expect(appAiSettingsDAO.find).toHaveBeenCalledWith(appId);
+    expect(load).not.toHaveBeenCalled();
+    expect(complete.mock.calls[0]![2]).not.toContain("CODE");
+    expect(complete.mock.calls[0]![1]).not.toContain("unified diff");
+    expect(fill).toHaveBeenCalledWith(issueId, "fix", "m", null, null, claim());
+  });
+
+  it("a blob missing from the store degrades to the no-code prompt", async () => {
+    const { load, complete, fill } = arrange();
+    load.mockResolvedValue({});
+    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+    expect(complete.mock.calls[0]![2]).not.toContain("CODE");
+    expect(fill).toHaveBeenCalledWith(issueId, "fix", "m", null, null, claim());
+  });
+
+  it("a removed AI connection fails the row without loading anything", async () => {
+    const { load, complete, fail } = arrange();
+    spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(undefined);
+    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+    expect(fail).toHaveBeenCalledWith(issueId, claim());
+    expect(load).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
+  });
+});
+

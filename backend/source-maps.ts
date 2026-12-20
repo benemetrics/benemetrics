@@ -171,6 +171,31 @@ export async function storeSourceMaps(appId: string, maps: SourceMap[]) {
     await Promise.all(bodies.keys().map((key) => store.delete(key)));
 }
 
+/**
+ * Merges the original sources stored for the given checksums, reading at most
+ * 25 MB in all: an object's size is checked before it is buffered, and one
+ * that no longer fits, or is gone with its app, is skipped.
+ */
+export async function loadSources(appId: string, checksums: string[]) {
+  const store = objectStore();
+  const merged: Record<string, string> = Object.create(null);
+  let remaining = 25 * 2 ** 20;
+  for (const checksum of new Set(checksums)) {
+    if (!/^[0-9a-f]{64}$/.test(checksum)) continue;
+    const file = store.file(`sourcemaps/${appId}/${checksum}.sources`);
+    const stat = await file.stat().catch(missing);
+    if (!stat || stat.size > remaining) continue;
+    remaining -= stat.size;
+    const text = await file.text().catch(missing);
+    if (text !== undefined) Object.assign(merged, JSON.parse(text));
+  }
+  return merged;
+}
+
+function missing(error: { code?: string }): undefined {
+  if (error?.code !== "NoSuchKey" && error?.code !== "NotFound") throw error;
+}
+
 // Parsed maps keyed by their object, least recently used first, bounded by
 // the size of their map JSON so a few large maps cannot exhaust the
 // backend. An object is named by its body's checksum, so it never changes:

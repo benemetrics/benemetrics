@@ -8,8 +8,11 @@ import { issueDAO } from "db/dao/issues";
 import { issueSuggestionDAO } from "db/dao/ai/suggestions";
 import { eventsDAO, issueEventsDAO, retentionDAO } from "clickhouse";
 import { aiConnectionDAO } from "db/dao/ai/connection";
+import { appAiSettingsDAO } from "db/dao/ai/settings";
 import { complete } from "../ai";
-import { suggestionPrompt } from "../domain/issue-suggestion";
+import { eventOf, suggestionPrompt } from "../domain/issue-suggestion";
+import { suggestionContext } from "../domain/issue-suggestion-context";
+import { loadSources } from "../source-maps";
 import { appRoots } from "../auth";
 import { forget } from "../cache";
 import { purgeReplays } from "../domain/ingest";
@@ -86,8 +89,23 @@ export const jobHandlers: JobHandlers = {
       await issueSuggestionDAO.fail(issueId, job);
       return;
     }
-    const { system, user } = suggestionPrompt(event.envelopeItems, latest.culprit);
+    const { payload, newestFirst } = eventOf(event.envelopeItems);
+    const checksums = newestFirst.flatMap((frame) => frame.sources_checksum ?? []);
+    const context =
+      checksums.length > 0 && (await appAiSettingsDAO.find(appId)).sendSource
+        ? await suggestionContext(newestFirst, await loadSources(appId, checksums))
+        : undefined;
+    const withCode = context && context.refs.length > 0 ? context : undefined;
+    const { system, user } = suggestionPrompt(event.envelopeItems, latest.culprit, withCode);
     const text = await complete(connection, system, user);
-    await issueSuggestionDAO.fill(issueId, text, connection.model, job);
+    const release = typeof payload?.release === "string" ? payload.release : "";
+    await issueSuggestionDAO.fill(
+      issueId,
+      text,
+      connection.model,
+      withCode?.refs ?? null,
+      /^[0-9a-f]{7,40}$/i.test(release) ? release : null,
+      job,
+    );
   },
 };

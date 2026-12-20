@@ -63,8 +63,8 @@ describe("App pages UI", () => {
     testServer?.stop();
   });
 
-  it("renders the app's source-map token prefix", async () => {
-    await view.navigate(appUrl);
+  it("renders the app's source-map token prefix in the Settings tab", async () => {
+    await view.navigate(`${appUrl}/settings`);
     await waitForTextInUI(view, tokenPrefix);
   }, 30000);
 

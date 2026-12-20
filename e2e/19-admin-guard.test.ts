@@ -143,6 +143,8 @@ describe("Admin guard enforcement", () => {
       ["GET", "/api/permissions/rules", undefined],
       ["GET", "/api/settings/events-ttl", undefined],
       ["GET", "/api/notifications/dlq", undefined],
+      ["PUT", `/api/apps/${testServer.appId}/repository`, { repoUrl: null, repoBranch: null }],
+      ["GET", `/api/apps/${testServer.appId}/source-map-token`, undefined],
     ] as const) {
       const response = await fetch(`${testServer.baseUrl}${path}`, {
         method,

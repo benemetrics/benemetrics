@@ -11,16 +11,19 @@ Benemetrics can report its own errors to one of its apps: see [self-tracking.md]
 
 | Field       | Notes                                                                                  |
 | ----------- | -------------------------------------------------------------------------------------- |
-| `name`      | Free text, trimmed, 1–200 characters. `PATCH /api/apps/:id` always sends it.            |
+| `name`      | Free text, trimmed, 1–200 characters. `PATCH /api/apps/:id` always sends it. |
 | `platform`  | `frontend`, `backend`, `mobile` or `service`. Fixed at creation; a change is rejected. |
 | `allowedOrigins` | The origins a browser may call the key's routes from (see Sending data). Empty at creation; only a `frontend` app may list any. `PATCH` changes it with the name. |
+| `repoUrl`, `repoBranch` | The app's source repository, `https://host/owner/repo` (no credentials, query, fragment or extra segments, 255 characters at most) and a branch (no whitespace or `..`, 255 characters at most). Both `null` until an admin sets them in the Settings tab with `PUT /api/apps/:id/repository` (both fields, each `null` to clear; admins only, so `PATCH /api/apps/:id` refuses them). Anyone who can read the app reads them. The AI card links the files of a suggestion with them. |
 | `publicKey` | The DSN key: a uuid, shown as 32 hex characters without dashes. Rotatable.             |
 | `service`   | A service app's own state (below); `null` for the other platforms.                     |
 
 The platform decides what the UI shows: `service` apps get **Log setup** and
-**Metrics setup** tabs; the others get **Releases** and, for admins only, a
-source map token. Admins of every platform also get an **API** tab for the API
-key (non-admins never see it or request the key). An SDK app's header has two
+**Metrics setup** tabs; the others get **Releases**. Admins of every platform
+also get an **API** tab for the API key (non-admins never see it or request the
+key), an **AI** tab and a **Settings** tab. Settings holds the repository URL
+and branch and, on an SDK app, the source map token (create or rotate it; the
+value is shown once). The app header loads neither. An SDK app's header has two
 tabs on its ingest line: its "Sentry DSN" or its OpenTelemetry URLs (traces and
 metrics, `/api/1/otlp/v1/<signal>?sentry_key=<key>`). A service app's header
 lists its OpenTelemetry URLs for traces, metrics and logs, with no tabs; the
@@ -80,6 +83,15 @@ is a project write. Without write access the app's write actions (edit, delete, 
 issue status, alert rules, log and metrics setup) are hidden; an alert rule's
 switch stays visible, disabled, since it shows whether the rule is on. The
 backend enforces the same rule.
+
+## AI suggestions
+
+Admins with write access to the project see an **AI** tab on the app. It holds
+the app's daily suggestion limit, optional automatic generation threshold and
+the switch that sends source code to the AI. The repository used to link code is
+on the app itself, in the **Settings** tab.
+The model connection is global, in **Settings → Integrations**. See
+[AI fix suggestions](issue-ai-suggestion.md).
 
 ## Sending data
 
@@ -286,7 +298,11 @@ live here.
   changes: a re-upload with another body names another object. An
   assemble stores every body, then the bundle's rows in one statement
   (the last map wins a repeated identity, as one statement cannot update
-  a row twice).
+  a row twice). When a map has `sourcesContent`, the original files are also
+  stored as one JSON blob at `sourcemaps/<appId>/<sha256>.sources`, its
+  checksum in `source_maps.sources_checksum`, and symbolication copies that
+  checksum onto each frame it resolves (removing any a client sent). Only the AI
+  reads these blobs; see [AI fix suggestions](issue-ai-suggestion.md).
 - Symbolication reads only the maps an event's frames can use, newest
   first and at most 200: those of its debug IDs, and the release's maps
   whose file, minus `.map`, has the basename of a frame's file or of its
@@ -375,7 +391,7 @@ live here.
   idempotent and the answer leaks nothing). Issues and metrics live under
   `/apps/:appId`, feature flags and segments under `/projects/:projectId`.
   Admin-only routes (project create, delete and duplicate, source map
-  tokens, permissions, settings, notifications) live in `routes/admin`.
+  tokens, the repository, permissions, settings, notifications) live in `routes/admin`.
 - A cached project id can outlive its app for a request already past the
   access check, so every write scopes itself to the app id and returns
   `undefined` for a missing row, and the routes answer 404.

@@ -215,6 +215,22 @@ services:
     ports:
       - "31337:31337"
 
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:31337/livez').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+
+  consumer:
+    image: oven/bun:1.5.0
+    working_dir: /usr/src/app
+    volumes:
+      - .:/usr/src/app
+    command: ["bun", "backend/consumer-entry.ts"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      <<: *app-environment
+
 volumes:
   postgres_data:
   valkey_data:

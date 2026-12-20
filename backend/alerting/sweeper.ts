@@ -7,6 +7,9 @@ import { redis } from "bun";
 import { keys } from "../cache";
 import { isClickHouseCircuitOpen } from "clickhouse";
 import { alertRuleDAO } from "db/dao/alerts/rules";
+import { aiConnectionDAO } from "db/dao/ai/connection";
+import { appAiSettingsDAO } from "db/dao/ai/settings";
+import { suggestBusyIssues } from "../issues/auto-suggest";
 import { evaluateThresholdRules } from "./evaluation";
 import { observability } from "../observability";
 
@@ -30,6 +33,7 @@ export function startAlertSweeper() {
         // sweep instead of hammering the circuit.
         if (isClickHouseCircuitOpen()) return;
 
+        const concurrency = Math.max(1, Number(process.env.ALERT_SWEEPER_CONCURRENCY) || 8);
         // A page of apps at a time, each page evaluated before the next.
         for (
           let apps = await alertRuleDAO.listThresholdApps();
@@ -39,12 +43,7 @@ export function startAlertSweeper() {
           const queue = apps.values();
           await Promise.all(
             Array.from(
-              {
-                length: Math.max(
-                  1,
-                  Number(process.env.ALERT_SWEEPER_CONCURRENCY) || 8,
-                ),
-              },
+              { length: concurrency },
               async () => {
                 for (const { appId, projectId } of queue)
                   await evaluateThresholdRules(appId, projectId).catch((err) => {
@@ -53,6 +52,25 @@ export function startAlertSweeper() {
                   });
               },
             ),
+          );
+        }
+        if (!(await aiConnectionDAO.find())) return;
+        const deadline = AbortSignal.timeout(10_000);
+        for (
+          let apps = await appAiSettingsDAO.listAuto();
+          apps.length > 0 && !deadline.aborted;
+          apps = deadline.aborted ? [] : await appAiSettingsDAO.listAuto(apps.at(-1)!.appId)
+        ) {
+          const queue = apps.values();
+          await Promise.all(
+            Array.from({ length: concurrency }, async () => {
+              for (const app of queue) {
+                if (deadline.aborted) break;
+                await suggestBusyIssues(app, deadline).catch((err) =>
+                  console.error(`[ai] app ${app.appId} sweep failed:`, err),
+                );
+              }
+            }),
           );
         }
       } catch (err) {

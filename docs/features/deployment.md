@@ -368,3 +368,17 @@ cannot reach Valkey while the chart's own pods can, Valkey refuses anonymous
 clients, the consumer is ready, an upgrade keeps the Valkey password, a new
 immutable NATS password Secret restarts the API without overlap, and a mutable
 Secret is refused.
+
+
+## AI fix suggestions
+
+The AI connection (base URL, model and optional API key) is set by an admin in
+**Settings → Integrations**, not through environment variables. The API key is
+sealed with `SECRETS_ENCRYPTION_KEY`, like the issue tracker credentials.
+
+On upgrade, enable AI after all consumers support the `issue.suggest` job.
+An older consumer can claim the job and spend its retry attempts before a
+current consumer can run it.
+
+The daily limit and rate threshold are set per app, in the app's **AI** tab. See
+[AI fix suggestions](issue-ai-suggestion.md).

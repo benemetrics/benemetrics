@@ -1,6 +1,8 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { appQueryKeyDAO } from "db/dao/app-query-keys";
 import { appDAO } from "db/dao/apps";
+import { issueSuggestionDAO } from "db/dao/ai/suggestions";
+import { appAiSettingsDAO } from "db/dao/ai/settings";
 import { metricsDAO, releaseEventsDAO } from "clickhouse";
 import * as auth from "../auth";
 import { call } from "./helpers";
@@ -70,6 +72,25 @@ describe("an app's query key reads its metrics", () => {
       (await call("PATCH", `/api/apps/${appId}`, { name: "x" }, { authorization })).status,
     ).toBe(403);
     expect([find, rotate].map((spy) => spy.mock.calls.length)).toEqual([0, 0]);
+  });
+
+  it("asks for no AI suggestion and reads or changes no AI settings", async () => {
+    keyed();
+    const claim = spyOn(issueSuggestionDAO, "claim");
+    const find = spyOn(issueSuggestionDAO, "find");
+    const settings = spyOn(appAiSettingsDAO, "set");
+    const issueId = "0190f5a0-0000-7000-8000-0000000000e1";
+    const headers = { authorization };
+
+    expect(
+      (await call("POST", `/api/apps/${appId}/issues/${issueId}/suggestion`, undefined, headers)).status,
+    ).toBe(403);
+    expect((await get(`issues/${issueId}/suggestion`)).status).toBe(403);
+    expect((await get("ai-settings")).status).toBe(403);
+    expect(
+      (await call("PUT", `/api/apps/${appId}/ai-settings`, { dailyLimit: 1, autoMinRate: null, sendSource: true }, headers)).status,
+    ).toBe(403);
+    expect([claim, find, settings].map((spy) => spy.mock.calls.length)).toEqual([0, 0, 0]);
   });
 
   it("reaches no project", async () => {

@@ -23,19 +23,6 @@ const routes: Record<string, unknown> = {
   "GET /api/projects/p": { id: "p", name: "project" },
   "GET /api/apps/a1": app("a1"),
   "GET /api/apps/a2": app("a2"),
-  "GET /api/apps/a1/source-map-token": {
-    id: "t",
-    appId: "a1",
-    tokenPrefix: "smt_1234",
-    lastUsedAt: null,
-  },
-  "GET /api/apps/a2/source-map-token": {
-    id: "t",
-    appId: "a2",
-    tokenPrefix: "smt_5678",
-    lastUsedAt: null,
-  },
-  "POST /api/apps/a1/source-map-token/rotate": { token: "smt_secret_of_a1" },
   "GET /api/apps/a1/query-key": { tokenPrefix: "bmq_1234", lastUsedAt: null },
   "GET /api/apps/s1/query-key": { tokenPrefix: "bmq_5678", lastUsedAt: null },
 };
@@ -47,23 +34,6 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
 }) as typeof fetch;
 
 afterEach(cleanup);
-
-it("does not show an app's freshly rotated token on another app", async () => {
-  signIn(["admin"]);
-  const router = createMemoryRouter(
-    [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
-    { initialEntries: ["/projects/p/apps/a1"] },
-  );
-  render(<RouterProvider router={router} />);
-
-  fireEvent.click(await screen.findByLabelText("Rotate source map token"));
-  fireEvent.click(await screen.findByRole("button", { name: "Rotate token" }));
-  expect(await screen.findByText("smt_secret_of_a1")).toBeTruthy();
-
-  await act(() => router.navigate("/projects/p/apps/a2"));
-  await screen.findByText("smt_5678…");
-  expect(screen.queryByText("smt_secret_of_a1")).toBeNull();
-});
 
 it("keeps the API key off the app page and puts an API tab there for admins", async () => {
   signIn(["admin"]);
@@ -83,7 +53,6 @@ it("keeps the API key off the app page and puts an API tab there for admins", as
 
 it("redirects a tab the app's platform lacks to the app's issues", async () => {
   routes["GET /api/apps/s1"] = { ...app("s1"), platform: "service" };
-  routes["GET /api/apps/s1/source-map-token"] = null;
   const page = (name: string) => <p>{name} page</p>;
   const router = createMemoryRouter(
     [
@@ -118,7 +87,6 @@ it("redirects a tab the app's platform lacks to the app's issues", async () => {
 it("shows the app's write actions only with write access to its project", async () => {
   routes["GET /api/projects/w"] = { id: "w", name: "writable", canWrite: true };
   routes["GET /api/apps/w1"] = { ...app("w1"), projectId: "w" };
-  routes["GET /api/apps/w1/source-map-token"] = null;
   const writeButtons = () =>
     ["Edit app", "Delete app", "Rotate DSN public key"].map(
       (label) => screen.queryByLabelText(label) !== null,
@@ -136,8 +104,8 @@ it("shows the app's write actions only with write access to its project", async 
   expect(writeButtons()).toEqual([true, true, true]);
 });
 
-it("skips the source map token for non-admins", async () => {
-  signIn(["dev"]);
+it("leaves the source map token to the Settings tab: the layout neither shows nor loads it", async () => {
+  signIn(["admin"]);
   requested.length = 0;
   const router = createMemoryRouter(
     [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
@@ -146,12 +114,14 @@ it("skips the source map token for non-admins", async () => {
   render(<RouterProvider router={router} />);
   await screen.findByRole("heading", { name: "app a1" });
   expect(screen.queryByText("Source map token")).toBeNull();
-  expect(requested).not.toContain("/api/apps/a1/source-map-token");
+  expect(requested.some((path) => path.includes("source-map-token"))).toBe(false);
+  expect(screen.getByRole("link", { name: "Settings" }).getAttribute("href")).toBe(
+    "/projects/p/apps/a1/settings",
+  );
 });
 
 it("gives the API tab to admins of any app and sends everyone else to the issues", async () => {
   routes["GET /api/apps/s1"] = { ...app("s1"), platform: "service" };
-  routes["GET /api/apps/s1/source-map-token"] = null;
   const open = (path: string) => {
     const router = createMemoryRouter(
       [

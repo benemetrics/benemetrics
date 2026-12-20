@@ -1,4 +1,5 @@
 import { pgTable, uuid, text, jsonb } from "drizzle-orm/pg-core";
+import type { AlertChannelType } from "backend/protocol/alerting";
 import { alertChannels } from "./alerts";
 
 export const slackChannel = pgTable("alert_channel_slack", {
@@ -43,3 +44,14 @@ export const victoropsChannel = pgTable("alert_channel_victorops", {
   entity_display_name: text("entity_display_name"),
 });
 
+
+export const channelTables = {
+  slack: slackChannel,
+  email: emailChannel,
+  pagerduty: pagerdutyChannel,
+  webhook: webhookChannel,
+  rocketchat: rocketchatChannel,
+  opsgenie: opsgenieChannel,
+  msteams: msteamsChannel,
+  victorops: victoropsChannel,
+} satisfies Record<AlertChannelType, unknown>;

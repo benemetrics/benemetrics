@@ -69,6 +69,7 @@ const routes = [
             children: [
               { index: true, ...page(() => import("./routes/projects.$projectId.apps.$appId.index")) },
               { path: "api", ...page(() => import("./routes/projects.$projectId.apps.$appId.api")) },
+              { path: "ai", ...page(() => import("./routes/projects.$projectId.apps.$appId.ai")) },
               { path: "alerts", ...page(() => import("./routes/projects.$projectId.apps.$appId.alerts")) },
               { path: "events", ...page(() => import("./routes/projects.$projectId.apps.$appId.events")) },
               { path: "events/:eventId", ...page(() => import("./routes/projects.$projectId.apps.$appId.events.$eventId")) },
@@ -77,6 +78,7 @@ const routes = [
               { path: "metrics-setup", ...page(() => import("./routes/projects.$projectId.apps.$appId.metrics-setup")) },
               { path: "performance", ...page(() => import("./routes/projects.$projectId.apps.$appId.performance")) },
               { path: "releases", ...page(() => import("./routes/projects.$projectId.apps.$appId.releases")) },
+              { path: "settings", ...page(() => import("./routes/projects.$projectId.apps.$appId.settings")) },
             ],
           },
         ],

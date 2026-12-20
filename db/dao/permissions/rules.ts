@@ -1,11 +1,12 @@
 import { db } from "db";
+import { QueryBuilder } from "drizzle-orm/pg-core";
 import {
   adminRuleId,
   permissionRulePublicFields,
   permissionRules,
   permissionsRulesProjects,
 } from "db/schema/permissions";
-import { and, asc, desc, eq, gt, inArray, lt, ne, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, lt, ne, sql } from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { activeProjects } from "db/schema/project";
 import { requiredRow, whereNotNull } from "db/utils";
@@ -17,6 +18,30 @@ interface PermissionRuleInput {
   isEnabled?: boolean;
   canWrite?: boolean;
 }
+
+const firstLinked = new QueryBuilder()
+  .select({ id: activeProjects.id, name: activeProjects.name })
+  .from(permissionsRulesProjects)
+  .innerJoin(activeProjects, eq(activeProjects.id, permissionsRulesProjects.projectId))
+  .where(eq(permissionsRulesProjects.permissionRuleId, permissionRules.id))
+  .orderBy(permissionsRulesProjects.projectId)
+  .limit(8)
+  .as("l");
+
+const qb = new QueryBuilder();
+
+const linkedProjects = {
+  projectCount: sql<number>`${qb
+    .select({ count: count() })
+    .from(permissionsRulesProjects)
+    .innerJoin(activeProjects, eq(activeProjects.id, permissionsRulesProjects.projectId))
+    .where(eq(permissionsRulesProjects.permissionRuleId, permissionRules.id))}`.mapWith(Number),
+  projects: sql<{ id: string; name: string }[]>`coalesce(${qb
+    .select({
+      projects: sql`jsonb_agg(jsonb_build_object('id', ${firstLinked.id}, 'name', ${firstLinked.name}) order by ${firstLinked.id})`,
+    })
+    .from(firstLinked)}, '[]'::jsonb)`,
+};
 
 export const permissionRuleDAO = {
   create: (input: PermissionRuleInput) => {
@@ -55,18 +80,7 @@ export const permissionRuleDAO = {
     db
       .select({
         ...permissionRulePublicFields,
-        projectCount: sql<number>`(select count(*)::int from permission_rules_projects l
-          where l.permission_rule_id = permission_rules.id and exists (select 1 from active_projects p where p.id = l.project_id))`,
-        projects: sql<{ id: string; name: string }[]>`coalesce((
-          select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
-          from (
-            select l.project_id from permission_rules_projects l
-            where l.permission_rule_id = permission_rules.id
-              and exists (select 1 from active_projects p where p.id = l.project_id)
-            order by l.project_id limit 8
-          ) l
-          join active_projects p on p.id = l.project_id
-        ), '[]'::jsonb)`,
+        ...linkedProjects,
       })
       .from(permissionRules)
       .where(
@@ -82,18 +96,7 @@ export const permissionRuleDAO = {
     db
       .select({
         ...permissionRulePublicFields,
-        projectCount: sql<number>`(select count(*)::int from permission_rules_projects l
-          where l.permission_rule_id = permission_rules.id and exists (select 1 from active_projects p where p.id = l.project_id))`,
-        projects: sql<{ id: string; name: string }[]>`coalesce((
-          select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.id)
-          from (
-            select l.project_id from permission_rules_projects l
-            where l.permission_rule_id = permission_rules.id
-              and exists (select 1 from active_projects p where p.id = l.project_id)
-            order by l.project_id limit 8
-          ) l
-          join active_projects p on p.id = l.project_id
-        ), '[]'::jsonb)`,
+        ...linkedProjects,
       })
       .from(permissionRules)
       .where(
@@ -155,7 +158,7 @@ export const permissionRuleDAO = {
                 permissionsRulesProjects.permissionRuleId,
                 db.select({ id: rule.id }).from(rule),
               ),
-              sql`${permissionsRulesProjects.projectId} = any(${sql.param(removeProjectIds)}::uuid[])`,
+              inArray(permissionsRulesProjects.projectId, removeProjectIds),
             ),
           ),
       );

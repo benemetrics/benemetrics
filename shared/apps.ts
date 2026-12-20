@@ -1,5 +1,6 @@
 import { type as arktype } from "arktype";
 import { originOf, platforms } from "./origin";
+import { validRepoBranch, validRepoUrl } from "./repo";
 
 export type { Platform } from "./origin";
 
@@ -13,6 +14,16 @@ export const allowedOriginsSchema = arktype("string")
   )
   .array()
   .atMostLength(50);
+
+export const repoUrlSchema = arktype("string").narrow(
+  (value, ctx) => validRepoUrl(value) || ctx.mustBe("an https://host/owner/repo URL"),
+);
+
+export const repoBranchSchema = arktype("string").narrow(
+  (value, ctx) =>
+    validRepoBranch(value) ||
+    ctx.mustBe("a branch name of up to 255 characters, without spaces or .."),
+);
 
 export const logConfigSchema = arktype({
   format: "'json' | 'logfmt' | 'regex'",

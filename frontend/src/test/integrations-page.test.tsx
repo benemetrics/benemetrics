@@ -48,6 +48,7 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
     if (method === "DELETE") return refuseAlertDelete ?? Response.json(null);
     return Response.json(alertRow);
   }
+  if (path === "/api/settings/ai") return Response.json({ baseUrl: "", model: "", keyConfigured: false });
   if (/\/jira\/check$/.test(path)) return refuseCheck ?? Response.json(null);
   if (method === "GET") return Response.json(rows);
   if (method === "DELETE") {

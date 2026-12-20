@@ -1,5 +1,5 @@
 import { db, type DbConn } from "db";
-import { and, eq, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
+import { and, count, eq, gte, inArray, isNotNull, lt, notInArray, sql } from "drizzle-orm";
 import {
   issuePublicFields,
   issueRegressions,
@@ -55,7 +55,7 @@ export const issueDAO = {
             })
             .from(upserted)
             .where(
-              and(upserted.regressed, sql`${data.release}::text IS NOT NULL`),
+              and(upserted.regressed, isNotNull(sql`${data.release}::text`)),
             ),
         )
         .onConflictDoNothing()
@@ -91,7 +91,10 @@ export const issueDAO = {
               eq(issues.appId, appId),
               inArray(
                 issues.fingerprint,
-                sql`(SELECT jsonb_array_elements_text(${JSON.stringify(fingerprints)}::text::jsonb))`,
+                db
+                  .select({ fingerprint: sql<string>`jsonb_array_elements_text(${JSON.stringify(fingerprints)}::text::jsonb)` })
+                  .from(activeApps)
+                  .where(eq(activeApps.id, appId)),
               ),
             ),
           )
@@ -105,18 +108,16 @@ export const issueDAO = {
           .select({
             fingerprint: issues.fingerprint,
             status: issues.status,
-            regressedReleases: sql<string[]>`ARRAY(
-              SELECT ${issueRegressions.release} FROM ${issueRegressions}
-               WHERE ${issueRegressions.issueId} = ${issues.id})`,
+            regressedReleases: sql<string[]>`array(${db
+              .select({ release: issueRegressions.release })
+              .from(issueRegressions)
+              .where(eq(issueRegressions.issueId, issues.id))})`,
           })
           .from(issues)
           .where(
             and(
               eq(issues.appId, appId),
-              inArray(
-                issues.fingerprint,
-                sql`(SELECT jsonb_array_elements_text(${JSON.stringify(fingerprints.slice(at, at + MAX_LIMIT))}::text::jsonb))`,
-              ),
+              inArray(issues.fingerprint, fingerprints.slice(at, at + MAX_LIMIT)),
             ),
           )
           .limit(MAX_LIMIT)),
@@ -151,7 +152,7 @@ export const issueDAO = {
   ): Promise<Record<"unresolved" | "resolved" | "ignored", number>> => {
     const counts = { unresolved: 0, resolved: 0, ignored: 0 };
     for (const row of await db
-      .select({ status: issues.status, count: sql<number>`count(*)` })
+      .select({ status: issues.status, count: count() })
       .from(issues)
       .where(eq(issues.appId, appId))
       .groupBy(issues.status)) {

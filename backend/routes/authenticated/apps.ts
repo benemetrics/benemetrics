@@ -28,6 +28,7 @@ import type { Authenticated } from ".";
 import { issueRoutes } from "./issues";
 import { metricsRoutes } from "./metrics";
 import { metricCardRoutes } from "./metric-cards";
+import { aiSettingsRoutes } from "./ai-settings";
 
 const URL_TTL_SECONDS = 900;
 
@@ -114,6 +115,7 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
   })
   .use(issueRoutes)
   .use(metricCardRoutes)
+  .use(aiSettingsRoutes)
   .get(
     "/",
     async ({ app }) => (await appDAO.findById(app.id)) ?? status(404, ""),

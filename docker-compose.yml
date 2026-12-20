@@ -249,6 +249,18 @@ services:
           cpus: "1.0"
           memory: 1G
 
+  consumer:
+    build:
+      context: .
+    command: ["bun", "consumer-entry.js"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      <<: *app-environment
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8081/readyz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+
 volumes:
   postgres_data:
   valkey_data:

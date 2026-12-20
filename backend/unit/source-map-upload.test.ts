@@ -241,6 +241,12 @@ describe("assemble", () => {
     expect(objects.has(`sourcemaps/chunks/${appId}/${body.chunks[0]}`)).toBe(
       true,
     );
+    const blob = JSON.stringify({ "app.ts": "secret" });
+    const sourcesChecksum = Bun.SHA256.hash(blob, "hex");
+    expect(created[0]).toMatchObject({ sourcesChecksum });
+    expect(
+      new TextDecoder().decode(objects.get(`sourcemaps/${appId}/${sourcesChecksum}.sources`)),
+    ).toBe(blob);
   });
 
   it("stores a map under the name of the file that references it, in any header case", async () => {

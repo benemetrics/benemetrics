@@ -70,3 +70,18 @@ it("keeps an orphan map row when object deletion fails so startup can retry", as
   expect(await db.$client`SELECT id FROM source_maps WHERE app_id = ${app.id}`).toHaveLength(0);
   await db.$client`ALTER TABLE source_maps ADD CONSTRAINT source_maps_app_id_app_sdks_app_id_fkey FOREIGN KEY (app_id) REFERENCES app_sdks(app_id)`;
 });
+
+it("refuses to clean orphans when there is no jobs table to queue their object cleanup", async () => {
+  const project = await projectDAO.create({ name: "no jobs" });
+  await appDAO.create({ projectId: project.id, name: "sdk", platform: "frontend" });
+  await db.$client`ALTER TABLE apps DROP CONSTRAINT apps_project_id_projects_id_fkey`;
+  await db.$client`DELETE FROM projects WHERE id = ${project.id}`;
+  await db.$client`ALTER TABLE jobs RENAME TO jobs_held`;
+  try {
+    await expect(cleanupLegacyOrphans(db.$client)).rejects.toThrow("requires the jobs table");
+  } finally {
+    await db.$client`ALTER TABLE jobs_held RENAME TO jobs`;
+  }
+  await cleanupLegacyOrphans(db.$client);
+  await db.$client`ALTER TABLE apps ADD CONSTRAINT apps_project_id_projects_id_fkey FOREIGN KEY (project_id) REFERENCES projects(id)`;
+});

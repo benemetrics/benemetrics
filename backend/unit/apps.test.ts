@@ -17,6 +17,8 @@ const app = {
   name: "web",
   platform: "service" as const,
   allowedOrigins: [] as string[],
+  repoUrl: null,
+  repoBranch: null,
   publicKey,
   updatedAt: "2026-12-09T00:00:00.000Z",
 };
@@ -77,6 +79,19 @@ describe("app routes", () => {
     expect(response.status).toBe(200);
     expect(update).toHaveBeenCalledWith(appId, { name: "web", allowedOrigins: origins });
     expect(forget).toHaveBeenCalledWith(cache.keys.apps.byPublicKey(publicKey));
+  });
+
+  it("leaves the repository to the admin route: PATCH refuses it (400)", async () => {
+    signIn();
+    reach();
+    const update = spyOn(appDAO, "update").mockResolvedValue(app);
+    for (const body of [
+      { name: "web", repoUrl: "https://github.com/o/r" },
+      { name: "web", repoBranch: "main" },
+      { repoUrl: "https://github.com/o/r" },
+    ])
+      expect((await call("PATCH", `/api/apps/${appId}`, body)).status).toBe(400);
+    expect(update).not.toHaveBeenCalled();
   });
 
   it("accepts only an origin as written by a browser, 50 at most (400)", async () => {
@@ -419,6 +434,61 @@ describe("admin source map token routes", () => {
     expect((await rotate()).status).toBe(400);
     rotateToken.mockResolvedValue(undefined);
     expect((await rotate()).status).toBe(404);
+  });
+});
+
+describe("admin app repository route", () => {
+  const path = `/api/apps/${appId}/repository`;
+  const repo = { repoUrl: "https://github.com/acme/shop", repoBranch: "release/1.2" };
+
+  it("saves the repository, or clears it, and answers it", async () => {
+    signIn({ groups: ["admin"] });
+    const update = spyOn(appDAO, "update").mockImplementation((async (_id: string, data: object) => data) as never);
+    for (const body of [repo, { repoUrl: null, repoBranch: null }, { repoUrl: repo.repoUrl, repoBranch: null }]) {
+      const response = await call("PUT", path, body);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(body);
+      expect(update).toHaveBeenLastCalledWith(appId, body);
+    }
+  });
+
+  it("is for admins only, even for a writer of the project (403)", async () => {
+    signIn();
+    reach();
+    const update = spyOn(appDAO, "update");
+    expect((await call("PUT", path, repo)).status).toBe(403);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("refuses a URL that is not https://host/owner/repo, a bad branch and a partial body (400)", async () => {
+    signIn({ groups: ["admin"] });
+    const update = spyOn(appDAO, "update").mockImplementation((async (_id: string, data: object) => data) as never);
+    for (const repoUrl of [
+      "javascript:alert(1)",
+      "http://github.com/o/r",
+      "https://user:pw@github.com/o/r",
+      "https://github.com/o/r?x=1",
+      "https://github.com/o/r#x",
+      "https://github.com/o/r/tree/main",
+      "https://github.com/o/../r",
+      "https://github.com/o",
+      "https://github.com/o/r/",
+      "https://github.com/o/r.git",
+      "",
+    ])
+      expect((await call("PUT", path, { ...repo, repoUrl })).status).toBe(400);
+    for (const repoBranch of ["my branch", "a\tb", "a..b", "", "x".repeat(256)])
+      expect((await call("PUT", path, { ...repo, repoBranch })).status).toBe(400);
+    for (const body of [{ repoUrl: repo.repoUrl }, { repoBranch: "main" }, {}, { ...repo, name: "x" }])
+      expect((await call("PUT", path, body)).status).toBe(400);
+    expect(update).not.toHaveBeenCalled();
+    expect((await call("PUT", path, repo)).status).toBe(200);
+  });
+
+  it("answers 404 when the app is gone", async () => {
+    signIn({ groups: ["admin"] });
+    spyOn(appDAO, "update").mockResolvedValue(undefined);
+    expect((await call("PUT", path, repo)).status).toBe(404);
   });
 });
 

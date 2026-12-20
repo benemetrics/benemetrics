@@ -14,6 +14,7 @@ const workers = async (run: (appId: string) => Promise<void>) => {
   await queue.start({
     "app.delete": ({ appId }) => run(appId),
     "app.purge": unused,
+    "issue.suggest": unused,
     "project.delete": unused,
     "project.duplicate": unused,
   } satisfies JobHandlers);

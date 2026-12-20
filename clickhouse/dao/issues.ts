@@ -1,6 +1,6 @@
 import type { IssueFilter } from "backend/domain/issue-types";
 import { chInsert, chQuery } from "../client";
-import { chLimit, descKeyset } from "../cursor";
+import { chLimit, descKeyset, MAX_LIMIT } from "../cursor";
 import { mergeParams, raw, where, type Fragment } from "../params";
 import { issueEvents, type IssueEventRow } from "../schema/events";
 
@@ -196,6 +196,46 @@ function cursorWhere(
 
 export const issueEventsDAO = {
   insert: (rows: readonly IssueEventRow[]) => chInsert(issueEvents, rows),
+
+  async latestEnvelope(appId: string, fingerprint: string) {
+    const [row] = await chQuery<{ messageId: string; projectId: string; culprit: string }>(
+      raw(
+        `SELECT messageId, projectId, culprit
+           FROM ${issueEvents.qualifiedName}
+          WHERE appId = {appId:String} AND fingerprint = {fingerprint:String}
+          ORDER BY receivedAt DESC, eventId DESC, messageId DESC
+          LIMIT 1`,
+        { appId, fingerprint },
+      ),
+    );
+    return row;
+  },
+
+  busy(options: {
+    appId: string;
+    minRate: number;
+    cursor?: { count: number; fingerprint: string };
+    limit?: number;
+  }): Promise<{ fingerprint: string; count: number }[]> {
+    return chQuery(raw(
+      `SELECT fingerprint, toUInt32(uniqExact(eventId)) AS count
+         FROM ${issueEvents.qualifiedName}
+        WHERE appId = {appId:String}
+          AND receivedAt >= now64(3) - INTERVAL 15 MINUTE
+        GROUP BY fingerprint
+       HAVING argMax(level, tuple(receivedAt, eventId)) IN ('error', 'fatal')
+          AND toFloat32(count / 15) >= {minRate:Float32}
+          ${options.cursor ? "AND (count, fingerprint) < ({count:UInt32}, {fingerprint:String})" : ""}
+        ORDER BY count DESC, fingerprint DESC
+        LIMIT {limit:UInt32}`,
+      {
+        appId: options.appId,
+        minRate: options.minRate,
+        ...options.cursor,
+        limit: chLimit(options.limit ?? MAX_LIMIT),
+      },
+    ));
+  },
 
   async list(options: {
     appId: string;

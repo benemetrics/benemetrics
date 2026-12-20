@@ -6,6 +6,7 @@ import {
   jsonb,
   pgTable,
   pgView,
+  QueryBuilder,
   text,
   unique,
   uuid,
@@ -30,6 +31,8 @@ export const apps = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
+    repoUrl: text("repo_url"),
+    repoBranch: text("repo_branch"),
     publicKey: uuid("public_key")
       .default(sql`gen_random_uuid()`)
       .notNull()
@@ -103,6 +106,8 @@ export const appPublicFields = {
   projectId: apps.projectId,
   platform: apps.platform,
   allowedOrigins: apps.allowedOrigins,
+  repoUrl: apps.repoUrl,
+  repoBranch: apps.repoBranch,
   publicKey: hexKey(apps.publicKey),
   updatedAt: apps.updatedAt,
 };
@@ -110,9 +115,10 @@ export const appPublicFields = {
 export const appKeyFields = {
   id: apps.id,
   publicKey: hexKey(apps.publicKey),
-  tokenHash: sql<
-    string | null
-  >`(select ${appSdks.tokenHash} from ${appSdks} where ${appSdks.appId} = ${apps.id})`,
+  tokenHash: sql<string | null>`${new QueryBuilder()
+    .select({ tokenHash: appSdks.tokenHash })
+    .from(appSdks)
+    .where(eq(appSdks.appId, apps.id))}`,
 };
 
 export const appServiceFields = {

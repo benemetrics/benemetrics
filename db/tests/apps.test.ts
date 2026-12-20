@@ -91,6 +91,18 @@ describe("appDAO", () => {
     ).toMatchObject({ allowedOrigins: [] });
   });
 
+  it("saves the repository on the app, updates it apart from the other fields, and clears it", async () => {
+    const app = await appOf(await projectId(), "backend");
+    expect(await appDAO.findById(app.id)).toMatchObject({ repoUrl: null, repoBranch: null });
+    const repo = { repoUrl: "https://github.com/acme/shop", repoBranch: "develop" };
+    expect(await appDAO.update(app.id, repo)).toMatchObject(repo);
+    expect(await appDAO.update(app.id, repo)).toMatchObject(repo);
+    expect(await appDAO.update(app.id, { name: "renamed" })).toMatchObject({ name: "renamed", ...repo });
+    expect(await appDAO.findById(app.id)).toMatchObject(repo);
+    expect(await appDAO.update(app.id, { repoBranch: null })).toMatchObject({ repoUrl: repo.repoUrl, repoBranch: null });
+    expect(await appDAO.update(crypto.randomUUID(), repo)).toBeUndefined();
+  });
+
   it("rejects an app whose project does not exist", async () => {
     await expect(db.insert(apps).values({ projectId: crypto.randomUUID(), name: "orphan", platform: "service" }).execute()).rejects.toThrow();
   });
@@ -487,6 +499,18 @@ describe("sourceMapDAO", () => {
     expect(await sourceMapDAO.find(app.id, "1", [], ["a.js"])).toEqual([]);
   });
 
+  it("stores sources_checksum, returns it from find, and a re-upload without sources clears it", async () => {
+    const app = await appOf(await projectId(), "frontend");
+    await appSdkDAO.rotateToken(app.id);
+    const map = { release: "1", dist: null, filename: "a.js.map", debugId: null, checksum: "c" };
+    await sourceMapDAO.create(app.id, [{ ...map, sourcesChecksum: "s1" }]);
+    expect((await sourceMapDAO.find(app.id, "1", [], ["a.js"]))[0]!.sourcesChecksum).toBe("s1");
+    await sourceMapDAO.create(app.id, [{ ...map, sourcesChecksum: "s2" }]);
+    expect((await sourceMapDAO.find(app.id, "1", [], ["a.js"]))[0]!.sourcesChecksum).toBe("s2");
+    await sourceMapDAO.create(app.id, [map]);
+    expect((await sourceMapDAO.find(app.id, "1", [], ["a.js"]))[0]!.sourcesChecksum).toBeNull();
+  });
+
   it("deletes an app's maps 1000 at a time", async () => {
     const app = await appOf(await projectId(), "frontend");
     await appSdkDAO.rotateToken(app.id);
@@ -504,6 +528,22 @@ describe("sourceMapDAO", () => {
     expect(await sourceMapDAO.deleteByApp(app.id)).toHaveLength(1000);
     expect(await sourceMapDAO.deleteByApp(app.id)).toHaveLength(1);
     expect(await sourceMapDAO.deleteByApp(app.id)).toHaveLength(0);
+  });
+
+  it("stores a bundle with more maps than Postgres has bind parameters in one statement", async () => {
+    const app = await appOf(await projectId(), "frontend");
+    await appSdkDAO.rotateToken(app.id);
+    const rows = await sourceMapDAO.create(
+      app.id,
+      Array.from({ length: 70_000 }, (_, i) => ({
+        release: "big",
+        dist: null,
+        filename: `${i}.js.map`,
+        debugId: null,
+        checksum: "c",
+      })),
+    );
+    expect(rows).toHaveLength(70_000);
   });
 
   it("moves a re-uploaded map to its new debug ID", async () => {

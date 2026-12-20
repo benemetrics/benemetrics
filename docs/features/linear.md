@@ -127,5 +127,4 @@ person can, so create it from a dedicated "Benemetrics" Linear user.
 
 The next step, a `linear` alert-channel type that creates tickets from alert
 rules, and the plan to move other credentials (SMTP, Slack, Opsgenie,
-VictorOps) onto connections, are in
-`docs/superpowers/specs/2026-12-16-linear-integration-design.md`.
+VictorOps) onto connections, are not built.

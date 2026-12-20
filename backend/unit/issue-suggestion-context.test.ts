@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { suggestionContext } from "../domain/issue-suggestion-context";
 
 const cart = [
@@ -112,5 +112,116 @@ describe("suggestionContext frame windows", () => {
     expect(await suggestionContext([frame("a.ts", 1)], {})).toEqual({ text: "", refs: [] });
     expect(await suggestionContext([], { "a.ts": cart })).toEqual({ text: "", refs: [] });
     expect(await suggestionContext([{ function: "f" }, { filename: "a.ts" }], { "a.ts": cart })).toEqual({ text: "", refs: [] });
+  });
+});
+
+const summary = [
+  "export function CartSummary(cart) {",
+  "  const total = formatTotal(cart.items);",
+  "  cart.items.map((item) => item.name);",
+  "  return tax(total);",
+  "}",
+].join("\n");
+
+const funcOf = (name: string, lines = 5) =>
+  [`export function ${name}(n) {`, ...Array.from({ length: lines }, (_, i) => `  step${i}(n);`), "}"].join("\n");
+
+const stack = (fn = "CartSummary") => [{ filename: "cart.ts", lineno: 2, function: fn, in_app: true }];
+
+describe("suggestionContext callers", () => {
+  it("finds callers by name(, .name( and <Name, excluding the definition", async () => {
+    const page = ["const a = CartSummary(1);", "const b = view.CartSummary(2);", "const c = <CartSummary cart={x} />;", "", "", "", "const d = CartSummaryFoo(3);"].join("\n");
+    const { text } = await suggestionContext(stack(), { "cart.ts": summary, "page.tsx": page });
+    expect(text).toContain("CALLED BY CartSummary");
+    expect(text).toContain("page.tsx");
+    for (const line of ["CartSummary(1)", "view.CartSummary(2)", "<CartSummary cart"]) expect(text).toContain(line);
+    expect(text).not.toContain("CartSummaryFoo");
+    expect(text.match(/CALLED BY/g)).toHaveLength(3);
+    expect(text.split("CALLED BY")[1]).not.toContain("export function CartSummary");
+  });
+
+  it("takes at most 3 hits per name with 2 lines of context", async () => {
+    const calls = Array.from({ length: 10 }, (_, i) => [`// ${i}a`, `// ${i}b`, `run${i}(CartSummary(${i}));`, `// ${i}c`, `// ${i}d`].join("\n")).join("\n");
+    const { text, refs } = await suggestionContext(stack(), { "cart.ts": summary, "page.ts": calls });
+    expect(text.match(/CALLED BY/g)).toHaveLength(3);
+    const hit = refs.find((ref) => ref.path === "page.ts")!;
+    expect(hit.to - hit.from).toBe(4);
+  });
+
+  it("ignores names under 3 characters and common words, and treats regex characters literally", async () => {
+    const page = "a(1); render(2); get(3); done(4);";
+    for (const fn of ["a", "render", "get", "(a+)+$", "foo.*"]) {
+      const { text } = await suggestionContext(stack(fn), { "cart.ts": summary, "page.ts": page });
+      expect(text).not.toContain("CALLED BY");
+    }
+  });
+
+  it("uses at most 10 caller names", async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `caller${i}`);
+    const frames = names.map((function_, i) => ({ filename: "cart.ts", lineno: 2, function: function_, in_app: i < 1 }));
+    const page = names.map((name) => `${name}();`).join("\n");
+    const { text } = await suggestionContext(frames.map((f) => ({ ...f, in_app: true })), { "cart.ts": summary, "page.ts": page });
+    expect(text.match(/CALLED BY/g)!.length).toBeLessThanOrEqual(10);
+  });
+});
+
+describe("suggestionContext callers budget", () => {
+  it("drops caller sections that do not fit in 60000 characters", async () => {
+    const names = Array.from({ length: 10 }, (_, i) => `caller${i}`);
+    const frames = names.map((function_) => ({ filename: "cart.ts", lineno: 2, function: function_, in_app: true }));
+    const page = names.flatMap((name) => Array.from({ length: 3 }, (_, i) => `${name}(${i}); // ${"z".repeat(470)}`)).join("\n");
+    const { text } = await suggestionContext(frames, { "cart.ts": summary, "page.ts": page });
+    expect(text.length).toBeLessThanOrEqual(60_000);
+    expect(text).toContain("FILE cart.ts");
+    expect(text.match(/CALLED BY/g)!.length).toBeGreaterThan(0);
+  });
+});
+
+describe("suggestionContext callees", () => {
+  it("includes the definition of functions called in the failing function, not method calls", async () => {
+    const sources = { "cart.ts": summary, "money.ts": [funcOf("formatTotal"), funcOf("tax"), funcOf("item")].join("\n") };
+    const { text, refs } = await suggestionContext(stack(), sources);
+    expect(text).toContain("CALLS formatTotal");
+    expect(text).toContain("CALLS tax");
+    expect(text).not.toContain("CALLS name");
+    expect(text).not.toContain("CALLS map");
+    expect(refs.filter((ref) => ref.path === "money.ts")).toEqual([
+      { path: "money.ts", from: 1, to: 7 },
+      { path: "money.ts", from: 8, to: 14 },
+    ]);
+  });
+
+  it("includes at most 3 definitions of at most 40 lines", async () => {
+    const calls = ["export function CartSummary(cart) {", ...["a1", "b2", "c3", "d4", "e5"].map((n) => `  fn${n}(cart);`), "}"].join("\n");
+    const defs = ["a1", "b2", "c3", "d4", "e5"].map((n) => funcOf(`fn${n}`, 60)).join("\n");
+    const { text, refs } = await suggestionContext([{ filename: "cart.ts", lineno: 2, function: "CartSummary", in_app: true }], { "cart.ts": calls, "defs.ts": defs });
+    expect(text.match(/CALLS /g)).toHaveLength(3);
+    for (const ref of refs.filter((r) => r.path === "defs.ts")) expect(ref.to - ref.from + 1).toBeLessThanOrEqual(40);
+  });
+});
+
+describe("suggestionContext bounds", () => {
+  it("stops scanning after 5 MB of text and still returns the windows", async () => {
+    const filler = `${"x".repeat(99)}\n`.repeat(30_000);
+    const sources = { "cart.ts": summary, "a.ts": filler, "b.ts": filler, "late.ts": "CartSummary(1);" };
+    const { text } = await suggestionContext(stack(), sources);
+    expect(text).toContain("FILE cart.ts");
+    expect(text).not.toContain("late.ts");
+  });
+
+  it("yields to the event loop between files", async () => {
+    const sleep = spyOn(Bun, "sleep").mockResolvedValue(undefined as never);
+    await suggestionContext(stack(), { "cart.ts": summary, "a.ts": "x", "b.ts": "y", "c.ts": "z" });
+    expect(sleep.mock.calls.length).toBeGreaterThanOrEqual(4);
+    sleep.mockRestore();
+  });
+
+  it("orders windows, callers, then callees and stays within 60000 characters", async () => {
+    const wide = (n: number) => Array.from({ length: n }, (_, i) => `run(${i}, CartSummary(${i})); // ${"z".repeat(450)}`).join("\n");
+    const sources = { "cart.ts": summary, "page.ts": wide(200), "money.ts": [funcOf("formatTotal"), funcOf("tax")].join("\n") };
+    const { text } = await suggestionContext(stack(), sources);
+    expect(text.length).toBeLessThanOrEqual(60_000);
+    expect(text.indexOf("FILE cart.ts")).toBeLessThan(text.indexOf("CALLED BY"));
+    expect(text.indexOf("CALLED BY")).toBeLessThan(text.indexOf("CALLS "));
   });
 });

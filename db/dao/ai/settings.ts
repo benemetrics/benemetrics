@@ -6,7 +6,6 @@ import { activeProjects } from "db/schema/project";
 import type { AiSettings } from "shared/ai";
 import { whereNotNull } from "db/utils";
 import { MAX_LIMIT } from "../cursor";
-import { quotaIssuesAt } from "./quota";
 
 export const appAiSettingsDAO = {
   find: (appId: string): Promise<AiSettings> =>
@@ -30,12 +29,8 @@ export const appAiSettingsDAO = {
         db
           .select({
             appId: activeApps.id,
-            dailyLimit: sql<number | null>`${settings.dailyLimit}::integer`.as(
-              "daily_limit",
-            ),
-            autoMinRate: sql<number | null>`${settings.autoMinRate}::real`.as(
-              "auto_min_rate",
-            ),
+            dailyLimit: sql<number | null>`${settings.dailyLimit}::integer`.as("daily_limit"),
+            autoMinRate: sql<number | null>`${settings.autoMinRate}::real`.as("auto_min_rate"),
             sendSource: sql<boolean>`${settings.sendSource}::boolean`.as("send_source"),
           })
           .from(activeApps)
@@ -44,11 +39,7 @@ export const appAiSettingsDAO = {
       )
       .onConflictDoUpdate({
         target: appAiSettings.appId,
-        set: {
-          dailyLimit: sql`excluded.daily_limit`,
-          autoMinRate: sql`excluded.auto_min_rate`,
-          sendSource: sql`excluded.send_source`,
-        },
+        set: settings,
       })
       .returning({
         dailyLimit: appAiSettings.dailyLimit,
@@ -58,9 +49,9 @@ export const appAiSettingsDAO = {
       .then(([row]) => row),
 
   listAuto: (after?: string) => {
-    const remaining = sql<number>`${appAiSettings.dailyLimit} - cardinality(
-      ${quotaIssuesAt(appAiSettings.appId, sql`statement_timestamp()`)}
-    )`;
+    const today = new Date().toISOString().slice(0, 10);
+    const used = sql<number>`case when ${appAiSettings.quotaDay} = ${today} then ${appAiSettings.quotaUsed} else 0 end`;
+    const remaining = sql<number>`${appAiSettings.dailyLimit} - ${used}`;
     return db
       .select({
         appId: appAiSettings.appId,
@@ -75,7 +66,7 @@ export const appAiSettingsDAO = {
         and(
           isNotNull(appAiSettings.autoMinRate),
           whereNotNull(gt, appAiSettings.appId, after),
-          sql`${remaining} > 0`,
+          gt(appAiSettings.dailyLimit, used),
         ),
       )
       .orderBy(asc(appAiSettings.appId))

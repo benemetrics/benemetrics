@@ -1,107 +1,15 @@
 import { db } from "db";
-import { and, eq, exists, isNull, sql } from "drizzle-orm";
+import { and, count, eq, exists, gt, inArray, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
 import type { SuggestionRef } from "shared/ai";
-import { issueSuggestions } from "db/schema/ai";
+import { aiConnection, appAiSettings, issueSuggestions } from "db/schema/ai";
+import { activeApps } from "db/schema/apps";
 import { issues } from "db/schema/issues";
 import { jobs } from "db/schema/jobs";
+import { activeProjects } from "db/schema/project";
 import { appScope } from "../permissions/scope";
-import { legacyQuotaIssues, quotaIssuesAt } from "./quota";
 
 type ClaimStatus = 202 | 403 | 404 | 429 | 503;
 type ClaimUser = { id: string; groups: ReadonlySet<string> };
-type ClaimRequest =
-  | { issueId: string; user: ClaimUser }
-  | { minRate: number; fingerprints: string[] };
-
-async function claimSuggestions(appId: string, request: ClaimRequest) {
-  const app = sql`${appId}::uuid`;
-  const manual = "issueId" in request;
-  const scope = manual
-    ? appScope(request.user.id, [...request.user.groups], appId)
-    : sql`select true as writable
-            from active_apps a join active_projects p on p.id = a.project_id
-           where a.id = ${app}`;
-
-  const target = manual
-    ? sql`select i.id, 0 as position, (s.issue_id is not null and s.text is null and not s.failed) as pending
-            from issues i left join issue_suggestions s on s.issue_id = i.id
-           where i.app_id = ${app} and i.id = ${request.issueId}::uuid
-             and exists (select 1 from ai_connection) and (select writable from scope)`
-    : sql`select i.id, min(f.position) as position, false as pending
-            from jsonb_array_elements_text(${JSON.stringify(request.fingerprints)}::text::jsonb)
-                 with ordinality as f(fingerprint, position)
-            join issues i on i.fingerprint = f.fingerprint and i.app_id = ${app}
-           where i.status = 'unresolved'
-             and exists (select 1 from scope)
-             and not exists (select 1 from issue_suggestions s where s.issue_id = i.id)
-           group by i.id`;
-  const rate = manual ? sql`true` : sql`app_ai_settings.auto_min_rate = ${request.minRate}::real`;
-
-  // ON CONFLICT evaluates against the latest settings row after waiting for
-  // a concurrent reservation. The reservations and queue inserts commit together.
-  const [row] = await db.execute<{ result: number }>(sql`
-    with scope as (${scope}), target as (${target}), candidates as (
-      select id, position from target where not pending
-    ), quota as (
-      insert into app_ai_settings (app_id, quota_at, quota_issue_ids)
-      select ${app}, sampled.at,
-             case when exists (select 1 from app_ai_settings where app_id = ${app})
-               then '{}'::uuid[]
-               else array(
-                 select unnest(${legacyQuotaIssues(app, sql`sampled.at`)})
-                 union select id from candidates
-               )
-             end
-        from (select clock_timestamp() as at) sampled
-       where exists (select 1 from candidates)
-         ${manual ? sql`` : sql`and exists (select 1 from app_ai_settings where app_id = ${app} and ${rate})`}
-      on conflict (app_id) do update
-        set (quota_at, quota_issue_ids) = (
-          select sampled.at, prior.ids || array(
-            select c.id from candidates c
-             where not (c.id = any(prior.ids))
-             order by c.position
-             limit (case when app_ai_settings.daily_limit is not null
-                         then greatest(app_ai_settings.daily_limit - cardinality(prior.ids), 0) end)
-          )
-            from (select greatest(clock_timestamp(), app_ai_settings.quota_at) as at) sampled
-            cross join lateral (
-              select ${quotaIssuesAt(app, sql`sampled.at`)} as ids
-            ) prior
-        )
-      where ${rate}
-      returning quota_at, quota_issue_ids
-    ), admitted as (
-      select c.id, q.quota_at
-        from candidates c cross join quota q
-       where c.id = any(q.quota_issue_ids)
-    ), claimed as (
-      insert into issue_suggestions (issue_id, created_at)
-      select id, quota_at from admitted
-      on conflict (issue_id) ${manual
-        ? sql`do update set text = null, model = null, refs = null, commit = null, error = null, failed = false,
-                    generation_id = uuidv7(), created_at = excluded.created_at
-                 where issue_suggestions.text is not null or issue_suggestions.failed`
-        : sql`do nothing`}
-      returning issue_id, generation_id
-    ), queued as (
-      insert into jobs (id, name, payload)
-      select generation_id, 'issue.suggest', jsonb_build_object('appId', ${app}, 'issueId', issue_id)
-        from claimed
-    )
-    ${manual
-      ? sql`select case
-          when not exists (select 1 from scope) then 404
-          when not (select writable from scope) then 403
-          when not exists (select 1 from ai_connection) then 503
-          when not exists (select 1 from target) then 404
-          when exists (select 1 from target where pending) or exists (select 1 from admitted) then 202
-          else 429
-        end as result`
-      : sql`select count(*)::int as result from claimed`}
-  `);
-  return row!.result;
-}
 
 type SuggestionClaim = { id: string; attempts: number };
 
@@ -140,13 +48,198 @@ export const issueSuggestionDAO = {
       ))
       .then(([row]) => row),
 
-  claim: (issueId: string, appId: string, user: ClaimUser) =>
-    claimSuggestions(appId, { issueId, user }) as Promise<ClaimStatus>,
+  /**
+   * Queues a suggestion for the issue in one statement: the user's scope, the
+   * issue, today's quota and the job commit together. A new or regenerated
+   * suggestion takes one of the day's suggestions; retrying a failed one, which
+   * already took its own, and a request for one that is pending take none.
+   */
+  claim: async (issueId: string, appId: string, user: ClaimUser): Promise<ClaimStatus> => {
+    const today = new Date().toISOString().slice(0, 10);
+    const used = sql<number>`case when ${appAiSettings.quotaDay} = ${today} then ${appAiSettings.quotaUsed} else 0 end`;
+    const scope = db.$with("scope").as(appScope(user.id, [...user.groups], appId));
+    const target = db.$with("target").as(
+      db
+        .select({
+          id: issues.id,
+          pending: and(isNotNull(issueSuggestions.issueId), isNull(issueSuggestions.text), eq(issueSuggestions.failed, false))!.as("pending"),
+          charged: or(isNull(issueSuggestions.issueId), eq(issueSuggestions.failed, false))!.as("charged"),
+        })
+        .from(issues)
+        .leftJoin(issueSuggestions, eq(issueSuggestions.issueId, issues.id))
+        .where(and(eq(issues.appId, appId), eq(issues.id, issueId))),
+    );
+    const candidate = db.$with("candidate").as(
+      db
+        .select({ id: target.id, charged: target.charged })
+        .from(target)
+        .where(
+          and(
+            eq(target.pending, false),
+            exists(db.select({ id: aiConnection.id }).from(aiConnection)),
+            exists(db.select({ projectId: scope.projectId }).from(scope).where(eq(scope.writable, true))),
+          ),
+        ),
+    );
+    const quota = db.$with("quota").as(
+      db
+        .insert(appAiSettings)
+        .select(
+          db
+            .select({
+              appId: sql<string>`${appId}::uuid`.as("app_id"),
+              quotaDay: sql<string>`${today}::date`.as("quota_day"),
+              quotaUsed: sql<number>`1`.as("quota_used"),
+            })
+            .from(candidate)
+            .where(eq(candidate.charged, true)),
+        )
+        .onConflictDoUpdate({
+          target: appAiSettings.appId,
+          set: { quotaDay: today, quotaUsed: sql`${used} + 1` },
+          setWhere: or(isNull(appAiSettings.dailyLimit), lt(used, appAiSettings.dailyLimit)),
+        })
+        .returning({ appId: appAiSettings.appId }),
+    );
+    const claimed = db.$with("claimed").as(
+      db
+        .insert(issueSuggestions)
+        .select(
+          db
+            .select({ issueId: candidate.id })
+            .from(candidate)
+            .where(or(eq(candidate.charged, false), exists(db.select({ appId: quota.appId }).from(quota)))),
+        )
+        .onConflictDoUpdate({
+          target: issueSuggestions.issueId,
+          set: {
+            text: null,
+            model: null,
+            refs: null,
+            commit: null,
+            error: null,
+            failed: false,
+            generationId: sql`uuidv7()`,
+            createdAt: sql`now()`,
+          },
+          setWhere: or(isNotNull(issueSuggestions.text), eq(issueSuggestions.failed, true)),
+        })
+        .returning({ issueId: issueSuggestions.issueId, generationId: issueSuggestions.generationId }),
+    );
+    const queued = db.$with("queued").as(
+      db
+        .insert(jobs)
+        .select(
+          db
+            .select({
+              id: claimed.generationId,
+              name: sql<"issue.suggest">`${"issue.suggest"}::text`.as("name"),
+              payload: sql<{ appId: string; issueId: string }>`jsonb_build_object('appId', ${appId}::text, 'issueId', ${claimed.issueId})`.as("payload"),
+            })
+            .from(claimed),
+        )
+        .returning({ id: jobs.id }),
+    );
+    const [facts] = await db
+      .with(scope, target, candidate, quota, claimed, queued)
+      .select({
+        scoped: sql<boolean>`${exists(db.select({ projectId: scope.projectId }).from(scope))}`,
+        writable: sql<boolean>`${exists(db.select({ projectId: scope.projectId }).from(scope).where(eq(scope.writable, true)))}`,
+        connected: sql<boolean>`${exists(db.select({ id: aiConnection.id }).from(aiConnection))}`,
+        found: sql<boolean>`${exists(db.select({ id: target.id }).from(target))}`,
+        pending: sql<boolean>`${exists(db.select({ id: target.id }).from(target).where(eq(target.pending, true)))}`,
+        claimed: sql<boolean>`${exists(db.select({ issueId: claimed.issueId }).from(claimed))}`,
+      })
+      .from(activeApps)
+      .where(eq(activeApps.id, appId));
+    if (!facts?.scoped) return 404;
+    if (!facts.writable) return 403;
+    if (!facts.connected) return 503;
+    if (!facts.found) return 404;
+    return facts.pending || facts.claimed ? 202 : 429;
+  },
 
-  claimAuto: (appId: string, minRate: number, fingerprints: string[]) =>
-    fingerprints.length > 0
-      ? claimSuggestions(appId, { minRate, fingerprints })
-      : Promise.resolve(0),
+  /**
+   * Queues suggestions for the eligible issues among `fingerprints`, in that
+   * order, up to what is left of today's limit, and answers how many. The
+   * rate must still be the app's own: candidates chosen under an old one are
+   * dropped.
+   */
+  claimAuto: async (appId: string, minRate: number, fingerprints: string[]): Promise<number> => {
+    if (fingerprints.length === 0) return 0;
+    const today = new Date().toISOString().slice(0, 10);
+    const used = sql<number>`case when ${appAiSettings.quotaDay} = ${today} then ${appAiSettings.quotaUsed} else 0 end`;
+    const candidates = db.$with("candidates").as(
+      db
+        .select({
+          id: issues.id,
+          position: sql<number>`row_number() over (order by array_position(${sql.param(fingerprints)}::text[], ${issues.fingerprint}))`.as("position"),
+        })
+        .from(issues)
+        .where(
+          and(
+            eq(issues.appId, appId),
+            eq(issues.status, "unresolved"),
+            inArray(issues.fingerprint, fingerprints),
+            notExists(db.select({ issueId: issueSuggestions.issueId }).from(issueSuggestions).where(eq(issueSuggestions.issueId, issues.id))),
+            exists(
+              db
+                .select({ id: activeApps.id })
+                .from(activeApps)
+                .innerJoin(activeProjects, eq(activeProjects.id, activeApps.projectId))
+                .where(eq(activeApps.id, appId)),
+            ),
+          ),
+        ),
+    );
+    const quota = db.$with("quota").as(
+      db
+        .update(appAiSettings)
+        .set({
+          quotaDay: today,
+          quotaUsed: sql`${used} + least(${db.select({ n: count() }).from(candidates)}, ${appAiSettings.dailyLimit} - ${used})`,
+        })
+        .where(
+          and(
+            eq(appAiSettings.appId, appId),
+            eq(appAiSettings.autoMinRate, sql`${minRate}::real`),
+            gt(appAiSettings.dailyLimit, used),
+            exists(db.select({ id: candidates.id }).from(candidates)),
+          ),
+        )
+        .returning({
+          granted: sql<number>`new.quota_used - (case when old.quota_day = ${today} then old.quota_used else 0 end)`.as("granted"),
+        }),
+    );
+    const claimed = db.$with("claimed").as(
+      db
+        .insert(issueSuggestions)
+        .select(
+          db
+            .select({ issueId: candidates.id })
+            .from(candidates)
+            .where(lte(candidates.position, sql`coalesce(${db.select({ granted: quota.granted }).from(quota)}, 0)`)),
+        )
+        .onConflictDoNothing()
+        .returning({ issueId: issueSuggestions.issueId, generationId: issueSuggestions.generationId }),
+    );
+    const queued = db.$with("queued").as(
+      db
+        .insert(jobs)
+        .select(
+          db
+            .select({
+              id: claimed.generationId,
+              name: sql<"issue.suggest">`${"issue.suggest"}::text`.as("name"),
+              payload: sql<{ appId: string; issueId: string }>`jsonb_build_object('appId', ${appId}::text, 'issueId', ${claimed.issueId})`.as("payload"),
+            })
+            .from(claimed),
+        )
+        .returning({ id: jobs.id }),
+    );
+    const [row] = await db.with(candidates, quota, claimed, queued).select({ claimed: count() }).from(claimed);
+    return row!.claimed;
+  },
 
   fill: (
     issueId: string,

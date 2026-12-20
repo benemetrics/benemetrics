@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "0f6a5a02-b076-4cd0-b74d-720c1263b4dd",
+  "id": "9934310f-0ec3-43c4-8b38-486864759a4b",
   "prevIds": [
     "04f68488-8fdf-40fa-980b-d4c8ebf158b9",
     "bda3d1f4-3530-49be-86d6-a78417009ad0"
@@ -684,27 +684,27 @@
       "table": "app_ai_settings"
     },
     {
-      "type": "timestamp with time zone",
+      "type": "date",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "quota_at",
+      "name": "quota_day",
       "entityType": "columns",
       "schema": "public",
       "table": "app_ai_settings"
     },
     {
-      "type": "uuid",
+      "type": "integer",
       "typeSchema": null,
       "notNull": true,
-      "dimensions": 1,
-      "default": "'{}'",
+      "dimensions": 0,
+      "default": "0",
       "generated": null,
       "identity": null,
-      "name": "quota_issue_ids",
+      "name": "quota_used",
       "entityType": "columns",
       "schema": "public",
       "table": "app_ai_settings"
@@ -4401,6 +4401,13 @@
     {
       "value": "\"auto_min_rate\" is null or \"daily_limit\" is not null",
       "name": "app_ai_settings_rate_needs_limit",
+      "entityType": "checks",
+      "schema": "public",
+      "table": "app_ai_settings"
+    },
+    {
+      "value": "\"quota_used\" >= 0",
+      "name": "app_ai_settings_quota_used",
       "entityType": "checks",
       "schema": "public",
       "table": "app_ai_settings"

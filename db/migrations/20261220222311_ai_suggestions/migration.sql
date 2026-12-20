@@ -10,10 +10,11 @@ CREATE TABLE "app_ai_settings" (
 	"app_id" uuid PRIMARY KEY,
 	"daily_limit" integer,
 	"auto_min_rate" real,
-	"quota_at" timestamp with time zone,
-	"quota_issue_ids" uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+	"quota_day" date,
+	"quota_used" integer DEFAULT 0 NOT NULL,
 	"send_source" boolean DEFAULT true NOT NULL,
 	CONSTRAINT "app_ai_settings_rate_needs_limit" CHECK ("auto_min_rate" is null or "daily_limit" is not null),
+	CONSTRAINT "app_ai_settings_quota_used" CHECK ("quota_used" >= 0),
 	CONSTRAINT "app_ai_settings_positive" CHECK (("daily_limit" is null or "daily_limit" > 0) and ("auto_min_rate" is null or "auto_min_rate" > 0))
 );
 --> statement-breakpoint

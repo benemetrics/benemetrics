@@ -1,4 +1,4 @@
-import { boolean, check, index, integer, jsonb, pgTable, real, text, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, date, index, integer, jsonb, pgTable, real, text, uuid } from "drizzle-orm/pg-core";
 import type { SuggestionRef } from "shared/ai";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
@@ -13,8 +13,8 @@ export const appAiSettings = pgTable(
       .references(() => apps.id, { onDelete: "cascade" }),
     dailyLimit: integer("daily_limit"),
     autoMinRate: real("auto_min_rate"),
-    quotaAt: isoTimestamp("quota_at"),
-    quotaIssueIds: uuid("quota_issue_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    quotaDay: date("quota_day", { mode: "string" }),
+    quotaUsed: integer("quota_used").notNull().default(0),
     sendSource: boolean("send_source").notNull().default(true),
   },
   (t) => [
@@ -22,6 +22,7 @@ export const appAiSettings = pgTable(
       "app_ai_settings_rate_needs_limit",
       sql`${t.autoMinRate} is null or ${t.dailyLimit} is not null`,
     ),
+    check("app_ai_settings_quota_used", sql`${t.quotaUsed} >= 0`),
     check(
       "app_ai_settings_positive",
       sql`(${t.dailyLimit} is null or ${t.dailyLimit} > 0) and (${t.autoMinRate} is null or ${t.autoMinRate} > 0)`,

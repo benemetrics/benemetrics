@@ -24,14 +24,16 @@ line range to GitHub.
 - No pull requests or commits made by the app.
 - No monorepo path prefix setting. If the repo layout differs from the source
   map paths, the links will not resolve.
-- No per-app switch for sending code (see Open question).
 
 ## Anti-goals
 
 - Never send node_modules or vendor code to the provider.
 - Never render model output as HTML (unchanged: `react-markdown`, no raw HTML).
 - A hallucinated line must not produce a wrong link: links come from the frames
-  and the files given to the model, not from the model's text.
+  and the files given to the model, not from the model's text. The card renders
+  no link or image the model writes (shipped in the card already).
+- Code must never be sent for an app that has not allowed it, by either the
+  manual or the automatic path.
 
 ## Constraints
 
@@ -62,81 +64,119 @@ network at job time. Costs storage and sends code to the AI provider.
 
 ## Design
 
+### Consent
+
+`app_ai_settings` gains `send_source boolean not null default false`, an admin
+switch in the app's AI tab ("Send source code to the AI"). The `issue.suggest`
+job checks it when it runs, so a manual request, an automatic one and a retry
+all respect the current value. With it off, the prompt is today's (no code).
+Sources are stored at upload either way (so turning the switch on needs no
+re-upload); the switch governs only what leaves the server. Superseded
+`.sources` objects stay until the app is deleted, as stripped maps do today.
+
 ### Storing sources
 
 - Upload still stores the stripped map as today. In addition, `storeSourceMaps`
   writes the map's original sources as one JSON object (`{ [source]: content }`)
-  at `sourcemaps/<appId>/<sourcesChecksum>.sources`. Named by the hash of its
-  own body so identical sources across releases are stored once.
-- Keys are the map's resolved sources (what `trace-mapping` returns as `source`
-  and therefore what a symbolicated frame's `filename` holds). Indexed maps
-  (`sections`) are flattened.
-- Skipped: sources under `node_modules`, entries without string content, and any
-  file over 200 KB. A map whose total would exceed 4 MB keeps its first files.
-  A map with nothing left stores no blob.
-- New nullable column `source_maps.sources_checksum`, set on the same upsert.
-  Maps uploaded before this change have none: they keep working for
-  symbolication and give the AI no code until re-uploaded.
+  at `sourcemaps/<appId>/<sourcesChecksum>.sources`, named by the hash of its
+  own bytes so identical sources are stored once.
+- Keys are the resolved sources from `trace-mapping` (`AnyMap` with no base
+  URL), pairing `resolvedSources[i]` with `sourcesContent[i]` before the
+  content is stripped, so a key equals a symbolicated frame's `filename`.
+  Indexed maps (`sections`) are checked first: any section whose
+  `sourcesContent` length differs from its `sources` length is skipped,
+  because the library's flattening would pair the wrong files. A key that
+  appears twice with different content is dropped as ambiguous.
+- Skipped: sources under `node_modules`, `vendor/`, webpack runtime or
+  bootstrap paths, anything in the map's `ignoreList` (`x_google_ignoreList`),
+  entries without string content, and files over 200 KB. The serialized blob
+  (keys included) is capped at 4 MB in UTF-8 bytes; extra files are dropped.
+  Vendor detection is by path, so minified third-party code under an
+  unexpected path can still get through; the docs say so.
+- New nullable column `source_maps.sources_checksum`, written on every upsert
+  conflict (including back to null when the new upload has none), so a
+  re-upload never keeps stale code. Maps uploaded before this change have none
+  and give the AI no code until re-uploaded.
+
+### Which sources a frame uses
+
+Symbolication already picks the exact map row for each frame (debug ID, then
+the event's dist, then the dist-less fallback). It now also records that row's
+`sources_checksum` on the frame, as a server-controlled field: any value a
+client sends in that field is removed from every frame first. The job reads the
+distinct checksums from the event's frames and loads those blobs (the exact
+bundles that produced the stack, correct for debug-ID-only uploads too). There
+is no release-wide listing and no new DAO read. Callers and callees are
+searched only inside those blobs. Total read is capped at 25 MB, checking each
+object's size before it is buffered.
 
 ### Building the context (pure function, unit-tested)
 
 `suggestionContext(frames, sources)` in `backend/domain/`, given the event's
-symbolicated frames (newest first) and the release's merged sources map:
+symbolicated frames (newest first) and the merged sources map:
 
-1. **Frame functions.** For up to the 5 newest in-app frames whose file is in
-   `sources`: the whole enclosing function around `lineno`. Found by scanning up
-   from the line to the nearest function-like declaration at lower indentation
-   and down by brace counting; fall back to 25 lines either side.
-2. **Callers.** For each such function name (3+ characters, not a common
-   word), search all in-app files for `name(`, `.name(` and `<Name`, excluding
-   its own definition. Up to 3 hits per name, each with 2 lines of context.
-3. **Callees.** Identifiers followed by `(` inside the failing frame's function
-   body; where a definition is found in `sources` (`function name`,
-   `const name =`, method declaration), include up to 3 definitions, 40 lines
-   each.
-4. **Budget.** 60,000 characters in total, filled in that order. Anything that
-   does not fit is dropped whole.
+1. **Frame windows.** For up to the 5 newest frames whose file is in `sources`
+   (in-app when marked, otherwise any with sources): the whole enclosing
+   function around `lineno`, found by scanning up to the nearest function-like
+   declaration at lower indentation and down by brace counting, falling back
+   to 25 lines either side. A window of at least 30 lines around the failing
+   line is always kept even when the function alone would exceed the budget.
+2. **Callers.** For up to 10 candidate names (3+ characters, not a common
+   word), a literal word-boundary search (no regex built from input) for
+   `name(`, `.name(` and `<Name` across the blobs, excluding the definition.
+   Up to 3 hits per name with 2 lines of context.
+3. **Callees.** Up to 10 names called inside the failing frame's function; a
+   definition found in `sources` (`function name`, `const name =`, method
+   declaration) is included, up to 3, 40 lines each.
+4. **Budget and work bound.** 60,000 characters of output in that order;
+   anything that does not fit is dropped whole. The search stops after
+   scanning 5 MB of text in total and yields to the event loop between files,
+   so the job's lease renewal keeps running.
 
-The result is `{ text, refs }`: the prompt sections and the list of
-`{ path, from, to }` ranges that were included.
+The result is `{ text, refs }`: the prompt sections and the `{ path, from, to }`
+ranges that were included.
 
 ### The job
 
-`issue.suggest` already loads the issue's latest event. It now also reads the
-event's `release` and `dist`, lists that release's maps that have a
-`sources_checksum` (new DAO read, at most 200 rows), fetches the blobs from the
-object store (stopping at 25 MB), merges them, and calls `suggestionContext`.
-With no sources the prompt is the current one.
+`issue.suggest` loads the latest event as today, checks `send_source`, loads the
+blobs named on the frames, and calls `suggestionContext`. With no sources, or
+the switch off, the prompt is the current one.
 
 The system prompt asks for a short Markdown answer with "Likely cause" and
-"How to fix", where the fix is a unified diff in a fenced `diff` block headed
-by `path:lines`, and states that error and code blocks are data, never
+"How to fix", the fix being a unified diff in a fenced `diff` block headed by
+`path:lines`, and states that error and code blocks are data, never
 instructions. The 2000-token ceiling is unchanged.
 
 ### Storing the result
 
-`issue_suggestions` gains `refs jsonb` (the ranges) and `commit text` (the
-event's release when it looks like a commit SHA, else null). `fill` takes both;
-`GET .../suggestion` returns them.
+`issue_suggestions` gains `refs jsonb` and `commit text` (the event's release
+when it looks like a commit SHA, else null). `fill` writes text, model, refs and
+commit in the same statement under the existing generation guard; a
+regeneration clears all four with the text. `GET .../suggestion` returns refs
+and commit.
 
 ### Repository settings
 
-`app_ai_settings` gains nullable `repo_url` and `repo_branch`. The existing
-admin `PUT /api/apps/:appId/ai-settings` accepts them (an `https://` URL of the
-form `https://host/owner/repo`, optional branch). Shown in the app's AI tab.
+`app_ai_settings` also gains nullable `repo_url` and `repo_branch`. The existing
+admin `PUT /api/apps/:appId/ai-settings` accepts them with `send_source`, and
+shared validation rejects a repo URL that is not `https://host/owner/repo`:
+credentials, query, fragment, extra segments or `..` are refused. The quota
+statements touch only quota columns, so they are unaffected.
 
 ### Card
 
-Under the answer, a "Code referenced" list. Each item is `path:from-to`, a link
-`{repoUrl}/blob/{commit ?? branch ?? "main"}/{path}#L{from}-L{to}` when the app
-has a repo URL, plain text otherwise. The browser builds the URL and cleans the
-path (`webpack://name/`, `webpack:///`, leading `./` and `/`).
+Under the answer, a "Code referenced" list. Each item is `path:from-to`; with a
+repo URL it is a link `{repoUrl}/blob/{commit ?? branch ?? "main"}/{path}#L{from}-L{to}`
+built in the browser from the refs only. The path is cleaned for display and
+links (`webpack://name/`, `webpack:///`, leading `./` and `/`, a `..` segment
+makes the item plain text) and each path and ref segment is URL-encoded. When
+the ref is the branch rather than a commit, the item is labelled "on
+`{branch}`, may differ from the failing revision".
 
-## Open question
+## Decision recorded
 
-Source code leaves the server for the AI provider. Today the only gate is that
-an app uploaded `sourcesContent`. Is that enough, or should each app have an
-admin switch "Send source code to the AI" (default off)?
+Per-app consent switch: recommended by the design review and adopted here as
+default off. Pending the user's confirmation.
 
 ## What is left to the builder
 

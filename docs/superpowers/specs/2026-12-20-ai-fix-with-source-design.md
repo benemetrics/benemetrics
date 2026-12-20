@@ -33,7 +33,7 @@ line range to GitHub.
 - A hallucinated line must not produce a wrong link: links come from the frames
   and the files given to the model, not from the model's text. The card renders
   no link or image the model writes (shipped in the card already).
-- Code must never be sent for an app that has not allowed it, by either the
+- Code must never be sent for an app whose admin switched it off, by either the
   manual or the automatic path.
 
 ## Constraints
@@ -67,10 +67,12 @@ network at job time. Costs storage and sends code to the AI provider.
 
 ### Consent
 
-`app_ai_settings` gains `send_source boolean not null default false`, an admin
-switch in the app's AI tab ("Send source code to the AI"). The `issue.suggest`
-job checks it when it runs, so a manual request, an automatic one and a retry
-all respect the current value. With it off, the prompt is today's (no code).
+`app_ai_settings` gains `send_source boolean not null default true`, an admin
+switch in the app's AI tab ("Send source code to the AI"). The admin who
+connects the AI model has already agreed to send data to that provider, so the
+default is on and the switch is a per-app opt-out. The `issue.suggest` job
+checks it when it runs, so a manual request, an automatic one and a retry all
+respect the current value. With it off, the prompt is today's (no code).
 Sources are stored at upload either way (so turning the switch on needs no
 re-upload); the switch governs only what leaves the server. Superseded
 `.sources` objects stay until the app is deleted, as stripped maps do today.
@@ -195,8 +197,9 @@ the ref is the branch rather than a commit, the item is labelled "on
 
 ## Decision recorded
 
-Per-app consent switch: recommended by the design review and adopted here as
-default off. Pending the user's confirmation.
+Per-app switch "Send source code to the AI": kept (the design review
+recommended it). The user decided the default is on, since configuring the AI
+connection is already the admin's consent to send data to the provider.
 
 ## What is left to the builder
 

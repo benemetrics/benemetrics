@@ -219,7 +219,12 @@ export const alertChannelDAO = {
             .where(
               and(
                 eq(alertChannels.projectId, projectId),
-                sql`exists (select 1 from ${projects} where ${projects.id} = ${projectId} and not ${projects.active})`,
+                exists(
+                  db
+                    .select({ id: projects.id })
+                    .from(projects)
+                    .where(and(eq(projects.id, projectId), eq(projects.active, false))),
+                ),
               ),
             )
             .limit(MAX_LIMIT),

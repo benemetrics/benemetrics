@@ -10,12 +10,16 @@ import {
   and,
   desc,
   eq,
+  exists,
   getColumns,
+  gte,
   inArray,
   lt,
+  ne,
+  or,
   sql,
 } from "drizzle-orm";
-import { projects, activeProjects } from "db/schema/project";
+import { projects } from "db/schema/project";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { whereNotNull } from "db/utils";
 import { violatedConstraint } from "db/pg-errors";
@@ -32,17 +36,12 @@ export type SegmentRow = typeof segments.$inferSelect & {
 
 const segmentWithRules = {
   ...getColumns(segments),
-  rules: sql<TargetingRule[]>`coalesce((
-    select jsonb_agg(
-      jsonb_build_object(
-        'attribute', ${segmentRules.attribute},
-        'operator', ${segmentRules.operator},
-        'value', ${segmentRules.value}
-      ) order by ${segmentRules.position}
-    )
-    from ${segmentRules}
-    where ${segmentRules.segmentId} = ${segments.id}
-  ), '[]'::jsonb)`,
+  rules: sql<TargetingRule[]>`coalesce(${db
+    .select({
+      rules: sql`jsonb_agg(jsonb_build_object('attribute', ${segmentRules.attribute}, 'operator', ${segmentRules.operator}, 'value', ${segmentRules.value}) order by ${segmentRules.position})`,
+    })
+    .from(segmentRules)
+    .where(eq(segmentRules.segmentId, segments.id))}, '[]'::jsonb)`,
 };
 
 export const segmentDAO = {
@@ -90,24 +89,73 @@ export const segmentDAO = {
       rules?: TargetingRule[];
     },
   ) => {
-    const [row] = await db.execute<SegmentRow>(sql`
-      with project as (
-        select id from active_projects where id = ${data.projectId}::uuid for share
-      ), saved as (
-        insert into segments (id, project_id, name, description, match)
-        select coalesce(${data.id ?? null}::uuid, uuidv7()), id, ${data.name},
-          ${data.description === undefined ? "" : data.description}, ${data.match ?? "all"}
-        from project returning *
-      ), inserted_rules as (
-        insert into segment_rules (segment_id, position, attribute, operator, value)
-        select saved.id, (r.ordinality - 1)::int, r.item->>'attribute', r.item->>'operator', r.item->'value'
-        from saved cross join jsonb_array_elements(${JSON.stringify(data.rules ?? [])}::text::jsonb) with ordinality as r(item, ordinality)
-        returning position, attribute, operator, value
-      )
-      select saved.id, saved.project_id as "projectId", saved.name, saved.description, saved.match,
-        coalesce((select jsonb_agg(jsonb_build_object('attribute', attribute, 'operator', operator, 'value', value) order by position) from inserted_rules), '[]'::jsonb) as rules
-      from saved
-    `);
+    const project = db.$with("project").as(
+      db
+        .select({ id: projects.id })
+        .from(projects)
+        .where(and(eq(projects.id, data.projectId), eq(projects.active, true)))
+        .for("share"),
+    );
+    const saved = db.$with("saved").as(
+      db
+        .insert(segments)
+        .select(
+          db
+            .select({
+              id: data.id ? sql<string>`${data.id}::uuid`.as("id") : sql<string>`uuidv7()`.as("id"),
+              projectId: project.id,
+              name: sql<string>`${data.name}::text`.as("name"),
+              description: sql<string>`${data.description ?? ""}::text`.as("description"),
+              match: sql<"all" | "any">`${data.match ?? "all"}::text`.as("match"),
+            })
+            .from(project),
+        )
+        .returning(),
+    );
+    const ruleInput = db.$with("rule_input").as(
+      db
+        .select({
+          item: sql`jsonb_array_elements(${JSON.stringify((data.rules ?? []).map((rule, position) => ({ ...rule, position })))}::text::jsonb)`.as("item"),
+        })
+        .from(project),
+    );
+    const insertedRules = db.$with("inserted_rules").as(
+      db
+        .insert(segmentRules)
+        .select(
+          db
+            .select({
+              segmentId: saved.id,
+              position: sql<number>`(${ruleInput.item}->>'position')::int`.as("position"),
+              attribute: sql<string>`${ruleInput.item}->>'attribute'`.as("attribute"),
+              operator: sql<string>`${ruleInput.item}->>'operator'`.as("operator"),
+              value: sql`${ruleInput.item}->'value'`.as("value"),
+            })
+            .from(saved)
+            .crossJoin(ruleInput),
+        )
+        .returning({
+          position: segmentRules.position,
+          attribute: segmentRules.attribute,
+          operator: segmentRules.operator,
+          value: segmentRules.value,
+        }),
+    );
+    const [row] = await db
+      .with(project, saved, ruleInput, insertedRules)
+      .select({
+        id: saved.id,
+        projectId: saved.projectId,
+        name: saved.name,
+        description: saved.description,
+        match: saved.match,
+        rules: sql<TargetingRule[]>`coalesce(${db
+          .select({
+            rules: sql`jsonb_agg(jsonb_build_object('attribute', ${insertedRules.attribute}, 'operator', ${insertedRules.operator}, 'value', ${insertedRules.value}) order by ${insertedRules.position})`,
+          })
+          .from(insertedRules)}, '[]'::jsonb)`,
+      })
+      .from(saved);
     return row;
   },
 
@@ -123,49 +171,139 @@ export const segmentDAO = {
     ).map((row) => row.id),
 
   update: async (id: string, projectId: string, patch: SegmentPatch) => {
-    const hasRules = patch.rules !== undefined;
-    const audienceChanged = hasRules || patch.match !== undefined;
+    const rules = (patch.rules ?? []).map((rule, position) => ({ ...rule, position }));
+    const saved = db.$with("saved").as(
+      db
+        .update(segments)
+        .set({
+          name: patch.name ?? segments.name,
+          description: patch.description ?? segments.description,
+          match: patch.match ?? segments.match,
+        })
+        .where(and(eq(segments.id, id), eq(segments.projectId, projectId)))
+        .returning(),
+    );
+    const ruleInput = db.$with("rule_input").as(
+      db
+        .select({
+          item: sql`jsonb_array_elements(${JSON.stringify(rules)}::text::jsonb)`.as("item"),
+        })
+        .from(segments)
+        .where(eq(segments.id, id)),
+    );
+    const upsertedRules = db.$with("upserted_rules").as(
+      db
+        .insert(segmentRules)
+        .select(
+          db
+            .select({
+              segmentId: saved.id,
+              position: sql<number>`(${ruleInput.item}->>'position')::int`.as("position"),
+              attribute: sql<string>`${ruleInput.item}->>'attribute'`.as("attribute"),
+              operator: sql<string>`${ruleInput.item}->>'operator'`.as("operator"),
+              value: sql`${ruleInput.item}->'value'`.as("value"),
+            })
+            .from(saved)
+            .crossJoin(ruleInput),
+        )
+        .onConflictDoUpdate({
+          target: [segmentRules.segmentId, segmentRules.position],
+          set: {
+            attribute: sql`excluded.attribute`,
+            operator: sql`excluded.operator`,
+            value: sql`excluded.value`,
+          },
+        })
+        .returning({
+          position: segmentRules.position,
+          attribute: segmentRules.attribute,
+          operator: segmentRules.operator,
+          value: segmentRules.value,
+        }),
+    );
+    const droppedRules = db.$with("dropped_rules").as(
+      db
+        .delete(segmentRules)
+        .where(
+          and(
+            inArray(segmentRules.segmentId, db.select({ id: saved.id }).from(saved)),
+            gte(segmentRules.position, rules.length),
+          ),
+        )
+        .returning({ position: segmentRules.position }),
+    );
+    const changed = [
+      patch.match === undefined
+        ? undefined
+        : exists(
+            db
+              .select({ id: segments.id })
+              .from(segments)
+              .where(and(eq(segments.id, id), ne(segments.match, patch.match))),
+          ),
+      patch.rules === undefined
+        ? undefined
+        : sql`coalesce(${db
+            .select({
+              rules: sql`jsonb_agg(jsonb_build_object('attribute', ${segmentRules.attribute}, 'operator', ${segmentRules.operator}, 'value', ${segmentRules.value}) order by ${segmentRules.position})`,
+            })
+            .from(segmentRules)
+            .where(eq(segmentRules.segmentId, id))}, '[]'::jsonb) is distinct from coalesce(${db
+            .select({
+              rules: sql`jsonb_agg(jsonb_build_object('attribute', ${ruleInput.item}->'attribute', 'operator', ${ruleInput.item}->'operator', 'value', ${ruleInput.item}->'value') order by (${ruleInput.item}->>'position')::int)`,
+            })
+            .from(ruleInput)}, '[]'::jsonb)`,
+    ];
+    const touched = db.$with("touched").as(
+      db
+        .update(featureFlags)
+        .set({
+          updatedAt: sql`now()`,
+          measurementVersion: sql`case when ${or(...changed)} then gen_random_uuid()::text else ${featureFlags.measurementVersion} end`,
+        })
+        .where(
+          inArray(
+            featureFlags.id,
+            db
+              .select({ id: flagSegments.flagId })
+              .from(flagSegments)
+              .where(inArray(flagSegments.segmentId, db.select({ id: saved.id }).from(saved))),
+          ),
+        )
+        .returning({ id: featureFlags.id }),
+    );
+    const writes = [
+      ...(patch.rules === undefined ? [] : [ruleInput, droppedRules, upsertedRules]),
+      ...(patch.rules === undefined && patch.match === undefined ? [] : [touched]),
+    ];
     for (let attempt = 1; ; attempt += 1) {
       try {
         const [row] = await db.transaction(
           (tx) =>
-            tx.execute<SegmentRow>(sql`
-          with saved as (
-            update segments s set
-              name = coalesce(${patch.name ?? null}::text, s.name),
-              description = coalesce(${patch.description ?? null}::text, s.description),
-              match = coalesce(${patch.match ?? null}::text, s.match)
-            where s.id = ${id}::uuid and s.project_id = ${projectId}::uuid
-            returning s.*
-          ), rule_input as (
-            select r.item, (r.ordinality - 1)::int as position
-            from jsonb_array_elements(${JSON.stringify(patch.rules ?? [])}::text::jsonb) with ordinality as r(item, ordinality)
-          ), dropped_rules as (
-            delete from segment_rules sr using saved
-            where ${hasRules} and sr.segment_id = saved.id
-              and sr.position >= (select count(*) from rule_input)
-          ), upserted_rules as (
-            insert into segment_rules (segment_id, position, attribute, operator, value)
-            select saved.id, ri.position, ri.item->>'attribute', ri.item->>'operator', ri.item->'value'
-            from saved cross join rule_input ri
-            on conflict (segment_id, position) do update set attribute = excluded.attribute,
-              operator = excluded.operator, value = excluded.value
-            returning position, attribute, operator, value
-          ), touched as (
-            update feature_flags f set updated_at = now(), measurement_version = case when
-              exists (select 1 from segments before where before.id = saved.id and before.match is distinct from saved.match)
-              or (${hasRules} and coalesce((select jsonb_agg(jsonb_build_object('attribute', sr.attribute, 'operator', sr.operator, 'value', sr.value) order by sr.position) from segment_rules sr where sr.segment_id = saved.id), '[]'::jsonb) is distinct from coalesce((select jsonb_agg(ri.item order by ri.position) from rule_input ri), '[]'::jsonb))
-              then gen_random_uuid()::text else f.measurement_version end
-            from flag_segments fs, saved
-            where ${audienceChanged} and fs.segment_id = saved.id and f.id = fs.flag_id
-          )
-          select saved.id, saved.project_id as "projectId", saved.name, saved.description, saved.match,
-            case when ${hasRules}
-              then coalesce((select jsonb_agg(jsonb_build_object('attribute', attribute, 'operator', operator, 'value', value) order by position) from upserted_rules), '[]'::jsonb)
-              else coalesce((select jsonb_agg(jsonb_build_object('attribute', sr.attribute, 'operator', sr.operator, 'value', sr.value) order by sr.position) from segment_rules sr where sr.segment_id = saved.id), '[]'::jsonb)
-            end as rules
-          from saved
-        `),
+            tx
+              .with(saved, ...writes)
+              .select({
+                id: saved.id,
+                projectId: saved.projectId,
+                name: saved.name,
+                description: saved.description,
+                match: saved.match,
+                rules: sql<TargetingRule[]>`coalesce(${
+                  patch.rules === undefined
+                    ? db
+                        .select({
+                          rules: sql`jsonb_agg(jsonb_build_object('attribute', ${segmentRules.attribute}, 'operator', ${segmentRules.operator}, 'value', ${segmentRules.value}) order by ${segmentRules.position})`,
+                        })
+                        .from(segmentRules)
+                        .where(eq(segmentRules.segmentId, saved.id))
+                    : db
+                        .select({
+                          rules: sql`jsonb_agg(jsonb_build_object('attribute', ${upsertedRules.attribute}, 'operator', ${upsertedRules.operator}, 'value', ${upsertedRules.value}) order by ${upsertedRules.position})`,
+                        })
+                        .from(upsertedRules)
+                }, '[]'::jsonb)`,
+              })
+              .from(saved),
           { isolationLevel: "repeatable read" },
         );
         return row;
@@ -214,10 +352,10 @@ export const segmentDAO = {
     db
       .select({
         ...segmentWithRules,
-        flagCount: sql<number>`(
-          select count(*)::int from ${flagSegments}
-          where ${flagSegments.segmentId} = ${segments.id}
-        )`,
+        flagCount: sql<number>`${db
+          .select({ count: sql`count(*)::int` })
+          .from(flagSegments)
+          .where(eq(flagSegments.segmentId, segments.id))}`,
       })
       .from(segments)
       .where(
@@ -241,7 +379,12 @@ export const segmentDAO = {
             .where(
               and(
                 eq(segments.projectId, projectId),
-                sql`exists (select 1 from ${projects} where ${projects.id} = ${projectId} and not ${projects.active})`,
+                exists(
+                  db
+                    .select({ id: projects.id })
+                    .from(projects)
+                    .where(and(eq(projects.id, projectId), eq(projects.active, false))),
+                ),
               ),
             )
             .limit(MAX_LIMIT),

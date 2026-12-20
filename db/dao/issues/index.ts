@@ -1,5 +1,5 @@
 import { db, type DbConn } from "db";
-import { and, eq, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
+import { and, count, eq, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
 import {
   issuePublicFields,
   issueRegressions,
@@ -152,7 +152,7 @@ export const issueDAO = {
   ): Promise<Record<"unresolved" | "resolved" | "ignored", number>> => {
     const counts = { unresolved: 0, resolved: 0, ignored: 0 };
     for (const row of await db
-      .select({ status: issues.status, count: sql<number>`count(*)` })
+      .select({ status: issues.status, count: count() })
       .from(issues)
       .where(eq(issues.appId, appId))
       .groupBy(issues.status)) {

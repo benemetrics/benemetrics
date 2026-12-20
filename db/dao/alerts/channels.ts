@@ -8,7 +8,7 @@ import { channelWithConfigFields } from "db/schema/channel-config";
 import { alertConnections } from "db/schema/alert-connections";
 import { channelConfigWrites } from "./channel-config";
 import type { AlertChannelType } from "backend/protocol/alerting";
-import { and, desc, eq, exists, gt, inArray, lt, sql } from "drizzle-orm";
+import { and, count, desc, eq, exists, gt, inArray, lt, sql } from "drizzle-orm";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { whereNotNull } from "db/utils";
 import { openSecret } from "db/secret-box";
@@ -171,7 +171,7 @@ export const alertChannelDAO = {
           ),
         )
         .groupBy(alertRuleChannels.ruleId, alertRules.name)
-        .having(sql`count(*) = 1`);
+        .having(eq(count(), 1));
       if (blocking.length === 0)
         await tx.delete(alertChannels).where(eq(alertChannels.id, id));
       return blocking.map((rule) => rule.name);

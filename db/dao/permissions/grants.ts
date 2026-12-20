@@ -6,7 +6,7 @@ import {
   permissionsGrantsProjects,
   type PermissionGrantInsert,
 } from "db/schema/permissions";
-import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, sql } from "drizzle-orm";
 import { activeProjects } from "db/schema/project";
 import { cursorLimit } from "../cursor";
 import { requiredRow, whereNotNull } from "db/utils";
@@ -24,10 +24,10 @@ const qb = new QueryBuilder();
 
 const linkedProjects = {
   projectCount: sql<number>`${qb
-    .select({ count: sql`count(*)::int` })
+    .select({ count: count() })
     .from(permissionsGrantsProjects)
     .innerJoin(activeProjects, eq(activeProjects.id, permissionsGrantsProjects.projectId))
-    .where(eq(permissionsGrantsProjects.permissionGrantId, permissionGrants.id))}`,
+    .where(eq(permissionsGrantsProjects.permissionGrantId, permissionGrants.id))}`.mapWith(Number),
   projects: sql<{ id: string; name: string }[]>`coalesce(${qb
     .select({
       projects: sql`jsonb_agg(jsonb_build_object('id', ${firstLinked.id}, 'name', ${firstLinked.name}) order by ${firstLinked.id})`,

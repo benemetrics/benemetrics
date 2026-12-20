@@ -1,7 +1,7 @@
 import { db } from "db";
 import { apps } from "db/schema/apps";
 import { metricCards, metricCardPublicFields } from "db/schema/metric-cards";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, count, eq, lt, sql } from "drizzle-orm";
 import { MAX_LIMIT } from "../cursor";
 import {
   defaultMetricCards,
@@ -43,7 +43,7 @@ export const metricCardDAO = {
           })
           .from(metricCards)
           .where(eq(metricCards.appId, appId))
-          .having(sql`count(*) < 12`),
+          .having(lt(count(), 12)),
       )
       .returning(metricCardPublicFields)
       .then(([row]) => row),

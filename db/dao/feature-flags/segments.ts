@@ -8,6 +8,7 @@ import {
 } from "db/schema/feature-flags";
 import {
   and,
+  count,
   desc,
   eq,
   exists,
@@ -356,9 +357,9 @@ export const segmentDAO = {
       .select({
         ...segmentWithRules,
         flagCount: sql<number>`${db
-          .select({ count: sql`count(*)::int` })
+          .select({ count: count() })
           .from(flagSegments)
-          .where(eq(flagSegments.segmentId, segments.id))}`,
+          .where(eq(flagSegments.segmentId, segments.id))}`.mapWith(Number),
       })
       .from(segments)
       .where(

@@ -8,7 +8,7 @@ import {
 } from "db/schema/project";
 import { apps, activeApps } from "db/schema/apps";
 import { adminRuleId, permissionsRulesProjects, permissionsGrantsProjects } from "db/schema/permissions";
-import { and, eq, desc, exists, gt, inArray, isNull, notExists, or, sql } from "drizzle-orm";
+import { and, eq, count, desc, exists, gt, inArray, isNull, notExists, or, sql } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 import { alertChannels } from "db/schema/alerts";
 import { featureFlags, segments } from "db/schema/feature-flags";
@@ -30,14 +30,14 @@ const openIssues = new QueryBuilder()
 
 const projectCounts = {
   appCount: sql<number>`${new QueryBuilder()
-    .select({ count: sql`count(*)::int` })
+    .select({ count: count() })
     .from(activeApps)
-    .where(eq(activeApps.projectId, activeProjects.id))}`,
-  openIssues: sql<number>`${new QueryBuilder().select({ count: sql`count(*)::int` }).from(openIssues)}`,
+    .where(eq(activeApps.projectId, activeProjects.id))}`.mapWith(Number),
+  openIssues: sql<number>`${new QueryBuilder().select({ count: count() }).from(openIssues)}`.mapWith(Number),
   flags: sql<number>`${new QueryBuilder()
-    .select({ count: sql`count(*)::int` })
+    .select({ count: count() })
     .from(featureFlags)
-    .where(eq(featureFlags.projectId, activeProjects.id))}`,
+    .where(eq(featureFlags.projectId, activeProjects.id))}`.mapWith(Number),
 };
 
 export const projectDAO = {
@@ -244,18 +244,18 @@ export const projectDAO = {
     db
       .select({
         copied: sql<number>`${db
-          .select({ count: sql`count(*)::int` })
+          .select({ count: count() })
           .from(activeApps)
-          .where(eq(activeApps.projectId, id))}`,
+          .where(eq(activeApps.projectId, id))}`.mapWith(Number),
         remaining: sql<number>`${db
-          .select({ count: sql`count(*)::int` })
+          .select({ count: count() })
           .from(activeApps)
           .where(
             and(
               eq(activeApps.projectId, sql`(${jobs.payload}->>'sourceId')::uuid`),
               or(isNull(jobs.cursor), gt(activeApps.id, sql`${jobs.cursor}::uuid`)),
             ),
-          )}`,
+          )}`.mapWith(Number),
       })
       .from(jobs)
       .where(

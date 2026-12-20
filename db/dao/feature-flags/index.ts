@@ -246,7 +246,7 @@ export const featureFlagDAO = {
     db
       .select({
         status: featureFlags.status,
-        count: sql<number>`count(*)::int`,
+        count: count(),
       })
       .from(featureFlags)
       .where(eq(featureFlags.projectId, projectId))

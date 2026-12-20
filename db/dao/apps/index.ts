@@ -20,7 +20,7 @@ import {
   type CardFormat,
   type CardSummary,
 } from "shared/metric-cards";
-import { eq, and, asc, exists, gt, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import { eq, and, asc, count, exists, gt, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { requiredRow, whereNotNull } from "db/utils";
 import type { JobClaim } from "backend/jobs";
@@ -138,7 +138,7 @@ export const appDAO = {
       .select({
         ...activeAppPublicFields,
         openIssues: sql<number>`${db
-          .select({ count: sql`count(*)::int` })
+          .select({ count: count() })
           .from(
             db
               .select({ one: sql`1`.as("one") })
@@ -146,7 +146,7 @@ export const appDAO = {
               .where(and(eq(issues.appId, activeApps.id), eq(issues.status, "unresolved")))
               .limit(1000)
               .as("i"),
-          )}`,
+          )}`.mapWith(Number),
       })
       .from(activeApps)
       .where(

@@ -133,14 +133,18 @@ there is found only when the original path survives in the source map.
 ### Links
 
 The app's AI tab also takes a **Repository URL** (`https://host/owner/repo`, no
-credentials, query, fragment or extra segments) and a **Branch**. The card lists
-the files the model was given as `path:from-to`. With a repository URL each is a
-link to `{repo}/blob/{ref}/{path}#L{from}-L{to}` built in the browser, where
-`ref` is the event's release when it looks like a commit SHA (7 to 40 hex
-characters), otherwise the branch (default `main`). A branch link is labelled
-"on {branch}, may differ from the failing revision". A path with `..` is shown
-as plain text. Links are built only from what the server stored, never from
-what the model wrote.
+credentials, query, fragment or extra segments) and a **Branch**. The card
+renders a `diff` block in the answer as a diff: a file header, old and new line
+numbers, and added and removed lines in green and red. When the diff's file is
+one of the files stored with the suggestion (`refs`) and the app has a
+repository URL, the header gets a **View on GitHub** link to
+`{repo}/blob/{ref}/{path}#L{from}-L{to}`, built in the browser from the stored
+ref, where `ref` is the event's release when it looks like a commit SHA (7 to 40
+hex characters), otherwise the branch (default `main`). A branch link says "on
+{branch}, may differ from the failing revision". A diff for a file that was not
+sent, or a path with `..`, has no link. Links are built only from what the
+server stored, never from what the model wrote; a link or image in the answer
+is not rendered. The card has no separate list of referenced files.
 
 ## API
 

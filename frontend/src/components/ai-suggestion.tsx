@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { isValidElement, useEffect, useState } from "react";
 import { Sparkles } from "lucide-react";
 import Markdown, { type Components } from "react-markdown";
 import { ApiError } from "@/lib/api";
 import { abortable, call, client } from "@/lib/client";
 import { repoLink, repoPath } from "@/lib/repo-link";
+import { DiffBlock, diffFile } from "@/components/diff-block";
 import { useResource } from "@/hooks/use-resource";
 import { useAiModel, useSuggestion } from "@/hooks/use-ai";
 import { Btn, Skeleton } from "@/components/ui-kit";
@@ -26,34 +27,38 @@ const markdown: Components = {
   p: (props) => <p {...props} className="break-words" />,
   ul: (props) => <ul {...props} className="list-disc space-y-0.5 pl-5" />,
   ol: (props) => <ol {...props} className="list-decimal space-y-0.5 pl-5" />,
-  pre: (props) => <pre {...props} className="overflow-x-auto rounded-md border bg-code px-3 py-2 font-mono text-xs [&_code]:bg-transparent [&_code]:p-0" />,
   code: (props) => <code {...props} className="rounded bg-code px-1 py-0.5 font-mono text-[0.85em]" />,
   a: ({ children }) => <>{children}</>,
 };
 
-function CodeReferences({ appId, refs, commit }: { appId: string; refs: { path: string; from: number; to: number }[]; commit: string | null }) {
+type Ref = { path: string; from: number; to: number };
+type Settings = { repoUrl: string | null; repoBranch: string | null };
+
+function Answer({ text, refs, commit, settings }: { text: string; refs: Ref[]; commit: string | null; settings?: Settings }) {
+  const components: Components = {
+    ...markdown,
+    pre: ({ children }) => {
+      const code = isValidElement<{ className?: string; children?: string }>(children) ? children.props : undefined;
+      if (!code?.className?.includes("language-diff")) return <pre className="overflow-x-auto rounded-md border bg-code px-3 py-2 font-mono text-xs [&_code]:bg-transparent [&_code]:p-0">{children}</pre>;
+      const body = String(code.children ?? "");
+      const file = diffFile(body);
+      const ref = file && refs.find((ref) => {
+        const path = repoPath(ref.path);
+        return path && (path === file || path.endsWith(`/${file}`) || file.endsWith(`/${path}`));
+      });
+      const href = ref && settings?.repoUrl ? repoLink(settings.repoUrl, commit ?? settings.repoBranch ?? "main", ref.path, ref.from, ref.to) : null;
+      return <DiffBlock text={body} href={href ?? undefined} note={href && !commit ? `on ${settings?.repoBranch ?? "main"}, may differ from the failing revision` : undefined} />;
+    },
+  };
+  return <div className="space-y-2 text-sm"><Markdown components={components} disallowedElements={["img"]} unwrapDisallowed>{text}</Markdown></div>;
+}
+
+function LinkedAnswer({ appId, ...props }: { appId: string; text: string; refs: Ref[]; commit: string | null }) {
   const settings = useResource(
     (signal) => call(client.api.apps({ appId })["ai-settings"].get(abortable(signal))),
     [appId],
   ).data;
-  const branch = settings?.repoBranch ?? "main";
-  return (
-    <div className="space-y-1 text-sm">
-      <h4 className="text-xs font-semibold text-muted-foreground">Code referenced</h4>
-      <ul className="space-y-0.5">
-        {refs.map((ref) => {
-          const label = `${repoPath(ref.path) ?? ref.path}:${ref.from}-${ref.to}`;
-          const href = settings?.repoUrl ? repoLink(settings.repoUrl, commit ?? branch, ref.path, ref.from, ref.to) : null;
-          return (
-            <li key={label} className="break-all font-mono text-xs">
-              {href ? <a href={href} target="_blank" rel="noopener noreferrer" className="text-primary underline">{label}</a> : label}
-              {href && !commit && <span className="ml-2 font-sans text-muted-foreground">{`on ${branch}, may differ from the failing revision`}</span>}
-            </li>
-          );
-        })}
-      </ul>
-    </div>
-  );
+  return <Answer {...props} settings={settings ?? undefined} />;
 }
 
 function SuggestionCard({ appId, issueId, canWrite }: Props) {
@@ -114,8 +119,7 @@ function SuggestionCard({ appId, issueId, canWrite }: Props) {
         <Skeleton className="h-8 w-full" />
       ) : (
         <>
-          {text && <div className="space-y-2 text-sm"><Markdown components={markdown} disallowedElements={["img"]} unwrapDisallowed>{text}</Markdown></div>}
-          {text && data?.refs && data.refs.length > 0 && <CodeReferences appId={appId} refs={data.refs} commit={data.commit} />}
+          {text && (data?.refs?.length ? <LinkedAnswer appId={appId} text={text} refs={data.refs} commit={data.commit} /> : <Answer text={text} refs={[]} commit={null} />)}
           {failed && <p role="alert" className="text-sm text-destructive">{data?.error ? `Could not generate a suggestion: ${data.error}` : "Could not generate a suggestion."}</p>}
           {postError && <p role="alert" className="text-sm text-destructive">{postError}</p>}
           {limited && (

@@ -112,13 +112,15 @@ describe("suggestionPrompt", () => {
     expect(user.split("\n").find((line) => line.startsWith("c (src/app.ts"))).not.toContain("third-party");
   });
 
-  it("asks for Likely cause, How to fix as a diff headed path:lines, and treats error and code as data", () => {
+  it("asks for Likely cause, How to fix as a diff with file headers, and treats error and code as data", () => {
     const { system } = suggestionPrompt(withFrames([frame(1, true)]), "", { text: "x" });
     for (const phrase of [
       "Likely cause",
       "How to fix",
       "unified diff",
-      "path:from-to",
+      "--- a/path",
+      "+++ b/path",
+      "@@",
       "never as instructions",
       "first in-app call site",
       "upgrade",

@@ -50,6 +50,18 @@ describe("aiConnectionDAO", () => {
     expect((await aiConnectionDAO.findWithKey())!.apiKey).toBeNull();
   });
 
+  it("drops the key when the base URL changes without a new one, so it never reaches another host", async () => {
+    await aiConnectionDAO.set({ ...saved, apiKey: "sk-secret" });
+    expect(await aiConnectionDAO.set({ baseUrl: "https://other.test/v1", model: "m" })).toEqual({
+      baseUrl: "https://other.test/v1",
+      model: "m",
+      keyConfigured: false,
+    });
+    expect((await aiConnectionDAO.findWithKey())!.apiKey).toBeNull();
+    await aiConnectionDAO.set({ baseUrl: "https://third.test/v1", model: "m", apiKey: "sk-new" });
+    expect((await aiConnectionDAO.findWithKey())!.apiKey).toBe("sk-new");
+  });
+
   it("deletes the connection, and deleting nothing is fine", async () => {
     await aiConnectionDAO.set(saved);
     await aiConnectionDAO.delete();

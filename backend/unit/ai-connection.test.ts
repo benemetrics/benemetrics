@@ -25,6 +25,13 @@ describe("AI connection routes", () => {
     expect(set).toHaveBeenCalledWith({ baseUrl: "https://ai.test/v1", model: "m", apiKey: "k" });
   });
 
+  it("trims the base URL before saving it", async () => {
+    admin();
+    const set = spyOn(aiConnectionDAO, "set").mockResolvedValue(saved);
+    await call("PUT", path, { baseUrl: "  https://ai.test/v1 ", model: "m" });
+    expect(set).toHaveBeenCalledWith({ baseUrl: "https://ai.test/v1", model: "m" });
+  });
+
   it("leaves the key out of the write when none is sent", async () => {
     admin();
     const set = spyOn(aiConnectionDAO, "set").mockResolvedValue(saved);

@@ -11,7 +11,9 @@ An admin connects a model once for the whole server, in **Settings →
 Integrations**: an OpenAI-compatible base URL (such as one ending in `/v1`), a
 model ID and, if the provider requires authentication, an API key. The key is
 sealed with `SECRETS_ENCRYPTION_KEY` and is never returned by the API. Saving
-without a key keeps the stored one. **Remove AI connection** deletes the
+without a key keeps the stored one, unless the base URL changed: then the
+key is dropped so it is never sent to a different host. **Clear saved key**
+removes the key alone. **Remove AI connection** deletes the
 connection and its key. Without a connection the card is hidden and the
 sweeper skips AI.
 

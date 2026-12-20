@@ -1,6 +1,5 @@
 import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
-import { aiConnectionDAO } from "db/dao/ai/connection";
 import { issueSuggestionDAO } from "db/dao/ai/suggestions";
 import { issueDAO } from "db/dao/issues";
 import { connectionDAO } from "db/dao/connections";
@@ -156,7 +155,7 @@ export const issueSuggestionRoutes = new Elysia<"", Authenticated>()
     async ({ params, user }) => {
       if (!user) return status(403, { error: "Forbidden" });
       if (!suggestionParams.allows(params)) return status(400, "Invalid app or issue ID");
-      const code = await issueSuggestionDAO.claim(params.id, params.appId, user, (await aiConnectionDAO.find()) !== undefined);
+      const code = await issueSuggestionDAO.claim(params.id, params.appId, user);
       return status(code, code === 403 ? { error: "Write access required" } : "");
     },
     { params: suggestionParams },

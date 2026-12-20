@@ -40,7 +40,7 @@ function ConnectionForm({ initial }: { initial: Connection }) {
   const [busy, setBusy] = useState(false);
   const configured = saved.baseUrl !== "";
 
-  async function save(event: FormEvent) {
+  async function save(event: FormEvent, clearKey = false) {
     event.preventDefault();
     if (!baseUrl.trim() || !model.trim()) {
       toast.error("Enter a base URL and a model.");
@@ -48,7 +48,7 @@ function ConnectionForm({ initial }: { initial: Connection }) {
     }
     setBusy(true);
     try {
-      setSaved(await call(client.api.settings.ai.put({ baseUrl: baseUrl.trim(), model: model.trim(), ...(apiKey && { apiKey }) })));
+      setSaved(await call(client.api.settings.ai.put({ baseUrl: baseUrl.trim(), model: model.trim(), ...(clearKey ? { apiKey: "" } : apiKey && { apiKey }) })));
       setApiKey("");
       toast.success("AI connection saved");
     } catch {
@@ -92,6 +92,7 @@ function ConnectionForm({ initial }: { initial: Connection }) {
       </fieldset>
       <div className="flex gap-2">
         <Btn variant="primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save AI connection"}</Btn>
+        {saved.keyConfigured && <Btn type="button" onClick={(event) => void save(event, true)} disabled={busy}>Clear saved key</Btn>}
         {configured && <Btn type="button" onClick={() => void remove()} disabled={busy}>Remove AI connection</Btn>}
       </div>
     </form>

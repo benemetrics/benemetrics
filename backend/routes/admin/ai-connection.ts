@@ -14,10 +14,13 @@ export const aiConnectionRoutes = new Elysia({ prefix: "/settings/ai" })
   .get("/", async () => (await aiConnectionDAO.find()) ?? { baseUrl: "", model: "", keyConfigured: false })
   .put(
     "/",
-    ({ body }) =>
-      !validUrl(body.baseUrl) || !body.model.trim()
+    ({ body }) => {
+      const baseUrl = body.baseUrl.trim();
+      const model = body.model.trim();
+      return !validUrl(baseUrl) || !model
         ? status(400, { error: "An http(s) base URL and a model are required" })
-        : aiConnectionDAO.set({ ...body, model: body.model.trim() }),
+        : aiConnectionDAO.set({ ...body, baseUrl, model });
+    },
     { body: connectionSchema },
   )
   .delete("/", async () => {

@@ -83,6 +83,8 @@ it("shows the saved connection without its key, saves a changed model, and keeps
   fireEvent.click(screen.getByRole("button", { name: "Save AI connection" }));
   await waitFor(() => expect(writes.at(-1)).toEqual({ baseUrl: "https://ai.test/v1", model: "n", apiKey: "sk-new" }));
   await waitFor(() => expect(key.value).toBe(""));
+  fireEvent.click(screen.getByRole("button", { name: "Clear saved key" }));
+  await waitFor(() => expect(writes.at(-1)).toEqual({ baseUrl: "https://ai.test/v1", model: "n", apiKey: "" }));
   fetch.mockRestore();
 });
 

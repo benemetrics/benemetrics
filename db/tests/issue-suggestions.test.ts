@@ -1,14 +1,19 @@
-import { describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it } from "bun:test";
 import { db } from "db";
 import { eq, sql } from "drizzle-orm";
 import { projectDAO } from "db/dao/projects";
 import { appDAO } from "db/dao/apps";
 import { issueDAO } from "db/dao/issues";
+import { aiConnectionDAO } from "db/dao/ai/connection";
 import { appAiSettingsDAO } from "db/dao/ai/settings";
 import { issueSuggestionDAO } from "db/dao/ai/suggestions";
 import { permissionGrantDAO } from "db/dao/permissions/grants";
 import { appAiSettings, issueSuggestions } from "db/schema/ai";
 import { jobs } from "db/schema/jobs";
+
+const connection = { baseUrl: "https://ai.test/v1", model: "m" };
+
+beforeAll(() => aiConnectionDAO.set(connection));
 
 const appOf = async (projectId?: string) => {
   const project = projectId ?? (await projectDAO.create({ name: "p" })).id;
@@ -31,7 +36,7 @@ const suggestJobs = async (issueId: string) =>
   );
 
 const claim = (issueId: string, appId: string) =>
-  issueSuggestionDAO.claim(issueId, appId, { id: "writer", groups: new Set(["admin"]) }, true);
+  issueSuggestionDAO.claim(issueId, appId, { id: "writer", groups: new Set(["admin"]) });
 const dayAgo = () => new Date(Date.now() - 36 * 3_600_000).toISOString();
 
 describe("issueSuggestionDAO.find", () => {
@@ -270,9 +275,11 @@ it("checks app scope and writer access inside the claim", async () => {
   await permissionGrantDAO.create({
     identityId: reader.id, projectIds: [app.projectId], isEnabled: true,
   });
-  expect(await issueSuggestionDAO.claim(issue.id, app.id, reader, true)).toBe(403);
-  expect(await issueSuggestionDAO.claim(issue.id, app.id, { ...reader, id: "outsider" }, true)).toBe(404);
-  expect(await issueSuggestionDAO.claim(issue.id, app.id, { id: "writer", groups: new Set(["admin"]) }, false)).toBe(503);
+  expect(await issueSuggestionDAO.claim(issue.id, app.id, reader)).toBe(403);
+  expect(await issueSuggestionDAO.claim(issue.id, app.id, { ...reader, id: "outsider" })).toBe(404);
+  await aiConnectionDAO.delete();
+  expect(await issueSuggestionDAO.claim(issue.id, app.id, { id: "writer", groups: new Set(["admin"]) })).toBe(503);
+  await aiConnectionDAO.set(connection);
   expect(await suggestJobs(issue.id)).toHaveLength(0);
 });
 

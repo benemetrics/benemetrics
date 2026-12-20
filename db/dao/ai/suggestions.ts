@@ -9,7 +9,7 @@ import { legacyQuotaIssues, quotaIssuesAt } from "./quota";
 type ClaimStatus = 202 | 403 | 404 | 429 | 503;
 type ClaimUser = { id: string; groups: ReadonlySet<string> };
 type ClaimRequest =
-  | { issueId: string; user: ClaimUser; enabled: boolean }
+  | { issueId: string; user: ClaimUser }
   | { minRate: number; fingerprints: string[] };
 
 async function claimSuggestions(appId: string, request: ClaimRequest) {
@@ -25,7 +25,7 @@ async function claimSuggestions(appId: string, request: ClaimRequest) {
     ? sql`select i.id, 0 as position, (s.issue_id is not null and s.text is null and not s.failed) as pending
             from issues i left join issue_suggestions s on s.issue_id = i.id
            where i.app_id = ${app} and i.id = ${request.issueId}::uuid
-             and ${request.enabled}::boolean and (select writable from scope)`
+             and exists (select 1 from ai_connection) and (select writable from scope)`
     : sql`select i.id, min(f.position) as position, false as pending
             from jsonb_array_elements_text(${JSON.stringify(request.fingerprints)}::text::jsonb)
                  with ordinality as f(fingerprint, position)
@@ -92,7 +92,7 @@ async function claimSuggestions(appId: string, request: ClaimRequest) {
       ? sql`select case
           when not exists (select 1 from scope) then 404
           when not (select writable from scope) then 403
-          when not ${request.enabled}::boolean then 503
+          when not exists (select 1 from ai_connection) then 503
           when not exists (select 1 from target) then 404
           when exists (select 1 from target where pending) or exists (select 1 from admitted) then 202
           else 429
@@ -136,8 +136,8 @@ export const issueSuggestionDAO = {
       ))
       .then(([row]) => row),
 
-  claim: (issueId: string, appId: string, user: ClaimUser, enabled: boolean) =>
-    claimSuggestions(appId, { issueId, user, enabled }) as Promise<ClaimStatus>,
+  claim: (issueId: string, appId: string, user: ClaimUser) =>
+    claimSuggestions(appId, { issueId, user }) as Promise<ClaimStatus>,
 
   claimAuto: (appId: string, minRate: number, fingerprints: string[]) =>
     fingerprints.length > 0

@@ -181,6 +181,78 @@
   }
 }
 
+@utility ai-card {
+  --ai-violet: oklch(0.66 0.22 300);
+  --ai-blue: oklch(0.68 0.17 250);
+  --ai-pink: oklch(0.74 0.19 350);
+  border: 1px solid transparent;
+  background:
+    linear-gradient(
+        color-mix(in oklab, var(--card) 93%, var(--ai-violet)),
+        color-mix(in oklab, var(--card) 96%, var(--ai-blue))
+      )
+      padding-box,
+    linear-gradient(120deg, var(--ai-violet), var(--ai-blue), var(--ai-pink), var(--ai-violet)) border-box;
+  background-size: 100% 100%, 300% 300%;
+  box-shadow: 0 0 22px -8px color-mix(in oklab, var(--ai-violet) 55%, transparent);
+  animation: ai-border 8s linear infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@keyframes ai-border {
+  to {
+    background-position: 0 0, 300% 0;
+  }
+}
+
+@utility ai-text {
+  background: linear-gradient(90deg, var(--ai-violet, oklch(0.66 0.22 300)), var(--ai-blue, oklch(0.68 0.17 250)), var(--ai-pink, oklch(0.74 0.19 350)));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@utility ai-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--muted-foreground) 30%,
+    oklch(0.7 0.2 300) 50%,
+    var(--muted-foreground) 70%
+  );
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: ai-shimmer 1.8s linear infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    color: var(--muted-foreground);
+    background: none;
+  }
+}
+
+@keyframes ai-shimmer {
+  to {
+    background-position: -250% 0;
+  }
+}
+
+@utility ai-twinkle {
+  animation: ai-twinkle 2.4s ease-in-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@keyframes ai-twinkle {
+  50% {
+    opacity: 0.55;
+    transform: scale(0.85) rotate(12deg);
+  }
+}
+
 @utility blink {
   animation: blink 1.1s steps(1) infinite;
 }

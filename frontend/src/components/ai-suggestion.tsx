@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
+import { Sparkles } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { call, client } from "@/lib/client";
 import { useAiModel, useSuggestion } from "@/hooks/use-ai";
 import { Btn, Skeleton } from "@/components/ui-kit";
+import { cn } from "@/lib/utils";
 
 interface Props {
   appId: string;
@@ -48,10 +50,14 @@ function SuggestionCard({ appId, issueId, canWrite }: Props) {
 
   if (notFound && !canWrite && !failed) return null;
   const text = notFound ? null : data?.text;
+  const busy = !error && (pending || submitting || (loading && accepted));
   return (
-    <section aria-label="AI fix suggestion" className="space-y-2 rounded-md border border-l-2 border-l-primary/50 bg-muted/25 px-3 py-2.5">
+    <section aria-label="AI fix suggestion" className="ai-card space-y-2 rounded-lg px-3.5 py-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-semibold">AI fix suggestion</h3>
+        <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+          <Sparkles aria-hidden className={cn("h-4 w-4 text-[oklch(0.66_0.22_300)]", busy && "ai-twinkle")} />
+          <span className="ai-text">AI fix suggestion</span>
+        </h3>
         {text && <span className="break-all font-mono text-[11px] text-muted-foreground">{data?.model}</span>}
       </div>
       {error ? (
@@ -59,8 +65,8 @@ function SuggestionCard({ appId, issueId, canWrite }: Props) {
           <p role="alert" className="text-sm text-destructive">Could not load the suggestion.</p>
           <Btn onClick={reload}>Retry</Btn>
         </div>
-      ) : pending || submitting || (loading && accepted) ? (
-        <p role="status" className="text-sm text-muted-foreground">Generating…</p>
+      ) : busy ? (
+        <p role="status" className="ai-shimmer text-sm">Generating…</p>
       ) : loading && !data ? (
         <Skeleton className="h-8 w-full" />
       ) : (
@@ -72,7 +78,10 @@ function SuggestionCard({ appId, issueId, canWrite }: Props) {
             <p role="status" className="text-sm text-muted-foreground">Daily limit reached for this app</p>
           )}
           {canWrite && (
-            <Btn onClick={generate}>{limited ? "Try again" : text ? "Regenerate" : "Suggest a fix"}</Btn>
+            <Btn onClick={generate} className="border-transparent bg-gradient-to-r from-[oklch(0.58_0.22_300)] to-[oklch(0.58_0.18_250)] text-white hover:from-[oklch(0.54_0.22_300)] hover:to-[oklch(0.54_0.18_250)] hover:bg-transparent">
+              <Sparkles aria-hidden className="h-3.5 w-3.5" />
+              {limited ? "Try again" : text ? "Regenerate" : "Suggest a fix"}
+            </Btn>
           )}
         </>
       )}

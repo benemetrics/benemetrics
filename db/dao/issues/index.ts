@@ -91,7 +91,10 @@ export const issueDAO = {
               eq(issues.appId, appId),
               inArray(
                 issues.fingerprint,
-                sql`(SELECT jsonb_array_elements_text(${JSON.stringify(fingerprints)}::text::jsonb))`,
+                db
+                  .select({ fingerprint: sql<string>`jsonb_array_elements_text(${JSON.stringify(fingerprints)}::text::jsonb)` })
+                  .from(activeApps)
+                  .where(eq(activeApps.id, appId)),
               ),
             ),
           )
@@ -105,18 +108,16 @@ export const issueDAO = {
           .select({
             fingerprint: issues.fingerprint,
             status: issues.status,
-            regressedReleases: sql<string[]>`ARRAY(
-              SELECT ${issueRegressions.release} FROM ${issueRegressions}
-               WHERE ${issueRegressions.issueId} = ${issues.id})`,
+            regressedReleases: sql<string[]>`array(${db
+              .select({ release: issueRegressions.release })
+              .from(issueRegressions)
+              .where(eq(issueRegressions.issueId, issues.id))})`,
           })
           .from(issues)
           .where(
             and(
               eq(issues.appId, appId),
-              inArray(
-                issues.fingerprint,
-                sql`(SELECT jsonb_array_elements_text(${JSON.stringify(fingerprints.slice(at, at + MAX_LIMIT))}::text::jsonb))`,
-              ),
+              inArray(issues.fingerprint, fingerprints.slice(at, at + MAX_LIMIT)),
             ),
           )
           .limit(MAX_LIMIT)),

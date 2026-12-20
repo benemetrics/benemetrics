@@ -43,13 +43,22 @@ function Settings({ appId, canWrite }: { appId: string; canWrite: boolean }) {
 function SettingsForm({ appId, settings, canWrite }: { appId: string; settings: AiSettings; canWrite: boolean }) {
   const [limit, setLimit] = useState(String(settings.dailyLimit ?? ""));
   const [rate, setRate] = useState(String(settings.autoMinRate ?? ""));
+  const [repoUrl, setRepoUrl] = useState(settings.repoUrl ?? "");
+  const [repoBranch, setRepoBranch] = useState(settings.repoBranch ?? "");
+  const [sendSource, setSendSource] = useState(settings.sendSource);
   const [saving, setSaving] = useState(false);
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    const body = { ...settings, dailyLimit: limit === "" ? null : Number(limit), autoMinRate: rate === "" ? null : Number(rate) };
+    const body = {
+      dailyLimit: limit === "" ? null : Number(limit),
+      autoMinRate: rate === "" ? null : Number(rate),
+      repoUrl: repoUrl.trim() === "" ? null : repoUrl.trim(),
+      repoBranch: repoBranch.trim() === "" ? null : repoBranch.trim(),
+      sendSource,
+    };
     if (!validAiSettings(body)) {
-      toast.error("Enter a positive daily limit before setting an event rate.");
+      toast.error("Check the daily limit, the event rate (needs a limit), the repository URL (https://host/owner/repo) and the branch.");
       return;
     }
     setSaving(true);
@@ -57,6 +66,9 @@ function SettingsForm({ appId, settings, canWrite }: { appId: string; settings: 
       const updated = await call(client.api.apps({ appId })["ai-settings"].put(body));
       setLimit(String(updated.dailyLimit ?? ""));
       setRate(String(updated.autoMinRate ?? ""));
+      setRepoUrl(updated.repoUrl ?? "");
+      setRepoBranch(updated.repoBranch ?? "");
+      setSendSource(updated.sendSource);
       toast.success("AI settings saved");
     } catch {
       toast.error("Could not save AI settings");
@@ -77,6 +89,24 @@ function SettingsForm({ appId, settings, canWrite }: { appId: string; settings: 
           <input type="number" min="0" step="any" value={rate} onChange={(event) => setRate(event.target.value)} aria-describedby="ai-rate-help" className="block w-full rounded-md border bg-background px-2.5 py-2" />
         </label>
         <p id="ai-rate-help" className="text-xs text-muted-foreground">Leave the rate blank to turn off automatic suggestions.</p>
+        <div className="flex items-start gap-2 text-sm">
+          <input id="ai-send-source" type="checkbox" checked={sendSource} onChange={(event) => setSendSource(event.target.checked)} aria-describedby="ai-source-help" className="mt-1" />
+          <div>
+            <label htmlFor="ai-send-source">Send source code to the AI</label>
+            <p id="ai-source-help" className="text-xs text-muted-foreground">
+              Includes the code around the failing lines, from your uploaded source maps, in what is sent to the AI endpoint.
+            </p>
+          </div>
+        </div>
+        <label className="block space-y-1 text-sm">
+          <span>Repository URL</span>
+          <input type="url" placeholder="https://github.com/owner/repo" value={repoUrl} onChange={(event) => setRepoUrl(event.target.value)} className="block w-full rounded-md border bg-background px-2.5 py-2" />
+        </label>
+        <label className="block space-y-1 text-sm">
+          <span>Branch</span>
+          <input type="text" placeholder="main" value={repoBranch} onChange={(event) => setRepoBranch(event.target.value)} aria-describedby="ai-repo-help" className="block w-full rounded-md border bg-background px-2.5 py-2" />
+        </label>
+        <p id="ai-repo-help" className="text-xs text-muted-foreground">Used to link the files the AI refers to. A release that is a commit SHA is linked instead of the branch.</p>
       </fieldset>
       {canWrite && <Btn variant="primary" type="submit" disabled={saving}>{saving ? "Saving…" : "Save"}</Btn>}
     </form>

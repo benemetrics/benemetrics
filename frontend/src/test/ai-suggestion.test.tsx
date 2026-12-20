@@ -97,3 +97,64 @@ it("offers a retry when a pending suggestion disappears", async () => {
   expect(screen.getByRole("button", { name: "Suggest a fix" })).toBeTruthy();
   fetch.mockRestore();
 }, 5000);
+
+const withAi = (suggestion: object, settings: object | Response = { dailyLimit: null, autoMinRate: null, repoUrl: "https://github.com/acme/shop", repoBranch: "develop", sendSource: true }) =>
+  spyOn(globalThis as { fetch: (url: RequestInfo | URL) => Promise<Response> }, "fetch").mockImplementation(async (url) => {
+    if (String(url).endsWith("/api/ai")) return Response.json({ model: "model" });
+    if (String(url).endsWith("/ai-settings")) return settings instanceof Response ? settings : Response.json(settings);
+    return Response.json({ text: "Use a guard.", model: "model", createdAt: "", ...suggestion });
+  });
+
+it("lists referenced files as links, using the commit when present", async () => {
+  const fetch = withAi({ refs: [{ path: "webpack://shop/./src/cart.ts", from: 3, to: 9 }], commit: "0123abc" });
+  render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  const link = await screen.findByRole("link", { name: "src/cart.ts:3-9" });
+  expect(link.getAttribute("href")).toBe("https://github.com/acme/shop/blob/0123abc/src/cart.ts#L3-L9");
+  expect(link.getAttribute("rel")).toContain("noopener");
+  expect(screen.queryByText(/may differ from the failing revision/)).toBeNull();
+  fetch.mockRestore();
+});
+
+it("labels a branch link as possibly differing from the failing revision", async () => {
+  const fetch = withAi({ refs: [{ path: "src/cart.ts", from: 3, to: 9 }], commit: null });
+  render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  const link = await screen.findByRole("link", { name: "src/cart.ts:3-9" });
+  expect(link.getAttribute("href")).toBe("https://github.com/acme/shop/blob/develop/src/cart.ts#L3-L9");
+  expect(screen.getByText("on develop, may differ from the failing revision")).toBeTruthy();
+  fetch.mockRestore();
+});
+
+it("falls back to main when the app has a repo but no branch", async () => {
+  const fetch = withAi({ refs: [{ path: "a.ts", from: 1, to: 2 }], commit: null }, { dailyLimit: null, autoMinRate: null, repoUrl: "https://github.com/acme/shop", repoBranch: null, sendSource: true });
+  render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  expect((await screen.findByRole("link", { name: "a.ts:1-2" })).getAttribute("href")).toContain("/blob/main/a.ts");
+  fetch.mockRestore();
+});
+
+it("shows plain text items without a repo URL, and for a path that climbs out", async () => {
+  const fetch = withAi({ refs: [{ path: "src/cart.ts", from: 3, to: 9 }, { path: "../x.ts", from: 1, to: 2 }], commit: null }, { dailyLimit: null, autoMinRate: null, repoUrl: null, repoBranch: null, sendSource: true });
+  const { container } = render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  await screen.findByText("src/cart.ts:3-9");
+  expect(screen.getByText("../x.ts:1-2")).toBeTruthy();
+  expect(container.querySelector("a")).toBeNull();
+  fetch.mockRestore();
+});
+
+it("shows nothing when there are no refs and does not read the app settings", async () => {
+  const fetch = withAi({ refs: null, commit: null });
+  render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  await screen.findByText("Use a guard.");
+  expect(screen.queryByText("Code referenced")).toBeNull();
+  expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/ai-settings"))).toBe(false);
+  fetch.mockRestore();
+});
+
+it("still renders no model-written link or image next to the references", async () => {
+  const fetch = withAi({ text: "![x](https://evil.test/a.png) [y](https://evil.test)", refs: [{ path: "a.ts", from: 1, to: 2 }], commit: null });
+  const { container } = render(<AiSuggestion appId="app" issueId="issue" canWrite />);
+  await screen.findByRole("link", { name: "a.ts:1-2" });
+  expect(container.querySelector("img")).toBeNull();
+  expect(container.innerHTML).not.toContain("evil.test");
+  expect(container.querySelectorAll("a")).toHaveLength(1);
+  fetch.mockRestore();
+});

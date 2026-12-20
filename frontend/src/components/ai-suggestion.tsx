@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { Sparkles } from "lucide-react";
 import Markdown, { type Components } from "react-markdown";
 import { ApiError } from "@/lib/api";
-import { call, client } from "@/lib/client";
+import { abortable, call, client } from "@/lib/client";
+import { repoLink, repoPath } from "@/lib/repo-link";
+import { useResource } from "@/hooks/use-resource";
 import { useAiModel, useSuggestion } from "@/hooks/use-ai";
 import { Btn, Skeleton } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
@@ -28,6 +30,31 @@ const markdown: Components = {
   code: (props) => <code {...props} className="rounded bg-code px-1 py-0.5 font-mono text-[0.85em]" />,
   a: ({ children }) => <>{children}</>,
 };
+
+function CodeReferences({ appId, refs, commit }: { appId: string; refs: { path: string; from: number; to: number }[]; commit: string | null }) {
+  const settings = useResource(
+    (signal) => call(client.api.apps({ appId })["ai-settings"].get(abortable(signal))),
+    [appId],
+  ).data;
+  const branch = settings?.repoBranch ?? "main";
+  return (
+    <div className="space-y-1 text-sm">
+      <h4 className="text-xs font-semibold text-muted-foreground">Code referenced</h4>
+      <ul className="space-y-0.5">
+        {refs.map((ref) => {
+          const label = `${repoPath(ref.path) ?? ref.path}:${ref.from}-${ref.to}`;
+          const href = settings?.repoUrl ? repoLink(settings.repoUrl, commit ?? branch, ref.path, ref.from, ref.to) : null;
+          return (
+            <li key={label} className="break-all font-mono text-xs">
+              {href ? <a href={href} target="_blank" rel="noopener noreferrer" className="text-primary underline">{label}</a> : label}
+              {href && !commit && <span className="ml-2 font-sans text-muted-foreground">{`on ${branch}, may differ from the failing revision`}</span>}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
 
 function SuggestionCard({ appId, issueId, canWrite }: Props) {
   const { data, error, loading, notFound, reload } = useSuggestion(appId, issueId);
@@ -82,6 +109,7 @@ function SuggestionCard({ appId, issueId, canWrite }: Props) {
       ) : (
         <>
           {text && <div className="space-y-2 text-sm"><Markdown components={markdown} disallowedElements={["img"]} unwrapDisallowed>{text}</Markdown></div>}
+          {text && data?.refs && data.refs.length > 0 && <CodeReferences appId={appId} refs={data.refs} commit={data.commit} />}
           {failed && <p role="alert" className="text-sm text-destructive">The AI endpoint failed. Try again.</p>}
           {postError && <p role="alert" className="text-sm text-destructive">{postError}</p>}
           {limited && (

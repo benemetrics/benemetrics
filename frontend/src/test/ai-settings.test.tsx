@@ -49,6 +49,40 @@ it("loads the app's values, validates the rate, and saves both values together",
   fetch.mockRestore();
 });
 
+it("the AI tab shows Repository URL, Branch and the send-source switch, checked by default, and saves them", async () => {
+  const writes: unknown[] = [];
+  const fetch = mockFetch((path, init) => {
+    if (path === "/api/ai") return Response.json({ model: "model" });
+    if (init?.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      writes.push(body);
+      return Response.json(body);
+    }
+    return Response.json({ dailyLimit: 5, autoMinRate: null, ...source });
+  });
+  render(<AppAiSettings appId={appId} canWrite />);
+  const url = await screen.findByLabelText<HTMLInputElement>("Repository URL");
+  const branch = screen.getByLabelText<HTMLInputElement>("Branch");
+  const send = screen.getByLabelText<HTMLInputElement>("Send source code to the AI");
+  expect(send.checked).toBe(true);
+  fireEvent.change(url, { target: { value: "https://github.com/o/r/tree/main" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(writes).toEqual([]);
+  fireEvent.change(url, { target: { value: "https://github.com/acme/shop" } });
+  fireEvent.change(branch, { target: { value: "develop" } });
+  fireEvent.click(send);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(writes).toEqual([
+    { dailyLimit: 5, autoMinRate: null, repoUrl: "https://github.com/acme/shop", repoBranch: "develop", sendSource: false },
+  ]));
+  await screen.findByRole("button", { name: "Save" });
+  fireEvent.change(url, { target: { value: "" } });
+  fireEvent.change(branch, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(writes.at(-1)).toEqual({ dailyLimit: 5, autoMinRate: null, repoUrl: null, repoBranch: null, sendSource: false }));
+  fetch.mockRestore();
+});
+
 it("says AI is off until a connection is saved, and disables the inputs for a reader", async () => {
   const fetch = mockFetch((path) =>
     Response.json(path === "/api/ai" ? { model: null } : { dailyLimit: null, autoMinRate: null, ...source }),

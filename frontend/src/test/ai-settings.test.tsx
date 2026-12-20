@@ -88,6 +88,21 @@ it("shows the saved connection without its key, saves a changed model, and keeps
   fetch.mockRestore();
 });
 
+it("warns that a changed base URL drops the saved key, and only then", async () => {
+  const fetch = mockFetch(() => Response.json({ baseUrl: "https://ai.test/v1", model: "m", keyConfigured: true }));
+  render(<AiConnection />);
+  const url = await screen.findByLabelText("AI base URL");
+  const warning = /Changing the base URL removes the saved key/;
+  expect(screen.queryByText(warning)).toBeNull();
+  fireEvent.change(screen.getByLabelText("AI model"), { target: { value: "n" } });
+  expect(screen.queryByText(warning)).toBeNull();
+  fireEvent.change(url, { target: { value: "https://other.test/v1" } });
+  expect(screen.getByText(warning)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("AI API key"), { target: { value: "sk-new" } });
+  expect(screen.queryByText(warning)).toBeNull();
+  fetch.mockRestore();
+});
+
 it("starts empty, needs a URL and a model, and removes a saved connection", async () => {
   let saved = false;
   const calls: string[] = [];

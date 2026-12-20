@@ -39,6 +39,7 @@ function ConnectionForm({ initial }: { initial: Connection }) {
   const [apiKey, setApiKey] = useState("");
   const [busy, setBusy] = useState(false);
   const configured = saved.baseUrl !== "";
+  const dropsKey = saved.keyConfigured && !apiKey && baseUrl.trim() !== saved.baseUrl;
 
   async function save(event: FormEvent, clearKey = false) {
     event.preventDefault();
@@ -90,6 +91,11 @@ function ConnectionForm({ initial }: { initial: Connection }) {
           <input type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={saved.keyConfigured ? "Saved. Leave blank to keep it" : "Optional"} className={inputClass} />
         </label>
       </fieldset>
+      {dropsKey && (
+        <p role="status" className="text-xs text-warning">
+          Changing the base URL removes the saved key, so it is never sent to another host. Enter the key again to keep using one.
+        </p>
+      )}
       <div className="flex gap-2">
         <Btn variant="primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save AI connection"}</Btn>
         {saved.keyConfigured && <Btn type="button" onClick={(event) => void save(event, true)} disabled={busy}>Clear saved key</Btn>}

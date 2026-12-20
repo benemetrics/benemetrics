@@ -162,7 +162,7 @@ export const eventsDAO = {
              LEFT JOIN (SELECT appId, groupArray((bucket_start, count)) AS trend
                           FROM (SELECT appId,
                                        toString(toStartOfHour(receivedAt)) AS bucket_start,
-                                       uniqExact(id) AS count
+                                       uniq(id) AS count
                                   FROM ${events.qualifiedName}
                                  WHERE projectId = {projectId:String}
                            AND appId IN {appIds:Array(String)}

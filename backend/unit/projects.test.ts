@@ -236,8 +236,14 @@ describe("project routes", () => {
     expect(await (await read([projectId])).json()).toEqual(releases);
     expect(appReleases).toHaveBeenCalledWith(projectId, [projectId]);
     const other = "0190f5a0-0000-7000-8000-000000000002";
+    const cached = spyOn(cache, "cached");
+    cached.mockClear();
     await read([projectId, other]);
-    expect(appReleases).toHaveBeenLastCalledWith(projectId, [projectId, other]);
+    expect(cached.mock.calls.map(([root]) => root).filter((root) => root.startsWith("releases:"))).toEqual([
+      `releases:${projectId}:${projectId}`,
+      `releases:${projectId}:${other}`,
+    ]);
+    expect(appReleases).toHaveBeenCalledWith(projectId, [other]);
     appReleases.mockClear();
     for (const ids of [[], ["x"], Array.from({ length: 201 }, () => other)])
       expect((await read(ids)).status).toBe(400);

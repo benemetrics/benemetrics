@@ -14,7 +14,7 @@ import { summarizeReleases } from "../../domain/releases";
 import { replayObjectPrefix } from "../../domain/ingest";
 import { objectStore } from "../../object-store";
 import { checkLogRegex } from "shared/log-pipeline";
-import { forget, keys } from "../../cache";
+import { cached, forget, keys } from "../../cache";
 import { isMutation } from "../../auth";
 import {
   displayName,
@@ -104,9 +104,11 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
         : null,
     };
   }, { query: cursorQuery })
-  .get("/releases/totals", ({ app }) => releaseEventsDAO.totals(app.projectId, app.id))
-  .get("/crash-free", ({ app }) =>
-    releaseEventsDAO.crashFree(app.projectId, app.id),
+  .get("/releases/totals", async ({ app }) =>
+    (await cached(keys.releases(app.projectId, app.id), { totals: () => releaseEventsDAO.totals(app.projectId, app.id) })).totals,
+  )
+  .get("/crash-free", async ({ app }) =>
+    (await cached(keys.releases(app.projectId, app.id), { crashFree: () => releaseEventsDAO.crashFree(app.projectId, app.id) })).crashFree,
   )
   .onBeforeHandle(({ keyed }) => {
     if (keyed) return status(403, { error: "Forbidden" });

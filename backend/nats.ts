@@ -18,6 +18,11 @@ import { Bucket } from "./nats-bucket";
 export { MAX_DELIVERIES, STREAMS, TOPICS } from "./topics";
 export { STREAM_CONSUMERS as CONSUMERS };
 
+const backlogMb = Number(env.INGEST_BACKLOG_MB || 1024);
+if (!(backlogMb >= 1)) throw new Error(`INGEST_BACKLOG_MB must be a number of at least 1, got "${env.INGEST_BACKLOG_MB}"`);
+const packBytes = Math.floor(Math.min(1_048_576, (backlogMb * 1_048_576) / 500));
+const maxAckPending = Math.round((backlogMb * 1_048_576) / packBytes);
+
 // `waitOnFirstConnect` never gives up, so the attempts are counted here.
 const attempts = Number(env.INIT_RETRY_ATTEMPTS) || 5;
 const delayMs = Number(env.INIT_RETRY_DELAY_MS) || 1000;
@@ -162,6 +167,7 @@ const consumerConfigs: Array<{
   name: string;
   subject: string;
   maxDeliver?: number;
+  maxAckPending?: number;
 }> = [
   {
     stream: STREAMS.CONSUMERS,
@@ -183,15 +189,17 @@ const consumerConfigs: Array<{
       stream: STREAMS.CONSUMERS,
       name: spec.consumer,
       subject: spec.subject,
+      maxAckPending,
     }),
   ),
 ];
-for (const { stream, name, subject, maxDeliver } of consumerConfigs) {
+for (const { stream, name, subject, maxDeliver, maxAckPending } of consumerConfigs) {
   const config = {
     durable_name: name,
     filter_subject: subject,
     ack_policy: AckPolicy.Explicit,
     ...(maxDeliver !== undefined ? { max_deliver: maxDeliver } : {}),
+    ...(maxAckPending !== undefined ? { max_ack_pending: maxAckPending } : {}),
   };
   try {
     await manager.consumers.add(stream, config);
@@ -210,9 +218,9 @@ for (const { stream, name, subject, maxDeliver } of consumerConfigs) {
   }
 }
 
-export const events = new Bucket((subject, payload) => natsStream.publish(subject, payload), () => nats.info?.max_payload ?? 1_048_576);
+export const events = new Bucket((subject, payload) => natsStream.publish(subject, payload), () => nats.info?.max_payload ?? 1_048_576, packBytes);
 
-export const metrics = new Bucket((subject, payload) => natsStream.publish(subject, payload), () => nats.info?.max_payload ?? 1_048_576);
+export const metrics = new Bucket((subject, payload) => natsStream.publish(subject, payload), () => nats.info?.max_payload ?? 1_048_576, packBytes);
 
 /**
  * Closes the shared connection and stops the batch timers. The test preload

@@ -1,0 +1,5 @@
+<clickhouse>
+    <metric_log>
+        <settings>max_buckets_in_map = 16</settings>
+    </metric_log>
+</clickhouse>

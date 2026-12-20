@@ -177,7 +177,7 @@ describe("sourcesFromMap", () => {
         exception: { values: [{ stacktrace: { frames: [{ filename: "app.js", lineno: 1, colno: 1 }] } }] },
       };
       await symbolicateFrames(app.id, payload);
-      const [key] = Object.keys(sourcesFromMap(map)!);
+      const key = Object.keys(sourcesFromMap(map)!)[0]!;
       expect(payload.exception.values[0]!.stacktrace.frames[0]!.filename).toBe(key);
     }
   });

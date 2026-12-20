@@ -15,6 +15,6 @@ external="$(helm template test "$chart" "${args[@]}" --set dependencies.clickhou
 if grep -q 'benemetrics.xml' <<<"$external"; then exit 1; fi
 
 for pod in templates/backend-deployment.yaml templates/consumer-deployment.yaml; do
-  grep -A1 'name: INGEST_THROUGHPUT' <<<"$(helm template test "$chart" "${args[@]}" --show-only "$pod")" | grep -q 'value: "low"'
-  grep -A1 'name: INGEST_THROUGHPUT' <<<"$(helm template test "$chart" "${args[@]}" --set config.ingestThroughput=high --show-only "$pod")" | grep -q 'value: "high"'
+  grep -A1 'name: INGEST_BACKLOG_MB' <<<"$(helm template test "$chart" "${args[@]}" --show-only "$pod")" | grep -q 'value: "1024"'
+  grep -A1 'name: INGEST_BACKLOG_MB' <<<"$(helm template test "$chart" "${args[@]}" --set config.ingestBacklogMb=32 --show-only "$pod")" | grep -q 'value: "32"'
 done

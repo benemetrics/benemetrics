@@ -167,8 +167,8 @@ spec:
               value: {{ .Values.config.initRetryAttempts | quote }}
             - name: INIT_RETRY_DELAY_MS
               value: {{ .Values.config.initRetryDelayMs | quote }}
-            - name: INGEST_THROUGHPUT
-              value: {{ .Values.config.ingestThroughput | quote }}
+            - name: INGEST_BACKLOG_MB
+              value: {{ .Values.config.ingestBacklogMb | quote }}
             - name: OIDC_ISSUER
               value: {{ required "oidc.issuer is required: only OIDC authentication is supported" .Values.oidc.issuer | quote }}
             - name: OIDC_CLIENT_ID

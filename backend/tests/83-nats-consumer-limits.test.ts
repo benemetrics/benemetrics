@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 
-async function run(throughput?: string) {
+async function run(backlogMb?: string) {
   const child = Bun.spawn(["bun", "backend/tests/support/nats-consumer-limits.ts"], {
-    env: { ...process.env, INGEST_THROUGHPUT: throughput },
+    env: { ...process.env, INGEST_BACKLOG_MB: backlogMb },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -21,17 +21,18 @@ const every = (limit: number) => ({
   "clickhouse-flag-metrics": limit,
 });
 
-test("the ClickHouse consumers allow 1000 unacknowledged messages at high throughput and 500 otherwise", async () => {
-  const high = await run("high");
-  expect(high.code).toBe(0);
-  expect(JSON.parse(high.stdout.trim().split("\n").at(-1)!)).toEqual(every(1000));
-  const low = await run();
-  expect(low.code).toBe(0);
-  expect(JSON.parse(low.stdout.trim().split("\n").at(-1)!)).toEqual(every(500));
-}, 30000);
+test("the ClickHouse consumers get as many unacknowledged messages as the backlog budget holds, 1024 MB by default", async () => {
+  for (const [budget, messages] of [[undefined, 1024], ["32", 500], ["4096", 4096]] as const) {
+    const result = await run(budget);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout.trim().split("\n").at(-1)!)).toEqual(every(messages));
+  }
+}, 60000);
 
-test("an unknown INGEST_THROUGHPUT stops the boot instead of being ignored", async () => {
-  const bad = await run("turbo");
-  expect(bad.code).not.toBe(0);
-  expect(bad.stderr).toContain("INGEST_THROUGHPUT");
-}, 30000);
+test("an INGEST_BACKLOG_MB that is not a positive number stops the boot instead of being ignored", async () => {
+  for (const budget of ["abc", "0", "-5"]) {
+    const result = await run(budget);
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("INGEST_BACKLOG_MB");
+  }
+}, 60000);

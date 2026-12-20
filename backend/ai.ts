@@ -17,13 +17,13 @@ export async function complete(
       },
       body: JSON.stringify({
         model: connection.model,
-        max_tokens: 2000,
+        max_tokens: 8000,
         messages: [
           { role: "system", content: system },
           { role: "user", content: user },
         ],
       }),
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(150_000),
     },
   ).catch((cause: unknown) => {
     throw new AiError(

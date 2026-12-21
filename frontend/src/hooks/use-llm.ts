@@ -10,6 +10,7 @@ export interface LlmFilters {
   status?: string;
   userId?: string;
   feature?: string;
+  source?: string;
   release?: string;
   environment?: string;
   score?: string;
@@ -17,7 +18,7 @@ export interface LlmFilters {
   reviewed?: "true" | "false";
 }
 
-export type LlmGroup = "none" | "model" | "user" | "feature" | "release" | "environment";
+export type LlmGroup = "none" | "model" | "user" | "feature" | "source" | "release" | "environment";
 
 type Calls = ReturnType<typeof client.api.apps>["llm"]["calls"]["get"];
 export type LlmCall = Data<Calls>["data"][number];

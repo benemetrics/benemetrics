@@ -1,6 +1,9 @@
 import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
 import { aiConnectionDAO } from "db/dao/ai/connection";
+import { appDAO } from "db/dao/apps";
+import { trackingDsn } from "../../ai-tracking";
+import { cached, keys } from "../../cache";
 
 const connectionSchema = arktype({
   baseUrl: "string",
@@ -23,6 +26,13 @@ export const aiConnectionRoutes = new Elysia({ prefix: "/settings/ai" })
     },
     { body: connectionSchema },
   )
+  .get("/tracking", async () => {
+    const dsn = trackingDsn();
+    const { app } = dsn
+      ? await cached(keys.apps.byPublicKey(dsn.key), { app: () => appDAO.findByPublicKey(dsn.key) })
+      : { app: undefined };
+    return app ? { projectId: app.projectId, appId: app.id } : status(404, "");
+  })
   .delete("/", async () => {
     await aiConnectionDAO.delete();
   });

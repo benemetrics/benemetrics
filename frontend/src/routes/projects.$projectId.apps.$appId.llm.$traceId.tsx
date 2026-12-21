@@ -34,6 +34,7 @@ function Step({
             <>
               <span>
                 {compact(call.inputTokens)} in · {compact(call.outputTokens)} out
+                {call.reasoningTokens > 0 && ` (${compact(call.reasoningTokens)} reasoning)`}
               </span>
               <span>{formatCost(call.costUsd)}</span>
             </>
@@ -41,10 +42,13 @@ function Step({
           <span>{formatMs(call.latencyMs)}</span>
         </span>
       </div>
-      {(call.errorType || Object.keys(call.flags).length > 0 || call.scores.length > 0) && (
+      {(call.errorType || call.finishReason || Object.keys(call.flags).length > 0 || call.scores.length > 0) && (
         <div className="mt-2 flex flex-wrap gap-2">
           <ScorePills scores={call.scores} />
           {call.errorType && <Pill tone="destructive">{call.errorType}</Pill>}
+          {call.finishReason && (
+            <Pill tone={call.finishReason === "length" ? "destructive" : "muted"}>{call.finishReason}</Pill>
+          )}
           {Object.entries(call.flags).map(([flag, variant]) => (
             <Pill key={flag} tone="primary">
               {flag}={variant}

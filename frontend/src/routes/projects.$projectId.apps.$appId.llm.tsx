@@ -22,6 +22,7 @@ const groups = {
   model: "model",
   user: "userId",
   feature: "feature",
+  source: "source",
   release: "release",
   environment: "environment",
 } as const;

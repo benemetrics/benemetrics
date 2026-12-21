@@ -125,10 +125,9 @@ describe("issueSuggestionDAO.find", () => {
     const issue = await issueOf(app.id);
     expect(await issueSuggestionDAO.find(issue.id, app.id)).toBeUndefined();
     await claim(issue.id, app.id);
-    expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({
-      text: null,
-      model: null,
-    });
+    const found = await issueSuggestionDAO.find(issue.id, app.id);
+    expect(found).toMatchObject({ text: null, model: null });
+    expect((await suggestJobs(issue.id))[0]!.id).toBe(found!.generationId);
     expect(await issueSuggestionDAO.find(issue.id, other.id)).toBeUndefined();
   });
 });

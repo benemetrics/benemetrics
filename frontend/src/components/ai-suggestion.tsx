@@ -7,7 +7,8 @@ import { repoLink, repoPath } from "@/lib/repo-link";
 import { DiffBlock, diffFile } from "@/components/diff-block";
 import { useResource } from "@/hooks/use-resource";
 import { useLive } from "@/hooks/use-live";
-import { useAiModel, useSuggestion } from "@/hooks/use-ai";
+import { useAiModel, useAiTracking, useSuggestion } from "@/hooks/use-ai";
+import { Link } from "@/components/app-link";
 import { Btn, Skeleton } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
 
@@ -17,6 +18,7 @@ interface Props {
   appId: string;
   issueId: string;
   canWrite: boolean;
+  isAdmin?: boolean;
   repo?: Repo;
 }
 
@@ -56,7 +58,20 @@ function Answer({ text, refs, commit, repo }: { text: string; refs: Ref[]; commi
   return <div className="space-y-2 text-sm"><Markdown components={components} disallowedElements={["img"]} unwrapDisallowed>{text}</Markdown></div>;
 }
 
-function SuggestionCard({ appId, issueId, canWrite, repo }: Props) {
+function CallLink({ generationId }: { generationId: string }) {
+  const { data } = useAiTracking();
+  return data ? (
+    <Link
+      to="/projects/$projectId/apps/$appId/llm/$traceId"
+      params={{ projectId: data.projectId, appId: data.appId, traceId: generationId.replaceAll("-", "") }}
+      className="font-mono text-[11px] text-muted-foreground underline hover:text-foreground"
+    >
+      View call
+    </Link>
+  ) : null;
+}
+
+function SuggestionCard({ appId, issueId, canWrite, isAdmin, repo }: Props) {
   const { data, error, loading, notFound, reload } = useSuggestion(appId, issueId);
   const [submitting, setSubmitting] = useState(false);
   const [accepted, setAccepted] = useState(false);
@@ -106,7 +121,12 @@ function SuggestionCard({ appId, issueId, canWrite, repo }: Props) {
           <Sparkles aria-hidden className={cn("h-4 w-4 text-[oklch(0.66_0.22_300)]", busy && "ai-twinkle")} />
           <span className="ai-text">AI fix suggestion</span>
         </h3>
-        {text && <span className="break-all font-mono text-[11px] text-muted-foreground">{data?.model}</span>}
+        {text && (
+          <span className="flex items-baseline gap-3">
+            {isAdmin && data?.generationId && <CallLink generationId={data.generationId} />}
+            <span className="break-all font-mono text-[11px] text-muted-foreground">{data?.model}</span>
+          </span>
+        )}
       </div>
       {error ? (
         <div className="space-y-2">

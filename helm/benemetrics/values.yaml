@@ -31,7 +31,7 @@ oidc:
 # docs/features/self-tracking.md). `dsn` is the DSN of a backend app, for the
 # API and the consumer; `frontendDsn` the DSN of a frontend app, rendered into
 # the pages the API serves; `aiDsn` the DSN of an ai app, for the consumer, which
-# sends a trace of every AI fix suggestion call (see docs/features/llm-observability.md).
+# sends a trace of every AI fix suggestion call, and the API, which links to it (see docs/features/llm-observability.md).
 # Empty: nothing is sent.
 selfTracking:
   dsn: ""

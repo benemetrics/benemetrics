@@ -89,6 +89,13 @@ describe("AI fix suggestions in the LLM pages", () => {
     ).json()) as { data: { key: string; calls: number; reasoningTokens: number }[] };
     expect(usage.data).toMatchObject([{ key: "E2E App", calls: 1, reasoningTokens: 5 }]);
 
+    const tracking = await admin("/api/settings/ai/tracking");
+    expect(await tracking.json()).toEqual({ projectId: server.projectId, appId: aiApp.id });
+    const suggestion = (await (await admin(`/api/apps/${server.appId}/issues/${issueId}/suggestion`)).json()) as {
+      generationId: string;
+    };
+    expect(suggestion.generationId.replaceAll("-", "")).toBe(call!.traceId);
+
     const trace = (await (await admin(`/api/apps/${aiApp.id}/llm/traces/${call!.traceId}`)).json()) as {
       data: { input: string; output: string }[];
     };

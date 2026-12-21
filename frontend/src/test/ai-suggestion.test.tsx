@@ -282,3 +282,52 @@ it("does not open the stream once the suggestion is final", async () => {
   expect(fetch.mock.calls.some(([url]) => String(url).includes("/suggestion/stream"))).toBe(false);
   fetch.mockRestore();
 });
+
+const generationId = "0197d2a4-5b1e-7c3a-8f21-9a6b3c4d5e6f";
+
+const withRouter = async (isAdmin: boolean) => {
+  const { createMemoryRouter, RouterProvider } = await import("react-router-dom");
+  const router = createMemoryRouter([{ path: "/", element: <AiSuggestion appId="app" issueId="issue" canWrite isAdmin={isAdmin} /> }]);
+  return render(<RouterProvider router={router} />);
+};
+
+it("links an admin to the call the suggestion made, in the AI app that tracks them", async () => {
+  const paths: string[] = [];
+  const fetch = spyOn(globalThis as { fetch: (url: RequestInfo | URL) => Promise<Response> }, "fetch").mockImplementation(async (url) => {
+    paths.push(String(url));
+    if (String(url).endsWith("/api/ai")) return Response.json({ model: "model" });
+    if (String(url).endsWith("/api/settings/ai/tracking")) return Response.json({ projectId: "p1", appId: "a1" });
+    return Response.json({ text: "add a check", model: "model", createdAt: "", generationId });
+  });
+  await withRouter(true);
+  const link = await screen.findByRole("link", { name: "View call" });
+  expect(link.getAttribute("href")).toBe("/projects/p1/apps/a1/llm/0197d2a45b1e7c3a8f219a6b3c4d5e6f");
+  fetch.mockRestore();
+});
+
+it("shows no call link, and never asks where calls are tracked, to a member", async () => {
+  const paths: string[] = [];
+  const fetch = spyOn(globalThis as { fetch: (url: RequestInfo | URL) => Promise<Response> }, "fetch").mockImplementation(async (url) => {
+    paths.push(String(url));
+    if (String(url).endsWith("/api/ai")) return Response.json({ model: "model" });
+    return Response.json({ text: "add a check", model: "model", createdAt: "", generationId });
+  });
+  await withRouter(false);
+  await screen.findByText("add a check");
+  expect(screen.queryByRole("link", { name: "View call" })).toBeNull();
+  expect(paths.some((path) => path.includes("/tracking"))).toBe(false);
+  fetch.mockRestore();
+});
+
+it("shows no call link to an admin when no AI app tracks the calls", async () => {
+  const fetch = spyOn(globalThis as { fetch: (url: RequestInfo | URL) => Promise<Response> }, "fetch").mockImplementation(async (url) => {
+    if (String(url).endsWith("/api/ai")) return Response.json({ model: "model" });
+    if (String(url).endsWith("/api/settings/ai/tracking")) return new Response(null, { status: 404 });
+    return Response.json({ text: "add a check", model: "model", createdAt: "", generationId });
+  });
+  await withRouter(true);
+  await screen.findByText("add a check");
+  await Bun.sleep(50);
+  expect(screen.queryByRole("link", { name: "View call" })).toBeNull();
+  fetch.mockRestore();
+});

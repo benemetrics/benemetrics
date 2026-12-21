@@ -22,7 +22,9 @@ attribute names are read (`gen_ai.provider.name` / `gen_ai.system`,
 | -------------- | ------------------------------------------------------------------------------- |
 | `kind`         | `execute_tool` → `tool`; `invoke_agent`, `create_agent`, `invoke_workflow` → `agent`; any other operation name or a request model → `generation`. Other spans are not stored as calls. |
 | `model`        | `gen_ai.response.model`, else `gen_ai.request.model`                            |
-| tokens         | input, output, and `cache_read` as cached tokens                                |
+| tokens         | input, output, `cache_read` as cached tokens, and `gen_ai.usage.reasoning.output_tokens` as reasoning tokens (already counted in output) |
+| `finishReason` | the first of `gen_ai.response.finish_reasons`                                   |
+| `source`       | `benemetrics.source`, else resource `service.name`: which app or service made the call |
 | `userId`       | `user.id`, else `enduser.id`                                                    |
 | `sessionId`    | `gen_ai.conversation.id`, else `session.id`                                     |
 | `feature`      | `benemetrics.feature`, else `gen_ai.workflow.name`, else `gen_ai.agent.name`    |
@@ -175,8 +177,8 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
 
 | Route                              | Returns                                                                      |
 | ---------------------------------- | ---------------------------------------------------------------------------- |
-| `GET /llm/calls`                   | `{data, nextCursor}`: calls without content, newest first, filterable by model, user, feature, release, environment, kind, status and time |
-| `GET /llm/usage`                   | `{data}`: calls, tokens in/out/cached, cost and latency, grouped by `none`, `model`, `user`, `feature`, `release` or `environment` |
+| `GET /llm/calls`                   | `{data, nextCursor}`: calls without content, newest first, filterable by model, user, feature, source, release, environment, kind, status and time |
+| `GET /llm/usage`                   | `{data}`: calls, tokens in/out/cached/reasoning, cost and latency, grouped by `none`, `model`, `user`, `feature`, `source`, `release` or `environment` |
 | `GET /llm/traces/:traceId`         | `{data}`: the first 200 calls of one trace with content; 404 when empty      |
 | `GET /llm/inbox`                   | `{data, nextCursor}`: calls with `reasons`, from `from`, `to`, `lowScore`    |
 | `GET /llm/flags/:flagKey/arms`     | `{data}`: per arm calls, traces, errors, tokens, cost, p95, scores            |

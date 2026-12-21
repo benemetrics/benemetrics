@@ -6,6 +6,10 @@ export function useAiModel() {
   return useResource((signal) => call(client.api.ai.get(abortable(signal))), []);
 }
 
+export function useAiTracking() {
+  return useResource((signal) => call(client.api.settings.ai.tracking.get(abortable(signal))), []);
+}
+
 export function useSuggestion(appId: string, issueId: string) {
   const suggestion = useResource(
     (signal) => call(client.api.apps({ appId }).issues({ id: issueId }).suggestion.get(abortable(signal))),

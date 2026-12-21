@@ -190,6 +190,10 @@ spec:
             - name: SENTRY_DSN
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.selfTracking.aiDsn }}
+            - name: SENTRY_DSN_AI
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.selfTracking.frontendDsn }}
             - name: SENTRY_DSN_FRONTEND
               value: {{ . | quote }}

@@ -38,6 +38,7 @@ export const issueSuggestionDAO = {
         error: issueSuggestions.error,
         failed: issueSuggestions.failed,
         createdAt: issueSuggestions.createdAt,
+        generationId: issueSuggestions.generationId,
       })
       .from(issueSuggestions)
       .innerJoin(issues, eq(issues.id, issueSuggestions.issueId))

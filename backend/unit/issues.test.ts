@@ -594,7 +594,7 @@ describe("issue suggestion routes", () => {
 
   it("reads a pending suggestion with read access", async () => {
     reach(false);
-    const row = { text: null, model: null, refs: null, commit: null, error: null, failed: false, createdAt: receivedAt };
+    const row = { text: null, model: null, refs: null, commit: null, error: null, failed: false, createdAt: receivedAt, generationId: "g" };
     const find = spyOn(issueSuggestionDAO, "find").mockResolvedValue(row);
     const response = await call("GET", path);
     expect(response.status).toBe(200);

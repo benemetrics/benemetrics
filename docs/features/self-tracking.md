@@ -15,14 +15,14 @@ DSNs in the environment. A third, an `ai` app, receives the AI calls (see
 | --------------------- | ------------------------ | ---------------------------------------------------- |
 | `SENTRY_DSN`          | The API and the consumer | Backend errors, and traces of UI-facing `/api` calls |
 | `SENTRY_DSN_FRONTEND` | The API, at page request | The browser's errors and traces                      |
-| `SENTRY_DSN_AI`       | The consumer             | One trace per AI fix suggestion call                 |
+| `SENTRY_DSN_AI`       | The API and the consumer | One trace per AI fix suggestion call (consumer); the app the issue card links to (API) |
 
 The API renders `SENTRY_DSN_FRONTEND` into the page as a `<meta data-oidc>`
 tag, like the OIDC settings, so one image serves any deployment. The browser
 initialises `@sentry/react` only when the tag is present. The server render
 never initialises it. Helm sets them with `selfTracking.dsn` and
 `selfTracking.frontendDsn` and `selfTracking.aiDsn` (the consumer receives the DSN
-and the AI one; the API, the DSN and the frontend one); Docker
+and the AI one; the API receives all three); Docker
 Compose reads the same variable names.
 
 The frontend app's allowed origins must include the UI's own origin, or the
@@ -82,7 +82,16 @@ provider's reason when the call fails. The feature is `issue-suggestion`, the se
 sessions of an AI app group the calls of one issue), and the span also carries
 the source app (`benemetrics.app.id`), the issue (`benemetrics.issue.id`) and
 the attempt number. The trace id is the suggestion job's id, so the attempts of
-one generation share a trace. The
+one generation share a trace. The `source` of the call is the app's name, and
+the user is the person who clicked **Suggest a fix** or **Regenerate**, or
+`sweeper` when the alert sweeper queued it. The span also carries the reasoning
+tokens and the finish reason the provider reports (`length` means the answer
+was cut off).
+
+Administrators see **View call** on an issue's AI card, which opens the call in
+the AI app. The API finds that app from the same DSN
+(`GET /api/settings/ai/tracking`, admins only; 404 when no AI app tracks the
+calls). The
 app's own content mode decides what is stored (see
 [LLM observability](llm-observability.md#prompt-content)): with the default
 `off`, the prompt and the answer are dropped at ingest. The call is sent after

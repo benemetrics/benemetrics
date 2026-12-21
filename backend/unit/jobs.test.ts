@@ -178,7 +178,7 @@ describe("issue suggest job", () => {
     },
   ]);
   beforeEach(() => {
-    spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, refs: null, commit: null, error: null, failed: false, createdAt: "" });
+    spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, refs: null, commit: null, error: null, failed: false, createdAt: "", generationId: "" });
     spyOn(appAiSettingsDAO, "find").mockResolvedValue({ dailyLimit: null, autoMinRate: null, sendSource: true });
   });
   const load = () => {
@@ -260,7 +260,7 @@ describe("issue suggest job", () => {
 
   it("does nothing for a row that already failed", async () => {
     load();
-    spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, refs: null, commit: null, error: "x", failed: true, createdAt: "" });
+    spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, refs: null, commit: null, error: "x", failed: true, createdAt: "", generationId: "" });
     const complete = spyOn(ai, "complete");
     await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
     expect(complete).not.toHaveBeenCalled();
@@ -321,7 +321,7 @@ describe("issue suggest job with source code", () => {
       },
     ]);
   const arrange = (release = "1.2.3", sendSource = true) => {
-    spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, refs: null, commit: null, error: null, failed: false, createdAt: "" });
+    spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, refs: null, commit: null, error: null, failed: false, createdAt: "", generationId: "" });
     spyOn(appAiSettingsDAO, "find").mockResolvedValue({ dailyLimit: null, autoMinRate: null, sendSource });
     spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
     spyOn(appDAO, "findById").mockResolvedValue({ name: "shop" } as never);

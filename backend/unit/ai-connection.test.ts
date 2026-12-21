@@ -1,5 +1,6 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { aiConnectionDAO } from "db/dao/ai/connection";
+import { appDAO } from "db/dao/apps";
 import { call, signIn } from "./helpers";
 
 const path = "/api/settings/ai";
@@ -69,5 +70,29 @@ describe("AI connection routes", () => {
       expect((await call(method, path, method === "PUT" ? { baseUrl: "https://a.test", model: "m" } : undefined)).status).toBe(403);
     expect(set).not.toHaveBeenCalled();
     expect(find).not.toHaveBeenCalled();
+  });
+});
+
+describe("AI tracking route", () => {
+  afterEach(() => {
+    delete process.env.SENTRY_DSN_AI;
+  });
+
+  it("names the app the AI DSN sends its calls to", async () => {
+    admin();
+    process.env.SENTRY_DSN_AI = `http://${"a".repeat(32)}@bm.test/1`;
+    const find = spyOn(appDAO, "findByPublicKey").mockResolvedValue({ id: "app-1", projectId: "project-1" } as never);
+    expect(await (await call("GET", `${path}/tracking`)).json()).toEqual({ projectId: "project-1", appId: "app-1" });
+    expect(find).toHaveBeenCalledWith("a".repeat(32));
+  });
+
+  it("answers 404 without an AI DSN, with one that names no app, and 403 to a member", async () => {
+    admin();
+    expect((await call("GET", `${path}/tracking`)).status).toBe(404);
+    process.env.SENTRY_DSN_AI = `http://${"a".repeat(32)}@bm.test/1`;
+    spyOn(appDAO, "findByPublicKey").mockResolvedValue(undefined);
+    expect((await call("GET", `${path}/tracking`)).status).toBe(404);
+    signIn();
+    expect((await call("GET", `${path}/tracking`)).status).toBe(403);
   });
 });

@@ -30,21 +30,21 @@ const messages = (...entries: [string, string][]) =>
     })),
   );
 
-export function trackCompletion(call: TrackedCompletion) {
+export function trackingDsn() {
   const dsn = process.env.SENTRY_DSN_AI;
+  if (!dsn) return null;
+  const url = URL.parse(dsn);
+  const projectId = url?.pathname.slice(1);
+  if (!url || !url.username || !projectId) {
+    console.error("[ai-tracking] SENTRY_DSN_AI is not a DSN");
+    return null;
+  }
+  return { origin: url.origin, projectId, key: url.username };
+}
+
+export function trackCompletion(call: TrackedCompletion) {
+  const dsn = trackingDsn();
   if (!dsn) return;
-  let url: URL;
-  try {
-    url = new URL(dsn);
-  } catch {
-    console.error("[ai-tracking] SENTRY_DSN_AI is not a DSN");
-    return;
-  }
-  const projectId = url.pathname.slice(1);
-  if (!url.username || !projectId) {
-    console.error("[ai-tracking] SENTRY_DSN_AI is not a DSN");
-    return;
-  }
 
   const attribute = (key: string, value: string | number) => ({
     key,
@@ -116,7 +116,7 @@ export function trackCompletion(call: TrackedCompletion) {
   };
 
   fetch(
-    `${url.origin}/api/${projectId}/otlp/v1/traces?sentry_key=${url.username}`,
+    `${dsn.origin}/api/${dsn.projectId}/otlp/v1/traces?sentry_key=${dsn.key}`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },

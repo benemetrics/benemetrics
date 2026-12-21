@@ -1,0 +1,102 @@
+export type TrackedCompletion = {
+  baseUrl: string;
+  model: string;
+  responseModel?: string;
+  system: string;
+  user: string;
+  output?: string;
+  usage?: { input: number; output: number };
+  error?: string;
+  startedMs: number;
+  endedMs: number;
+};
+
+const messages = (...entries: [string, string][]) =>
+  JSON.stringify(
+    entries.map(([role, content]) => ({
+      role,
+      parts: [{ type: "text", content }],
+    })),
+  );
+
+export function trackCompletion(call: TrackedCompletion) {
+  const dsn = process.env.SENTRY_DSN_AI;
+  if (!dsn) return;
+  let url: URL;
+  try {
+    url = new URL(dsn);
+  } catch {
+    console.error("[ai-tracking] SENTRY_DSN_AI is not a DSN");
+    return;
+  }
+  const projectId = url.pathname.slice(1);
+  if (!url.username || !projectId) {
+    console.error("[ai-tracking] SENTRY_DSN_AI is not a DSN");
+    return;
+  }
+
+  const attribute = (key: string, value: string | number) => ({
+    key,
+    value:
+      typeof value === "number"
+        ? { intValue: String(value) }
+        : { stringValue: value },
+  });
+  const attributes = [
+    attribute("gen_ai.operation.name", "chat"),
+    attribute("gen_ai.provider.name", URL.parse(call.baseUrl)?.hostname ?? ""),
+    attribute("gen_ai.request.model", call.model),
+    attribute("benemetrics.feature", "issue-suggestion"),
+    attribute("gen_ai.input.messages", messages(["system", call.system], ["user", call.user])),
+    ...(call.responseModel ? [attribute("gen_ai.response.model", call.responseModel)] : []),
+    ...(call.usage
+      ? [
+          attribute("gen_ai.usage.input_tokens", call.usage.input),
+          attribute("gen_ai.usage.output_tokens", call.usage.output),
+        ]
+      : []),
+    ...(call.output === undefined
+      ? []
+      : [attribute("gen_ai.output.messages", messages(["assistant", call.output]))]),
+    ...(call.error ? [attribute("error.type", "AiError")] : []),
+  ];
+
+  const body = {
+    resourceSpans: [
+      {
+        resource: { attributes: [attribute("service.name", "benemetrics")] },
+        scopeSpans: [
+          {
+            spans: [
+              {
+                traceId: crypto.randomUUID().replaceAll("-", ""),
+                spanId: crypto.randomUUID().replaceAll("-", "").slice(0, 16),
+                name: `chat ${call.model}`,
+                kind: 3,
+                startTimeUnixNano: String(BigInt(call.startedMs) * 1_000_000n),
+                endTimeUnixNano: String(BigInt(call.endedMs) * 1_000_000n),
+                attributes,
+                ...(call.error && { status: { code: 2, message: call.error } }),
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  fetch(
+    `${url.origin}/api/${projectId}/otlp/v1/traces?sentry_key=${url.username}`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(5_000),
+    },
+  ).then(
+    (response) => {
+      if (!response.ok) console.error(`[ai-tracking] the AI app answered ${response.status}`);
+    },
+    (error: unknown) => console.error("[ai-tracking]", error),
+  );
+}

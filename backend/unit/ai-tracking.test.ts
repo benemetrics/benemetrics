@@ -1,0 +1,185 @@
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { AiError, complete } from "../ai";
+
+const connection = { baseUrl: "https://ai.test/v1", model: "m", apiKey: null };
+
+type Span = {
+  traceId: string;
+  spanId: string;
+  name: string;
+  startTimeUnixNano: string;
+  endTimeUnixNano: string;
+  status?: { code: number; message?: string };
+  attributes: { key: string; value: Record<string, string> }[];
+};
+
+function provider(reply: () => Response) {
+  const sent: { url: string; init: RequestInit }[] = [];
+  const fetched = spyOn(globalThis, "fetch").mockImplementation((async (
+    url: string,
+    init: RequestInit,
+  ) => {
+    if (!url.includes("/otlp/v1/traces")) return reply();
+    sent.push({ url, init });
+    return new Response("{}");
+  }) as never);
+  const span = () => {
+    const body = JSON.parse(sent[0]!.init.body as string);
+    return body.resourceSpans[0].scopeSpans[0].spans[0] as Span;
+  };
+  const attributes = () =>
+    Object.fromEntries(
+      span().attributes.map(({ key, value }) => [key, Object.values(value)[0]]),
+    );
+  return { fetched, sent, span, attributes };
+}
+
+const ok = (body: unknown) => () => new Response(JSON.stringify(body));
+
+describe("completion tracking", () => {
+  beforeEach(() => {
+    process.env.SENTRY_DSN_AI = "http://abc@bm.test:8080/7";
+  });
+  afterEach(() => {
+    delete process.env.SENTRY_DSN_AI;
+  });
+
+  it("sends one gen_ai span to the AI app the DSN names, with the model, tokens and messages", async () => {
+    const { sent, span, attributes } = provider(
+      ok({
+        model: "m-2026",
+        usage: { prompt_tokens: 120, completion_tokens: 30 },
+        choices: [{ message: { content: "fix it" } }],
+      }),
+    );
+    await complete(connection, "be brief", "boom");
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.url).toBe(
+      "http://bm.test:8080/api/7/otlp/v1/traces?sentry_key=abc",
+    );
+    expect(sent[0]!.init.method).toBe("POST");
+    expect(new Headers(sent[0]!.init.headers).get("content-type")).toBe(
+      "application/json",
+    );
+    expect(span().traceId).toMatch(/^[0-9a-f]{32}$/);
+    expect(span().spanId).toMatch(/^[0-9a-f]{16}$/);
+    expect(
+      BigInt(span().endTimeUnixNano) >= BigInt(span().startTimeUnixNano),
+    ).toBe(true);
+    expect(attributes()).toMatchObject({
+      "gen_ai.operation.name": "chat",
+      "gen_ai.provider.name": "ai.test",
+      "gen_ai.request.model": "m",
+      "gen_ai.response.model": "m-2026",
+      "gen_ai.usage.input_tokens": "120",
+      "gen_ai.usage.output_tokens": "30",
+      "benemetrics.feature": "issue-suggestion",
+    });
+    expect(JSON.parse(attributes()["gen_ai.input.messages"]!)).toEqual([
+      { role: "system", parts: [{ type: "text", content: "be brief" }] },
+      { role: "user", parts: [{ type: "text", content: "boom" }] },
+    ]);
+    expect(JSON.parse(attributes()["gen_ai.output.messages"]!)).toEqual([
+      { role: "assistant", parts: [{ type: "text", content: "fix it" }] },
+    ]);
+    expect(span().status).toBeUndefined();
+  });
+
+  it("marks a failed call as an error with the provider's reason", async () => {
+    const { span, attributes } = provider(
+      () =>
+        new Response(JSON.stringify({ error: { message: "unknown model" } }), {
+          status: 400,
+        }),
+    );
+    await expect(complete(connection, "s", "u")).rejects.toThrow("unknown model");
+
+    expect(span().status).toEqual({
+      code: 2,
+      message: "The AI endpoint answered 400: unknown model",
+    });
+    expect(attributes()["error.type"]).toBe("AiError");
+    expect(attributes()["gen_ai.output.messages"]).toBeUndefined();
+  });
+
+  it("reads the tokens of a streamed answer when the provider reports them", async () => {
+    const chunks = [
+      { choices: [{ delta: { content: "fix" } }] },
+      { choices: [{ delta: { content: " it" }, finish_reason: "stop" }] },
+      { choices: [], usage: { prompt_tokens: 9, completion_tokens: 2 } },
+    ]
+      .map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`)
+      .join("");
+    const { attributes } = provider(
+      () =>
+        new Response(`${chunks}data: [DONE]\n\n`, {
+          headers: { "content-type": "text/event-stream" },
+        }),
+    );
+    expect(await complete(connection, "s", "u", () => {})).toBe("fix it");
+
+    expect(attributes()["gen_ai.usage.input_tokens"]).toBe("9");
+    expect(attributes()["gen_ai.usage.output_tokens"]).toBe("2");
+    expect(JSON.parse(attributes()["gen_ai.output.messages"]!)).toEqual([
+      { role: "assistant", parts: [{ type: "text", content: "fix it" }] },
+    ]);
+  });
+
+  it("reports an unusable base URL as the AI error it is", async () => {
+    const { sent } = provider(ok({}));
+    await expect(
+      complete({ ...connection, baseUrl: "not a url" }, "s", "u"),
+    ).rejects.toBeInstanceOf(AiError);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("asks a streaming provider for its token usage only while tracking", async () => {
+    const stream = () =>
+      new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\n', {
+        headers: { "content-type": "text/event-stream" },
+      });
+    const { fetched } = provider(stream);
+    const requested = () =>
+      JSON.parse(fetched.mock.calls[0]![1]?.body as string);
+    await complete(connection, "s", "u", () => {});
+    expect(requested().stream_options).toEqual({ include_usage: true });
+
+    delete process.env.SENTRY_DSN_AI;
+    fetched.mockClear();
+    await complete(connection, "s", "u", () => {});
+    expect(requested().stream_options).toBeUndefined();
+  });
+
+  it("logs an AI app that refuses the trace", async () => {
+    const { fetched } = provider(ok({ choices: [{ message: { content: "ok" } }] }));
+    fetched.mockImplementation((async (url: string) =>
+      url.includes("/otlp/v1/traces")
+        ? new Response("{}", { status: 401 })
+        : ok({ choices: [{ message: { content: "ok" } }] })()) as never);
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    await complete(connection, "s", "u");
+    await Bun.sleep(0);
+    expect(logged.mock.calls.flat().join(" ")).toContain("401");
+  });
+
+  it("sends nothing without a DSN", async () => {
+    delete process.env.SENTRY_DSN_AI;
+    const { sent } = provider(ok({ choices: [{ message: { content: "ok" } }] }));
+    await complete(connection, "s", "u");
+    expect(sent).toHaveLength(0);
+  });
+
+  it("still answers when the AI app cannot be reached, or the DSN is malformed", async () => {
+    const reply = ok({ choices: [{ message: { content: "ok" } }] });
+    const { fetched } = provider(reply);
+    fetched.mockImplementation((async (url: string) => {
+      if (!url.includes("/otlp/v1/traces")) return reply();
+      throw new Error("down");
+    }) as never);
+    expect(await complete(connection, "s", "u")).toBe("ok");
+
+    process.env.SENTRY_DSN_AI = "not a dsn";
+    expect(await complete(connection, "s", "u")).toBe("ok");
+  });
+});

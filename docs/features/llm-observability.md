@@ -33,6 +33,10 @@ attribute names are read (`gen_ai.provider.name` / `gen_ai.system`,
 The same spans still become transactions, so errors, traces and the usual
 performance metrics keep working; the call row is an extra projection.
 
+Benemetrics sends its own AI fix suggestion calls to an AI app this way, when
+`SENTRY_DSN_AI` is set ([Self-tracking](self-tracking.md#ai-calls)); it is the
+quickest way to see real data in these pages.
+
 ## Prompt content
 
 `aiConfig.contentMode` decides what is stored in `input` and `output`:

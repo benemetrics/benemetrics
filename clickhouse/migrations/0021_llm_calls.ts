@@ -5,7 +5,7 @@ import type { ClickHouseMigration } from "./types";
 import { readEventsInterval } from "./ttl";
 
 export const migration: ClickHouseMigration = {
-  name: "0019_llm_calls",
+  name: "0021_llm_calls",
   statements: async (db) => {
     const interval = await readEventsInterval(db);
     const ttl = interval ? ttlExpression(interval.amount, interval.unit) : null;

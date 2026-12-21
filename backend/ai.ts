@@ -1,3 +1,5 @@
+import { trackCompletion } from "./ai-tracking";
+
 export class AiError extends Error {}
 
 export async function complete(
@@ -13,6 +15,14 @@ export async function complete(
     timer = setTimeout(() => controller.abort(), onDelta ? 60_000 : 150_000);
   };
   arm();
+  const startedMs = Date.now();
+  let usage: { input: number; output: number } | undefined;
+  let responseModel: string | undefined;
+  const seen = (body: { model?: unknown; usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } } | null) => {
+    if (typeof body?.model === "string") responseModel = body.model;
+    if (typeof body?.usage?.prompt_tokens === "number" && typeof body.usage.completion_tokens === "number")
+      usage = { input: body.usage.prompt_tokens, output: body.usage.completion_tokens };
+  };
   try {
     const response = await fetch(
       `${connection.baseUrl.replace(/\/+$/, "")}/chat/completions`,
@@ -27,6 +37,7 @@ export async function complete(
         body: JSON.stringify({
           model: connection.model,
           ...(onDelta && { stream: true }),
+          ...(onDelta && process.env.SENTRY_DSN_AI && { stream_options: { include_usage: true } }),
           messages: [
             { role: "system", content: system },
             { role: "user", content: user },
@@ -56,12 +67,13 @@ export async function complete(
       const handle = (line: string) => {
         const payload = line.startsWith("data:") ? line.slice(5).trim() : "";
         if (!payload || payload === "[DONE]") return;
-        let chunk: { error?: { message?: unknown }; choices?: { delta?: { content?: unknown }; finish_reason?: unknown }[] };
+        let chunk: { model?: unknown; usage?: { prompt_tokens?: unknown; completion_tokens?: unknown }; error?: { message?: unknown }; choices?: { delta?: { content?: unknown }; finish_reason?: unknown }[] };
         try {
           chunk = JSON.parse(payload);
         } catch {
           return;
         }
+        seen(chunk);
         if (chunk.error)
           throw new AiError(`The AI endpoint failed: ${String(chunk.error.message ?? chunk.error).slice(0, 200)}`);
         const choice = chunk.choices?.[0];
@@ -90,8 +102,11 @@ export async function complete(
       content = answer;
     } else {
       const body = (await response.json().catch(() => null)) as {
+        model?: unknown;
+        usage?: { prompt_tokens?: unknown; completion_tokens?: unknown };
         choices?: { finish_reason?: unknown; message?: { content?: unknown } }[];
       } | null;
+      seen(body);
       content = body?.choices?.[0]?.message?.content;
       finish = body?.choices?.[0]?.finish_reason;
       if (onDelta && typeof content === "string" && content.trim() !== "") onDelta(content);
@@ -102,7 +117,22 @@ export async function complete(
           ? "The AI endpoint ran out of tokens before answering"
           : "The AI endpoint answered without a message",
       );
-    return content.trim();
+    const output = content.trim();
+    trackCompletion({ baseUrl: connection.baseUrl, model: connection.model, responseModel, system, user, output, usage, startedMs, endedMs: Date.now() });
+    return output;
+  } catch (error) {
+    trackCompletion({
+      baseUrl: connection.baseUrl,
+      model: connection.model,
+      responseModel,
+      system,
+      user,
+      usage,
+      error: error instanceof Error ? error.message : String(error),
+      startedMs,
+      endedMs: Date.now(),
+    });
+    throw error;
   } finally {
     clearTimeout(timer!);
   }

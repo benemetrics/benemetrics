@@ -26,3 +26,8 @@ if grep -q 'name: SENTRY_DSN_FRONTEND' <<<"$consumer"; then fail 'The consumer r
 
 only_backend="$(helm template test "$chart" "${base[@]}" --set selfTracking.dsn=http://key@backend.example.com/1 --show-only templates/backend-deployment.yaml)"
 if grep -q 'name: SENTRY_DSN_FRONTEND' <<<"$only_backend"; then fail 'An unset frontend DSN must not be rendered'; fi
+
+ai=(--set selfTracking.aiDsn=http://key@backend.example.com/3)
+if helm template test "$chart" "${base[@]}" --show-only templates/consumer-deployment.yaml | grep -q 'name: SENTRY_DSN_AI'; then fail 'The consumer must not track AI calls unless an AI DSN is set'; fi
+helm template test "$chart" "${base[@]}" "${ai[@]}" --show-only templates/consumer-deployment.yaml | grep -A1 'name: SENTRY_DSN_AI$' | grep -q 'value: "http://key@backend.example.com/3"' || fail 'The consumer must receive SENTRY_DSN_AI'
+if helm template test "$chart" "${base[@]}" "${ai[@]}" --show-only templates/backend-deployment.yaml | grep -q 'name: SENTRY_DSN_AI'; then fail 'The API runs no jobs: it must not receive SENTRY_DSN_AI'; fi

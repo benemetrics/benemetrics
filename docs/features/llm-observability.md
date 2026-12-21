@@ -129,20 +129,9 @@ wins, whoever sent it. The table
 Reads show scores beside their calls: `GET /llm/calls` and the trace carry a
 `scores` list per call, and `/llm/calls` filters by `score` (a name),
 `maxScore` (with `score`: a value at or below it) and `reviewed`
-(`true`: has a `human` score).
-
-## Inbox
-
-`GET /llm/inbox` lists model calls (generations) in a window that need a look,
-newest first, with the `reasons` each one is listed for:
-
-- `error`: the call failed.
-- `low_score`: any numeric score at or below `lowScore` (default 0, which is a
-  thumbs down or `false`; the page has a field for it, since a 5-star scale
-  needs 2).
-- `cost`: the call cost more than 3 times the average priced call of the
-  window, read when the page loads (so a long inbox can shift a little between
-pages). Unpriced calls never qualify.
+(`true`: has a `human` score). `sort=cost` returns the costliest priced
+calls of the window instead, most expensive first, with no next page (`limit`
+caps it); it takes no cursor.
 
 ## Review
 
@@ -207,7 +196,6 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
 | `GET /llm/calls`                   | `{data, nextCursor}`: calls without content, newest first, filterable by model, user, feature, source, release, environment, kind, status and time |
 | `GET /llm/usage`                   | `{data}`: calls, tokens in/out/cached/reasoning, cost and latency, grouped by `none`, `model`, `user`, `feature`, `source`, `release`, `environment`, `hour` or `day` (time groups answer oldest bucket last, at most 200) |
 | `GET /llm/traces/:traceId`         | `{data}`: the first 200 calls of one trace with content; 404 when empty      |
-| `GET /llm/inbox`                   | `{data, nextCursor}`: calls with `reasons`, from `from`, `to`, `lowScore`    |
 | `GET /llm/flags/:flagKey/arms`     | `{data}`: per arm calls, traces, errors, tokens, cost, p95, scores            |
 | `GET /llm/scores/usage`            | `{data}`: `{key, name, scores, numeric, mean}` per group and score name      |
 | `POST /llm/scores`                 | A human score (write access); no body in the answer                          |
@@ -220,12 +208,11 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
   metrics and latency, then the LLM part: calls, cost and tokens for the
   window, a chart of the cost per hour (windows up to 7 days) or per day (30
   days), with an empty bar where nothing was called, a usage table grouped by one dimension (clicking a row filters the
-  list), the calls list and the score trends. Latency and error totals are not
+  list), the most expensive calls, the calls list and the score trends. Latency and error totals are not
   repeated there. Where there are no calls or no scores yet, it shows the
   exporter snippet and the score request.
 - **LLM trace**: the steps of one trace as a tree with tokens, cost, latency,
   flags and errors, and the content when it is stored.
-- **LLM inbox**: the calls that failed, scored low or cost a lot.
 - **LLM review**: the human labelling queue.
 - **Settings** (admins): for an AI app, also the content mode and the
   redactions.

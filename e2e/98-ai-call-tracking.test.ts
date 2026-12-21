@@ -100,8 +100,9 @@ describe("AI fix suggestions in the LLM pages", () => {
       expect(series.data[0]!.calls).toBe(1);
     }
 
-    const inbox = await admin(`/api/apps/${aiApp.id}/llm/inbox?from=2020-01-01T00:00:00.000Z`);
-    expect(inbox.status).toBe(200);
+    const costly = await admin(`/api/apps/${aiApp.id}/llm/calls?from=2020-01-01T00:00:00.000Z&sort=cost`);
+    expect(costly.status).toBe(200);
+    expect(await costly.json()).toEqual({ data: [], nextCursor: null });
 
     const tracking = await admin("/api/settings/ai/tracking");
     expect(await tracking.json()).toEqual({ projectId: server.projectId, appId: aiApp.id });

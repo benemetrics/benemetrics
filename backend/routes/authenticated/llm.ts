@@ -55,7 +55,7 @@ export const llmRoutes = new Elysia<"/llm", AppScoped>({ prefix: "/llm" })
     "/calls",
     async ({
       app,
-      query: { cursor, limit, maxScore, reviewed, ...filter },
+      query: { cursor, limit, maxScore, reviewed, sort, ...filter },
     }) => {
       const after = cursor ? await readCursor(cursor) : undefined;
       if (after === null) return status(400, { error: "Invalid call cursor" });
@@ -66,6 +66,7 @@ export const llmRoutes = new Elysia<"/llm", AppScoped>({ prefix: "/llm" })
         ...filter,
         ...(maxScore === undefined ? {} : { maxScore }),
         ...(reviewed === undefined ? {} : { reviewed: reviewed === "true" }),
+        ...(sort ? { sort } : {}),
         limit: requested,
         ...(after ? { cursor: after } : {}),
       });
@@ -73,13 +74,15 @@ export const llmRoutes = new Elysia<"/llm", AppScoped>({ prefix: "/llm" })
       const last = data.at(-1);
       return {
         data,
-        nextCursor: rows.length > requested && last ? writeCursor(last) : null,
+        nextCursor:
+          !sort && rows.length > requested && last ? writeCursor(last) : null,
       };
     },
     {
       query: arktype({
         ...filters,
         ...pageQuery,
+        "sort?": "'cost'",
         "kind?": "string",
         "score?": "string",
         "maxScore?": "string.numeric.parse",
@@ -87,40 +90,11 @@ export const llmRoutes = new Elysia<"/llm", AppScoped>({ prefix: "/llm" })
       }).narrow(
         (query, ctx) =>
           pageLimit(query, ctx) &&
+          (!query.sort || !query.cursor || ctx.mustBe("sent without a sort")) &&
           (query.maxScore === undefined ||
             query.score !== undefined ||
             ctx.mustBe("sent with a score name")),
       ),
-    },
-  )
-  .get(
-    "/inbox",
-    async ({ app, query: { cursor, limit, lowScore, ...window } }) => {
-      const after = cursor ? await readCursor(cursor) : undefined;
-      if (after === null) return status(400, { error: "Invalid call cursor" });
-      const requested = limit ?? 20;
-      const rows = await llmCallsDAO.inbox({
-        projectId: app.projectId,
-        appId: app.id,
-        ...window,
-        lowScore: lowScore ?? 0,
-        ...(limit === undefined ? {} : { limit }),
-        ...(after ? { cursor: after } : {}),
-      });
-      const data = rows.slice(0, requested);
-      const last = data.at(-1);
-      return {
-        data,
-        nextCursor: rows.length > requested && last ? writeCursor(last) : null,
-      };
-    },
-    {
-      query: arktype({
-        from: "string.date.iso",
-        "to?": "string.date.iso",
-        "lowScore?": "string.numeric.parse",
-        ...pageQuery,
-      }).narrow(pageLimit),
     },
   )
   .post(

@@ -136,33 +136,23 @@ describe("LLM score route", () => {
   });
 });
 
-const inboxRow = (n: number) => row(n) as unknown as object;
-
-describe("LLM inbox route", () => {
-  it("reads the calls worth a look, with the reasons, and pages like the calls", async () => {
+describe("LLM calls by cost", () => {
+  it("lists the costliest calls with no next page, and takes no cursor", async () => {
     reach();
-    const inbox = spyOn(llmCallsDAO, "inbox").mockResolvedValue([
-      { ...inboxRow(3), reasons: ["error"] },
-      { ...inboxRow(2), reasons: ["cost"] },
-    ] as never);
-    const page = (await (await read(`inbox?from=${from}&limit=1`)).json()) as {
-      data: unknown[];
-      nextCursor: string;
-    };
-    expect(page.data).toEqual([{ ...inboxRow(3), reasons: ["error"] }]);
-    expect(inbox.mock.calls[0]![0]).toEqual({
-      projectId,
-      appId,
-      from,
-      lowScore: 0,
-      limit: 1,
-    });
-    await read(`inbox?from=${from}&lowScore=2&cursor=${page.nextCursor}`);
-    expect(inbox.mock.calls[1]![0]).toMatchObject({
-      lowScore: 2,
-      cursor: { timestamp: "2026-12-09T00:03:00.000Z", id: "s3" },
-    });
-    expect((await read("inbox")).status).toBe(400);
+    const list = spyOn(llmCallsDAO, "list").mockResolvedValue([
+      row(3),
+      row(2),
+    ]);
+    const page = (await (
+      await read(`calls?from=${from}&sort=cost&limit=1`)
+    ).json()) as { data: unknown[]; nextCursor: string | null };
+    expect(page.data).toEqual([row(3)]);
+    expect(page.nextCursor).toBeNull();
+    expect(list.mock.calls[0]![0]).toMatchObject({ sort: "cost", limit: 1 });
+    const cursor = Buffer.from('{"timestamp":"2026-12-09T00:02:00.000Z","id":"s2"}').toString("base64url");
+    for (const query of [`sort=cost&cursor=${cursor}`, "sort=newest"])
+      expect((await read(`calls?from=${from}&${query}`)).status).toBe(400);
+    expect(list).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -7,10 +7,21 @@ const { createMemoryRouter, Outlet, RouterProvider } = await import("react-route
 const { LlmOverview } = await import("@/components/llm-overview");
 
 const groups: string[] = [];
+const costly = {
+  traceId: "t1", spanId: "s1", parentSpanId: "", kind: "generation", name: "chat gpt-4o", model: "gpt-4o",
+  provider: "openai", inputTokens: 1000, outputTokens: 200, cachedTokens: 0, reasoningTokens: 0, costUsd: 4.5,
+  latencyMs: 1500, status: "ok", errorType: "", userId: "", sessionId: "", release: "", environment: "",
+  feature: "", source: "", finishReason: "", flags: {}, startedAt: new Date().toISOString(), scores: [],
+};
+const sorts: (string | null)[] = [];
 globalThis.fetch = (async (input: Request | string) => {
   const url = new URL(typeof input === "string" ? input : input.url, "http://localhost");
   const groupBy = url.searchParams.get("groupBy");
   if (url.pathname.endsWith("/usage")) groups.push(groupBy ?? "");
+  if (url.pathname.endsWith("/calls")) {
+    sorts.push(url.searchParams.get("sort"));
+    return Response.json({ data: url.searchParams.get("sort") === "cost" ? [costly] : [], nextCursor: null });
+  }
   const now = new Date();
   const key =
     groupBy === "hour"
@@ -73,4 +84,27 @@ it("charts the cost per hour for a short window and per day for 30 days", async 
   fireEvent.change(screen.getByLabelText("Time window"), { target: { value: "30d" } });
   expect(await screen.findByText("Cost per day")).toBeTruthy();
   await waitFor(() => expect(groups).toContain("day"));
+});
+
+it("lists the costliest calls of the window under the chart, each linking to its trace", async () => {
+  const app = { id: "a1", name: "agent", platform: "ai", publicKey: "pk_test" };
+  render(
+    <RouterProvider
+      router={createMemoryRouter(
+        [
+          {
+            path: "/",
+            element: <Outlet context={{ app, updateApp: () => undefined, canWrite: true, crashFree: null }} />,
+            children: [{ index: true, element: <LlmOverview /> }],
+          },
+        ],
+        { initialEntries: ["/"] },
+      )}
+    />,
+  );
+  expect(await screen.findByText("Most expensive calls")).toBeTruthy();
+  const row = await screen.findByText("chat gpt-4o");
+  expect(row.closest("a")?.getAttribute("href")).toContain("/llm/t1");
+  expect(screen.getByText("$4.50")).toBeTruthy();
+  expect(sorts).toContain("cost");
 });

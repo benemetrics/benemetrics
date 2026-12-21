@@ -12,6 +12,7 @@ import {
   useLlmCalls,
   useLlmUsage,
   useScoreTrends,
+  type LlmCall,
   type LlmFilters,
   type LlmGroup,
   type ScoreGroup,
@@ -30,8 +31,29 @@ const groups = {
 
 const select = "rounded-md border bg-background px-2 py-1.5 text-sm";
 
-export function LlmOverview() {
+function CallRow({ call }: { call: LlmCall }) {
   const params = useParams();
+  return (
+    <Link
+      to="/projects/$projectId/apps/$appId/llm/$traceId"
+      params={{ ...params, traceId: call.traceId }}
+      className="panel flex flex-wrap items-center gap-x-4 gap-y-1 p-3 text-sm hover:border-primary/40"
+    >
+      <Pill tone={call.status === "error" ? "destructive" : "muted"}>{call.kind}</Pill>
+      <span className="min-w-0 break-all font-mono">{call.name}</span>
+      <span className="text-muted-foreground">{call.model}</span>
+      <ScorePills scores={call.scores} />
+      <span className="ml-auto flex items-center gap-4 text-xs text-muted-foreground">
+        <span>{compact(call.inputTokens + call.outputTokens)} tok</span>
+        <span>{formatCost(call.costUsd)}</span>
+        <span>{formatMs(call.latencyMs)}</span>
+        <span>{timeAgoReal(call.startedAt)}</span>
+      </span>
+    </Link>
+  );
+}
+
+export function LlmOverview() {
   const { app } = useOutletContext<AppOutlet>();
   const [window, setWindow] = useState<keyof typeof windows>("24h");
   const [from, setFrom] = useState(() => new Date(Date.now() - windows["24h"]).toISOString());
@@ -42,6 +64,7 @@ export function LlmOverview() {
   const totals = useLlmUsage(app.id, filters, "none");
   const usage = useLlmUsage(app.id, { from }, groupBy);
   const calls = useLlmCalls(app.id, filters);
+  const costly = useLlmCalls(app.id, { ...filters, sort: "cost", limit: 5 });
   const [trendBy, setTrendBy] = useState<Exclude<ScoreGroup, "none">>("release");
   const trends = useScoreTrends(app.id, from, trendBy);
   const total = totals.data?.[0];
@@ -121,6 +144,25 @@ export function LlmOverview() {
                 className="min-w-px flex-1 rounded-t-sm bg-primary/80 hover:bg-primary"
                 style={{ height: `${Math.max((bucket.costUsd / peak) * 100, bucket.costUsd > 0 ? 2 : 0)}%` }}
               />
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="min-w-0 space-y-3">
+        <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Most expensive calls</h2>
+        {costly.error ? (
+          <p role="alert" className="panel p-4 text-sm text-destructive">
+            {costly.error}
+          </p>
+        ) : costly.loading || !costly.data ? (
+          <Skeleton className="h-16 w-full" />
+        ) : costly.data.length === 0 ? (
+          <p className="panel p-6 text-center font-mono text-sm text-muted-foreground">No priced calls in this window.</p>
+        ) : (
+          <div className="space-y-2">
+            {costly.data.map((call) => (
+              <CallRow key={`${call.traceId}-${call.spanId}`} call={call} />
             ))}
           </div>
         )}
@@ -259,23 +301,7 @@ export function LlmOverview() {
         ) : (
           <div className="space-y-2">
             {calls.data.map((call) => (
-              <Link
-                key={`${call.traceId}-${call.spanId}`}
-                to="/projects/$projectId/apps/$appId/llm/$traceId"
-                params={{ ...params, traceId: call.traceId }}
-                className="panel flex flex-wrap items-center gap-x-4 gap-y-1 p-3 text-sm hover:border-primary/40"
-              >
-                <Pill tone={call.status === "error" ? "destructive" : "muted"}>{call.kind}</Pill>
-                <span className="min-w-0 break-all font-mono">{call.name}</span>
-                <span className="text-muted-foreground">{call.model}</span>
-                <ScorePills scores={call.scores} />
-                <span className="ml-auto flex items-center gap-4 text-xs text-muted-foreground">
-                  <span>{compact(call.inputTokens + call.outputTokens)} tok</span>
-                  <span>{formatCost(call.costUsd)}</span>
-                  <span>{formatMs(call.latencyMs)}</span>
-                  <span>{timeAgoReal(call.startedAt)}</span>
-                </span>
-              </Link>
+              <CallRow key={`${call.traceId}-${call.spanId}`} call={call} />
             ))}
             {calls.moreError && (
               <p role="alert" className="text-sm text-destructive">

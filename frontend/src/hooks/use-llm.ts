@@ -16,6 +16,8 @@ export interface LlmFilters {
   score?: string;
   maxScore?: number;
   reviewed?: "true" | "false";
+  sort?: "cost";
+  limit?: number;
 }
 
 export type LlmGroup = "none" | "model" | "user" | "feature" | "source" | "release" | "environment" | "hour" | "day";
@@ -23,7 +25,6 @@ export type LlmGroup = "none" | "model" | "user" | "feature" | "source" | "relea
 type Calls = ReturnType<typeof client.api.apps>["llm"]["calls"]["get"];
 export type LlmCall = Data<Calls>["data"][number];
 export type LlmUsage = Data<ReturnType<typeof client.api.apps>["llm"]["usage"]["get"]>["data"][number];
-export type LlmInboxCall = Data<ReturnType<typeof client.api.apps>["llm"]["inbox"]["get"]>["data"][number];
 export type LlmScore = LlmCall["scores"][number];
 export type ScoreGroup = "none" | "model" | "feature" | "release" | "day";
 export type ScoreTrend = Data<
@@ -100,17 +101,6 @@ export function useLlmCalls(appId: string, filters: LlmFilters) {
           .llm.calls.get({ query: { ...queryOf(filters), ...(cursor && { cursor }) }, ...abortable(signal) }),
       ),
     "Failed to load LLM calls.",
-  );
-}
-
-export function useLlmInbox(appId: string, from: string, lowScore: number) {
-  return useCallPages<LlmInboxCall>(
-    JSON.stringify([appId, from, lowScore]),
-    (cursor, signal) =>
-      call(
-        client.api.apps({ appId }).llm.inbox.get({ query: { from, lowScore, ...(cursor && { cursor }) }, ...abortable(signal) }),
-      ),
-    "Failed to load the inbox.",
   );
 }
 

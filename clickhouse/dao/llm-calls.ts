@@ -38,10 +38,6 @@ export type LlmCallDetailRow = Omit<
   "projectId" | "appId" | "receivedAt"
 > & { scores: LlmScore[] };
 
-export type LlmInboxReason = "error" | "low_score" | "cost";
-
-export type LlmInboxRow = LlmCallListRow & { reasons: LlmInboxReason[] };
-
 export type LlmScoreGroup = "none" | "model" | "feature" | "release" | "day";
 
 type ScoreTuple = [string, string, number | null, string, string];
@@ -63,6 +59,7 @@ export const llmCallsDAO = {
       score?: string;
       maxScore?: number;
       reviewed?: boolean;
+      sort?: "cost";
       limit?: number;
       cursor?: { timestamp: string; id: string };
     },
@@ -112,6 +109,7 @@ export const llmCallsDAO = {
         : raw(
             `${options.reviewed ? "" : "NOT "}has(arrayMap(x -> x.2, scores), 'human')`,
           ),
+      options.sort === "cost" ? raw(`costUsd IS NOT NULL`) : undefined,
       options.cursor && descKeyset("startedAt", "spanId", options.cursor),
     ]);
     const rows = await chQuery<
@@ -146,7 +144,7 @@ export const llmCallsDAO = {
               GROUP BY traceId, spanId
            ) AS scored ON traceId = scoredTrace AND spanId = scoredSpan
            ${filters.sql}
-          ORDER BY startedAt DESC, spanId DESC
+          ORDER BY ${options.sort === "cost" ? "costUsd DESC, spanId DESC" : "startedAt DESC, spanId DESC"}
           LIMIT {limit:UInt32}`,
         mergeParams([filters.params, { limit: limit + 1 }]),
       ),
@@ -295,98 +293,6 @@ export const llmCallsDAO = {
           ORDER BY startedAt ASC, spanId ASC
           LIMIT 200`,
         { projectId, appId, traceId },
-      ),
-    );
-    return rows.map((row) => ({
-      ...row,
-      inputTokens: Number(row.inputTokens),
-      outputTokens: Number(row.outputTokens),
-      cachedTokens: Number(row.cachedTokens),
-      reasoningTokens: Number(row.reasoningTokens),
-      startedAt: toIsoTimestamp(row.startedAt),
-      scores: row.scores.map(([name, source, value, label, comment]) => ({
-        name,
-        source,
-        value: value === null ? null : Number(value),
-        label,
-        comment,
-      })),
-    }));
-  },
-
-  async inbox(options: {
-    projectId: string;
-    appId: string;
-    from: string;
-    to?: string;
-    lowScore: number;
-    limit?: number;
-    cursor?: { timestamp: string; id: string };
-  }): Promise<LlmInboxRow[]> {
-    const limit = chLimit(options.limit);
-    const window = [
-      raw(`projectId = {projectId:String}`, { projectId: options.projectId }),
-      raw(`appId = {appId:String}`, { appId: options.appId }),
-      raw(`kind = 'generation'`),
-      raw(`startedAt >= parseDateTime64BestEffort({from:String}, 3)`, {
-        from: options.from,
-      }),
-      options.to
-        ? raw(`startedAt <= parseDateTime64BestEffort({to:String}, 3)`, {
-            to: options.to,
-          })
-        : undefined,
-    ];
-    const meanWindow = where(window);
-    const filters = where([
-      ...window,
-      raw(`notEmpty(reasons)`),
-      options.cursor && descKeyset("startedAt", "spanId", options.cursor),
-    ]);
-    const rows = await chQuery<
-      Omit<
-        LlmInboxRow,
-        "inputTokens" | "outputTokens" | "cachedTokens" | "reasoningTokens" | "scores"
-      > & {
-        inputTokens: string | number;
-        outputTokens: string | number;
-        cachedTokens: string | number;
-        reasoningTokens: string | number;
-        scores: ScoreTuple[];
-      }
-    >(
-      raw(
-        `WITH (SELECT avg(costUsd) FROM ${llmCalls.qualifiedName} FINAL ${meanWindow.sql}) AS meanCost
-         SELECT traceId, spanId, parentSpanId, kind, name, model, provider,
-                inputTokens, outputTokens, cachedTokens, reasoningTokens, costUsd, latencyMs,
-                status, errorType, userId, sessionId, release, environment,
-                feature, source, finishReason, flags, startedAt, scores,
-                arrayFilter(reason -> reason != '', [
-                  if(status = 'error', 'error', ''),
-                  if(arrayExists(x -> ifNull(x.3 <= {lowScore:Float64}, 0), scores), 'low_score', ''),
-                  if(ifNull(costUsd > 3 * meanCost, 0), 'cost', '')
-                ]) AS reasons
-           FROM ${llmCalls.qualifiedName} FINAL
-           LEFT JOIN (
-             SELECT traceId AS scoredTrace, spanId AS scoredSpan,
-                    groupArray(tuple(name, source, value, label, comment)) AS scores
-               FROM ${llmScores.qualifiedName} FINAL
-              WHERE projectId = {projectId:String} AND appId = {appId:String}
-                  AND traceId IN (
-                    SELECT traceId FROM ${llmCalls.qualifiedName}
-                     WHERE projectId = {projectId:String} AND appId = {appId:String}
-                       AND startedAt >= parseDateTime64BestEffort({from:String}, 3)
-                       ${options.to ? "AND startedAt <= parseDateTime64BestEffort({to:String}, 3)" : ""}
-                  )
-              GROUP BY traceId, spanId
-           ) AS scored ON traceId = scoredTrace AND spanId = scoredSpan
-           ${filters.sql}
-          ORDER BY startedAt DESC, spanId DESC
-          LIMIT {limit:UInt32}`,
-        mergeParams([
-          filters.params,
-          { lowScore: options.lowScore, limit: limit + 1 },
-        ]),
       ),
     );
     return rows.map((row) => ({

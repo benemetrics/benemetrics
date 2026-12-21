@@ -158,3 +158,29 @@ it("starts empty, needs a URL and a model, and removes a saved connection", asyn
   await waitFor(() => expect(calls).toContain("DELETE"));
   again.mockRestore();
 });
+
+it("fills the base URL and offers the models of a provider picked from the list, and keeps a custom URL custom", async () => {
+  const writes: unknown[] = [];
+  const fetch = mockFetch((_, init) => {
+    if (init?.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      writes.push(body);
+      return Response.json({ ...body, keyConfigured: false });
+    }
+    return Response.json({ baseUrl: "", model: "", keyConfigured: false });
+  });
+  render(<AiConnection />);
+  const provider = await screen.findByLabelText<HTMLSelectElement>("AI provider");
+  expect(provider.value).toBe("");
+  fireEvent.change(provider, { target: { value: "https://api.openai.com/v1" } });
+  expect(screen.getByLabelText<HTMLInputElement>("AI base URL").value).toBe("https://api.openai.com/v1");
+  const models = [...document.querySelectorAll("datalist option")].map((option) => option.getAttribute("value"));
+  expect(models).toContain("gpt-4o");
+  fireEvent.change(screen.getByLabelText("AI model"), { target: { value: "gpt-4o" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save AI connection" }));
+  await waitFor(() => expect(writes).toEqual([{ baseUrl: "https://api.openai.com/v1", model: "gpt-4o" }]));
+  fireEvent.change(screen.getByLabelText("AI base URL"), { target: { value: "https://ai.test/v1" } });
+  expect(provider.value).toBe("");
+  expect(document.querySelectorAll("datalist option")).toHaveLength(0);
+  fetch.mockRestore();
+});

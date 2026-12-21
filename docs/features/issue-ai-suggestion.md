@@ -9,7 +9,13 @@ with read access can see a saved suggestion.
 
 An admin connects a model once for the whole server, in **Settings →
 Integrations**: an OpenAI-compatible base URL (such as one ending in `/v1`), a
-model ID and, if the provider requires authentication, an API key. The key is
+model ID and, if the provider requires authentication, an API key. The
+**AI provider** list fills the base URL of OpenAI, Anthropic, Google Gemini,
+Mistral, xAI, DeepSeek, Groq, Cohere or Perplexity (their OpenAI-compatible
+endpoints) and suggests that provider's models, taken from the
+[models.dev](https://models.dev) snapshot that `bun scripts/llm-prices.ts`
+refreshes; **Custom** keeps both fields free text, and any model ID can be
+typed. The key is
 sealed with `SECRETS_ENCRYPTION_KEY` and is never returned by the API. Saving
 without a key keeps the stored one, unless the base URL changed: then the
 key is dropped so it is never sent to a different host. **Clear saved key**

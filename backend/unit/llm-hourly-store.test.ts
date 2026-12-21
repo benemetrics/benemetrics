@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { redis } from "bun";
+import { startLlmRollup } from "../llm-rollup";
 import { CLICKHOUSE_MIGRATIONS } from "clickhouse/migrations";
 import { migration } from "clickhouse/migrations/0023_llm_hourly";
 import type { MigrationDb } from "clickhouse/migrations/db";
 import * as client from "clickhouse/client";
 import { llmCallsDAO } from "clickhouse";
 import { retentionDAO } from "clickhouse/dao/retention";
-import { llmHourly, llmHourlyMv } from "clickhouse/schema/llm-calls";
+import { observability } from "../observability";
+import { llmCalls, llmHourly } from "clickhouse/schema/llm-calls";
 
 const db = (rows: unknown[]): MigrationDb => ({
   command: async () => {},
@@ -15,7 +18,7 @@ const db = (rows: unknown[]): MigrationDb => ({
 afterEach(() => spyOn(client, "chQuery").mockRestore());
 
 describe("llm hourly rollup store", () => {
-  it("is a migration: a table with the events retention, a view from the calls, and a backfill of the calls already stored", async () => {
+  it("is a migration: a table of the events' retention that a newer count replaces, and a backfill of the calls already stored", async () => {
     expect(CLICKHOUSE_MIGRATIONS).toContain(migration);
     const statements = await migration.statements(
       db([
@@ -25,18 +28,31 @@ describe("llm hourly rollup store", () => {
         },
       ]),
     );
-    expect(statements).toHaveLength(3);
+    expect(statements).toHaveLength(2);
     expect(statements[0]).toContain("benemetrics_llm_hourly");
-    expect(statements[0]).toContain("ENGINE = AggregatingMergeTree");
+    expect(statements[0]).toContain("ENGINE = ReplacingMergeTree(`version`)");
     expect(statements[0]).toContain(
       "TTL toDateTime(receivedAt) + toIntervalWeek(2)",
     );
-    expect(statements[1]).toBe(llmHourlyMv.createSql);
-    expect(statements[1]).toContain("FROM `default`.`benemetrics_llm_calls`");
-    expect(statements[1]).toContain("kind = 'generation'");
-    expect(statements[2]).toContain("INSERT INTO");
-    expect(statements[2]).toContain("benemetrics_llm_hourly");
-    expect(statements[2]).toContain("benemetrics_llm_calls` FINAL");
+    expect(statements[1]).toContain("INSERT INTO");
+    expect(statements[1]).toContain("benemetrics_llm_calls` FINAL");
+  });
+
+  it("finds the calls received lately without reading the table, through an index on when they arrived", () => {
+    expect(llmCalls.createTableSql()).toContain(
+      "INDEX received_minmax `receivedAt` TYPE minmax GRANULARITY 1",
+    );
+  });
+
+  it("recomputes the hours of the calls received since a moment, from the calls with duplicates collapsed, replacing the hours' rows", async () => {
+    const command = spyOn(client, "chCommand").mockResolvedValue();
+    await llmCallsDAO.reconcileHourly("2026-12-21T10:00:00.000Z");
+    const { sql, params } = command.mock.calls[0]![0];
+    expect(sql).toContain("INSERT INTO `default`.`benemetrics_llm_hourly`");
+    expect(sql).toContain("FROM `default`.`benemetrics_llm_calls` FINAL");
+    expect(sql).toContain("receivedAt >= parseDateTime64BestEffort({since:String}, 3)");
+    expect(sql).toContain("now64(3) AS version");
+    expect(params).toEqual({ since: "2026-12-21T10:00:00.000Z" });
   });
 
   it("is kept to the events retention, and purged with its app and project", async () => {
@@ -70,8 +86,7 @@ describe("LLM usage reads", () => {
 
   it("reads the rollup for a window of days", async () => {
     const sql = await sqlOf({});
-    expect(sql).toContain("benemetrics_llm_hourly");
-    expect(sql).not.toContain("FINAL");
+    expect(sql).toContain("benemetrics_llm_hourly` FINAL");
     expect(await sqlOf({ groupBy: "day" })).toContain("toDate(hour)");
   });
 
@@ -83,5 +98,45 @@ describe("LLM usage reads", () => {
       { groupBy: "user" },
     ])
       expect(await sqlOf(options)).toContain("benemetrics_llm_calls");
+  });
+});
+
+describe("LLM rollup sweep", () => {
+  const start = () => {
+    let sweep!: () => Promise<void>;
+    spyOn(Bun, "cron").mockImplementation(((_: string, run: () => Promise<void>) => {
+      sweep = run;
+      return { unref() {} };
+    }) as never);
+    spyOn(client, "isClickHouseCircuitOpen").mockReturnValue(false);
+    const reconcile = spyOn(llmCallsDAO, "reconcileHourly").mockResolvedValue();
+    startLlmRollup();
+    return { sweep, reconcile };
+  };
+
+  it("catches up a day at boot, then recomputes the last half hour each run, one replica at a time", async () => {
+    const { sweep, reconcile } = start();
+    await Bun.sleep(5);
+    const day = Date.now() - Date.parse(reconcile.mock.calls[0]![0]);
+    expect(Math.abs(day - 86_400_000)).toBeLessThan(5_000);
+    spyOn(redis, "send").mockResolvedValue("OK");
+    await sweep();
+    const ten = Date.now() - Date.parse(reconcile.mock.calls[1]![0]);
+    expect(Math.abs(ten - 1_800_000)).toBeLessThan(5_000);
+    spyOn(redis, "send").mockResolvedValue(null as never);
+    await sweep();
+    expect(reconcile).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports a failed run and keeps going", async () => {
+    const report = spyOn(observability, "report").mockReturnValue();
+    spyOn(console, "error").mockReturnValue();
+    const { sweep, reconcile } = start();
+    await Bun.sleep(5);
+    const failure = new Error("clickhouse down");
+    reconcile.mockRejectedValue(failure);
+    spyOn(redis, "send").mockResolvedValue("OK");
+    await sweep();
+    expect(report).toHaveBeenCalledWith(failure);
   });
 });

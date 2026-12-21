@@ -63,7 +63,10 @@ export const llmCalls = chTable(
     engine: "ReplacingMergeTree()",
     partitionBy: "toYYYYMMDD(`startedAt`)",
     orderBy: ["projectId", "appId", "startedAt", "traceId", "spanId"],
-    indexes: ["INDEX trace_id_bloom `traceId` TYPE bloom_filter(0.01) GRANULARITY 4"],
+    indexes: [
+      "INDEX trace_id_bloom `traceId` TYPE bloom_filter(0.01) GRANULARITY 4",
+      "INDEX received_minmax `receivedAt` TYPE minmax GRANULARITY 1",
+    ],
     ttl: true,
     settings:
       "index_granularity = 8192, fsync_after_insert = 1, fsync_part_directory = 1, ttl_only_drop_parts = 1, do_not_merge_across_partitions_select_final = 1",
@@ -93,8 +96,6 @@ export const llmCallsMv = chMaterializedView(
 
 export type LlmCallRow = typeof llmCalls.$inferSelect;
 
-const sum = (type: string) => `SimpleAggregateFunction(sum, ${type})`;
-
 export const llmHourly = chTable(
   "benemetrics_llm_hourly",
   {
@@ -107,25 +108,23 @@ export const llmHourly = chTable(
     release: chString("release"),
     environment: chString("environment"),
     status: chString("status"),
-    calls: column<number>("calls", sum("UInt64")),
-    inputTokens: column<number>("inputTokens", sum("UInt64")),
-    outputTokens: column<number>("outputTokens", sum("UInt64")),
-    cachedTokens: column<number>("cachedTokens", sum("UInt64")),
-    reasoningTokens: column<number>("reasoningTokens", sum("UInt64")),
-    costUsd: column<number>("costUsd", sum("Float64")),
-    pricedCalls: column<number>("pricedCalls", sum("UInt64")),
-    errors: column<number>("errors", sum("UInt64")),
+    calls: chUInt64("calls"),
+    inputTokens: chUInt64("inputTokens"),
+    outputTokens: chUInt64("outputTokens"),
+    cachedTokens: chUInt64("cachedTokens"),
+    reasoningTokens: chUInt64("reasoningTokens"),
+    costUsd: chFloat64("costUsd"),
+    pricedCalls: chUInt64("pricedCalls"),
+    errors: chUInt64("errors"),
     latencyState: column<string>(
       "latencyState",
       "AggregateFunction(quantilesTiming(0.5, 0.95), Float64)",
     ),
-    receivedAt: column<string>(
-      "receivedAt",
-      "SimpleAggregateFunction(max, DateTime64(3))",
-    ),
+    receivedAt: chDateTime64("receivedAt"),
+    version: chDateTime64("version"),
   },
   {
-    engine: "AggregatingMergeTree()",
+    engine: "ReplacingMergeTree(`version`)",
     orderBy: [
       "projectId",
       "appId",
@@ -142,7 +141,9 @@ export const llmHourly = chTable(
   },
 );
 
-export const llmHourlySelect = (source: string) => `
+// The generations of `condition`'s hours, counted from the calls with their
+// duplicates collapsed; `version` makes a newer count replace an older one.
+export const llmHourlySelect = (condition: string) => `
   SELECT projectId, appId, toStartOfHour(startedAt) AS hour,
          model, feature, source, release, environment, status,
          count() AS calls,
@@ -154,15 +155,10 @@ export const llmHourlySelect = (source: string) => `
          countIf(costUsd IS NOT NULL) AS pricedCalls,
          countIf(status = 'error') AS errors,
          quantilesTimingState(0.5, 0.95)(latencyMs) AS latencyState,
-         max(receivedAt) AS receivedAt
-  FROM ${source}
-  WHERE kind = 'generation'
+         max(receivedAt) AS receivedAt,
+         now64(3) AS version
+  FROM ${llmCalls.qualifiedName} FINAL
+  WHERE kind = 'generation' ${condition}
   GROUP BY projectId, appId, hour, model, feature, source, release, environment, status
   SETTINGS prefer_column_name_to_alias = 1
 `;
-
-export const llmHourlyMv = chMaterializedView(
-  "benemetrics_llm_hourly_mv",
-  llmHourly,
-  llmHourlySelect(llmCalls.qualifiedName),
-);

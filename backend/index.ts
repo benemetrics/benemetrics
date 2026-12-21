@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { renderPage } from "../frontend/server";
 import { oidcMetadata } from "./auth";
 import { startAlertSweeper } from "./alerting/sweeper";
+import { startLlmRollup } from "./llm-rollup";
 import { issueDAO } from "db/dao/issues";
 import { permissionRuleDAO } from "db/dao/permissions/rules";
 import { forget, keys } from "./cache";
@@ -87,6 +88,7 @@ if (import.meta.main) {
           console.error(`[s3] Failed to set the bucket lifecycle: ${error}`);
       });
     startAlertSweeper();
+    startLlmRollup();
 
     Bun.cron(process.env.ISSUE_CLEANUP_CRON ?? "0 3 * * *", async () => {
       try {

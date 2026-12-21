@@ -1,7 +1,12 @@
-import { chQuery } from "../client";
+import { chCommand, chQuery } from "../client";
 import { chLimit, descKeyset } from "../cursor";
 import { mergeParams, raw, where } from "../params";
-import { llmCalls, llmHourly, type LlmCallRow } from "../schema/llm-calls";
+import {
+  llmCalls,
+  llmHourly,
+  llmHourlySelect,
+  type LlmCallRow,
+} from "../schema/llm-calls";
 import { llmScores } from "../schema/llm-scores";
 import { toIsoTimestamp } from "../time";
 
@@ -177,6 +182,23 @@ export const llmCallsDAO = {
     }));
   },
 
+  // Recomputes, from the calls with their duplicates collapsed, every hour of
+  // every app that received a call since `since`, and replaces those hours of
+  // the rollup. Safe to repeat: an hour recounted gives the same numbers.
+  async reconcileHourly(since: string): Promise<void> {
+    await chCommand(
+      raw(
+        `INSERT INTO ${llmHourly.qualifiedName} (${llmHourly.insertColumnList})
+         ${llmHourlySelect(`AND (projectId, appId, toStartOfHour(startedAt)) IN (
+           SELECT projectId, appId, toStartOfHour(startedAt)
+             FROM ${llmCalls.qualifiedName}
+            WHERE kind = 'generation'
+              AND receivedAt >= parseDateTime64BestEffort({since:String}, 3))`)}`,
+        { since },
+      ),
+    );
+  },
+
   async usage(
     options: LlmCallFilter & { groupBy: LlmUsageGroup; limit?: number },
   ) {
@@ -267,7 +289,7 @@ export const llmCallsDAO = {
                 quantile(0.5)(latencyMs) AS p50,
                 quantile(0.95)(latencyMs) AS p95`
                 }
-           FROM ${rolled ? llmHourly.qualifiedName : `${llmCalls.qualifiedName} FINAL`}
+           FROM ${rolled ? llmHourly.qualifiedName : llmCalls.qualifiedName} FINAL
            ${filters.sql}
           GROUP BY key
           ORDER BY ${options.groupBy === "hour" || options.groupBy === "day" ? "key DESC" : "calls DESC, key ASC"}

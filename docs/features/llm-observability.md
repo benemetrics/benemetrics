@@ -111,19 +111,30 @@ it filters on a score.
 
 ### Hourly rollup
 
-`benemetrics_llm_hourly` (AggregatingMergeTree, filled by a materialized view
-on the calls table) holds, per app and hour, the generations' calls, tokens,
-cost, errors and latency quantiles by model, feature, source, release,
-environment and status. Usage reads it when the window is longer than two days
-and the request neither groups by user nor filters on one (the rollup has no
-user): the totals, the table and the cost chart of a 7 or 30 day window read
-hundreds of rows instead of every call, and cost no more as volume grows.
-Shorter windows, a user, the calls list, the costliest calls, scores and flag
-arms still read the calls. The rollup differs from the calls in three ways: it
-counts by whole hours (the hour that holds the window's start is included), its
-p50 and p95 are approximate (`quantilesTiming`), and a call NATS delivers twice
-counts twice, because the view adds each insert. It follows the events
-retention and is purged with its app or project like the other tables.
+`benemetrics_llm_hourly` (ReplacingMergeTree on a version) holds, per app and
+hour, the generations' calls, tokens, cost, errors and latency quantiles by
+model, feature, source, release, environment and status. Usage reads it when
+the window is longer than two days and the request neither groups by user nor
+filters on one (the rollup has no user): the totals, the table and the cost
+chart of a 7 or 30 day window read hundreds of rows instead of every call, and
+cost no more as volume grows. Shorter windows, a user, the calls list, the
+costliest calls, scores and flag arms still read the calls.
+
+A sweep (`backend/llm-rollup.ts`, every minute, one replica at a time through a
+Redis lock) keeps it current: it recomputes every hour of every app that
+received a call in the last half hour, from the calls with their duplicates
+collapsed, and the newer count replaces the older one. So a batch an exporter
+or NATS delivers twice is counted once, the figures equal those of the calls,
+and a run can be repeated or missed. A call shows in the rollup within a minute or two
+of arriving. A start also catches up the last day; a call that arrives more
+than a half hour late, while no replica ran, stays out until the next start
+within a day of it. An index on when a call was received (`receivedAt`)
+keeps the sweep from reading the table.
+
+The rollup counts by whole hours (the hour that holds the window's start is
+included), and its p50 and p95 are approximate (`quantilesTiming`). It follows
+the events retention and is purged with its app or project like the other
+tables.
 
 ## Scores
 

@@ -18,6 +18,7 @@ import { migration as releaseUniqProjections } from "./0019_release_uniq_project
 import { migration as issueFirstReleaseProjection } from "./0020_issue_first_release_projection";
 import { migration as llmCalls } from "./0021_llm_calls";
 import { migration as llmScores } from "./0022_llm_scores";
+import { migration as llmHourly } from "./0023_llm_hourly";
 import { migration as releaseListProjections } from "./0016_release_list_projections";
 import { migration as releaseProjections } from "./0015_release_projections";
 
@@ -45,6 +46,7 @@ export const CLICKHOUSE_MIGRATIONS = [
   issueFirstReleaseProjection,
   llmCalls,
   llmScores,
+  llmHourly,
 ];
 
 export { readEventsInterval } from "./ttl";

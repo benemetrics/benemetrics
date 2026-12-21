@@ -27,7 +27,7 @@ interface ColumnOptions {
   materialized?: string;
 }
 
-function column<T>(
+export function column<T>(
   name: string,
   type: string,
   options: ColumnOptions = {},

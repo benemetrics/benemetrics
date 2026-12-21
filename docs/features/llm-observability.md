@@ -103,6 +103,28 @@ project, app, start time, trace and span), fed from NATS `benemetrics.llm.calls`
 like the other sources. The store follows the events retention and is purged
 with its app or project. A redelivered span replaces its own row.
 
+The table is partitioned by the day of the call, so the retention drops whole
+days and a read of `FINAL` merges one day at a time, and a bloom-filter index on
+the trace id keeps opening a trace from reading the app's history. The calls
+list reads its scores for the page it returns, not for the whole window, unless
+it filters on a score.
+
+### Hourly rollup
+
+`benemetrics_llm_hourly` (AggregatingMergeTree, filled by a materialized view
+on the calls table) holds, per app and hour, the generations' calls, tokens,
+cost, errors and latency quantiles by model, feature, source, release,
+environment and status. Usage reads it when the window is longer than two days
+and the request neither groups by user nor filters on one (the rollup has no
+user): the totals, the table and the cost chart of a 7 or 30 day window read
+hundreds of rows instead of every call, and cost no more as volume grows.
+Shorter windows, a user, the calls list, the costliest calls, scores and flag
+arms still read the calls. The rollup differs from the calls in three ways: it
+counts by whole hours (the hour that holds the window's start is included), its
+p50 and p95 are approximate (`quantilesTiming`), and a call NATS delivers twice
+counts twice, because the view adds each insert. It follows the events
+retention and is purged with its app or project like the other tables.
+
 ## Scores
 
 A score is a name and a value attached to one span: a number, a boolean (stored

@@ -1,7 +1,7 @@
 import { chQuery } from "../client";
 import { chLimit, descKeyset } from "../cursor";
 import { mergeParams, raw, where } from "../params";
-import { llmCalls, type LlmCallRow } from "../schema/llm-calls";
+import { llmCalls, llmHourly, type LlmCallRow } from "../schema/llm-calls";
 import { llmScores } from "../schema/llm-scores";
 import { toIsoTimestamp } from "../time";
 
@@ -181,6 +181,13 @@ export const llmCallsDAO = {
     options: LlmCallFilter & { groupBy: LlmUsageGroup; limit?: number },
   ) {
     const limit = chLimit(options.limit);
+    const rolled =
+      options.groupBy !== "user" &&
+      options.userId === undefined &&
+      Date.parse(options.to ?? new Date().toISOString()) -
+        Date.parse(options.from) >
+        2 * 86_400_000;
+    const time = rolled ? "hour" : "startedAt";
     const group = {
       none: "''",
       model: "model",
@@ -189,21 +196,22 @@ export const llmCallsDAO = {
       source: "source",
       release: "release",
       environment: "environment",
-      hour: "formatDateTime(toStartOfHour(startedAt), '%Y-%m-%dT%H:00:00Z', 'UTC')",
-      day: "toString(toDate(startedAt))",
+      hour: `formatDateTime(toStartOfHour(${time}), '%Y-%m-%dT%H:00:00Z', 'UTC')`,
+      day: `toString(toDate(${time}))`,
     }[options.groupBy];
     const filters = where([
       raw(`projectId = {projectId:String}`, { projectId: options.projectId }),
       raw(`appId = {appId:String}`, { appId: options.appId }),
-      raw(`startedAt >= parseDateTime64BestEffort({from:String}, 3)`, {
-        from: options.from,
-      }),
+      raw(
+        `${time} >= ${rolled ? "toStartOfHour(parseDateTime64BestEffort({from:String}, 3))" : "parseDateTime64BestEffort({from:String}, 3)"}`,
+        { from: options.from },
+      ),
       options.to
-        ? raw(`startedAt <= parseDateTime64BestEffort({to:String}, 3)`, {
+        ? raw(`${time} <= parseDateTime64BestEffort({to:String}, 3)`, {
             to: options.to,
           })
         : undefined,
-      raw(`kind = 'generation'`),
+      rolled ? undefined : raw(`kind = 'generation'`),
       ...(
         [
           ["model", options.model],
@@ -235,7 +243,20 @@ export const llmCallsDAO = {
     }>(
       raw(
         `SELECT ${group} AS key,
-                count() AS calls,
+                ${
+                  rolled
+                    ? `sum(calls) AS calls,
+                sum(inputTokens) AS tokensIn,
+                sum(outputTokens) AS tokensOut,
+                sum(cachedTokens) AS tokensCached,
+                sum(reasoningTokens) AS tokensReasoning,
+                sum(costUsd) AS cost,
+                sum(pricedCalls) AS pricedCalls,
+                sum(errors) AS errors,
+                quantilesTimingMerge(0.5, 0.95)(latencyState) AS latency,
+                latency[1] AS p50,
+                latency[2] AS p95`
+                    : `count() AS calls,
                 sum(inputTokens) AS tokensIn,
                 sum(outputTokens) AS tokensOut,
                 sum(cachedTokens) AS tokensCached,
@@ -244,8 +265,9 @@ export const llmCallsDAO = {
                 countIf(costUsd IS NOT NULL) AS pricedCalls,
                 countIf(status = 'error') AS errors,
                 quantile(0.5)(latencyMs) AS p50,
-                quantile(0.95)(latencyMs) AS p95
-           FROM ${llmCalls.qualifiedName} FINAL
+                quantile(0.95)(latencyMs) AS p95`
+                }
+           FROM ${rolled ? llmHourly.qualifiedName : `${llmCalls.qualifiedName} FINAL`}
            ${filters.sql}
           GROUP BY key
           ORDER BY ${options.groupBy === "hour" || options.groupBy === "day" ? "key DESC" : "calls DESC, key ASC"}

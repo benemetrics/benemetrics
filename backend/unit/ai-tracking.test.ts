@@ -86,6 +86,24 @@ describe("completion tracking", () => {
     expect(span().status).toBeUndefined();
   });
 
+  it("names the issue, its app and the attempt, and puts every attempt of a job in one trace", async () => {
+    const { span, attributes } = provider(ok({ choices: [{ message: { content: "ok" } }] }));
+    await complete(connection, "s", "u", undefined, {
+      id: "0197d2a4-5b1e-7c3a-8f21-9a6b3c4d5e6f",
+      appId: "app-1",
+      issueId: "issue-1",
+      attempt: 2,
+    });
+
+    expect(span().traceId).toBe("0197d2a45b1e7c3a8f219a6b3c4d5e6f");
+    expect(attributes()).toMatchObject({
+      "benemetrics.app.id": "app-1",
+      "benemetrics.issue.id": "issue-1",
+      "gen_ai.conversation.id": "issue-1",
+      "benemetrics.attempt": "2",
+    });
+  });
+
   it("marks a failed call as an error with the provider's reason", async () => {
     const { span, attributes } = provider(
       () =>

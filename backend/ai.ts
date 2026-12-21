@@ -1,4 +1,4 @@
-import { trackCompletion } from "./ai-tracking";
+import { trackCompletion, type CompletionTrace } from "./ai-tracking";
 
 export class AiError extends Error {}
 
@@ -7,6 +7,7 @@ export async function complete(
   system: string,
   user: string,
   onDelta?: (text: string) => void,
+  trace?: CompletionTrace,
 ): Promise<string> {
   const controller = new AbortController();
   let timer: Timer;
@@ -118,10 +119,11 @@ export async function complete(
           : "The AI endpoint answered without a message",
       );
     const output = content.trim();
-    trackCompletion({ baseUrl: connection.baseUrl, model: connection.model, responseModel, system, user, output, usage, startedMs, endedMs: Date.now() });
+    trackCompletion({ trace, baseUrl: connection.baseUrl, model: connection.model, responseModel, system, user, output, usage, startedMs, endedMs: Date.now() });
     return output;
   } catch (error) {
     trackCompletion({
+      trace,
       baseUrl: connection.baseUrl,
       model: connection.model,
       responseModel,

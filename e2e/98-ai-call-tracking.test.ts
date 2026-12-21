@@ -17,6 +17,7 @@ const stub = startAiStub();
 
 type Call = {
   traceId: string;
+  sessionId: string;
   model: string;
   provider: string;
   feature: string;
@@ -67,6 +68,7 @@ describe("AI fix suggestions in the LLM pages", () => {
     expect(call).toMatchObject({
       model: "stub-model",
       feature: "issue-suggestion",
+      sessionId: issueId,
       inputTokens: 100,
       outputTokens: 20,
       costUsd: 0.0003,

@@ -108,7 +108,7 @@ export const jobHandlers: JobHandlers = {
       const withCode = context && context.refs.length > 0 ? context : undefined;
       const { system, user } = suggestionPrompt(parsed, latest.culprit, withCode);
       const stream = suggestionStream(appId, issueId, job);
-      const text = await complete(connection, system, user, stream.push).finally(stream.flush);
+      const text = await complete(connection, system, user, stream.push, { id: job.id, appId, issueId, attempt: job.attempts }).finally(stream.flush);
       const release = typeof payload?.release === "string" ? payload.release : "";
       await issueSuggestionDAO.fill(
         issueId,

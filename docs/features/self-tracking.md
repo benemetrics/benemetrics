@@ -78,7 +78,11 @@ them (while the DSN is set, a streaming request also sends
 `stream_options.include_usage`, which a provider that rejects the field would
 refuse),
 the system and user messages, the answer, and an error status with the
-provider's reason when the call fails. The feature is `issue-suggestion`. The
+provider's reason when the call fails. The feature is `issue-suggestion`, the session is the issue's id (so the
+sessions of an AI app group the calls of one issue), and the span also carries
+the source app (`benemetrics.app.id`), the issue (`benemetrics.issue.id`) and
+the attempt number. The trace id is the suggestion job's id, so the attempts of
+one generation share a trace. The
 app's own content mode decides what is stored (see
 [LLM observability](llm-observability.md#prompt-content)): with the default
 `off`, the prompt and the answer are dropped at ingest. The call is sent after

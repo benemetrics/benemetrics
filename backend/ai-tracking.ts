@@ -1,4 +1,12 @@
+export type CompletionTrace = {
+  id: string;
+  appId: string;
+  issueId: string;
+  attempt: number;
+};
+
 export type TrackedCompletion = {
+  trace?: CompletionTrace;
   baseUrl: string;
   model: string;
   responseModel?: string;
@@ -47,6 +55,14 @@ export function trackCompletion(call: TrackedCompletion) {
     attribute("gen_ai.provider.name", URL.parse(call.baseUrl)?.hostname ?? ""),
     attribute("gen_ai.request.model", call.model),
     attribute("benemetrics.feature", "issue-suggestion"),
+    ...(call.trace
+      ? [
+          attribute("benemetrics.app.id", call.trace.appId),
+          attribute("benemetrics.issue.id", call.trace.issueId),
+          attribute("gen_ai.conversation.id", call.trace.issueId),
+          attribute("benemetrics.attempt", call.trace.attempt),
+        ]
+      : []),
     attribute("gen_ai.input.messages", messages(["system", call.system], ["user", call.user])),
     ...(call.responseModel ? [attribute("gen_ai.response.model", call.responseModel)] : []),
     ...(call.usage
@@ -69,7 +85,7 @@ export function trackCompletion(call: TrackedCompletion) {
           {
             spans: [
               {
-                traceId: crypto.randomUUID().replaceAll("-", ""),
+                traceId: (call.trace?.id ?? crypto.randomUUID()).replaceAll("-", ""),
                 spanId: crypto.randomUUID().replaceAll("-", "").slice(0, 16),
                 name: `chat ${call.model}`,
                 kind: 3,

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { aiConnectionDAO } from "db/dao/ai/connection";
 import { appDAO } from "db/dao/apps";
+import { catalog } from "../models-dev";
 import { call, signIn } from "./helpers";
 
 const path = "/api/settings/ai";
@@ -94,5 +95,36 @@ describe("AI tracking route", () => {
     expect((await call("GET", `${path}/tracking`)).status).toBe(404);
     signIn();
     expect((await call("GET", `${path}/tracking`)).status).toBe(403);
+  });
+
+  describe("model catalog", () => {
+    const openai = { id: "openai", name: "OpenAI", baseUrl: "https://api.openai.com/v1" };
+
+    it("lists the providers and the priced models of one provider, for an admin only", async () => {
+      const providers = spyOn(catalog, "providers").mockResolvedValue([openai]);
+      const models = spyOn(catalog, "models").mockResolvedValue([
+        { id: "gpt-4o", inputPerMTok: 2.5, outputPerMTok: 10 },
+      ]);
+      signIn({ groups: [] });
+      expect((await call("GET", `${path}/providers`)).status).toBe(403);
+      admin();
+      expect(await (await call("GET", `${path}/providers`)).json()).toEqual([openai]);
+      expect(await (await call("GET", `${path}/providers/openai/models`)).json()).toEqual([
+        { id: "gpt-4o", inputPerMTok: 2.5, outputPerMTok: 10 },
+      ]);
+      expect(models).toHaveBeenCalledWith("openai");
+      providers.mockRestore();
+      models.mockRestore();
+    });
+
+    it("answers 503 while the catalog cannot be loaded, and 404 for an unknown provider", async () => {
+      const providers = spyOn(catalog, "providers").mockResolvedValue(undefined);
+      const models = spyOn(catalog, "models").mockResolvedValue(undefined);
+      admin();
+      expect((await call("GET", `${path}/providers`)).status).toBe(503);
+      expect((await call("GET", `${path}/providers/nope/models`)).status).toBe(404);
+      providers.mockRestore();
+      models.mockRestore();
+    });
   });
 });

@@ -2,7 +2,6 @@ import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Btn, Skeleton } from "@/components/ui-kit";
 import { useResource } from "@/hooks/use-resource";
-import providers from "@/lib/ai-providers.json";
 import { abortable, call, client, type Data } from "@/lib/client";
 
 type Connection = Data<typeof client.api.settings.ai["get"]>;
@@ -40,7 +39,13 @@ function ConnectionForm({ initial }: { initial: Connection }) {
   const [apiKey, setApiKey] = useState("");
   const [busy, setBusy] = useState(false);
   const configured = saved.baseUrl !== "";
-  const provider = providers.find((candidate) => candidate.baseUrl === baseUrl.trim());
+  const providers = useResource((signal) => call(client.api.settings.ai.providers.get(abortable(signal))), []);
+  const provider = providers.data?.find((candidate) => candidate.baseUrl === baseUrl.trim());
+  const models = useResource(
+    (signal) => call(client.api.settings.ai.providers({ providerId: provider!.id }).models.get(abortable(signal))),
+    [provider?.id],
+    { enabled: provider !== undefined },
+  );
   const dropsKey = saved.keyConfigured && !apiKey && baseUrl.trim() !== saved.baseUrl;
 
   async function save(event: FormEvent, clearKey = false) {
@@ -80,15 +85,17 @@ function ConnectionForm({ initial }: { initial: Connection }) {
   return (
     <form onSubmit={save} className="space-y-3">
       <fieldset disabled={busy} className="space-y-3">
-        <label className="block space-y-1 text-sm">
-          <span>AI provider</span>
-          <select value={provider?.baseUrl ?? ""} onChange={(event) => setBaseUrl(event.target.value)} className={inputClass}>
-            <option value="">Custom</option>
-            {providers.map((candidate) => (
-              <option key={candidate.baseUrl} value={candidate.baseUrl}>{candidate.name}</option>
-            ))}
-          </select>
-        </label>
+        {providers.data && (
+          <label className="block space-y-1 text-sm">
+            <span>AI provider</span>
+            <select value={provider?.baseUrl ?? ""} onChange={(event) => setBaseUrl(event.target.value)} className={inputClass}>
+              <option value="">Custom</option>
+              {providers.data.map((candidate) => (
+                <option key={candidate.baseUrl} value={candidate.baseUrl}>{candidate.name}</option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="block space-y-1 text-sm">
           <span>AI base URL</span>
           <input type="url" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.openai.com/v1" className={inputClass} />
@@ -97,7 +104,13 @@ function ConnectionForm({ initial }: { initial: Connection }) {
           <span>AI model</span>
           <input list="ai-models" value={model} onChange={(event) => setModel(event.target.value)} className={inputClass} />
           <datalist id="ai-models">
-            {provider?.models.map((name) => <option key={name} value={name} />)}
+            {provider && !models.loading && !models.error && !models.notFound && models.data?.map((entry) => (
+              <option
+                key={entry.id}
+                value={entry.id}
+                label={entry.inputPerMTok === null ? undefined : `$${entry.inputPerMTok} in · $${entry.outputPerMTok} out per M tokens`}
+              />
+            ))}
           </datalist>
         </label>
         <label className="block space-y-1 text-sm">

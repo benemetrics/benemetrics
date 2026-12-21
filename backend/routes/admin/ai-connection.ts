@@ -4,6 +4,7 @@ import { aiConnectionDAO } from "db/dao/ai/connection";
 import { appDAO } from "db/dao/apps";
 import { trackingDsn } from "../../ai-tracking";
 import { cached, keys } from "../../cache";
+import { catalog } from "../../models-dev";
 
 const connectionSchema = arktype({
   baseUrl: "string",
@@ -26,6 +27,8 @@ export const aiConnectionRoutes = new Elysia({ prefix: "/settings/ai" })
     },
     { body: connectionSchema },
   )
+  .get("/providers", async () => (await catalog.providers()) ?? status(503, { error: "The model catalog is unavailable" }))
+  .get("/providers/:providerId/models", async ({ params }) => (await catalog.models(params.providerId)) ?? status(404, { error: "No such provider" }))
   .get("/tracking", async () => {
     const dsn = trackingDsn();
     const { app } = dsn

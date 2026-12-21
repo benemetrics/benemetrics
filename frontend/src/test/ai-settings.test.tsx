@@ -82,9 +82,27 @@ it("says AI is off until a connection is saved, and disables the inputs for a re
   fetch.mockRestore();
 });
 
+const catalog = [
+  { id: "openai", name: "OpenAI", baseUrl: "https://api.openai.com/v1" },
+  { id: "openrouter", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1" },
+];
+const mockConnection = (handler: (path: string, init?: RequestInit) => Response) =>
+  mockFetch((path, init) =>
+    path === "/api/settings/ai/providers"
+      ? Response.json(catalog)
+      : path === "/api/settings/ai/providers/openrouter/models"
+        ? Response.json({ error: "No such provider" }, { status: 404 })
+        : path === "/api/settings/ai/providers/openai/models"
+        ? Response.json([
+            { id: "gpt-4o", inputPerMTok: 2.5, outputPerMTok: 10 },
+            { id: "gpt-free", inputPerMTok: null, outputPerMTok: null },
+          ])
+        : handler(path, init),
+  );
+
 it("shows the saved connection without its key, saves a changed model, and keeps the key unless one is typed", async () => {
   const writes: unknown[] = [];
-  const fetch = mockFetch((path, init) => {
+  const fetch = mockConnection((path, init) => {
     if (init?.method === "PUT") {
       const body = JSON.parse(String(init.body));
       writes.push(body);
@@ -112,7 +130,7 @@ it("shows the saved connection without its key, saves a changed model, and keeps
 });
 
 it("warns that a changed base URL drops the saved key, and only then", async () => {
-  const fetch = mockFetch(() => Response.json({ baseUrl: "https://ai.test/v1", model: "m", keyConfigured: true }));
+  const fetch = mockConnection(() => Response.json({ baseUrl: "https://ai.test/v1", model: "m", keyConfigured: true }));
   render(<AiConnection />);
   const url = await screen.findByLabelText("AI base URL");
   const warning = /Changing the base URL removes the saved key/;
@@ -129,7 +147,7 @@ it("warns that a changed base URL drops the saved key, and only then", async () 
 it("starts empty, needs a URL and a model, and removes a saved connection", async () => {
   let saved = false;
   const calls: string[] = [];
-  const fetch = mockFetch((_, init) => {
+  const fetch = mockConnection((_, init) => {
     calls.push(init?.method ?? "GET");
     if (init?.method === "DELETE") {
       saved = false;
@@ -146,7 +164,7 @@ it("starts empty, needs a URL and a model, and removes a saved connection", asyn
   expect(calls).not.toContain("PUT");
   fetch.mockRestore();
   saved = true;
-  const again = mockFetch((_, init) => {
+  const again = mockConnection((_, init) => {
     calls.push(init?.method ?? "GET");
     return init?.method === "DELETE"
       ? new Response(null, { status: 200 })
@@ -159,9 +177,9 @@ it("starts empty, needs a URL and a model, and removes a saved connection", asyn
   again.mockRestore();
 });
 
-it("fills the base URL and offers the models of a provider picked from the list, and keeps a custom URL custom", async () => {
+it("fills the base URL and offers the priced models of a provider picked from the list, and keeps a custom URL custom", async () => {
   const writes: unknown[] = [];
-  const fetch = mockFetch((_, init) => {
+  const fetch = mockConnection((_, init) => {
     if (init?.method === "PUT") {
       const body = JSON.parse(String(init.body));
       writes.push(body);
@@ -171,27 +189,37 @@ it("fills the base URL and offers the models of a provider picked from the list,
   });
   render(<AiConnection />);
   const provider = await screen.findByLabelText<HTMLSelectElement>("AI provider");
+  await waitFor(() => expect(provider.options).toHaveLength(3));
+  expect([...provider.options].map((option) => option.textContent)).toEqual(["Custom", "OpenAI", "OpenRouter"]);
   expect(provider.value).toBe("");
   fireEvent.change(provider, { target: { value: "https://api.openai.com/v1" } });
   expect(screen.getByLabelText<HTMLInputElement>("AI base URL").value).toBe("https://api.openai.com/v1");
-  const models = [...document.querySelectorAll("datalist option")].map((option) => option.getAttribute("value"));
-  expect(models).toContain("gpt-4o");
+  await waitFor(() => expect(document.querySelectorAll("datalist option")).toHaveLength(2));
+  const models = [...document.querySelectorAll("datalist option")];
+  expect(models.map((option) => option.getAttribute("value"))).toEqual(["gpt-4o", "gpt-free"]);
+  expect(models[0]!.getAttribute("label")).toBe("$2.5 in · $10 out per M tokens");
+  expect(models[1]!.getAttribute("label")).toBeNull();
+  fireEvent.change(provider, { target: { value: "https://openrouter.ai/api/v1" } });
+  await waitFor(() => expect(document.querySelectorAll("datalist option")).toHaveLength(0));
+  fireEvent.change(provider, { target: { value: "https://api.openai.com/v1" } });
+  await waitFor(() => expect(document.querySelectorAll("datalist option")).toHaveLength(2));
   fireEvent.change(screen.getByLabelText("AI model"), { target: { value: "gpt-4o" } });
   fireEvent.click(screen.getByRole("button", { name: "Save AI connection" }));
   await waitFor(() => expect(writes).toEqual([{ baseUrl: "https://api.openai.com/v1", model: "gpt-4o" }]));
   fireEvent.change(screen.getByLabelText("AI base URL"), { target: { value: "https://ai.test/v1" } });
   expect(provider.value).toBe("");
-  expect(document.querySelectorAll("datalist option")).toHaveLength(0);
+  await waitFor(() => expect(document.querySelectorAll("datalist option")).toHaveLength(0));
   fetch.mockRestore();
 });
 
-it("lists every OpenAI-compatible provider of the models.dev catalog, not a handful", async () => {
-  const fetch = mockFetch(() => Response.json({ baseUrl: "", model: "", keyConfigured: false }));
+it("leaves the URL and the model free text when the catalog cannot be loaded", async () => {
+  const fetch = mockFetch((path) =>
+    path === "/api/settings/ai/providers"
+      ? Response.json({ error: "The model catalog is unavailable" }, { status: 503 })
+      : Response.json({ baseUrl: "", model: "", keyConfigured: false }),
+  );
   render(<AiConnection />);
-  const provider = await screen.findByLabelText<HTMLSelectElement>("AI provider");
-  const names = [...provider.options].map((option) => option.textContent);
-  expect(names.length).toBeGreaterThan(100);
-  expect(names).toEqual(expect.arrayContaining(["Custom", "OpenAI", "OpenRouter", "Together AI"]));
-  expect(new Set([...provider.options].map((option) => option.value)).size).toBe(provider.options.length);
+  await screen.findByLabelText("AI base URL");
+  expect(screen.queryByLabelText("AI provider")).toBeNull();
   fetch.mockRestore();
 });

@@ -11,13 +11,18 @@ An admin connects a model once for the whole server, in **Settings →
 Integrations**: an OpenAI-compatible base URL (such as one ending in `/v1`), a
 model ID and, if the provider requires authentication, an API key. The
 **AI provider** list fills the base URL of one of about 300 providers and
-suggests that provider's models. It is every provider of
-[models.dev](https://models.dev), the catalog opencode uses, that speaks the
-OpenAI chat completions protocol: OpenAI, Anthropic, Google Gemini, Mistral,
-xAI, Groq, OpenRouter, Together AI and the rest. Providers that need their own
-SDK or signing (Amazon Bedrock, Azure, Google Vertex) are not listed. The list
-is a snapshot that `bun scripts/llm-prices.ts` refreshes. **Custom** keeps both fields free text, and any model ID can be
-typed. The key is
+suggests that provider's models, each with its price per million tokens. It is
+every provider of [models.dev](https://models.dev), the catalog opencode uses,
+that speaks the OpenAI chat completions protocol: OpenAI, Anthropic, Google
+Gemini, Mistral, xAI, Groq, OpenRouter, Together AI and the rest. Providers
+that need their own SDK or signing (Amazon Bedrock, Azure, Google Vertex) are
+not listed. The server fetches the catalog from models.dev, keeps it in memory
+for 24 hours and answers `GET /api/settings/ai/providers` (id, name and base
+URL) and `GET /api/settings/ai/providers/:providerId/models` (id and prices of
+one provider's models): the browser never receives the whole catalog. If
+models.dev cannot be reached, the first route answers 503 and the form shows
+only the free-text fields; a failed refresh keeps serving the last catalog.
+**Custom** keeps both fields free text, and any model ID can be typed. The key is
 sealed with `SECRETS_ENCRYPTION_KEY` and is never returned by the API. Saving
 without a key keeps the stored one, unless the base URL changed: then the
 key is dropped so it is never sent to a different host. **Clear saved key**

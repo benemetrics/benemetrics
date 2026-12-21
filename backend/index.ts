@@ -13,6 +13,7 @@ import { permissionRuleDAO } from "db/dao/permissions/rules";
 import { forget, keys } from "./cache";
 import { observability } from "./observability";
 import { startGrpcServer } from "./grpc-otlp";
+import { catalog } from "./models-dev";
 
 // The side-effects consumers live in `backend/consumer-entry.ts` and never
 // start here: every API replica importing them would duplicate each durable
@@ -72,6 +73,7 @@ if (import.meta.main) {
     console.log(`[Server] Sentry backend listening on port ${SERVER_PORT}`);
     if (grpcServer)
       console.log(`[Server] OTLP gRPC listening on port ${grpcPort}`);
+    void catalog.providers();
     // The bucket lifecycle follows the events TTL and always expires the
     // source map upload chunks; set at boot too, so a new bucket gets both.
     // Not awaited: it waits for a bucket the chart creates after this boot.

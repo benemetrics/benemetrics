@@ -22,7 +22,10 @@ URL) and `GET /api/settings/ai/providers/:providerId/models` (id and prices of
 one provider's models): the browser never receives the whole catalog. If
 models.dev cannot be reached, the first route answers 503 and the form shows
 only the free-text fields; a failed refresh keeps serving the last catalog.
-**Custom** keeps both fields free text, and any model ID can be typed. The key is
+Picking a provider hides the base URL and turns the model into a list, each
+model with its price; **Other…** in that list lets you type a model the catalog
+does not know, and a saved model that is no longer listed stays as text.
+**Custom** shows the base URL and keeps the model free text. The key is
 sealed with `SECRETS_ENCRYPTION_KEY` and is never returned by the API. Saving
 without a key keeps the stored one, unless the base URL changed: then the
 key is dropped so it is never sent to a different host. **Clear saved key**

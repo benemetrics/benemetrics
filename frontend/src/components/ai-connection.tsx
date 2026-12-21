@@ -6,6 +6,8 @@ import { abortable, call, client, type Data } from "@/lib/client";
 
 type Connection = Data<typeof client.api.settings.ai["get"]>;
 
+const otherModel = "__other";
+
 const inputClass = "block w-full rounded-md border bg-background px-2.5 py-2";
 
 export function AiConnection() {
@@ -46,6 +48,8 @@ function ConnectionForm({ initial }: { initial: Connection }) {
     [provider?.id],
     { enabled: provider !== undefined },
   );
+  const listed = provider && !models.loading && !models.error && !models.notFound ? models.data : null;
+  const [other, setOther] = useState(false);
   const dropsKey = saved.keyConfigured && !apiKey && baseUrl.trim() !== saved.baseUrl;
 
   async function save(event: FormEvent, clearKey = false) {
@@ -88,7 +92,7 @@ function ConnectionForm({ initial }: { initial: Connection }) {
         {providers.data && (
           <label className="block space-y-1 text-sm">
             <span>AI provider</span>
-            <select value={provider?.baseUrl ?? ""} onChange={(event) => setBaseUrl(event.target.value)} className={inputClass}>
+            <select value={provider?.baseUrl ?? ""} onChange={(event) => (setBaseUrl(event.target.value), setOther(false))} className={inputClass}>
               <option value="">Custom</option>
               {providers.data.map((candidate) => (
                 <option key={candidate.baseUrl} value={candidate.baseUrl}>{candidate.name}</option>
@@ -96,22 +100,31 @@ function ConnectionForm({ initial }: { initial: Connection }) {
             </select>
           </label>
         )}
-        <label className="block space-y-1 text-sm">
-          <span>AI base URL</span>
-          <input type="url" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.openai.com/v1" className={inputClass} />
-        </label>
+        {!provider && !providers.loading && (
+          <label className="block space-y-1 text-sm">
+            <span>AI base URL</span>
+            <input type="url" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.openai.com/v1" className={inputClass} />
+          </label>
+        )}
         <label className="block space-y-1 text-sm">
           <span>AI model</span>
-          <input list="ai-models" value={model} onChange={(event) => setModel(event.target.value)} className={inputClass} />
-          <datalist id="ai-models">
-            {provider && !models.loading && !models.error && !models.notFound && models.data?.map((entry) => (
-              <option
-                key={entry.id}
-                value={entry.id}
-                label={entry.inputPerMTok === null ? undefined : `$${entry.inputPerMTok} in · $${entry.outputPerMTok} out per M tokens`}
-              />
-            ))}
-          </datalist>
+          {listed && !other && (model === "" || listed.some((entry) => entry.id === model)) ? (
+            <select
+              value={model}
+              onChange={(event) => (event.target.value === otherModel ? (setOther(true), setModel("")) : setModel(event.target.value))}
+              className={inputClass}
+            >
+              <option value="">Choose a model</option>
+              {listed.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.inputPerMTok === null ? entry.id : `${entry.id} · $${entry.inputPerMTok} in · $${entry.outputPerMTok} out per M tokens`}
+                </option>
+              ))}
+              <option value={otherModel}>Other…</option>
+            </select>
+          ) : (
+            <input value={model} onChange={(event) => setModel(event.target.value)} className={inputClass} />
+          )}
         </label>
         <label className="block space-y-1 text-sm">
           <span>AI API key</span>

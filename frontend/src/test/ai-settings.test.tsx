@@ -177,7 +177,7 @@ it("starts empty, needs a URL and a model, and removes a saved connection", asyn
   again.mockRestore();
 });
 
-it("fills the base URL and offers the priced models of a provider picked from the list, and keeps a custom URL custom", async () => {
+it("hides the endpoint of a listed provider and picks its model from a priced list, Other and Custom aside", async () => {
   const writes: unknown[] = [];
   const fetch = mockConnection((_, init) => {
     if (init?.method === "PUT") {
@@ -191,24 +191,47 @@ it("fills the base URL and offers the priced models of a provider picked from th
   const provider = await screen.findByLabelText<HTMLSelectElement>("AI provider");
   await waitFor(() => expect(provider.options).toHaveLength(3));
   expect([...provider.options].map((option) => option.textContent)).toEqual(["Custom", "OpenAI", "OpenRouter"]);
-  expect(provider.value).toBe("");
+  expect(screen.getByLabelText("AI base URL")).toBeTruthy();
+
   fireEvent.change(provider, { target: { value: "https://api.openai.com/v1" } });
-  expect(screen.getByLabelText<HTMLInputElement>("AI base URL").value).toBe("https://api.openai.com/v1");
-  await waitFor(() => expect(document.querySelectorAll("datalist option")).toHaveLength(2));
-  const models = [...document.querySelectorAll("datalist option")];
-  expect(models.map((option) => option.getAttribute("value"))).toEqual(["gpt-4o", "gpt-free"]);
-  expect(models[0]!.getAttribute("label")).toBe("$2.5 in · $10 out per M tokens");
-  expect(models[1]!.getAttribute("label")).toBeNull();
+  expect(screen.queryByLabelText("AI base URL")).toBeNull();
+  await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("AI model").options?.length).toBeGreaterThan(2));
+  const model = screen.getByLabelText<HTMLSelectElement>("AI model");
+  expect([...model.options].map((option) => option.textContent)).toEqual([
+    "Choose a model",
+    "gpt-4o · $2.5 in · $10 out per M tokens",
+    "gpt-free",
+    "Other…",
+  ]);
   fireEvent.change(provider, { target: { value: "https://openrouter.ai/api/v1" } });
-  await waitFor(() => expect(document.querySelectorAll("datalist option")).toHaveLength(0));
+  await waitFor(() => expect(screen.getByLabelText("AI model").tagName).toBe("INPUT"));
   fireEvent.change(provider, { target: { value: "https://api.openai.com/v1" } });
-  await waitFor(() => expect(document.querySelectorAll("datalist option")).toHaveLength(2));
+  await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("AI model").options).toHaveLength(4));
   fireEvent.change(screen.getByLabelText("AI model"), { target: { value: "gpt-4o" } });
   fireEvent.click(screen.getByRole("button", { name: "Save AI connection" }));
   await waitFor(() => expect(writes).toEqual([{ baseUrl: "https://api.openai.com/v1", model: "gpt-4o" }]));
-  fireEvent.change(screen.getByLabelText("AI base URL"), { target: { value: "https://ai.test/v1" } });
-  expect(provider.value).toBe("");
-  await waitFor(() => expect(document.querySelectorAll("datalist option")).toHaveLength(0));
+
+  fireEvent.change(screen.getByLabelText("AI model"), { target: { value: "__other" } });
+  const typed = screen.getByLabelText<HTMLInputElement>("AI model");
+  expect(typed.tagName).toBe("INPUT");
+  expect(typed.value).toBe("");
+
+  fireEvent.change(provider, { target: { value: "" } });
+  expect((screen.getByLabelText<HTMLInputElement>("AI base URL")).value).toBe("");
+  expect(screen.getByLabelText("AI model").tagName).toBe("INPUT");
+  fetch.mockRestore();
+});
+
+it("keeps a saved model the catalog no longer lists, as text", async () => {
+  const fetch = mockConnection(() =>
+    Response.json({ baseUrl: "https://api.openai.com/v1", model: "gpt-3.5-retired", keyConfigured: false }),
+  );
+  render(<AiConnection />);
+  await waitFor(() => expect(screen.queryByLabelText("AI base URL")).toBeNull());
+  await waitFor(() => expect((screen.getByLabelText("AI provider") as HTMLSelectElement).value).toBe("https://api.openai.com/v1"));
+  const model = await screen.findByLabelText<HTMLInputElement>("AI model");
+  expect(model.value).toBe("gpt-3.5-retired");
+  await waitFor(() => expect(screen.getByLabelText("AI model").tagName).toBe("INPUT"));
   fetch.mockRestore();
 });
 

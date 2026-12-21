@@ -29,8 +29,8 @@ describe("builtinPrice", () => {
   });
 
   it("prices the same model name per provider", () => {
-    expect(builtinPrice("anthropic", "claude-sonnet-4-5")).toBeDefined();
-    expect(builtinPrice("openai", "claude-sonnet-4-5")).toBeUndefined();
+    expect(builtinPrice("anthropic", "claude-sonnet-4-6")).toBeDefined();
+    expect(builtinPrice("openai", "claude-sonnet-4-6")).toBeUndefined();
   });
 
   it("reads the OpenTelemetry provider names for Gemini", () => {

@@ -71,9 +71,11 @@ OpenTelemetry names: `openai`, `anthropic`, `gcp.gemini`, `mistral_ai`, `x_ai`,
 too) and its model: the exact name, or a listed name followed by a date, a
 version number or `-latest` (`gpt-4o-2099-01-01`), never another variant
 (`gpt-4o-audio-preview-x` is not `gpt-4o`). Each model has one flat rate:
-cached-input discounts and long-context tiers are not modelled. The built-in list is a snapshot of the LiteLLM
-price list kept in `backend/domain/llm-prices.json`; `bun scripts/llm-prices.ts`
-refreshes it. A call to a model neither list knows, or without tokens, has a
+cached-input discounts and long-context tiers are not modelled. The built-in
+list is a snapshot of [models.dev](https://models.dev), the open price database
+that opencode also uses. It lists current models only, so a retired model needs
+an app price. The snapshot is kept in `backend/domain/llm-prices.json`;
+`bun scripts/llm-prices.ts` refreshes it. A call to a model neither list knows, or without tokens, has a
 `null` cost, which the pages show as `—` and which counts as nothing in
 totals. Cached tokens are priced at the input rate. Neither changing the app's
 prices nor refreshing the snapshot reprices stored calls.

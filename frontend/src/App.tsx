@@ -74,7 +74,6 @@ const routes = [
               { path: "events", ...page(() => import("./routes/projects.$projectId.apps.$appId.events")) },
               { path: "events/:eventId", ...page(() => import("./routes/projects.$projectId.apps.$appId.events.$eventId")) },
               { path: "issues/:issueId", ...page(() => import("./routes/projects.$projectId.apps.$appId.issues.$issueId")) },
-              { path: "llm", ...page(() => import("./routes/projects.$projectId.apps.$appId.llm")) },
               { path: "llm/:traceId", ...page(() => import("./routes/projects.$projectId.apps.$appId.llm.$traceId")) },
               { path: "llm-inbox", ...page(() => import("./routes/projects.$projectId.apps.$appId.llm-inbox")) },
               { path: "llm-review", ...page(() => import("./routes/projects.$projectId.apps.$appId.llm-review")) },

@@ -30,7 +30,7 @@ const groups = {
 
 const select = "rounded-md border bg-background px-2 py-1.5 text-sm";
 
-export default function LlmPage() {
+export function LlmOverview() {
   const params = useParams();
   const { app } = useOutletContext<AppOutlet>();
   const [window, setWindow] = useState<keyof typeof windows>("24h");
@@ -48,7 +48,6 @@ export default function LlmPage() {
 
   return (
     <div className="min-w-0 space-y-6">
-      <title>{`${app.name} · LLM — benemetrics`}</title>
       <div className="flex flex-wrap items-center gap-3">
         <select
           aria-label="Time window"
@@ -75,7 +74,7 @@ export default function LlmPage() {
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Stat label="Calls" value={totals.loading ? "…" : compact(total?.calls ?? 0)} />
         <Stat
           label="Cost"
@@ -87,8 +86,6 @@ export default function LlmPage() {
           value={totals.loading ? "…" : compact((total?.inputTokens ?? 0) + (total?.outputTokens ?? 0))}
           hint={total ? `${compact(total.inputTokens)} in · ${compact(total.outputTokens)} out` : undefined}
         />
-        <Stat label="p95 latency" value={totals.loading ? "…" : formatMs(total?.p95 ?? 0)} />
-        <Stat label="Errors" value={totals.loading ? "…" : compact(total?.errors ?? 0)} />
       </div>
       {totals.error && (
         <p role="alert" className="text-sm text-destructive">

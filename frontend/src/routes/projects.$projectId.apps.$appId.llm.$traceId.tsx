@@ -95,11 +95,11 @@ export default function LlmTracePage() {
       <title>{`${app.name} · Trace — benemetrics`}</title>
       <div className="flex items-center justify-between gap-3">
         <Link
-          to="/projects/$projectId/apps/$appId/llm"
+          to="/projects/$projectId/apps/$appId/performance"
           params={params}
           className="font-mono text-xs text-muted-foreground hover:text-foreground"
         >
-          ← LLM
+          ← Performance
         </Link>
         <Btn onClick={() => copyToClipboard(JSON.stringify(trace.data, null, 2), "Trace JSON")}>
           <Copy className="h-3.5 w-3.5" /> Copy as JSON

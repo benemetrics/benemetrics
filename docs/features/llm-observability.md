@@ -10,7 +10,7 @@ from any OpenTelemetry-instrumented app; there is no Benemetrics SDK to adopt.
 An AI app uses the same intake as every OTLP app (see
 [Apps](apps.md#sending-data)): `POST /api/:id/otlp/v1/traces` as JSON or
 protobuf, or OTLP over gRPC on `OTLP_GRPC_PORT` (4317). The key goes in
-`x-glitchlog-key`. While the app has no calls, the **LLM** tab prints the
+`x-glitchlog-key`. While the app has no calls, the **Performance** tab prints the
 exporter environment variables for each of the three transports.
 
 Spans are recognised by the OpenTelemetry GenAI conventions (`gen_ai.*`),
@@ -200,9 +200,12 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
 
 ## The pages
 
-- **LLM**: totals for the window, a usage table grouped by one dimension
-  (clicking a row filters the list) and the calls list. Where there are no
-  calls or no scores yet, it shows the exporter snippet and the score request.
+- **Performance** (an AI app has no separate LLM tab): the usual transaction
+  metrics and latency, then the LLM part: calls, cost and tokens for the
+  window, a usage table grouped by one dimension (clicking a row filters the
+  list), the calls list and the score trends. Latency and error totals are not
+  repeated there. Where there are no calls or no scores yet, it shows the
+  exporter snippet and the score request.
 - **LLM trace**: the steps of one trace as a tree with tokens, cost, latency,
   flags and errors, and the content when it is stored.
 - **LLM inbox**: the calls that failed, scored low or cost a lot.

@@ -7,6 +7,7 @@ import { useTransactions, useTransactionSeries } from "@/hooks/use-performance";
 import { useMetricCards } from "@/hooks/use-metric-cards";
 import { MetricCardsRow } from "@/components/metric-cards";
 import { useLive } from "@/hooks/use-live";
+import { LlmOverview } from "@/components/llm-overview";
 
 function LatencyChart({ p95, p50 }: { p95: (number | null)[]; p50: (number | null)[] }) {
   const [hover, setHover] = useState<number | null>(null);
@@ -266,6 +267,7 @@ export default function PerformancePage() {
           )}
         </div>
       </section>
+      {app.platform === "ai" && <LlmOverview />}
     </div>
   );
 }

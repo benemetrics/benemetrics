@@ -91,6 +91,7 @@ describe("completion tracking", () => {
     for (const baseUrl of [
       "https://api.openai.com/v1",
       "https://generativelanguage.googleapis.com/v1beta/openai",
+      "https://openrouter.ai/api/v1",
     ])
       await complete({ ...connection, baseUrl }, "s", "u");
     expect(
@@ -100,7 +101,7 @@ describe("completion tracking", () => {
             (entry: { key: string }) => entry.key === "gen_ai.provider.name",
           ).value.stringValue,
       ),
-    ).toEqual(["openai", "gcp.gemini"]);
+    ).toEqual(["openai", "gcp.gemini", "openrouter"]);
   });
 
   it("names the issue, its app and the attempt, and puts every attempt of a job in one trace", async () => {

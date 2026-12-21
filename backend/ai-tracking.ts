@@ -1,3 +1,5 @@
+import { providerOfHost } from "./domain/llm-prices";
+
 export type CompletionTrace = {
   id: string;
   appId: string;
@@ -29,18 +31,6 @@ const messages = (...entries: [string, string][]) =>
       parts: [{ type: "text", content }],
     })),
   );
-
-const providers: Record<string, string> = {
-  "api.openai.com": "openai",
-  "api.anthropic.com": "anthropic",
-  "generativelanguage.googleapis.com": "gcp.gemini",
-  "api.mistral.ai": "mistral_ai",
-  "api.x.ai": "x_ai",
-  "api.deepseek.com": "deepseek",
-  "api.groq.com": "groq",
-  "api.cohere.com": "cohere",
-  "api.perplexity.ai": "perplexity",
-};
 
 export function trackingDsn() {
   const dsn = process.env.SENTRY_DSN_AI;
@@ -76,7 +66,7 @@ function send(call: TrackedCompletion) {
   });
   const attributes = [
     attribute("gen_ai.operation.name", "chat"),
-    attribute("gen_ai.provider.name", host ? (providers[host] ?? host) : ""),
+    attribute("gen_ai.provider.name", host ? providerOfHost(host) : ""),
     attribute("gen_ai.request.model", call.model),
     attribute("benemetrics.feature", "issue-suggestion"),
     ...(call.trace

@@ -52,8 +52,8 @@ const chatProtocols = [
   "@openrouter/ai-sdk-provider",
 ];
 
-const parse = (raw: ModelsDev) => {
-  const listed = [
+export const listedProviders = (raw: ModelsDev) =>
+  [
     ...natives.filter(({ id }) => raw[id]),
     ...Object.entries(raw)
       .filter(
@@ -63,10 +63,17 @@ const parse = (raw: ModelsDev) => {
           api &&
           !api.includes("{"),
       )
-      .map(([id, { name, api }]) => ({ id, name, baseUrl: api! })),
+      .map(([id, { name, api }]): { id: string; system?: string; name: string; baseUrl: string } => ({
+        id,
+        name,
+        baseUrl: api!,
+      })),
   ]
     .filter((one, at, all) => all.findIndex((other) => other.baseUrl === one.baseUrl) === at)
     .sort((a, b) => a.name.localeCompare(b.name));
+
+const parse = (raw: ModelsDev) => {
+  const listed = listedProviders(raw);
   return {
     providers: listed.map(({ id, name, baseUrl }) => ({ id, name, baseUrl })),
     models: new Map(

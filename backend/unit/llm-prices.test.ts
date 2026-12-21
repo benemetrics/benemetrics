@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { builtinPrice } from "../domain/llm-prices";
+import { builtinPrice, providerOfHost } from "../domain/llm-prices";
 
 describe("builtinPrice", () => {
   it("prices a model by its provider and its exact name", () => {
@@ -41,5 +41,25 @@ describe("builtinPrice", () => {
     expect(builtinPrice("my-gateway", "gpt-4o")).toBeUndefined();
     expect(builtinPrice("openai", "no-such-model")).toBeUndefined();
     expect(builtinPrice("", "gpt-4o")).toBeUndefined();
+  });
+
+  it("prices the models of every provider of the catalog, by its catalog id", () => {
+    expect(builtinPrice("openrouter", "openai/gpt-4o")).toBeDefined();
+    expect(builtinPrice("togetherai", "Qwen/Qwen3.5-9B")).toBeDefined();
+    expect(builtinPrice("fireworks-ai", "accounts/fireworks/models/minimax-m3")).toBeDefined();
+  });
+
+  it("reads the OpenTelemetry names of the clouds that host models", () => {
+    expect(builtinPrice("azure.ai.openai", "gpt-4o")).toEqual(builtinPrice("azure", "gpt-4o"));
+    expect(builtinPrice("azure.ai.openai", "gpt-4o")).toBeDefined();
+    expect(builtinPrice("gcp.vertex_ai", "claude-sonnet-4-6@default")).toBeDefined();
+    expect(builtinPrice("aws.bedrock", "jp.anthropic.claude-opus-4-7")).toBeDefined();
+  });
+
+  it("names a provider from the host of its endpoint", () => {
+    expect(providerOfHost("api.openai.com")).toBe("openai");
+    expect(providerOfHost("generativelanguage.googleapis.com")).toBe("gcp.gemini");
+    expect(providerOfHost("openrouter.ai")).toBe("openrouter");
+    expect(providerOfHost("ai.test")).toBe("ai.test");
   });
 });

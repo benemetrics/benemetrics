@@ -1,4 +1,4 @@
-import { providerOfHost } from "./domain/llm-prices";
+import { catalog } from "./models-dev";
 
 export type CompletionTrace = {
   id: string;
@@ -45,14 +45,10 @@ export function trackingDsn() {
 }
 
 export function trackCompletion(call: TrackedCompletion) {
-  try {
-    send(call);
-  } catch (error) {
-    console.error("[ai-tracking]", error);
-  }
+  send(call).catch((error) => console.error("[ai-tracking]", error));
 }
 
-function send(call: TrackedCompletion) {
+async function send(call: TrackedCompletion) {
   const dsn = trackingDsn();
   if (!dsn) return;
 
@@ -66,7 +62,7 @@ function send(call: TrackedCompletion) {
   });
   const attributes = [
     attribute("gen_ai.operation.name", "chat"),
-    attribute("gen_ai.provider.name", host ? providerOfHost(host) : ""),
+    attribute("gen_ai.provider.name", host ? await catalog.providerOfHost(host) : ""),
     attribute("gen_ai.request.model", call.model),
     attribute("benemetrics.feature", "issue-suggestion"),
     ...(call.trace

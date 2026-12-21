@@ -5,6 +5,7 @@ import { ingestLimits } from "../ingest-limits";
 import { dispatchIngestedEvent } from "./ingest";
 import { metrics } from "../nats";
 import { TOPICS } from "../topics";
+import { catalog } from "../models-dev";
 import { llmMetricSamples, mapLlmCalls, withoutLlmContent } from "./llm-spans";
 import { convertOtlpToEnvelopes } from "./otlp-convert";
 
@@ -40,6 +41,7 @@ export async function ingestOtlpTraces(
       ? mapLlmCalls(
           { resourceSpans },
           app.aiConfig ?? { contentMode: "off", redactions: [] },
+          await catalog.prices(),
         )
       : [];
   const context = { projectId: app.projectId, appId: app.id, receivedAt };

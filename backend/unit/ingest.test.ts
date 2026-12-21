@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { appDAO } from "db/dao/apps";
 import type { AiConfig, Platform } from "shared/apps";
 import { events, metrics, TOPICS } from "../nats";
+import { catalog } from "../models-dev";
 import { api } from "../api";
 import type { BenemetricsEventMessage } from "../protocol/events";
 import * as objectStoreModule from "../object-store";
@@ -28,6 +29,11 @@ function sdkApp(
     logConfig: null,
     aiConfig,
   });
+  spyOn(catalog, "prices").mockResolvedValue((provider, model) =>
+    provider === "openai" && model === "gpt-4o"
+      ? { inputPerMTok: 2.5, outputPerMTok: 10 }
+      : undefined,
+  );
   const pushed = spyOn(events, "push").mockReturnValue(undefined as never);
   const samples = spyOn(metrics, "push").mockReturnValue(undefined as never);
   return { pushed, samples };

@@ -6,7 +6,6 @@ import type {
   OtlpKeyValue,
   OtlpSpan,
 } from "../protocol/otlp";
-import { builtinPrice } from "./llm-prices";
 import { nanoToSeconds, unwrapValue } from "./otlp-convert";
 
 export type LlmCall = Omit<LlmCallRow, "projectId" | "appId" | "receivedAt">;
@@ -101,6 +100,10 @@ export function llmMetricSamples(
 export function mapLlmCalls(
   request: OtlpExportTraceServiceRequest,
   config: AiConfig,
+  priceOf: (
+    provider: string,
+    model: string,
+  ) => { inputPerMTok: number; outputPerMTok: number } | undefined,
 ): LlmCall[] {
   const redactions = config.redactions.flatMap((pattern) => {
     try {
@@ -174,7 +177,7 @@ export function mapLlmCalls(
         const provider = text(
           first(attributes, "gen_ai.provider.name", "gen_ai.system"),
         );
-        const price = builtinPrice(provider, model);
+        const price = priceOf(provider, model);
         const content = (value: unknown) => {
           if (config.contentMode === "off") return "";
           let out = text(value);

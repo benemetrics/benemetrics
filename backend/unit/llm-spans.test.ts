@@ -3,6 +3,11 @@ import type { AiConfig } from "shared/apps";
 import type { OtlpKeyValue, OtlpSpan } from "../protocol/otlp";
 import { mapLlmCalls, withoutLlmContent } from "../domain/llm-spans";
 
+const priceOf = (provider: string, model: string) =>
+  provider === "openai" && model.startsWith("gpt-4o")
+    ? { inputPerMTok: 2.5, outputPerMTok: 10 }
+    : undefined;
+
 const config: AiConfig = { contentMode: "off", redactions: [] };
 
 const str = (key: string, value: string): OtlpKeyValue => ({
@@ -46,6 +51,7 @@ const map = (
       ],
     },
     { ...config, ...overrides },
+    priceOf,
   );
 
 describe("mapLlmCalls", () => {
@@ -340,14 +346,14 @@ describe("mapLlmCalls", () => {
       ],
     });
 
-    it("prices a call from the built-in list by provider and model", () => {
+    it("prices a call with the price the table gives for its provider and model", () => {
       expect(map([span()])[0]!.costUsd).toBeCloseTo(
         (1000 * 2.5 + 200 * 10) / 1e6,
         10,
       );
     });
 
-    it("is null for a provider the built-in list does not know, never zero", () => {
+    it("is null for a provider or model the table does not know, never zero", () => {
       expect(map([gateway])[0]!.costUsd).toBeNull();
     });
 

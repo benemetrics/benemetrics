@@ -62,12 +62,14 @@ counts as 0.
 
 ## Cost
 
-Cost is computed at ingest, in USD per million tokens, from the built-in price
-table. The table holds the input and output price of every model of every
-provider in [models.dev](https://models.dev), the open price database that
-opencode also uses: about 10,000 models of 300 providers. A call is priced by
-its provider (`gen_ai.provider.name`, falling back to `gen_ai.system`) and its
-model. The provider is the models.dev id (`openrouter`, `togetherai`,
+Cost is computed at ingest, in USD per million tokens, from the price of the
+model in [models.dev](https://models.dev), the open price database that
+opencode also uses: about 10,000 models of 300 providers. The server fetches
+the database from models.dev once a day and keeps the prices in memory, the
+same copy that serves the AI connection's provider and model lists (see
+[AI fix suggestions](issue-ai-suggestion.md#configuration)). A call is priced
+by its provider (`gen_ai.provider.name`, falling back to `gen_ai.system`) and
+its model. The provider is the models.dev id (`openrouter`, `togetherai`,
 `fireworks-ai`, ...), or the OpenTelemetry name for the first-party ones
 (`openai`, `anthropic`, `gcp.gemini`, `mistral_ai`, `x_ai`, `deepseek`,
 `groq`, `cohere`, `perplexity`); `aws.bedrock`, `azure.ai.openai`,
@@ -75,14 +77,13 @@ model. The provider is the models.dev id (`openrouter`, `togetherai`,
 accepted as aliases. The model is the exact name, or a listed name followed by
 a date, a version number or `-latest` (`gpt-4o-2099-01-01`), never another
 variant (`gpt-4o-audio-preview-x` is not `gpt-4o`). Each model has one flat
-rate: cached-input discounts and long-context tiers are not modelled. The table
-is the snapshot `backend/domain/llm-prices.json`; `bun scripts/llm-prices.ts`
-refreshes it. It lists current models only, so a retired model has no price,
-and there is no per-app price: an app cannot override or add one. A call to a
-provider or model the table does not know, or without tokens, has a `null`
-cost, which the pages show as `—` and which counts as nothing in totals.
-Cached tokens are priced at the input rate. Refreshing the snapshot does not
-reprice stored calls.
+rate: cached-input discounts and long-context tiers are not modelled, and
+cached tokens are priced at the input rate. There is no per-app price. A call
+to a provider or model models.dev does not list (it lists current models
+only), without tokens, or made while models.dev cannot be reached and nothing
+is cached yet, has a `null` cost, which the pages show as `—` and which counts
+as nothing in totals. The cost is stored with the call: a later price change
+does not reprice it.
 
 ## Storage
 

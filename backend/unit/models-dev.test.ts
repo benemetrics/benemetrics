@@ -128,4 +128,105 @@ describe("models.dev catalog", () => {
     expect((await catalog.providers())?.map(({ id }) => id)).toContain("bare");
     expect(await catalog.models("bare")).toEqual([]);
   });
+
+  describe("prices", () => {
+    const model = (input: number, output: number) => ({
+      cost: { input, output },
+      modalities: text,
+    });
+    const priced = {
+      openai: {
+        name: "OpenAI",
+        npm: "@ai-sdk/openai",
+        models: { "gpt-4o": model(2.5, 10), "gpt-4o-mini": model(0.15, 0.6) },
+      },
+      anthropic: {
+        name: "Anthropic",
+        npm: "@ai-sdk/anthropic",
+        models: { "claude-sonnet-4-6": model(3, 15) },
+      },
+      google: {
+        name: "Google",
+        npm: "@ai-sdk/google",
+        models: { "gemini-2.5-flash": model(0.3, 2.5) },
+      },
+      xai: { name: "xAI", npm: "@ai-sdk/xai", models: { "grok-4.3": model(1.25, 2.5) } },
+      openrouter: {
+        name: "OpenRouter",
+        npm: "@openrouter/ai-sdk-provider",
+        api: "https://openrouter.ai/api/v1",
+        models: { "openai/gpt-4o": model(2.5, 10) },
+      },
+      azure: { name: "Azure", npm: "@ai-sdk/azure", models: { "gpt-4o": model(2.75, 11) } },
+      "amazon-bedrock": {
+        name: "Bedrock",
+        npm: "@ai-sdk/amazon-bedrock",
+        models: { "jp.anthropic.claude-opus-4-7": model(5, 25) },
+      },
+      "google-vertex": {
+        name: "Vertex",
+        npm: "@ai-sdk/google-vertex",
+        models: { "claude-sonnet-4-6@default": model(3, 15) },
+      },
+    };
+    const priceOf = async () => {
+      serve(priced);
+      return modelsDev().prices();
+    };
+
+    it("prices a model by its provider and its exact name, per million tokens", async () => {
+      const price = await priceOf();
+      expect(price("openai", "gpt-4o")).toEqual({ inputPerMTok: 2.5, outputPerMTok: 10 });
+      expect(price("OpenAI", "gpt-4o")).toEqual({ inputPerMTok: 2.5, outputPerMTok: 10 });
+    });
+
+    it("prices a dated or latest variant by the longest listed name, never another variant", async () => {
+      const price = await priceOf();
+      expect(price("openai", "gpt-4o-mini-2099-01-01")).toEqual(price("openai", "gpt-4o-mini"));
+      expect(price("openai", "gpt-4o-2099-01-01")).toEqual(price("openai", "gpt-4o"));
+      expect(price("openai", "gpt-4o-latest")).toEqual(price("openai", "gpt-4o"));
+      expect(price("openai", "gpt-4o-audio-preview-x")).toBeUndefined();
+    });
+
+    it("keeps each provider's own price for the same model name", async () => {
+      const price = await priceOf();
+      expect(price("anthropic", "claude-sonnet-4-6")).toBeDefined();
+      expect(price("openai", "claude-sonnet-4-6")).toBeUndefined();
+      expect(price("azure", "gpt-4o")).toEqual({ inputPerMTok: 2.75, outputPerMTok: 11 });
+      expect(price("openrouter", "openai/gpt-4o")).toBeDefined();
+    });
+
+    it("reads the OpenTelemetry names of the first-party providers and the clouds", async () => {
+      const price = await priceOf();
+      expect(price("gcp.gemini", "gemini-2.5-flash")).toBeDefined();
+      expect(price("gemini", "gemini-2.5-flash")).toEqual(price("gcp.gemini", "gemini-2.5-flash"));
+      expect(price("xai", "grok-4.3")).toEqual(price("x_ai", "grok-4.3"));
+      expect(price("azure.ai.openai", "gpt-4o")).toEqual(price("azure", "gpt-4o"));
+      expect(price("gcp.vertex_ai", "claude-sonnet-4-6@default")).toBeDefined();
+      expect(price("aws.bedrock", "jp.anthropic.claude-opus-4-7")).toBeDefined();
+    });
+
+    it("is undefined for an unknown provider or model, or while the catalog is unavailable", async () => {
+      const price = await priceOf();
+      expect(price("my-gateway", "gpt-4o")).toBeUndefined();
+      expect(price("openai", "no-such-model")).toBeUndefined();
+      expect(price("", "gpt-4o")).toBeUndefined();
+      spyOn(globalThis, "fetch").mockRestore();
+      spyOn(globalThis, "fetch").mockImplementation((async () => {
+        throw new Error("offline");
+      }) as never);
+      const error = spyOn(console, "error").mockImplementation(() => undefined);
+      expect((await modelsDev().prices())("openai", "gpt-4o")).toBeUndefined();
+      error.mockRestore();
+    });
+
+    it("names a provider from the host of its endpoint, else by the host itself", async () => {
+      serve(priced);
+      const catalog = modelsDev();
+      expect(await catalog.providerOfHost("api.openai.com")).toBe("openai");
+      expect(await catalog.providerOfHost("generativelanguage.googleapis.com")).toBe("gcp.gemini");
+      expect(await catalog.providerOfHost("openrouter.ai")).toBe("openrouter");
+      expect(await catalog.providerOfHost("ai.test")).toBe("ai.test");
+    });
+  });
 });

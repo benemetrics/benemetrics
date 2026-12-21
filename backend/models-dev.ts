@@ -63,19 +63,46 @@ export const listedProviders = (raw: ModelsDev) =>
           api &&
           !api.includes("{"),
       )
-      .map(([id, { name, api }]): { id: string; system?: string; name: string; baseUrl: string } => ({
-        id,
-        name,
-        baseUrl: api!,
-      })),
+      .map(
+        ([id, { name, api }]): { id: string; system?: string; name: string; baseUrl: string } => ({
+          id,
+          name,
+          baseUrl: api!,
+        }),
+      ),
   ]
     .filter((one, at, all) => all.findIndex((other) => other.baseUrl === one.baseUrl) === at)
     .sort((a, b) => a.name.localeCompare(b.name));
+
+const systems: Record<string, string> = {
+  gemini: "gcp.gemini",
+  xai: "x_ai",
+  "aws.bedrock": "amazon-bedrock",
+  "azure.ai.openai": "azure",
+  "azure.ai.inference": "azure",
+  "gcp.vertex_ai": "google-vertex",
+  "ibm.watsonx.ai": "watsonx",
+};
 
 const parse = (raw: ModelsDev) => {
   const listed = listedProviders(raw);
   return {
     providers: listed.map(({ id, name, baseUrl }) => ({ id, name, baseUrl })),
+    hosts: new Map(
+      [...listed]
+        .reverse()
+        .map(({ id, system, baseUrl }) => [new URL(baseUrl).hostname, system ?? id]),
+    ),
+    prices: new Map(
+      Object.entries(raw).map(([id, { models }]) => [
+        natives.find((native) => native.id === id)?.system ?? id,
+        Object.entries(models ?? {}).flatMap(([model, { cost }]) =>
+          cost?.input !== undefined && cost.output !== undefined
+            ? [[model, { inputPerMTok: cost.input, outputPerMTok: cost.output }] as const]
+            : [],
+        ),
+      ]),
+    ),
     models: new Map(
       listed.map(({ id }) => [
         id,
@@ -117,6 +144,20 @@ export const modelsDev = (ttlMs = 24 * 3_600_000, retryMs = 60_000) => {
   return {
     providers: async () => (await current())?.providers,
     models: async (providerId: string) => (await current())?.models.get(providerId),
+    providerOfHost: async (host: string) => (await current())?.hosts.get(host) ?? host,
+    prices: async () => {
+      const prices = (await current())?.prices;
+      return (provider: string, model: string) => {
+        const name = provider.toLowerCase();
+        const models = prices?.get(systems[name] ?? name) ?? [];
+        return models
+          .filter(
+            ([known]) =>
+              model === known || new RegExp(`^${RegExp.escape(known)}-(\\d|latest$)`).test(model),
+          )
+          .sort(([a], [b]) => b.length - a.length)[0]?.[1];
+      };
+    },
   };
 };
 

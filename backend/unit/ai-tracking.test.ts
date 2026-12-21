@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { AiError, complete } from "../ai";
+import { catalog } from "../models-dev";
 
 const connection = { baseUrl: "https://ai.test/v1", model: "m", apiKey: null };
 
@@ -39,6 +40,14 @@ const ok = (body: unknown) => () => new Response(JSON.stringify(body));
 describe("completion tracking", () => {
   beforeEach(() => {
     process.env.SENTRY_DSN_AI = "http://abc@bm.test:8080/7";
+    spyOn(catalog, "providerOfHost").mockImplementation(
+      async (host) =>
+        ({
+          "api.openai.com": "openai",
+          "generativelanguage.googleapis.com": "gcp.gemini",
+          "openrouter.ai": "openrouter",
+        })[host] ?? host,
+    );
   });
   afterEach(() => {
     delete process.env.SENTRY_DSN_AI;

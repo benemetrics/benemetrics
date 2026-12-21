@@ -17,7 +17,8 @@ that speaks the OpenAI chat completions protocol: OpenAI, Anthropic, Google
 Gemini, Mistral, xAI, Groq, OpenRouter, Together AI and the rest. Providers
 that need their own SDK or signing (Amazon Bedrock, Azure, Google Vertex) are
 not listed. The server fetches the catalog from models.dev, keeps it in memory
-for 24 hours and answers `GET /api/settings/ai/providers` (id, name and base
+for 24 hours (the same copy prices the LLM calls, see
+[LLM observability](llm-observability.md#cost)) and answers `GET /api/settings/ai/providers` (id, name and base
 URL) and `GET /api/settings/ai/providers/:providerId/models` (id and prices of
 one provider's models): the browser never receives the whole catalog. If
 models.dev cannot be reached, the first route answers 503 and the form shows

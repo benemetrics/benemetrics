@@ -88,6 +88,18 @@ describe("AI fix suggestions in the LLM pages", () => {
     ).json()) as { data: { key: string; calls: number; reasoningTokens: number }[] };
     expect(usage.data).toMatchObject([{ key: "E2E App", calls: 1, reasoningTokens: 5 }]);
 
+    for (const [groupBy, shape] of [
+      ["hour", /^\d{4}-\d{2}-\d{2}T\d{2}:00:00Z$/],
+      ["day", /^\d{4}-\d{2}-\d{2}$/],
+    ] as const) {
+      const series = (await (
+        await admin(`/api/apps/${aiApp.id}/llm/usage?from=2020-01-01T00:00:00.000Z&groupBy=${groupBy}`)
+      ).json()) as { data: { key: string; calls: number }[] };
+      expect(series.data).toHaveLength(1);
+      expect(series.data[0]!.key).toMatch(shape);
+      expect(series.data[0]!.calls).toBe(1);
+    }
+
     const inbox = await admin(`/api/apps/${aiApp.id}/llm/inbox?from=2020-01-01T00:00:00.000Z`);
     expect(inbox.status).toBe(200);
 

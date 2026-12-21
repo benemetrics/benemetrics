@@ -194,7 +194,7 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
 | Route                              | Returns                                                                      |
 | ---------------------------------- | ---------------------------------------------------------------------------- |
 | `GET /llm/calls`                   | `{data, nextCursor}`: calls without content, newest first, filterable by model, user, feature, source, release, environment, kind, status and time |
-| `GET /llm/usage`                   | `{data}`: calls, tokens in/out/cached/reasoning, cost and latency, grouped by `none`, `model`, `user`, `feature`, `source`, `release` or `environment` |
+| `GET /llm/usage`                   | `{data}`: calls, tokens in/out/cached/reasoning, cost and latency, grouped by `none`, `model`, `user`, `feature`, `source`, `release`, `environment`, `hour` or `day` (time groups answer oldest bucket last, at most 200) |
 | `GET /llm/traces/:traceId`         | `{data}`: the first 200 calls of one trace with content; 404 when empty      |
 | `GET /llm/inbox`                   | `{data, nextCursor}`: calls with `reasons`, from `from`, `to`, `lowScore`    |
 | `GET /llm/flags/:flagKey/arms`     | `{data}`: per arm calls, traces, errors, tokens, cost, p95, scores            |
@@ -207,7 +207,8 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
 
 - **Performance** (an AI app has no separate LLM tab): the usual transaction
   metrics and latency, then the LLM part: calls, cost and tokens for the
-  window, a usage table grouped by one dimension (clicking a row filters the
+  window, a chart of the cost per hour (windows up to 7 days) or per day (30
+  days), with an empty bar where nothing was called, a usage table grouped by one dimension (clicking a row filters the
   list), the calls list and the score trends. Latency and error totals are not
   repeated there. Where there are no calls or no scores yet, it shows the
   exporter snippet and the score request.

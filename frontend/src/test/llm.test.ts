@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { callTree, compareArms, exporterEnv, formatCost, formatMs, parseMessages, scoreCurl, scoreText } from "@/lib/llm";
+import { callTree, compareArms, costBuckets, exporterEnv, formatCost, formatMs, parseMessages, scoreCurl, scoreText } from "@/lib/llm";
 
 describe("formatCost", () => {
   it("shows a dash for an unpriced cost, never zero", () => {
@@ -178,5 +178,41 @@ describe("compareArms", () => {
 
   it("has no deltas when the baseline arm has no calls", () => {
     expect(compareArms([arm("v2")], "control")[0]!.delta).toBeNull();
+  });
+});
+
+describe("costBuckets", () => {
+  const now = Date.parse("2026-12-21T10:30:00Z");
+
+  it("lists every hour from the window start to now, with zero where nothing was called", () => {
+    const buckets = costBuckets(
+      [{ key: "2026-12-21T08:00:00Z", costUsd: 0.5, calls: 3 }],
+      Date.parse("2026-12-21T07:15:00Z"),
+      now,
+      "hour",
+    );
+    expect(buckets.map((bucket) => bucket.key)).toEqual([
+      "2026-12-21T07:00:00Z",
+      "2026-12-21T08:00:00Z",
+      "2026-12-21T09:00:00Z",
+      "2026-12-21T10:00:00Z",
+    ]);
+    expect(buckets.map((bucket) => [bucket.costUsd, bucket.calls])).toEqual([
+      [0, 0],
+      [0.5, 3],
+      [0, 0],
+      [0, 0],
+    ]);
+  });
+
+  it("lists days as dates, and counts an unpriced bucket as zero cost but keeps its calls", () => {
+    const buckets = costBuckets(
+      [{ key: "2026-12-20", costUsd: null, calls: 2 }],
+      Date.parse("2026-12-19T23:00:00Z"),
+      now,
+      "day",
+    );
+    expect(buckets.map((bucket) => bucket.key)).toEqual(["2026-12-19", "2026-12-20", "2026-12-21"]);
+    expect(buckets[1]).toMatchObject({ costUsd: 0, calls: 2 });
   });
 });

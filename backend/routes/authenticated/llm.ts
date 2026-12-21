@@ -191,7 +191,7 @@ export const llmRoutes = new Elysia<"/llm", AppScoped>({ prefix: "/llm" })
       query: arktype({
         ...filters,
         "groupBy?":
-          "'none' | 'model' | 'user' | 'feature' | 'source' | 'release' | 'environment'",
+          "'none' | 'model' | 'user' | 'feature' | 'source' | 'release' | 'environment' | 'hour' | 'day'",
       }),
     },
   )

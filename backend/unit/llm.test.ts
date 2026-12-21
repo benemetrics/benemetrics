@@ -250,6 +250,10 @@ describe("LLM usage route", () => {
       source: "checkout",
       groupBy: "source",
     });
+    for (const groupBy of ["hour", "day"] as const) {
+      await read(`usage?from=${from}&groupBy=${groupBy}`);
+      expect(usage).toHaveBeenLastCalledWith({ projectId, appId, from, groupBy });
+    }
     expect((await read(`usage?from=${from}&groupBy=secret`)).status).toBe(400);
   });
 });

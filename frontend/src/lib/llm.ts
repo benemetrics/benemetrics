@@ -114,3 +114,21 @@ export function compareArms(arms: Arm[], baseline: string) {
           },
   }));
 }
+
+export const costBuckets = (
+  rows: { key: string; costUsd: number | null; calls: number }[],
+  fromMs: number,
+  nowMs: number,
+  step: "hour" | "day",
+) => {
+  const size = step === "hour" ? 3_600_000 : 86_400_000;
+  const keyOf = (ms: number) =>
+    step === "hour" ? `${new Date(ms).toISOString().slice(0, 13)}:00:00Z` : new Date(ms).toISOString().slice(0, 10);
+  const byKey = new Map(rows.map((row) => [row.key, row]));
+  const buckets = [];
+  for (let at = Math.floor(fromMs / size) * size; at <= nowMs; at += size) {
+    const key = keyOf(at);
+    buckets.push({ key, costUsd: byKey.get(key)?.costUsd ?? 0, calls: byKey.get(key)?.calls ?? 0 });
+  }
+  return buckets;
+};

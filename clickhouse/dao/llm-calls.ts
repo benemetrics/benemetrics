@@ -47,7 +47,15 @@ export type LlmScoreGroup = "none" | "model" | "feature" | "release" | "day";
 type ScoreTuple = [string, string, number | null, string, string];
 
 export type LlmUsageGroup =
-  "none" | "model" | "user" | "feature" | "source" | "release" | "environment";
+  | "none"
+  | "model"
+  | "user"
+  | "feature"
+  | "source"
+  | "release"
+  | "environment"
+  | "hour"
+  | "day";
 
 export const llmCallsDAO = {
   async list(
@@ -172,6 +180,8 @@ export const llmCallsDAO = {
       source: "source",
       release: "release",
       environment: "environment",
+      hour: "formatDateTime(toStartOfHour(startedAt), '%Y-%m-%dT%H:00:00Z', 'UTC')",
+      day: "toString(toDate(startedAt))",
     }[options.groupBy];
     const filters = where([
       raw(`projectId = {projectId:String}`, { projectId: options.projectId }),
@@ -229,7 +239,7 @@ export const llmCallsDAO = {
            FROM ${llmCalls.qualifiedName} FINAL
            ${filters.sql}
           GROUP BY key
-          ORDER BY calls DESC, key ASC
+          ORDER BY ${options.groupBy === "hour" || options.groupBy === "day" ? "key DESC" : "calls DESC, key ASC"}
           LIMIT {limit:UInt32}`,
         mergeParams([filters.params, { limit }]),
       ),

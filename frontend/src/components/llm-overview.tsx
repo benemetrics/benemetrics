@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { compact } from "@/lib/data";
-import { formatCost, formatMs } from "@/lib/llm";
+import { costBuckets, formatCost, formatMs } from "@/lib/llm";
 import { timeAgoReal } from "@/lib/time";
-import { Btn, Pill, Stat } from "@/components/ui-kit";
+import { Btn, Pill, Skeleton, Stat } from "@/components/ui-kit";
 import { ExporterSnippet, ScoreSnippet } from "@/components/llm-connect";
 import { ScorePills } from "@/components/llm-scores";
 import { Link, useParams } from "@/components/app-link";
@@ -35,7 +35,7 @@ export function LlmOverview() {
   const { app } = useOutletContext<AppOutlet>();
   const [window, setWindow] = useState<keyof typeof windows>("24h");
   const [from, setFrom] = useState(() => new Date(Date.now() - windows["24h"]).toISOString());
-  const [groupBy, setGroupBy] = useState<Exclude<LlmGroup, "none">>("model");
+  const [groupBy, setGroupBy] = useState<Exclude<LlmGroup, "none" | "hour" | "day">>("model");
   const [pick, setPick] = useState<{ group: keyof typeof groups; value: string } | null>(null);
   const filters: LlmFilters = { from, ...(pick && { [groups[pick.group]]: pick.value }) };
 
@@ -45,6 +45,10 @@ export function LlmOverview() {
   const [trendBy, setTrendBy] = useState<Exclude<ScoreGroup, "none">>("release");
   const trends = useScoreTrends(app.id, from, trendBy);
   const total = totals.data?.[0];
+  const step = windows[window] <= windows["7d"] ? "hour" : "day";
+  const series = useLlmUsage(app.id, filters, step);
+  const buckets = series.data ? costBuckets(series.data, Date.parse(from), Date.now(), step) : null;
+  const peak = Math.max(...(buckets ?? []).map((bucket) => bucket.costUsd), 0);
 
   return (
     <div className="min-w-0 space-y-6">
@@ -93,6 +97,35 @@ export function LlmOverview() {
         </p>
       )}
 
+      <section className="panel space-y-2 p-4">
+        <div className="flex items-baseline justify-between">
+          <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Cost per {step}</h2>
+          {peak > 0 && <span className="font-mono text-[11px] text-muted-foreground">peak {formatCost(peak)}</span>}
+        </div>
+        {series.error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {series.error}
+          </p>
+        ) : !buckets ? (
+          <Skeleton className="h-32 w-full" />
+        ) : peak === 0 ? (
+          <p className="py-6 text-center font-mono text-sm text-muted-foreground">No priced calls in this window.</p>
+        ) : (
+          <div className="flex h-32 items-end gap-px">
+            {buckets.map((bucket) => (
+              <div
+                key={bucket.key}
+                role="img"
+                aria-label={`${bucket.key}: ${formatCost(bucket.costUsd)} · ${bucket.calls} calls`}
+                title={`${bucket.key}: ${formatCost(bucket.costUsd)} · ${bucket.calls} calls`}
+                className="min-w-px flex-1 rounded-t-sm bg-primary/80 hover:bg-primary"
+                style={{ height: `${Math.max((bucket.costUsd / peak) * 100, bucket.costUsd > 0 ? 2 : 0)}%` }}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+
       <section className="min-w-0 space-y-3">
         <div className="flex items-center gap-3">
           <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Usage by</h2>
@@ -100,7 +133,7 @@ export function LlmOverview() {
             aria-label="Group usage by"
             className={select}
             value={groupBy}
-            onChange={(event) => setGroupBy(event.target.value as Exclude<LlmGroup, "none">)}
+            onChange={(event) => setGroupBy(event.target.value as Exclude<LlmGroup, "none" | "hour" | "day">)}
           >
             {Object.keys(groups).map((key) => (
               <option key={key} value={key}>

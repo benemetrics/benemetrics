@@ -60,10 +60,12 @@ export const llmCalls = chTable(
   },
   {
     engine: "ReplacingMergeTree()",
+    partitionBy: "toYYYYMMDD(`startedAt`)",
     orderBy: ["projectId", "appId", "startedAt", "traceId", "spanId"],
+    indexes: ["INDEX trace_id_bloom `traceId` TYPE bloom_filter(0.01) GRANULARITY 4"],
     ttl: true,
     settings:
-      "index_granularity = 8192, fsync_after_insert = 1, fsync_part_directory = 1",
+      "index_granularity = 8192, fsync_after_insert = 1, fsync_part_directory = 1, ttl_only_drop_parts = 1, do_not_merge_across_partitions_select_final = 1",
   },
 );
 

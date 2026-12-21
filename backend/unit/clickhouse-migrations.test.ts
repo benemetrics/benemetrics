@@ -65,7 +65,8 @@ describe("ClickHouse table metadata", () => {
       {
         engine: "MergeTree",
         orderBy: ["id"],
-        partitionBy: ["id"],
+        partitionBy: "cityHash64(`id`) % 4",
+        indexes: ["INDEX id_bloom `id` TYPE bloom_filter GRANULARITY 1"],
         ttl: true,
         settings: "index_granularity = 8192",
       },
@@ -82,7 +83,8 @@ describe("ClickHouse table metadata", () => {
 
     const sql = table.createTableSql({ ttlExpression: "TTL_EXPR" });
     expect(sql).toContain("ENGINE = MergeTree");
-    expect(sql).toContain("PARTITION BY (`id`)");
+    expect(sql).toContain("PARTITION BY cityHash64(`id`) % 4");
+    expect(sql).toContain("INDEX id_bloom `id` TYPE bloom_filter GRANULARITY 1");
     expect(sql).toContain("TTL TTL_EXPR");
     expect(sql).toContain("SETTINGS index_granularity = 8192");
     expect(sql).toContain("`note` String DEFAULT 'x'");

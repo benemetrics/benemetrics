@@ -88,7 +88,8 @@ export type TableRow<T extends ChTable<any>> = InferSelect<T["columns"]>;
 interface ChTableOptions<C extends Record<string, ChColumn<any>>> {
   engine: string;
   orderBy: readonly (keyof C & string)[];
-  partitionBy?: readonly (keyof C & string)[];
+  partitionBy?: string;
+  indexes?: readonly string[];
   settings?: string;
   ttl?: boolean;
 }
@@ -149,15 +150,10 @@ export function chTable<C extends Record<string, ChColumn<any>>>(
                 : ""
             }`,
         )
+        .concat(options.indexes ?? [])
         .join(", ")})`,
       `ENGINE = ${options.engine}`,
-      ...(options.partitionBy && options.partitionBy.length > 0
-        ? [
-            `PARTITION BY (${options.partitionBy
-              .map((key) => quoteIdentifier(String(key)))
-              .join(", ")})`,
-          ]
-        : []),
+      ...(options.partitionBy ? [`PARTITION BY ${options.partitionBy}`] : []),
       `ORDER BY (${options.orderBy
         .map((key) => quoteIdentifier(String(key)))
         .join(", ")})`,

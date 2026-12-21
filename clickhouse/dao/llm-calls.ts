@@ -65,7 +65,7 @@ export const llmCallsDAO = {
     },
   ): Promise<LlmCallListRow[]> {
     const limit = chLimit(options.limit);
-    const filters = where([
+    const conditions = [
       raw(`projectId = {projectId:String}`, { projectId: options.projectId }),
       raw(`appId = {appId:String}`, { appId: options.appId }),
       raw(`startedAt >= parseDateTime64BestEffort({from:String}, 3)`, {
@@ -94,6 +94,10 @@ export const llmCallsDAO = {
           ? undefined
           : raw(`${column} = {${column}:String}`, { [column]: value }),
       ),
+      options.sort === "cost" ? raw(`costUsd IS NOT NULL`) : undefined,
+      options.cursor && descKeyset("startedAt", "spanId", options.cursor),
+    ];
+    const scorePredicates = [
       options.score === undefined
         ? undefined
         : options.maxScore === undefined
@@ -109,9 +113,21 @@ export const llmCallsDAO = {
         : raw(
             `${options.reviewed ? "" : "NOT "}has(arrayMap(x -> x.2, scores), 'human')`,
           ),
-      options.sort === "cost" ? raw(`costUsd IS NOT NULL`) : undefined,
-      options.cursor && descKeyset("startedAt", "spanId", options.cursor),
-    ]);
+    ];
+    const filters = where([...conditions, ...scorePredicates]);
+    const order =
+      options.sort === "cost"
+        ? "costUsd DESC, spanId DESC"
+        : "startedAt DESC, spanId DESC";
+    const scoredTraces = scorePredicates.some(Boolean)
+      ? `SELECT traceId FROM ${llmCalls.qualifiedName}
+                     WHERE projectId = {projectId:String} AND appId = {appId:String}
+                       AND startedAt >= parseDateTime64BestEffort({from:String}, 3)
+                       ${options.to ? "AND startedAt <= parseDateTime64BestEffort({to:String}, 3)" : ""}`
+      : `SELECT traceId FROM ${llmCalls.qualifiedName} FINAL
+                     ${where(conditions).sql}
+                    ORDER BY ${order}
+                    LIMIT {limit:UInt32}`;
     const rows = await chQuery<
       Omit<
         LlmCallListRow,
@@ -135,16 +151,11 @@ export const llmCallsDAO = {
                     groupArray(tuple(name, source, value, label, comment)) AS scores
                FROM ${llmScores.qualifiedName} FINAL
               WHERE projectId = {projectId:String} AND appId = {appId:String}
-                  AND traceId IN (
-                    SELECT traceId FROM ${llmCalls.qualifiedName}
-                     WHERE projectId = {projectId:String} AND appId = {appId:String}
-                       AND startedAt >= parseDateTime64BestEffort({from:String}, 3)
-                       ${options.to ? "AND startedAt <= parseDateTime64BestEffort({to:String}, 3)" : ""}
-                  )
+                  AND traceId IN (${scoredTraces})
               GROUP BY traceId, spanId
            ) AS scored ON traceId = scoredTrace AND spanId = scoredSpan
            ${filters.sql}
-          ORDER BY ${options.sort === "cost" ? "costUsd DESC, spanId DESC" : "startedAt DESC, spanId DESC"}
+          ORDER BY ${order}
           LIMIT {limit:UInt32}`,
         mergeParams([filters.params, { limit: limit + 1 }]),
       ),

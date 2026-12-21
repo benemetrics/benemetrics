@@ -118,7 +118,7 @@ evaluation:
 | ------------------------------ | ------------------------------------------------------------------------------ |
 | `POST /api/:id/envelope/`      | Sentry SDK envelopes: events, transactions, spans, sessions, replays, feedback |
 | `POST /api/:id/store/`         | A single legacy Sentry event (must be a JSON object)                           |
-| `POST /api/:id/otlp/v1/traces` | OTLP traces over HTTP, JSON or protobuf (`Content-Type: application/x-protobuf`), stored as transactions |
+| `POST /api/:id/otlp/v1/traces` | OTLP traces over HTTP, JSON or protobuf (`Content-Type: application/x-protobuf`), stored as transactions; a span that failed (status error, or an `exception` event) also raises an issue, on every platform; the resource's `service.version` and `deployment.environment` become the release and environment |
 | `POST /api/:id/otlp/v1/metrics` | OTLP/JSON metrics (see Performance metrics)                                   |
 | `POST /api/:id/otlp/v1/logs`   | OTLP/JSON logs, service apps only: one log event per record, no log setup needed |
 | `POST /api/:id/logs`           | Newline-separated log lines, run through the app's log setup                   |

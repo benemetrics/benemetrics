@@ -363,6 +363,78 @@ describe("OTLP traces", () => {
     expect(byMetric.get("custom")?.value).toBe(7);
   });
 
+  const failedTrace = (type?: string) =>
+    JSON.stringify({
+      resourceSpans: [
+        {
+          resource: {
+            attributes: [
+              { key: "service.version", value: { stringValue: "2.0.0" } },
+              {
+                key: "deployment.environment",
+                value: { stringValue: "prod" },
+              },
+            ],
+          },
+          scopeSpans: [
+            {
+              spans: [
+                {
+                  traceId: hex(32),
+                  spanId: hex(16),
+                  name: "GET /api/orders",
+                  kind: 2,
+                  startTimeUnixNano: "1700000000000000000",
+                  endTimeUnixNano: "1700000000150000000",
+                  status: { code: 2 },
+                  attributes: type
+                    ? [{ key: "error.type", value: { stringValue: type } }]
+                    : [],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+  it.each(["service", "backend", "frontend", "ai"] as const)(
+    "raises an issue for a failed span of a %s app",
+    async (platform) => {
+      const { pushed } = sdkApp(platform);
+      await ingest("otlp/v1/traces", failedTrace("TimeoutError"));
+      expect(
+        stored(pushed).flatMap(({ issueEvents }) =>
+          JSON.parse(issueEvents ?? "[]"),
+        ),
+      ).toMatchObject([
+        {
+          title: "TimeoutError: GET /api/orders failed",
+          level: "error",
+          type: "error",
+          release: "2.0.0",
+          environment: "prod",
+        },
+      ]);
+    },
+  );
+
+  it("raises no issue for a span that worked, and stores the release of the resource", async () => {
+    const { pushed } = sdkApp();
+    await ingest(
+      "otlp/v1/traces",
+      failedTrace().replace('"status":{"code":2},', ""),
+    );
+    const messages = stored(pushed);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]!.release).toBe("2.0.0");
+    expect(JSON.parse(messages[0]!.issueEvents ?? "[]")).toEqual([]);
+    expect(JSON.parse(messages[0]!.envelopeItems)[0].payload).toMatchObject({
+      release: "2.0.0",
+      environment: "prod",
+    });
+  });
+
   it("accepts an empty batch, and rejects a payload that is not OTLP/JSON (400)", async () => {
     const { pushed } = sdkApp();
     expect(
@@ -519,35 +591,6 @@ describe("OTLP traces to an ai app", () => {
     await ingest("otlp/v1/traces", body);
     expect(JSON.stringify(stored(pushed))).not.toContain("hello");
     expect(stored(pushed)).not.toHaveLength(0);
-  });
-
-  const issuesOf = (pushed: ReturnType<typeof sdkApp>["pushed"]) =>
-    stored(pushed).flatMap(({ issueEvents }) => JSON.parse(issueEvents ?? "[]"));
-
-  it("raises no issue for a call that worked", async () => {
-    const { pushed } = sdkApp("ai", aiConfig);
-    await ingest("otlp/v1/traces", body);
-    expect(issuesOf(pushed)).toEqual([]);
-  });
-
-  it("raises an issue for a failed call", async () => {
-    const failing = JSON.parse(body);
-    const failedSpan = failing.resourceSpans[0].scopeSpans[0].spans[0];
-    failedSpan.status = { code: 2 };
-    failedSpan.attributes.push({
-      key: "error.type",
-      value: { stringValue: "RateLimitError" },
-    });
-    const { pushed } = sdkApp("ai", aiConfig);
-    await ingest("otlp/v1/traces", JSON.stringify(failing));
-    expect(issuesOf(pushed)).toMatchObject([
-      {
-        title: "RateLimitError: chat gpt-4o failed",
-        level: "error",
-        type: "error",
-        release: "2.0.0",
-      },
-    ]);
   });
 
   it("stores no calls for an app of another platform", async () => {

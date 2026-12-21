@@ -117,6 +117,12 @@ function buildTransaction(
     duration: endTimestamp - startTimestamp,
     op,
     status,
+    ...(tags["service.version"] && { release: tags["service.version"] }),
+    ...((tags["deployment.environment.name"] ??
+      tags["deployment.environment"]) && {
+      environment:
+        tags["deployment.environment.name"] ?? tags["deployment.environment"],
+    }),
     contexts: {
       trace: {
         trace_id: traceId,

@@ -1,6 +1,11 @@
-const providers = [
+const natives = [
   { id: "openai", system: "openai", name: "OpenAI", baseUrl: "https://api.openai.com/v1" },
-  { id: "anthropic", system: "anthropic", name: "Anthropic", baseUrl: "https://api.anthropic.com/v1" },
+  {
+    id: "anthropic",
+    system: "anthropic",
+    name: "Anthropic",
+    baseUrl: "https://api.anthropic.com/v1",
+  },
   {
     id: "google",
     system: "gcp.gemini",
@@ -17,12 +22,23 @@ const providers = [
     name: "Cohere",
     baseUrl: "https://api.cohere.com/compatibility/v1",
   },
-  { id: "perplexity", system: "perplexity", name: "Perplexity", baseUrl: "https://api.perplexity.ai" },
+  {
+    id: "perplexity",
+    system: "perplexity",
+    name: "Perplexity",
+    baseUrl: "https://api.perplexity.ai",
+  },
+  { id: "togetherai", name: "Together AI", baseUrl: "https://api.together.xyz/v1" },
+  { id: "cerebras", name: "Cerebras", baseUrl: "https://api.cerebras.ai/v1" },
+  { id: "deepinfra", name: "DeepInfra", baseUrl: "https://api.deepinfra.com/v1/openai" },
 ];
 
 type Catalog = Record<
   string,
   {
+    name: string;
+    npm?: string;
+    api?: string;
     models: Record<
       string,
       { cost?: { input?: number; output?: number }; modalities?: { output?: string[] } }
@@ -31,13 +47,34 @@ type Catalog = Record<
 >;
 
 const catalog = (await (await fetch("https://models.dev/api.json")).json()) as Catalog;
+
+const providers: { id: string; system?: string; name: string; baseUrl: string }[] = [
+  ...natives,
+  ...Object.entries(catalog)
+    .filter(
+      ([id, { npm, api }]) =>
+        !natives.some((native) => native.id === id) &&
+        ["@ai-sdk/openai-compatible", "@ai-sdk/openai", "@openrouter/ai-sdk-provider"].includes(
+          npm ?? "",
+        ) &&
+        api &&
+        !api.includes("{"),
+    )
+    .map(([id, { name, api }]) => ({ id, name, baseUrl: api! })),
+]
+  .filter(
+    (provider, index, all) =>
+      all.findIndex((other) => other.baseUrl === provider.baseUrl) === index,
+  )
+  .sort((a, b) => a.name.localeCompare(b.name));
+
 const prices: Record<string, Record<string, { inputPerMTok: number; outputPerMTok: number }>> = {};
 const choices = [];
 
 for (const { id, system, name, baseUrl } of providers) {
   const models = Object.entries(catalog[id]?.models ?? {});
   for (const [model, { cost }] of models)
-    if (cost?.input !== undefined && cost.output !== undefined)
+    if (system && cost?.input !== undefined && cost.output !== undefined)
       (prices[system] ??= {})[model] = { inputPerMTok: cost.input, outputPerMTok: cost.output };
   choices.push({
     name,

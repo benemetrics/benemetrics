@@ -184,3 +184,14 @@ it("fills the base URL and offers the models of a provider picked from the list,
   expect(document.querySelectorAll("datalist option")).toHaveLength(0);
   fetch.mockRestore();
 });
+
+it("lists every OpenAI-compatible provider of the models.dev catalog, not a handful", async () => {
+  const fetch = mockFetch(() => Response.json({ baseUrl: "", model: "", keyConfigured: false }));
+  render(<AiConnection />);
+  const provider = await screen.findByLabelText<HTMLSelectElement>("AI provider");
+  const names = [...provider.options].map((option) => option.textContent);
+  expect(names.length).toBeGreaterThan(100);
+  expect(names).toEqual(expect.arrayContaining(["Custom", "OpenAI", "OpenRouter", "Together AI"]));
+  expect(new Set([...provider.options].map((option) => option.value)).size).toBe(provider.options.length);
+  fetch.mockRestore();
+});

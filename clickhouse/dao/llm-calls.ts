@@ -182,9 +182,6 @@ export const llmCallsDAO = {
     }));
   },
 
-  // Recomputes, from the calls with their duplicates collapsed, every hour of
-  // every app that received a call since `since`, and replaces those hours of
-  // the rollup. Safe to repeat: an hour recounted gives the same numbers.
   async reconcileHourly(since: string): Promise<void> {
     await chCommand(
       raw(
@@ -275,7 +272,7 @@ export const llmCallsDAO = {
                 sum(costUsd) AS cost,
                 sum(pricedCalls) AS pricedCalls,
                 sum(errors) AS errors,
-                quantilesTimingMerge(0.5, 0.95)(latencyState) AS latency,
+                quantilesDDMerge(0.01, 0.5, 0.95)(latencyState) AS latency,
                 latency[1] AS p50,
                 latency[2] AS p95`
                     : `count() AS calls,

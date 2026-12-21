@@ -8,7 +8,7 @@ import * as client from "clickhouse/client";
 import { llmCallsDAO } from "clickhouse";
 import { retentionDAO } from "clickhouse/dao/retention";
 import { observability } from "../observability";
-import { llmCalls, llmHourly } from "clickhouse/schema/llm-calls";
+import { llmCalls, llmHourly, llmHourlySelect } from "clickhouse/schema/llm-calls";
 
 const db = (rows: unknown[]): MigrationDb => ({
   command: async () => {},
@@ -36,6 +36,22 @@ describe("llm hourly rollup store", () => {
     );
     expect(statements[1]).toContain("INSERT INTO");
     expect(statements[1]).toContain("benemetrics_llm_calls` FINAL");
+  });
+
+  it("keeps latency as a sketch with a 1% error and no ceiling, so a call of a minute is not reported as 30 seconds", async () => {
+    const [create] = await migration.statements(db([]));
+    expect(create).toContain("AggregateFunction(quantilesDD(0.01, 0.5, 0.95), Float64)");
+    expect(llmHourlySelect("")).toContain("quantilesDDState(0.01, 0.5, 0.95)(latencyMs)");
+    const query = spyOn(client, "chQuery").mockResolvedValue([]);
+    await llmCallsDAO.usage({
+      projectId: "p",
+      appId: "a",
+      from: new Date(Date.now() - 7 * 86_400_000).toISOString(),
+      groupBy: "model",
+    });
+    expect(query.mock.calls.at(-1)![0].sql).toContain(
+      "quantilesDDMerge(0.01, 0.5, 0.95)(latencyState)",
+    );
   });
 
   it("finds the calls received lately without reading the table, through an index on when they arrived", () => {

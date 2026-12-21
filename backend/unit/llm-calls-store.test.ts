@@ -58,6 +58,15 @@ describe("llm calls store", () => {
     );
   });
 
+  it("drops a call that started more than 30 days before it arrived or a day after, so one block never spans more partitions than ClickHouse accepts", () => {
+    expect(llmCallsMv.createSql).toContain(
+      "parsed_startedAt >= parsed_receivedAt - toIntervalDay(30)",
+    );
+    expect(llmCallsMv.createSql).toContain(
+      "parsed_startedAt <= parsed_receivedAt + toIntervalDay(1)",
+    );
+  });
+
   it("reads the same columns the NATS table carries", () => {
     expect(natsLlmCalls.columnNames).toEqual(llmCalls.columnNames);
     expect(llmCalls.orderBy).toEqual([

@@ -25,8 +25,9 @@ The stats differ from the events in two ways:
 - the event and user counts are distinct counts (`uniqCombined64`): exact for
   small issues and within 1% for very large ones, and an event stored twice, by
   a client's retry or a redelivery, counts once;
-- an issue keeps its counts until its last event expires, where the events
-  table drops each event at its own expiry.
+- the events of an issue expire together with its stats row, when the row's
+  latest event expires; which of the older events are still counted before that
+  depends on when ClickHouse merges the rows.
 
 It follows the events retention and is purged with its app or project. The
 issue page itself (histogram, timeline, tag breakdown) reads the events by app

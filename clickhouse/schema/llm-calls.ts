@@ -91,6 +91,8 @@ export const llmCallsMv = chMaterializedView(
     FROM ${natsLlmCalls.qualifiedName}
   )
   WHERE parsed_startedAt IS NOT NULL AND parsed_receivedAt IS NOT NULL
+    AND parsed_startedAt >= parsed_receivedAt - toIntervalDay(30)
+    AND parsed_startedAt <= parsed_receivedAt + toIntervalDay(1)
 `,
 );
 
@@ -118,7 +120,7 @@ export const llmHourly = chTable(
     errors: chUInt64("errors"),
     latencyState: column<string>(
       "latencyState",
-      "AggregateFunction(quantilesTiming(0.5, 0.95), Float64)",
+      "AggregateFunction(quantilesDD(0.01, 0.5, 0.95), Float64)",
     ),
     receivedAt: chDateTime64("receivedAt"),
     version: chDateTime64("version"),
@@ -141,8 +143,6 @@ export const llmHourly = chTable(
   },
 );
 
-// The generations of `condition`'s hours, counted from the calls with their
-// duplicates collapsed; `version` makes a newer count replace an older one.
 export const llmHourlySelect = (condition: string) => `
   SELECT projectId, appId, toStartOfHour(startedAt) AS hour,
          model, feature, source, release, environment, status,
@@ -154,7 +154,7 @@ export const llmHourlySelect = (condition: string) => `
          ifNull(sum(costUsd), 0) AS costUsd,
          countIf(costUsd IS NOT NULL) AS pricedCalls,
          countIf(status = 'error') AS errors,
-         quantilesTimingState(0.5, 0.95)(latencyMs) AS latencyState,
+         quantilesDDState(0.01, 0.5, 0.95)(latencyMs) AS latencyState,
          max(receivedAt) AS receivedAt,
          now64(3) AS version
   FROM ${llmCalls.qualifiedName} FINAL

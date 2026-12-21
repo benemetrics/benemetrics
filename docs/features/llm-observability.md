@@ -105,7 +105,9 @@ with its app or project. A redelivered span replaces its own row.
 
 The table is partitioned by the day of the call, so the retention drops whole
 days and a read of `FINAL` merges one day at a time, and a bloom-filter index on
-the trace id keeps opening a trace from reading the app's history. The calls
+the trace id keeps opening a trace from reading the app's history. A call
+that started more than 30 days before it arrived, or a day after, is dropped on
+the way in, so one batch never spans more partitions than ClickHouse accepts. The calls
 list reads its scores for the page it returns, not for the whole window, unless
 it filters on a score.
 
@@ -132,7 +134,7 @@ within a day of it. An index on when a call was received (`receivedAt`)
 keeps the sweep from reading the table.
 
 The rollup counts by whole hours (the hour that holds the window's start is
-included), and its p50 and p95 are approximate (`quantilesTiming`). It follows
+included), and its p50 and p95 are approximate (a `quantilesDD` sketch, within 1% of the exact value at any latency). It follows
 the events retention and is purged with its app or project like the other
 tables.
 

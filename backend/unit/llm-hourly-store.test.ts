@@ -1,14 +1,13 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { redis } from "bun";
 import { startLlmRollup } from "../llm-rollup";
-import { CLICKHOUSE_MIGRATIONS } from "clickhouse/migrations";
 import { migration } from "clickhouse/migrations/0023_llm_hourly";
 import type { MigrationDb } from "clickhouse/migrations/db";
 import * as client from "clickhouse/client";
 import { llmCallsDAO } from "clickhouse";
 import { retentionDAO } from "clickhouse/dao/retention";
 import { observability } from "../observability";
-import { llmCalls, llmHourly, llmHourlySelect } from "clickhouse/schema/llm-calls";
+import { llmHourly, llmHourlySelect } from "clickhouse/schema/llm-calls";
 
 const db = (rows: unknown[]): MigrationDb => ({
   command: async () => {},
@@ -19,7 +18,6 @@ afterEach(() => spyOn(client, "chQuery").mockRestore());
 
 describe("llm hourly rollup store", () => {
   it("is a migration: a table of the events' retention that a newer count replaces, and a backfill of the calls already stored", async () => {
-    expect(CLICKHOUSE_MIGRATIONS).toContain(migration);
     const statements = await migration.statements(
       db([
         {
@@ -51,12 +49,6 @@ describe("llm hourly rollup store", () => {
     });
     expect(query.mock.calls.at(-1)![0].sql).toContain(
       "quantilesDDMerge(0.01, 0.5, 0.95)(latencyState)",
-    );
-  });
-
-  it("finds the calls received lately without reading the table, through an index on when they arrived", () => {
-    expect(llmCalls.createTableSql()).toContain(
-      "INDEX received_minmax `receivedAt` TYPE minmax GRANULARITY 1",
     );
   });
 

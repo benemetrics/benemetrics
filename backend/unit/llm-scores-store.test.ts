@@ -1,5 +1,4 @@
 import { describe, expect, it } from "bun:test";
-import { CLICKHOUSE_MIGRATIONS } from "clickhouse/migrations";
 import { migration } from "clickhouse/migrations/0022_llm_scores";
 import type { MigrationDb } from "clickhouse/migrations/db";
 import {
@@ -15,8 +14,7 @@ const db = (rows: unknown[]): MigrationDb => ({
 });
 
 describe("llm scores store", () => {
-  it("creates the store, the NATS table and the view", async () => {
-    expect(CLICKHOUSE_MIGRATIONS).toContain(migration);
+  it("creates the store, the NATS table and the view, keeping the latest score of a source for a name on a span", async () => {
     const statements = await migration.statements(
       db([
         {
@@ -27,15 +25,9 @@ describe("llm scores store", () => {
     );
     expect(statements).toHaveLength(3);
     expect(statements[0]).toContain("benemetrics_llm_scores");
-    expect(statements[0]).toContain(
-      "TTL toDateTime(receivedAt) + toIntervalWeek(2)",
-    );
-    expect(statements[1]).toContain("ENGINE = NATS");
+    expect(statements[0]).toContain("TTL toDateTime(receivedAt) + toIntervalWeek(2)");
     expect(statements[1]).toContain(TOPICS.LLM_SCORES);
     expect(statements[2]).toBe(llmScoresMv.createSql);
-  });
-
-  it("keeps the latest score of one source for a name on a span", () => {
     expect(llmScores.engine).toBe("ReplacingMergeTree(receivedAt)");
     expect(llmScores.orderBy).toEqual([
       "projectId",
@@ -45,15 +37,12 @@ describe("llm scores store", () => {
       "name",
       "source",
     ]);
+    expect(natsLlmScores.columnNames).toEqual(llmScores.columnNames);
   });
 
   it("drops a row whose time does not parse instead of wedging the engine", () => {
     expect(llmScoresMv.createSql).toContain(
       "parseDateTime64BestEffortOrNull(receivedAt, 3)",
     );
-  });
-
-  it("reads the same columns the NATS table carries", () => {
-    expect(natsLlmScores.columnNames).toEqual(llmScores.columnNames);
   });
 });

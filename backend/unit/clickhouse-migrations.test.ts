@@ -4,6 +4,8 @@
  * branches without a live ClickHouse.
  */
 import { describe, it, expect } from "bun:test";
+import { readdirSync } from "node:fs";
+import { CLICKHOUSE_MIGRATIONS } from "clickhouse/migrations";
 import {
   RECEIVED_AT_PARSE,
   chDateTime64,
@@ -138,6 +140,15 @@ describe("ClickHouse error classification", () => {
 });
 
 describe("ClickHouse migrations", () => {
+  it("registers every migration file once", () => {
+    expect(CLICKHOUSE_MIGRATIONS.map(({ name }) => name).sort()).toEqual(
+      readdirSync(`${import.meta.dir}/../../clickhouse/migrations`)
+        .filter((file) => /^\d{4}_/.test(file))
+        .map((file) => file.replace(/\.ts$/, ""))
+        .sort(),
+    );
+  });
+
   it("reads the events retention interval", async () => {
     expect(
       await readEventsInterval(

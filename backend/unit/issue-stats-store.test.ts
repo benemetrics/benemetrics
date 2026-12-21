@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import { CLICKHOUSE_MIGRATIONS } from "clickhouse/migrations";
 import { migration } from "clickhouse/migrations/0024_issue_stats";
 import type { MigrationDb } from "clickhouse/migrations/db";
 import * as client from "clickhouse/client";
@@ -18,8 +17,7 @@ afterEach(() => {
 });
 
 describe("issue stats store", () => {
-  it("is the last migration: a table with the events retention, a view from the issue events, and a backfill of the events already stored", async () => {
-    expect(CLICKHOUSE_MIGRATIONS.at(-1)).toBe(migration);
+  it("is a table with the events retention, a view from the issue events, and a backfill of the events already stored", async () => {
     const statements = await migration.statements(
       db([
         {

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { appDAO } from "db/dao/apps";
 import type { AiConfig, Platform } from "shared/apps";
+import { platforms } from "shared/origin";
 import { events, metrics, TOPICS } from "../nats";
 import { catalog } from "../models-dev";
 import { api } from "../api";
@@ -222,6 +223,35 @@ describe("ingest input", () => {
   });
 });
 
+describe("Sentry events on every platform", () => {
+  const event = JSON.stringify({
+    event_id: "e".repeat(32),
+    release: "1.2.3",
+    environment: "prod",
+    exception: { values: [{ type: "TypeError", value: "boom" }] },
+  });
+
+  it.each(platforms)(
+    "raises an issue with its release and environment for a %s app, from a store call and an envelope",
+    async (platform) => {
+      const { pushed } = sdkApp(platform);
+      await ingest("store/", event);
+      await ingest(
+        "envelope/",
+        `{"event_id":"${"f".repeat(32)}"}\n{"type":"event"}\n${event.replace("e".repeat(32), "f".repeat(32))}\n`,
+      );
+      const messages = stored(pushed);
+      expect(messages).toHaveLength(2);
+      for (const message of messages) {
+        expect(message.release).toBe("1.2.3");
+        expect(JSON.parse(message.issueEvents!)).toMatchObject([
+          { title: "TypeError: boom", release: "1.2.3", environment: "prod" },
+        ]);
+      }
+    },
+  );
+});
+
 describe("ingest caps", () => {
   afterEach(() => {
     delete process.env.INGEST_MAX_ENVELOPE_ITEMS;
@@ -398,7 +428,7 @@ describe("OTLP traces", () => {
       ],
     });
 
-  it.each(["service", "backend", "frontend", "ai"] as const)(
+  it.each(platforms)(
     "raises an issue for a failed span of a %s app",
     async (platform) => {
       const { pushed } = sdkApp(platform);

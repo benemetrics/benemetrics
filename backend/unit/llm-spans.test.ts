@@ -144,7 +144,7 @@ describe("mapLlmCalls", () => {
       outputTokens: 200,
       cachedTokens: 400,
       reasoningTokens: 0,
-      costUsd: null,
+      costUsd: 0.0045,
       latencyMs: 1500,
       status: "ok",
       errorType: "",
@@ -343,13 +343,44 @@ describe("mapLlmCalls", () => {
       );
     });
 
-    it("is null for an unpriced model, never zero", () => {
+    const gateway = span({
+      attributes: [
+        str("gen_ai.provider.name", "my-gateway"),
+        str("gen_ai.request.model", "gpt-4o"),
+        int("gen_ai.usage.input_tokens", 1000),
+        int("gen_ai.usage.output_tokens", 200),
+      ],
+    });
+
+    it("prices a call from the built-in list by provider and model", () => {
+      expect(map([span()])[0]!.costUsd).toBeCloseTo(
+        (1000 * 2.5 + 200 * 10) / 1e6,
+        10,
+      );
+    });
+
+    it("lets the app's own price win over the built-in one", () => {
       expect(
         map([span()], {
+          prices: [{ model: "gpt-4o", inputPerMTok: 100, outputPerMTok: 100 }],
+        })[0]!.costUsd,
+      ).toBeCloseTo((1200 * 100) / 1e6, 10);
+    });
+
+    it("is null for an unpriced model, never zero", () => {
+      expect(
+        map([gateway], {
           prices: [{ model: "other", inputPerMTok: 1, outputPerMTok: 1 }],
         })[0]!.costUsd,
       ).toBeNull();
-      expect(map([span()])[0]!.costUsd).toBeNull();
+      expect(map([gateway])[0]!.costUsd).toBeNull();
+    });
+
+    it("prices a model of an unknown provider from the app's own list", () => {
+      expect(map([gateway], { prices })[0]!.costUsd).toBeCloseTo(
+        (1000 * 2 + 200 * 10) / 1e6,
+        10,
+      );
     });
 
     it("is null when the call reports no tokens", () => {

@@ -78,7 +78,6 @@ const routes = [
               { path: "llm/:traceId", ...page(() => import("./routes/projects.$projectId.apps.$appId.llm.$traceId")) },
               { path: "llm-inbox", ...page(() => import("./routes/projects.$projectId.apps.$appId.llm-inbox")) },
               { path: "llm-review", ...page(() => import("./routes/projects.$projectId.apps.$appId.llm-review")) },
-              { path: "llm-setup", ...page(() => import("./routes/projects.$projectId.apps.$appId.llm-setup")) },
               { path: "log-setup", ...page(() => import("./routes/projects.$projectId.apps.$appId.log-setup")) },
               { path: "metrics-setup", ...page(() => import("./routes/projects.$projectId.apps.$appId.metrics-setup")) },
               { path: "performance", ...page(() => import("./routes/projects.$projectId.apps.$appId.performance")) },

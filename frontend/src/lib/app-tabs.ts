@@ -9,7 +9,6 @@ export const appTabs = [
   { to: "/projects/$projectId/apps/$appId/llm", label: "LLM", ai: true },
   { to: "/projects/$projectId/apps/$appId/llm-inbox", label: "LLM inbox", ai: true },
   { to: "/projects/$projectId/apps/$appId/llm-review", label: "LLM review", ai: true },
-  { to: "/projects/$projectId/apps/$appId/llm-setup", label: "LLM setup", ai: true },
   { to: "/projects/$projectId/apps/$appId/log-setup", label: "Log setup", service: true },
   {
     to: "/projects/$projectId/apps/$appId/metrics-setup",

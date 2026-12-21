@@ -6,6 +6,7 @@ import type {
   OtlpKeyValue,
   OtlpSpan,
 } from "../protocol/otlp";
+import { builtinPrice } from "./llm-prices";
 import { nanoToSeconds, unwrapValue } from "./otlp-convert";
 
 export type LlmCall = Omit<LlmCallRow, "projectId" | "appId" | "receivedAt">;
@@ -170,9 +171,14 @@ export function mapLlmCalls(
           "gen_ai.usage.output_tokens",
           "gen_ai.usage.completion_tokens",
         );
-        const price = config.prices
-          .filter((entry) => model.startsWith(entry.model))
-          .sort((a, b) => b.model.length - a.model.length)[0];
+        const provider = text(
+          first(attributes, "gen_ai.provider.name", "gen_ai.system"),
+        );
+        const price =
+          config.prices
+            .filter((entry) => model.startsWith(entry.model))
+            .sort((a, b) => b.model.length - a.model.length)[0] ??
+          builtinPrice(provider, model);
         const content = (value: unknown) => {
           if (config.contentMode === "off") return "";
           let out = text(value);
@@ -195,9 +201,7 @@ export function mapLlmCalls(
               ? text(attributes["gen_ai.tool.name"] ?? span.name)
               : (span.name ?? ""),
           model,
-          provider: text(
-            first(attributes, "gen_ai.provider.name", "gen_ai.system"),
-          ),
+          provider,
           inputTokens: count(input),
           outputTokens: count(output),
           reasoningTokens: count(

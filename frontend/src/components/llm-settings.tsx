@@ -1,18 +1,12 @@
-import { Copy, Save } from "lucide-react";
+import { Save } from "lucide-react";
 import { useState } from "react";
-import { useOutletContext } from "react-router-dom";
 import { toast } from "sonner";
 import type { AiConfig } from "shared/apps";
-import { copyToClipboard } from "@/lib/clipboard";
 import { call, client } from "@/lib/client";
-import { exporterEnv, scoreCurl } from "@/lib/llm";
-import type { AppOutlet } from "@/hooks/use-apps";
+import type { AppDetail } from "@/hooks/use-apps";
 import { Btn } from "@/components/ui-kit";
-import { useParams } from "@/components/app-link";
 
 const input = "min-w-0 rounded-md border bg-background px-2.5 py-1.5 font-mono text-xs";
-
-const protocols = ["http/protobuf", "http/json", "grpc"] as const;
 
 const modes = [
   ["off", "Off", "Store tokens, cost and timing only. No prompt or response text."],
@@ -20,11 +14,16 @@ const modes = [
   ["full", "Full", "Store prompts and responses as sent."],
 ] as const;
 
-export default function LlmSetupPage() {
-  const params = useParams();
-  const { app, updateApp, canWrite } = useOutletContext<AppOutlet>();
+export function LlmSettings({
+  app,
+  canWrite,
+  onSaved,
+}: {
+  app: AppDetail;
+  canWrite: boolean;
+  onSaved: (patch: Partial<AppDetail>) => void;
+}) {
   const saved: AiConfig = app.aiConfig ?? { contentMode: "off", redactions: [], prices: [] };
-  const [protocol, setProtocol] = useState<(typeof protocols)[number]>("http/protobuf");
   const [mode, setMode] = useState(saved.contentMode);
   const [redactions, setRedactions] = useState(saved.redactions.join("\n"));
   const [prices, setPrices] = useState(
@@ -35,14 +34,13 @@ export default function LlmSetupPage() {
     })),
   );
   const [saving, setSaving] = useState(false);
-  const env = exporterEnv(protocol, window.location.origin, app.publicKey);
 
   const save = async () => {
     setSaving(true);
     try {
-      updateApp(
+      onSaved(
         await call(
-          client.api.apps({ appId: params.appId! })["ai-config"].put({
+          client.api.apps({ appId: app.id })["ai-config"].put({
             contentMode: mode,
             redactions: redactions.split("\n").filter((line) => line.trim() !== ""),
             prices: prices
@@ -55,61 +53,16 @@ export default function LlmSetupPage() {
           }),
         ),
       );
-      toast.success("LLM setup saved");
+      toast.success("LLM settings saved");
     } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : "Could not save the LLM setup");
+      toast.error(cause instanceof Error ? cause.message : "Could not save the LLM settings");
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div className="min-w-0 space-y-8">
-      <title>{`${app.name} · LLM setup — benemetrics`}</title>
-
-      <section className="space-y-3">
-        <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Connect an exporter</h2>
-        <p className="text-sm text-muted-foreground">
-          Send OpenTelemetry GenAI spans (<code>gen_ai.*</code>) from any instrumented app. Errors reach this app
-          through the Sentry SDK with this app's DSN.
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          {protocols.map((candidate) => (
-            <button
-              key={candidate}
-              type="button"
-              onClick={() => setProtocol(candidate)}
-              className={`rounded-md border px-2.5 py-1 font-mono text-xs ${
-                protocol === candidate ? "border-primary text-primary" : "text-muted-foreground"
-              }`}
-            >
-              {candidate}
-            </button>
-          ))}
-          <Btn onClick={() => copyToClipboard(env, "Exporter settings")}>
-            <Copy className="h-3.5 w-3.5" /> Copy
-          </Btn>
-        </div>
-        <pre className="overflow-x-auto rounded-md border bg-code p-3 font-mono text-xs">{env}</pre>
-      </section>
-
-      <section className="space-y-3">
-        <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Send scores</h2>
-        <p className="text-sm text-muted-foreground">
-          Attach a score to a model call from your app: a thumbs up or down, a number, or a category. Source is{" "}
-          <code>user</code>, <code>code</code> or <code>judge</code>. The latest score of a name and source replaces
-          the one before.
-        </p>
-        <div className="flex items-start gap-2">
-          <pre className="min-w-0 flex-1 overflow-x-auto rounded-md border bg-code p-3 font-mono text-xs">
-            {scoreCurl(window.location.origin, app.publicKey)}
-          </pre>
-          <Btn onClick={() => copyToClipboard(scoreCurl(window.location.origin, app.publicKey), "Score request")}>
-            <Copy className="h-3.5 w-3.5" /> Copy
-          </Btn>
-        </div>
-      </section>
-
+    <div className="space-y-8">
       <section className="space-y-3">
         <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Prompt content</h2>
         <div className="space-y-2">
@@ -148,8 +101,10 @@ export default function LlmSetupPage() {
           Prices (USD per million tokens)
         </h2>
         <p className="text-sm text-muted-foreground">
-          A call is priced by the longest model name listed here that its model starts with. Calls to an unlisted
-          model have no cost.
+          Calls are priced from the built-in prices of their provider and model (OpenAI, Anthropic, Gemini, Mistral,
+          xAI, DeepSeek, Groq, Cohere, Perplexity), taken when the call arrives. List a model here to override its
+          built-in price or to price one the list does not know: the longest name listed that the call's model starts
+          with wins. Calls to an unpriced model have no cost.
         </p>
         <div className="space-y-2">
           {prices.map((price, index) => (
@@ -200,6 +155,12 @@ export default function LlmSetupPage() {
       {canWrite && (
         <Btn variant="primary" onClick={save} disabled={saving}>
           <Save className="h-3.5 w-3.5" /> {saving ? "Saving…" : "Save"}
+        </Btn>
+      )}
+
+      {canWrite && (
+        <Btn variant="primary" onClick={save} disabled={saving}>
+          <Save className="h-3.5 w-3.5" /> {saving ? "Saving…" : "Save LLM settings"}
         </Btn>
       )}
     </div>

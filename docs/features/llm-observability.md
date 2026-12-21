@@ -10,8 +10,8 @@ from any OpenTelemetry-instrumented app; there is no Benemetrics SDK to adopt.
 An AI app uses the same intake as every OTLP app (see
 [Apps](apps.md#sending-data)): `POST /api/:id/otlp/v1/traces` as JSON or
 protobuf, or OTLP over gRPC on `OTLP_GRPC_PORT` (4317). The key goes in
-`x-glitchlog-key`. The **LLM setup** tab prints the exporter environment
-variables for each of the three transports.
+`x-glitchlog-key`. While the app has no calls, the **LLM** tab prints the
+exporter environment variables for each of the three transports.
 
 Spans are recognised by the OpenTelemetry GenAI conventions (`gen_ai.*`),
 which are still in Development stability. Both the current and the older
@@ -62,12 +62,21 @@ counts as 0.
 
 ## Cost
 
-There is no built-in price list. Cost is computed at ingest from the app's own
-`prices` (USD per million tokens): a call is priced by the longest listed model
-name its model starts with. A call to an unlisted model, or without tokens, has
-a `null` cost, which the pages show as `—` and which counts as nothing in
-totals. Cached tokens are priced at the input rate. Changing prices does not
-reprice stored calls.
+Cost is computed at ingest, in USD per million tokens, from two sources. The
+app's own `prices` come first: a call is priced by the longest listed model
+name its model starts with. Otherwise the built-in list prices it by the
+call's provider (`gen_ai.provider.name`, falling back to `gen_ai.system`, in the
+OpenTelemetry names: `openai`, `anthropic`, `gcp.gemini`, `mistral_ai`, `x_ai`,
+`deepseek`, `groq`, `cohere`, `perplexity`; the older `gemini` and `xai` work
+too) and its model: the exact name, or a listed name followed by a date, a
+version number or `-latest` (`gpt-4o-2099-01-01`), never another variant
+(`gpt-4o-audio-preview-x` is not `gpt-4o`). Each model has one flat rate:
+cached-input discounts and long-context tiers are not modelled. The built-in list is a snapshot of the LiteLLM
+price list kept in `backend/domain/llm-prices.json`; `bun scripts/llm-prices.ts`
+refreshes it. A call to a model neither list knows, or without tokens, has a
+`null` cost, which the pages show as `—` and which counts as nothing in
+totals. Cached tokens are priced at the input rate. Neither changing the app's
+prices nor refreshing the snapshot reprices stored calls.
 
 ## Storage
 
@@ -190,13 +199,14 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
 ## The pages
 
 - **LLM**: totals for the window, a usage table grouped by one dimension
-  (clicking a row filters the list) and the calls list.
+  (clicking a row filters the list) and the calls list. Where there are no
+  calls or no scores yet, it shows the exporter snippet and the score request.
 - **LLM trace**: the steps of one trace as a tree with tokens, cost, latency,
   flags and errors, and the content when it is stored.
 - **LLM inbox**: the calls that failed, scored low or cost a lot.
 - **LLM review**: the human labelling queue.
-- **LLM setup**: exporter snippets, how to send scores, content mode,
-  redactions and prices.
+- **Settings** (admins): for an AI app, also the content mode, the redactions
+  and the price overrides.
 
 ## Not built yet
 

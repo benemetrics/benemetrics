@@ -86,6 +86,23 @@ describe("completion tracking", () => {
     expect(span().status).toBeUndefined();
   });
 
+  it("names a well-known endpoint by its OpenTelemetry provider so its price is known", async () => {
+    const { sent } = provider(ok({ choices: [{ message: { content: "ok" } }] }));
+    for (const baseUrl of [
+      "https://api.openai.com/v1",
+      "https://generativelanguage.googleapis.com/v1beta/openai",
+    ])
+      await complete({ ...connection, baseUrl }, "s", "u");
+    expect(
+      sent.map(
+        ({ init }) =>
+          JSON.parse(init.body as string).resourceSpans[0].scopeSpans[0].spans[0].attributes.find(
+            (entry: { key: string }) => entry.key === "gen_ai.provider.name",
+          ).value.stringValue,
+      ),
+    ).toEqual(["openai", "gcp.gemini"]);
+  });
+
   it("names the issue, its app and the attempt, and puts every attempt of a job in one trace", async () => {
     const { span, attributes } = provider(ok({ choices: [{ message: { content: "ok" } }] }));
     await complete(connection, "s", "u", undefined, {

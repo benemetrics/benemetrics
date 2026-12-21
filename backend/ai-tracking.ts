@@ -30,6 +30,18 @@ const messages = (...entries: [string, string][]) =>
     })),
   );
 
+const providers: Record<string, string> = {
+  "api.openai.com": "openai",
+  "api.anthropic.com": "anthropic",
+  "generativelanguage.googleapis.com": "gcp.gemini",
+  "api.mistral.ai": "mistral_ai",
+  "api.x.ai": "x_ai",
+  "api.deepseek.com": "deepseek",
+  "api.groq.com": "groq",
+  "api.cohere.com": "cohere",
+  "api.perplexity.ai": "perplexity",
+};
+
 export function trackingDsn() {
   const dsn = process.env.SENTRY_DSN_AI;
   if (!dsn) return null;
@@ -54,6 +66,7 @@ function send(call: TrackedCompletion) {
   const dsn = trackingDsn();
   if (!dsn) return;
 
+  const host = URL.parse(call.baseUrl)?.hostname;
   const attribute = (key: string, value: string | number) => ({
     key,
     value:
@@ -63,7 +76,7 @@ function send(call: TrackedCompletion) {
   });
   const attributes = [
     attribute("gen_ai.operation.name", "chat"),
-    attribute("gen_ai.provider.name", URL.parse(call.baseUrl)?.hostname ?? ""),
+    attribute("gen_ai.provider.name", host ? (providers[host] ?? host) : ""),
     attribute("gen_ai.request.model", call.model),
     attribute("benemetrics.feature", "issue-suggestion"),
     ...(call.trace

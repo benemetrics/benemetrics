@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
-const { cleanup, render, screen } = await import("@testing-library/react");
+const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
 const { createMemoryRouter, Outlet, RouterProvider } = await import("react-router-dom");
 const { default: SettingsPage } = await import("@/routes/projects.$projectId.apps.$appId.settings");
 const { setSessionTokens } = await import("@/lib/api");
@@ -13,8 +13,8 @@ globalThis.fetch = (async () =>
 
 afterEach(cleanup);
 
-const open = (platform: string, canWrite = true) => {
-  const app = { id: "a1", name: "web", platform, repoUrl: "https://github.com/acme/shop", repoBranch: "main" };
+const open = (platform: string, canWrite = true, aiConfig?: unknown) => {
+  const app = { id: "a1", name: "web", platform, aiConfig, repoUrl: "https://github.com/acme/shop", repoBranch: "main" };
   const router = createMemoryRouter(
     [
       {
@@ -47,4 +47,34 @@ it("lets an admin save the repository even without write access to the project",
   const url = await screen.findByLabelText("Repository URL");
   expect(url.closest("fieldset")?.disabled).toBe(false);
   expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+});
+
+it("shows the prompt content and price settings only for an ai app", async () => {
+  open("ai");
+  expect(await screen.findByText("Prompt content")).toBeTruthy();
+  expect(screen.getByText(/built-in prices/i)).toBeTruthy();
+  cleanup();
+  open("frontend");
+  await screen.findByLabelText("Repository URL");
+  expect(screen.queryByText("Prompt content")).toBeNull();
+});
+
+it("saves the content mode and the price overrides of an ai app", async () => {
+  const requests: { url: string; method: string; body: unknown }[] = [];
+  globalThis.fetch = (async (input: Request | string, init?: RequestInit) => {
+    const request = new Request(input, init);
+    requests.push({ url: request.url, method: request.method, body: request.method === "PUT" ? await request.json() : null });
+    return Response.json({ tokenPrefix: "smt_1234", lastUsedAt: null });
+  }) as unknown as typeof fetch;
+  open("ai", true, { contentMode: "off", redactions: [], prices: [{ model: "gpt-4o", inputPerMTok: 2, outputPerMTok: 10 }] });
+  fireEvent.click(await screen.findByLabelText(/Full/));
+  fireEvent.click(screen.getByRole("button", { name: "Save LLM settings" }));
+  await waitFor(() => expect(requests.find((request) => request.method === "PUT")).toBeTruthy());
+  const put = requests.find((request) => request.method === "PUT")!;
+  expect(put.url).toContain("/api/apps/a1/ai-config");
+  expect(put.body).toEqual({
+    contentMode: "full",
+    redactions: [],
+    prices: [{ model: "gpt-4o", inputPerMTok: 2, outputPerMTok: 10 }],
+  });
 });

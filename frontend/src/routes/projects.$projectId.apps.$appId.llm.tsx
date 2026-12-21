@@ -4,6 +4,7 @@ import { compact } from "@/lib/data";
 import { formatCost, formatMs } from "@/lib/llm";
 import { timeAgoReal } from "@/lib/time";
 import { Btn, Pill, Stat } from "@/components/ui-kit";
+import { ExporterSnippet, ScoreSnippet } from "@/components/llm-connect";
 import { ScorePills } from "@/components/llm-scores";
 import { Link, useParams } from "@/components/app-link";
 import type { AppOutlet } from "@/hooks/use-apps";
@@ -79,7 +80,7 @@ export default function LlmPage() {
         <Stat
           label="Cost"
           value={totals.loading ? "…" : formatCost(total?.costUsd ?? null)}
-          hint={total?.costUsd == null ? "set prices in LLM setup" : undefined}
+          hint={total?.costUsd == null ? "set prices in Settings" : undefined}
         />
         <Stat
           label="Tokens"
@@ -118,9 +119,10 @@ export default function LlmPage() {
         ) : usage.loading || !usage.data ? (
           <p className="panel p-6 text-sm text-muted-foreground">Loading usage…</p>
         ) : usage.data.length === 0 ? (
-          <p className="panel p-6 text-center font-mono text-sm text-muted-foreground">
-            No model calls in this window. Connect an exporter in LLM setup.
-          </p>
+          <div className="panel space-y-4 p-6">
+            <p className="text-center font-mono text-sm text-muted-foreground">No model calls in this window.</p>
+            <ExporterSnippet publicKey={app.publicKey} />
+          </div>
         ) : (
           <div className="panel overflow-x-auto">
             <table className="w-full text-sm">
@@ -184,9 +186,10 @@ export default function LlmPage() {
         ) : trends.loading || !trends.data ? (
           <p className="panel p-6 text-sm text-muted-foreground">Loading scores…</p>
         ) : trends.data.length === 0 ? (
-          <p className="panel p-6 text-center font-mono text-sm text-muted-foreground">
-            No scores in this window. Review calls, or send scores from your app (see LLM setup).
-          </p>
+          <div className="panel space-y-4 p-6">
+            <p className="text-center font-mono text-sm text-muted-foreground">No scores in this window.</p>
+            <ScoreSnippet publicKey={app.publicKey} />
+          </div>
         ) : (
           <div className="panel overflow-x-auto">
             <table className="w-full text-sm">

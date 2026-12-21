@@ -21,7 +21,7 @@ export default function LlmReviewPage() {
   if (app.aiConfig?.contentMode === undefined || app.aiConfig.contentMode === "off")
     return (
       <p className="panel p-6 text-sm text-muted-foreground">
-        Reviewing needs stored prompts. Turn on redacted or full content in LLM setup.
+        Reviewing needs stored prompts. Turn on redacted or full content in Settings.
       </p>
     );
   if (queue.error)

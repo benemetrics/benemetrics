@@ -73,7 +73,8 @@ it would make every report create another one.
 With `SENTRY_DSN_AI` set to the DSN of an `ai` app, every call the server
 makes to the configured AI model for an issue fix suggestion (see
 [AI fix suggestions](issue-ai-suggestion.md)) is sent to that app as an OTLP
-`chat` span: the model, the provider host, the tokens when the provider reports
+`chat` span: the model, the provider (an OpenTelemetry name such as `openai` for a well-known endpoint, else the host, so
+the built-in prices apply), the tokens when the provider reports
 them (while the DSN is set, a streaming request also sends
 `stream_options.include_usage`, which a provider that rejects the field would
 refuse),

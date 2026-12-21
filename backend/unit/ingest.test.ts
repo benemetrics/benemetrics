@@ -394,6 +394,10 @@ describe("OTLP traces to an ai app", () => {
                     value: { stringValue: "chat" },
                   },
                   {
+                    key: "gen_ai.provider.name",
+                    value: { stringValue: "openai" },
+                  },
+                  {
                     key: "gen_ai.request.model",
                     value: { stringValue: "gpt-4o" },
                   },
@@ -420,7 +424,6 @@ describe("OTLP traces to an ai app", () => {
   const aiConfig = {
     contentMode: "off" as const,
     redactions: [],
-    prices: [{ model: "gpt-4o", inputPerMTok: 2, outputPerMTok: 10 }],
   };
 
   it("stores each model call, and samples its cost, tokens and latency", async () => {
@@ -441,7 +444,7 @@ describe("OTLP traces to an ai app", () => {
         model: "gpt-4o",
         inputTokens: 1000,
         outputTokens: 200,
-        costUsd: 0.004,
+        costUsd: 0.0045,
         release: "2.0.0",
         input: "",
         startedAt: "2023-11-14T22:13:20.000Z",
@@ -473,7 +476,7 @@ describe("OTLP traces to an ai app", () => {
     ).toEqual([
       {
         metric: "llm_cost",
-        value: 0.004,
+        value: 0.0045,
         dimension: "gpt-4o",
         eventId: "b7ad6b7169203331",
       },
@@ -492,17 +495,17 @@ describe("OTLP traces to an ai app", () => {
     ]);
   });
 
-  it("stores calls before any setup is saved, with no content and no cost", async () => {
+  it("stores calls before any setup is saved, with no content and the built-in price", async () => {
     const { samples } = sdkApp("ai");
     await ingest("otlp/v1/traces", body);
     const [, rows] = samples.mock.calls.find(
       ([subject]) => subject === TOPICS.LLM_CALLS,
     )!;
-    expect(rows).toMatchObject([{ costUsd: null, input: "" }]);
+    expect(rows).toMatchObject([{ costUsd: 0.0045, input: "" }]);
     const metricRows = samples.mock.calls
       .filter(([subject]) => subject === TOPICS.METRICS)
       .flatMap(([, batch]) => batch as { metric: string }[]);
-    expect(metricRows.some((row) => row.metric === "llm_cost")).toBe(false);
+    expect(metricRows.some((row) => row.metric === "llm_cost")).toBe(true);
   });
 
   it("keeps prompt content out of the stored events", async () => {

@@ -45,14 +45,7 @@ export const logConfigSchema = arktype({
 export const aiConfigSchema = arktype({
   contentMode: "'off' | 'redacted' | 'full'",
   redactions: arktype("string <= 256").array().atMostLength(50),
-  prices: arktype({
-    model: "1 <= string <= 200",
-    inputPerMTok: "number >= 0",
-    outputPerMTok: "number >= 0",
-  })
-    .array()
-    .atMostLength(200),
-});
+}).onUndeclaredKey("reject");
 
 export type AiConfig = typeof aiConfigSchema.infer;
 export type LogConfig = typeof logConfigSchema.infer;

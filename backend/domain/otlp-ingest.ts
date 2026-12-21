@@ -39,7 +39,7 @@ export async function ingestOtlpTraces(
     app.platform === "ai"
       ? mapLlmCalls(
           { resourceSpans },
-          app.aiConfig ?? { contentMode: "off", redactions: [], prices: [] },
+          app.aiConfig ?? { contentMode: "off", redactions: [] },
         )
       : [];
   const context = { projectId: app.projectId, appId: app.id, receivedAt };

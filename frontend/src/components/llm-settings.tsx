@@ -23,16 +23,9 @@ export function LlmSettings({
   canWrite: boolean;
   onSaved: (patch: Partial<AppDetail>) => void;
 }) {
-  const saved: AiConfig = app.aiConfig ?? { contentMode: "off", redactions: [], prices: [] };
+  const saved: AiConfig = app.aiConfig ?? { contentMode: "off", redactions: [] };
   const [mode, setMode] = useState(saved.contentMode);
   const [redactions, setRedactions] = useState(saved.redactions.join("\n"));
-  const [prices, setPrices] = useState(
-    saved.prices.map((price) => ({
-      model: price.model,
-      input: String(price.inputPerMTok),
-      output: String(price.outputPerMTok),
-    })),
-  );
   const [saving, setSaving] = useState(false);
 
   const save = async () => {
@@ -43,13 +36,6 @@ export function LlmSettings({
           client.api.apps({ appId: app.id })["ai-config"].put({
             contentMode: mode,
             redactions: redactions.split("\n").filter((line) => line.trim() !== ""),
-            prices: prices
-              .filter((price) => price.model.trim() !== "")
-              .map((price) => ({
-                model: price.model.trim(),
-                inputPerMTok: Number(price.input),
-                outputPerMTok: Number(price.output),
-              })),
           }),
         ),
       );
@@ -95,68 +81,6 @@ export function LlmSettings({
           </label>
         )}
       </section>
-
-      <section className="space-y-3">
-        <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
-          Prices (USD per million tokens)
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          Calls are priced from the built-in prices of their provider and model (OpenAI, Anthropic, Gemini, Mistral,
-          xAI, DeepSeek, Groq, Cohere, Perplexity), taken when the call arrives. List a model here to override its
-          built-in price or to price one the list does not know: the longest name listed that the call's model starts
-          with wins. Calls to an unpriced model have no cost.
-        </p>
-        <div className="space-y-2">
-          {prices.map((price, index) => (
-            <div key={index} className="flex flex-wrap items-center gap-2">
-              <input
-                aria-label="Model"
-                placeholder="model"
-                className={`${input} w-56`}
-                value={price.model}
-                disabled={!canWrite}
-                onChange={(event) =>
-                  setPrices(prices.map((p, i) => (i === index ? { ...p, model: event.target.value } : p)))
-                }
-              />
-              <input
-                aria-label="Input price"
-                placeholder="input"
-                inputMode="decimal"
-                className={`${input} w-24`}
-                value={price.input}
-                disabled={!canWrite}
-                onChange={(event) =>
-                  setPrices(prices.map((p, i) => (i === index ? { ...p, input: event.target.value } : p)))
-                }
-              />
-              <input
-                aria-label="Output price"
-                placeholder="output"
-                inputMode="decimal"
-                className={`${input} w-24`}
-                value={price.output}
-                disabled={!canWrite}
-                onChange={(event) =>
-                  setPrices(prices.map((p, i) => (i === index ? { ...p, output: event.target.value } : p)))
-                }
-              />
-              {canWrite && (
-                <Btn onClick={() => setPrices(prices.filter((_, i) => i !== index))}>Remove</Btn>
-              )}
-            </div>
-          ))}
-          {canWrite && (
-            <Btn onClick={() => setPrices([...prices, { model: "", input: "", output: "" }])}>Add a model</Btn>
-          )}
-        </div>
-      </section>
-
-      {canWrite && (
-        <Btn variant="primary" onClick={save} disabled={saving}>
-          <Save className="h-3.5 w-3.5" /> {saving ? "Saving…" : "Save"}
-        </Btn>
-      )}
 
       {canWrite && (
         <Btn variant="primary" onClick={save} disabled={saving}>

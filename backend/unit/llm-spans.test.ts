@@ -3,7 +3,7 @@ import type { AiConfig } from "shared/apps";
 import type { OtlpKeyValue, OtlpSpan } from "../protocol/otlp";
 import { mapLlmCalls, withoutLlmContent } from "../domain/llm-spans";
 
-const config: AiConfig = { contentMode: "off", redactions: [], prices: [] };
+const config: AiConfig = { contentMode: "off", redactions: [] };
 
 const str = (key: string, value: string): OtlpKeyValue => ({
   key,
@@ -331,18 +331,6 @@ describe("mapLlmCalls", () => {
   });
 
   describe("cost", () => {
-    const prices = [
-      { model: "gpt-4o", inputPerMTok: 2, outputPerMTok: 10 },
-      { model: "gpt-4o-2024", inputPerMTok: 3, outputPerMTok: 12 },
-    ];
-
-    it("prices tokens by the longest model prefix the app lists", () => {
-      expect(map([span()], { prices })[0]!.costUsd).toBeCloseTo(
-        (1000 * 3 + 200 * 12) / 1e6,
-        10,
-      );
-    });
-
     const gateway = span({
       attributes: [
         str("gen_ai.provider.name", "my-gateway"),
@@ -359,35 +347,18 @@ describe("mapLlmCalls", () => {
       );
     });
 
-    it("lets the app's own price win over the built-in one", () => {
-      expect(
-        map([span()], {
-          prices: [{ model: "gpt-4o", inputPerMTok: 100, outputPerMTok: 100 }],
-        })[0]!.costUsd,
-      ).toBeCloseTo((1200 * 100) / 1e6, 10);
-    });
-
-    it("is null for an unpriced model, never zero", () => {
-      expect(
-        map([gateway], {
-          prices: [{ model: "other", inputPerMTok: 1, outputPerMTok: 1 }],
-        })[0]!.costUsd,
-      ).toBeNull();
+    it("is null for a provider the built-in list does not know, never zero", () => {
       expect(map([gateway])[0]!.costUsd).toBeNull();
-    });
-
-    it("prices a model of an unknown provider from the app's own list", () => {
-      expect(map([gateway], { prices })[0]!.costUsd).toBeCloseTo(
-        (1000 * 2 + 200 * 10) / 1e6,
-        10,
-      );
     });
 
     it("is null when the call reports no tokens", () => {
       const noTokens = span({
-        attributes: [str("gen_ai.request.model", "gpt-4o")],
+        attributes: [
+          str("gen_ai.provider.name", "openai"),
+          str("gen_ai.request.model", "gpt-4o"),
+        ],
       });
-      expect(map([noTokens], { prices })[0]!.costUsd).toBeNull();
+      expect(map([noTokens])[0]!.costUsd).toBeNull();
     });
   });
 

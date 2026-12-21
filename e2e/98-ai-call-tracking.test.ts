@@ -50,7 +50,6 @@ beforeAll(async () => {
   const saved = await admin(`/api/apps/${id}/ai-config`, "PUT", {
     contentMode: "full",
     redactions: [],
-    prices: [{ model: "stub-model", inputPerMTok: 1, outputPerMTok: 10 }],
   });
   expect(saved.status).toBe(200);
   process.env.SENTRY_DSN_AI = `http://${publicKey}@${new URL(server.baseUrl).host}/1`;
@@ -78,7 +77,7 @@ describe("AI fix suggestions in the LLM pages", () => {
       reasoningTokens: 5,
       inputTokens: 100,
       outputTokens: 20,
-      costUsd: 0.0003,
+      costUsd: null,
     });
 
     expect(call!.userId).not.toBe("");

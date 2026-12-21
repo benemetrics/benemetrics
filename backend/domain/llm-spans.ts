@@ -174,11 +174,7 @@ export function mapLlmCalls(
         const provider = text(
           first(attributes, "gen_ai.provider.name", "gen_ai.system"),
         );
-        const price =
-          config.prices
-            .filter((entry) => model.startsWith(entry.model))
-            .sort((a, b) => b.model.length - a.model.length)[0] ??
-          builtinPrice(provider, model);
+        const price = builtinPrice(provider, model);
         const content = (value: unknown) => {
           if (config.contentMode === "off") return "";
           let out = text(value);

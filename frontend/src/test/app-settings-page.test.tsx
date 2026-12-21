@@ -49,24 +49,25 @@ it("lets an admin save the repository even without write access to the project",
   expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
 });
 
-it("shows the prompt content and price settings only for an ai app", async () => {
+it("shows the prompt content settings, and no price table, only for an ai app", async () => {
   open("ai");
   expect(await screen.findByText("Prompt content")).toBeTruthy();
-  expect(screen.getByText(/built-in prices/i)).toBeTruthy();
+  expect(screen.queryByText(/Prices/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add a model" })).toBeNull();
   cleanup();
   open("frontend");
   await screen.findByLabelText("Repository URL");
   expect(screen.queryByText("Prompt content")).toBeNull();
 });
 
-it("saves the content mode and the price overrides of an ai app", async () => {
+it("saves the content mode and the redactions of an ai app", async () => {
   const requests: { url: string; method: string; body: unknown }[] = [];
   globalThis.fetch = (async (input: Request | string, init?: RequestInit) => {
     const request = new Request(input, init);
     requests.push({ url: request.url, method: request.method, body: request.method === "PUT" ? await request.json() : null });
     return Response.json({ tokenPrefix: "smt_1234", lastUsedAt: null });
   }) as unknown as typeof fetch;
-  open("ai", true, { contentMode: "off", redactions: [], prices: [{ model: "gpt-4o", inputPerMTok: 2, outputPerMTok: 10 }] });
+  open("ai", true, { contentMode: "off", redactions: [] });
   fireEvent.click(await screen.findByLabelText(/Full/));
   fireEvent.click(screen.getByRole("button", { name: "Save LLM settings" }));
   await waitFor(() => expect(requests.find((request) => request.method === "PUT")).toBeTruthy());
@@ -75,6 +76,5 @@ it("saves the content mode and the price overrides of an ai app", async () => {
   expect(put.body).toEqual({
     contentMode: "full",
     redactions: [],
-    prices: [{ model: "gpt-4o", inputPerMTok: 2, outputPerMTok: 10 }],
   });
 });

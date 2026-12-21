@@ -62,23 +62,23 @@ counts as 0.
 
 ## Cost
 
-Cost is computed at ingest, in USD per million tokens, from two sources. The
-app's own `prices` come first: a call is priced by the longest listed model
-name its model starts with. Otherwise the built-in list prices it by the
-call's provider (`gen_ai.provider.name`, falling back to `gen_ai.system`, in the
-OpenTelemetry names: `openai`, `anthropic`, `gcp.gemini`, `mistral_ai`, `x_ai`,
-`deepseek`, `groq`, `cohere`, `perplexity`; the older `gemini` and `xai` work
-too) and its model: the exact name, or a listed name followed by a date, a
-version number or `-latest` (`gpt-4o-2099-01-01`), never another variant
-(`gpt-4o-audio-preview-x` is not `gpt-4o`). Each model has one flat rate:
-cached-input discounts and long-context tiers are not modelled. The built-in
-list is a snapshot of [models.dev](https://models.dev), the open price database
-that opencode also uses. It lists current models only, so a retired model needs
-an app price. The snapshot is kept in `backend/domain/llm-prices.json`;
-`bun scripts/llm-prices.ts` refreshes it. A call to a model neither list knows, or without tokens, has a
+Cost is computed at ingest, in USD per million tokens, from the built-in price
+list. The list prices a call by its provider (`gen_ai.provider.name`, falling
+back to `gen_ai.system`, in the OpenTelemetry names: `openai`, `anthropic`,
+`gcp.gemini`, `mistral_ai`, `x_ai`, `deepseek`, `groq`, `cohere`,
+`perplexity`; the older `gemini` and `xai` work too) and its model: the exact
+name, or a listed name followed by a date, a version number or `-latest`
+(`gpt-4o-2099-01-01`), never another variant (`gpt-4o-audio-preview-x` is not
+`gpt-4o`). Each model has one flat rate: cached-input discounts and
+long-context tiers are not modelled. The list is a snapshot of
+[models.dev](https://models.dev), the open price database that opencode also
+uses. It lists current models only, so a retired model has no price. There is
+no per-app price: an app cannot override or add one. The snapshot is kept in
+`backend/domain/llm-prices.json`; `bun scripts/llm-prices.ts` refreshes it. A
+call to a provider or model the list does not know, or without tokens, has a
 `null` cost, which the pages show as `—` and which counts as nothing in
-totals. Cached tokens are priced at the input rate. Neither changing the app's
-prices nor refreshing the snapshot reprices stored calls.
+totals. Cached tokens are priced at the input rate. Refreshing the snapshot
+does not reprice stored calls.
 
 ## Storage
 
@@ -210,8 +210,8 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
   flags and errors, and the content when it is stored.
 - **LLM inbox**: the calls that failed, scored low or cost a lot.
 - **LLM review**: the human labelling queue.
-- **Settings** (admins): for an AI app, also the content mode, the redactions
-  and the price overrides.
+- **Settings** (admins): for an AI app, also the content mode and the
+  redactions.
 
 ## Not built yet
 

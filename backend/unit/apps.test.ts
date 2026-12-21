@@ -307,7 +307,6 @@ describe("app routes", () => {
     const aiConfig = {
       contentMode: "redacted",
       redactions: ["\\d{16}"],
-      prices: [{ model: "acme-1", inputPerMTok: 1, outputPerMTok: 2 }],
     };
     const set = spyOn(appAiDAO, "set").mockResolvedValue({
       aiConfig,
@@ -327,12 +326,12 @@ describe("app routes", () => {
     signIn();
     reach();
     const set = spyOn(appAiDAO, "set");
-    const valid = { contentMode: "off", redactions: [], prices: [] };
+    const valid = { contentMode: "off", redactions: [] };
 
     for (const body of [
       { contentMode: "everything" },
       { redactions: ["(?<m>a(?=b))"] },
-      { prices: [{ model: "m", inputPerMTok: -1, outputPerMTok: 1 }] },
+      { prices: [] },
       { redactions: Array.from({ length: 51 }, () => "a") },
     ])
       expect(

@@ -438,7 +438,6 @@ describe("appAiDAO", () => {
   const aiConfig = {
     contentMode: "redacted" as const,
     redactions: ["\\d{16}"],
-    prices: [{ model: "acme-1", inputPerMTok: 1, outputPerMTok: 2 }],
   };
 
   it("creates an ai app that can ingest errors, and keeps AI setup to ai apps", async () => {

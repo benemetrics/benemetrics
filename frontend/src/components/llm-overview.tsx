@@ -79,7 +79,7 @@ export function LlmOverview() {
         <Stat
           label="Cost"
           value={totals.loading ? "…" : formatCost(total?.costUsd ?? null)}
-          hint={total?.costUsd == null ? "set prices in Settings" : undefined}
+          hint={total?.costUsd == null ? "no built-in price for these models" : undefined}
         />
         <Stat
           label="Tokens"

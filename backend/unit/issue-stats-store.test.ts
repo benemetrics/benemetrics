@@ -42,6 +42,16 @@ describe("issue stats store", () => {
     expect(statements[2]).toContain("benemetrics_issue_events` FINAL");
   });
 
+  it("counts the distinct event ids, so an event stored twice (a client's retry, a redelivery) counts once", async () => {
+    expect(issueStatsMv.createSql).toContain("uniqCombined64State(eventId) AS events");
+    expect(issueStatsMv.createSql).not.toContain("count()");
+    const query = spyOn(client, "chQuery").mockResolvedValue([]);
+    await issueEventsDAO.list({ appId: "a", filter: {} });
+    expect(query.mock.calls.at(-1)![0].sql).toContain(
+      "uniqCombined64Merge(events) AS event_count",
+    );
+  });
+
   it("is kept to the events retention, and purged with its app and project", async () => {
     const commands: string[] = [];
     spyOn(client, "chCommand").mockImplementation(async ({ sql }) => {

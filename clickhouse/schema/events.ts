@@ -144,10 +144,7 @@ export const issueStats = chTable(
     appId: chString("appId"),
     fingerprint: chString("fingerprint"),
     projectId: chString("projectId"),
-    eventCount: column<number>(
-      "eventCount",
-      "SimpleAggregateFunction(sum, UInt64)",
-    ),
+    events: column<string>("events", "AggregateFunction(uniqCombined64, String)"),
     users: column<string>("users", "AggregateFunction(uniqCombined64, String)"),
     firstSeen: column<string>(
       "firstSeen",
@@ -178,7 +175,7 @@ export const issueStats = chTable(
 
 export const issueStatsSelect = (source: string) => `
   SELECT appId, fingerprint, projectId,
-         count() AS eventCount,
+         uniqCombined64State(eventId) AS events,
          uniqCombined64StateIf(user, user != '') AS users,
          min(receivedAt) AS firstSeen,
          max(receivedAt) AS receivedAt,

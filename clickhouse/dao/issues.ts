@@ -277,7 +277,7 @@ export const issueEventsDAO = {
              SELECT fingerprint,
                     ${
                       stats
-                        ? `sum(eventCount) AS event_count,
+                        ? `uniqCombined64Merge(events) AS event_count,
                     uniqCombined64Merge(users) AS user_count,
                     min(firstSeen) AS first_seen,
                     max(receivedAt) AS last_seen,

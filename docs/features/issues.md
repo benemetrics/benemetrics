@@ -20,11 +20,11 @@ at the events of an issue: a level, an environment, a user, a release or a tag
 (and their exclusions). A filter on the type, the text, the dates, the times
 seen or the status is answered from the stats.
 
-The stats differ from the events in three ways:
+The stats differ from the events in two ways:
 
-- an event NATS delivers twice counts twice (the view adds each insert);
-- the user count is approximate for issues with very many users
-  (`uniqCombined64`);
+- the event and user counts are distinct counts (`uniqCombined64`): exact for
+  small issues and within 1% for very large ones, and an event stored twice, by
+  a client's retry or a redelivery, counts once;
 - an issue keeps its counts until its last event expires, where the events
   table drops each event at its own expiry.
 

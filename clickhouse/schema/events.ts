@@ -6,6 +6,7 @@ import {
   chNatsTable,
   chString,
   chTable,
+  column,
   type TableRow,
 } from "./table";
 
@@ -133,3 +134,69 @@ export const issueEventsMv = chMaterializedView(
 );
 
 export type IssueEventRow = TableRow<typeof issueEvents>;
+
+const latest = (type: string) =>
+  `AggregateFunction(argMax, ${type}, DateTime64(3))`;
+
+export const issueStats = chTable(
+  "benemetrics_issue_stats",
+  {
+    appId: chString("appId"),
+    fingerprint: chString("fingerprint"),
+    projectId: chString("projectId"),
+    eventCount: column<number>(
+      "eventCount",
+      "SimpleAggregateFunction(sum, UInt64)",
+    ),
+    users: column<string>("users", "AggregateFunction(uniqCombined64, String)"),
+    firstSeen: column<string>(
+      "firstSeen",
+      "SimpleAggregateFunction(min, DateTime64(3))",
+    ),
+    receivedAt: column<string>(
+      "receivedAt",
+      "SimpleAggregateFunction(max, DateTime64(3))",
+    ),
+    latestTitle: column<string>("latestTitle", latest("String")),
+    latestCulprit: column<string>("latestCulprit", latest("String")),
+    latestLevel: column<string>("latestLevel", latest("String")),
+    latestType: column<string>("latestType", latest("String")),
+    lastRelease: column<string>("lastRelease", latest("String")),
+    latestTags: column<string>("latestTags", latest("Map(String, String)")),
+    latestEventId: column<string>("latestEventId", latest("String")),
+    firstRelease: column<string>(
+      "firstRelease",
+      "AggregateFunction(argMin, String, Tuple(DateTime64(3), String))",
+    ),
+  },
+  {
+    engine: "AggregatingMergeTree()",
+    orderBy: ["appId", "fingerprint", "projectId"],
+    ttl: true,
+  },
+);
+
+export const issueStatsSelect = (source: string) => `
+  SELECT appId, fingerprint, projectId,
+         count() AS eventCount,
+         uniqCombined64StateIf(user, user != '') AS users,
+         min(receivedAt) AS firstSeen,
+         max(receivedAt) AS receivedAt,
+         argMaxState(title, receivedAt) AS latestTitle,
+         argMaxState(culprit, receivedAt) AS latestCulprit,
+         argMaxState(level, receivedAt) AS latestLevel,
+         argMaxState(type, receivedAt) AS latestType,
+         argMaxState(release, receivedAt) AS lastRelease,
+         argMaxState(tags, receivedAt) AS latestTags,
+         argMaxState(eventId, receivedAt) AS latestEventId,
+         argMinState(release, tuple(receivedAt, eventId)) AS firstRelease
+  FROM ${source}
+  GROUP BY appId, fingerprint, projectId
+  SETTINGS prefer_column_name_to_alias = 1
+`;
+
+export const issueStatsMv = chMaterializedView(
+  "benemetrics_issue_stats_mv",
+  issueStats,
+  issueStatsSelect(issueEvents.qualifiedName),
+);

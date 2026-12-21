@@ -35,7 +35,7 @@ attribute names are read (`gen_ai.provider.name` / `gen_ai.system`,
 The same spans still become transactions, so traces and the usual performance
 metrics keep working; the call row is an extra projection.
 
-Every span that failed raises an issue in the app (as it does for every
+Every span that failed raises an [issue](issues.md) in the app (as it does for every
 platform's OTLP traces, see [Apps](apps.md)), so it is triaged, counted
 and alerted on like any error: a span with status error, or one that recorded
 an `exception` event, whatever its kind (model call, tool, agent, or any other

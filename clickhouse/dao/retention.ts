@@ -1,7 +1,7 @@
 import { chCommand, chQuery } from "../client";
 import { clickhouseConfig } from "../config";
 import { raw } from "../params";
-import { events, issueEvents } from "../schema/events";
+import { events, issueEvents, issueStats } from "../schema/events";
 import { llmCalls, llmHourly } from "../schema/llm-calls";
 import { llmScores } from "../schema/llm-scores";
 import { metrics } from "../schema/metrics";
@@ -62,7 +62,7 @@ export const retentionDAO = {
     unit: TtlUnit = DEFAULT_EVENTS_TTL.unit,
   ): Promise<EventsTtl> {
     const expression = amount > 0 ? ttlExpression(amount, unit) : null;
-    for (const table of [events, metrics, issueEvents, llmCalls, llmScores, llmHourly]) {
+    for (const table of [events, metrics, issueEvents, llmCalls, llmScores, llmHourly, issueStats]) {
       await chCommand(
         raw(
           expression
@@ -80,7 +80,7 @@ export const retentionDAO = {
    * projections stay mergeable (0014). It runs in the background.
    */
   async purgeApp(projectId: string, appId: string): Promise<void> {
-    for (const table of [events, metrics, issueEvents, llmCalls, llmScores, llmHourly]) {
+    for (const table of [events, metrics, issueEvents, llmCalls, llmScores, llmHourly, issueStats]) {
       await chCommand(
         raw(
           `ALTER TABLE ${table.qualifiedName} DELETE
@@ -93,7 +93,7 @@ export const retentionDAO = {
 
   /** Deletes a whole project's rows, as `purgeApp` does an app's. */
   async purgeProject(projectId: string): Promise<void> {
-    for (const table of [events, metrics, issueEvents, llmCalls, llmScores, llmHourly]) {
+    for (const table of [events, metrics, issueEvents, llmCalls, llmScores, llmHourly, issueStats]) {
       await chCommand(
         raw(
           `ALTER TABLE ${table.qualifiedName} DELETE

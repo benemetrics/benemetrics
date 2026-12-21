@@ -15,8 +15,8 @@ const db = (rows: unknown[]): MigrationDb => ({
 afterEach(() => spyOn(client, "chQuery").mockRestore());
 
 describe("llm hourly rollup store", () => {
-  it("is the last migration: a table with the events retention, a view from the calls, and a backfill of the calls already stored", async () => {
-    expect(CLICKHOUSE_MIGRATIONS.at(-1)).toBe(migration);
+  it("is a migration: a table with the events retention, a view from the calls, and a backfill of the calls already stored", async () => {
+    expect(CLICKHOUSE_MIGRATIONS).toContain(migration);
     const statements = await migration.statements(
       db([
         {

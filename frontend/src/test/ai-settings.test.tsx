@@ -85,12 +85,15 @@ it("says AI is off until a connection is saved, and disables the inputs for a re
 const catalog = [
   { id: "openai", name: "OpenAI", baseUrl: "https://api.openai.com/v1" },
   { id: "openrouter", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1" },
+  { id: "groq", name: "Groq", baseUrl: "https://api.groq.com/openai/v1" },
 ];
 const mockConnection = (handler: (path: string, init?: RequestInit) => Response) =>
   mockFetch((path, init) =>
     path === "/api/settings/ai/providers"
       ? Response.json(catalog)
-      : path === "/api/settings/ai/providers/openrouter/models"
+      : path === "/api/settings/ai/providers/groq/models"
+        ? Response.json([{ id: "llama-3", inputPerMTok: 0.05, outputPerMTok: 0.08 }])
+        : path === "/api/settings/ai/providers/openrouter/models"
         ? Response.json({ error: "No such provider" }, { status: 404 })
         : path === "/api/settings/ai/providers/openai/models"
         ? Response.json([
@@ -189,8 +192,8 @@ it("hides the endpoint of a listed provider and picks its model from a priced li
   });
   render(<AiConnection />);
   const provider = await screen.findByLabelText<HTMLSelectElement>("AI provider");
-  await waitFor(() => expect(provider.options).toHaveLength(3));
-  expect([...provider.options].map((option) => option.textContent)).toEqual(["Custom", "OpenAI", "OpenRouter"]);
+  await waitFor(() => expect(provider.options).toHaveLength(4));
+  expect([...provider.options].map((option) => option.textContent)).toEqual(["Custom", "OpenAI", "OpenRouter", "Groq"]);
   expect(screen.getByLabelText("AI base URL")).toBeTruthy();
 
   fireEvent.change(provider, { target: { value: "https://api.openai.com/v1" } });
@@ -199,10 +202,21 @@ it("hides the endpoint of a listed provider and picks its model from a priced li
   const model = screen.getByLabelText<HTMLSelectElement>("AI model");
   expect([...model.options].map((option) => option.textContent)).toEqual([
     "Choose a model",
-    "gpt-4o · $2.5 in · $10 out per M tokens",
+    "gpt-4o",
     "gpt-free",
     "Other…",
   ]);
+  expect(screen.queryByText(/per M tokens/)).toBeNull();
+  fireEvent.change(model, { target: { value: "gpt-4o" } });
+  expect(screen.getByText("$2.5 in · $10 out per M tokens")).toBeTruthy();
+  fireEvent.change(model, { target: { value: "gpt-free" } });
+  expect(screen.queryByText(/per M tokens/)).toBeNull();
+  fireEvent.change(model, { target: { value: "gpt-4o" } });
+
+  fireEvent.change(provider, { target: { value: "https://api.groq.com/openai/v1" } });
+  await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("AI model").options).toHaveLength(3));
+  expect(screen.getByLabelText<HTMLSelectElement>("AI model").value).toBe("");
+  expect(screen.queryByText(/per M tokens/)).toBeNull();
   fireEvent.change(provider, { target: { value: "https://openrouter.ai/api/v1" } });
   await waitFor(() => expect(screen.getByLabelText("AI model").tagName).toBe("INPUT"));
   fireEvent.change(provider, { target: { value: "https://api.openai.com/v1" } });

@@ -49,6 +49,7 @@ function ConnectionForm({ initial }: { initial: Connection }) {
     { enabled: provider !== undefined },
   );
   const listed = provider && !models.loading && !models.error && !models.notFound ? models.data : null;
+  const picked = listed?.find((entry) => entry.id === model);
   const [other, setOther] = useState(false);
   const dropsKey = saved.keyConfigured && !apiKey && baseUrl.trim() !== saved.baseUrl;
 
@@ -92,7 +93,7 @@ function ConnectionForm({ initial }: { initial: Connection }) {
         {providers.data && (
           <label className="block space-y-1 text-sm">
             <span>AI provider</span>
-            <select value={provider?.baseUrl ?? ""} onChange={(event) => (setBaseUrl(event.target.value), setOther(false))} className={inputClass}>
+            <select value={provider?.baseUrl ?? ""} onChange={(event) => (setBaseUrl(event.target.value), setModel(""), setOther(false))} className={inputClass}>
               <option value="">Custom</option>
               {providers.data.map((candidate) => (
                 <option key={candidate.baseUrl} value={candidate.baseUrl}>{candidate.name}</option>
@@ -106,26 +107,33 @@ function ConnectionForm({ initial }: { initial: Connection }) {
             <input type="url" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.openai.com/v1" className={inputClass} />
           </label>
         )}
-        <label className="block space-y-1 text-sm">
-          <span>AI model</span>
-          {listed && !other && (model === "" || listed.some((entry) => entry.id === model)) ? (
-            <select
-              value={model}
-              onChange={(event) => (event.target.value === otherModel ? (setOther(true), setModel("")) : setModel(event.target.value))}
-              className={inputClass}
-            >
-              <option value="">Choose a model</option>
-              {listed.map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {entry.inputPerMTok === null ? entry.id : `${entry.id} · $${entry.inputPerMTok} in · $${entry.outputPerMTok} out per M tokens`}
-                </option>
-              ))}
-              <option value={otherModel}>Other…</option>
-            </select>
-          ) : (
-            <input value={model} onChange={(event) => setModel(event.target.value)} className={inputClass} />
+        <div className="space-y-1">
+          <label className="block space-y-1 text-sm">
+            <span>AI model</span>
+            {listed && !other && (model === "" || listed.some((entry) => entry.id === model)) ? (
+              <select
+                value={model}
+                onChange={(event) => (event.target.value === otherModel ? (setOther(true), setModel("")) : setModel(event.target.value))}
+                className={inputClass}
+              >
+                <option value="">Choose a model</option>
+                {listed.map((entry) => (
+                  <option key={entry.id} value={entry.id}>{entry.id}</option>
+                ))}
+                <option value={otherModel}>Other…</option>
+              </select>
+            ) : provider && models.loading ? (
+              <select disabled className={inputClass}>
+                <option>Loading models…</option>
+              </select>
+            ) : (
+              <input value={model} onChange={(event) => setModel(event.target.value)} className={inputClass} />
+            )}
+          </label>
+          {picked && picked.inputPerMTok !== null && (
+            <p className="text-xs text-muted-foreground">${picked.inputPerMTok} in · ${picked.outputPerMTok} out per M tokens</p>
           )}
-        </label>
+        </div>
         <label className="block space-y-1 text-sm">
           <span>AI API key</span>
           <input type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={saved.keyConfigured ? "Saved. Leave blank to keep it" : "Optional"} className={inputClass} />

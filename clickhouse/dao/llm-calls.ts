@@ -346,7 +346,7 @@ export const llmCallsDAO = {
       }
     >(
       raw(
-        `WITH (SELECT avg(costUsd) FROM ${llmCalls.qualifiedName} ${meanWindow.sql}) AS meanCost
+        `WITH (SELECT avg(costUsd) FROM ${llmCalls.qualifiedName} FINAL ${meanWindow.sql}) AS meanCost
          SELECT traceId, spanId, parentSpanId, kind, name, model, provider,
                 inputTokens, outputTokens, cachedTokens, reasoningTokens, costUsd, latencyMs,
                 status, errorType, userId, sessionId, release, environment,

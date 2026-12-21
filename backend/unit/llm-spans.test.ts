@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { AiConfig } from "shared/apps";
 import type { OtlpKeyValue, OtlpSpan } from "../protocol/otlp";
-import { mapLlmCalls } from "../domain/llm-spans";
+import { mapLlmCalls, withoutLlmContent } from "../domain/llm-spans";
 
 const config: AiConfig = { contentMode: "off", redactions: [], prices: [] };
 
@@ -411,5 +411,45 @@ describe("mapLlmCalls", () => {
           .flags,
       ).toEqual({});
     });
+  });
+});
+
+describe("withoutLlmContent", () => {
+  const keysOf = (attributes: OtlpKeyValue[] | undefined) =>
+    (attributes ?? []).map(({ key }) => key);
+
+  it("drops prompt text from span attributes, indexed attributes and span events", () => {
+    const [resource] = withoutLlmContent({
+      resourceSpans: [
+        {
+          scopeSpans: [
+            {
+              spans: [
+                span({
+                  attributes: [
+                    str("gen_ai.operation.name", "chat"),
+                    str("gen_ai.input.messages", "secret"),
+                    str("gen_ai.prompt.0.content", "secret"),
+                    str("gen_ai.completion.0.content", "secret"),
+                  ],
+                  events: [
+                    {
+                      name: "gen_ai.client.inference.operation.details",
+                      attributes: [
+                        str("gen_ai.output.messages", "secret"),
+                        str("gen_ai.response.model", "gpt-4o"),
+                      ],
+                    },
+                  ],
+                }),
+              ],
+            },
+          ],
+        },
+      ],
+    }).resourceSpans;
+    const [kept] = resource!.scopeSpans[0]!.spans;
+    expect(keysOf(kept!.attributes)).toEqual(["gen_ai.operation.name"]);
+    expect(keysOf(kept!.events?.[0]?.attributes)).toEqual(["gen_ai.response.model"]);
   });
 });

@@ -44,6 +44,10 @@ const contentAttributes = new Set([
   "gen_ai.completion",
 ]);
 
+const isContent = ({ key }: OtlpKeyValue) =>
+  contentAttributes.has(key ?? "") ||
+  /^gen_ai\.(prompt|completion)\./.test(key ?? "");
+
 export const withoutLlmContent = (request: OtlpExportTraceServiceRequest) => ({
   resourceSpans: (request.resourceSpans ?? []).map((resourceSpans) => ({
     ...resourceSpans,
@@ -52,8 +56,14 @@ export const withoutLlmContent = (request: OtlpExportTraceServiceRequest) => ({
       spans: (scope.spans ?? []).map((span) => ({
         ...span,
         attributes: (span.attributes ?? []).filter(
-          ({ key }) => !contentAttributes.has(key ?? ""),
+          (attribute) => !isContent(attribute),
         ),
+        events: (span.events ?? []).map((event) => ({
+          ...event,
+          attributes: (event.attributes ?? []).filter(
+            (attribute) => !isContent(attribute),
+          ),
+        })),
       })),
     })),
   })),

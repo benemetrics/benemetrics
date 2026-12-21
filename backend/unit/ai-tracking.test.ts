@@ -220,6 +220,16 @@ describe("completion tracking", () => {
     expect(logged.mock.calls.flat().join(" ")).toContain("401");
   });
 
+  it("never fails the answer when the span cannot be built", async () => {
+    provider(ok({ choices: [{ message: { content: "ok" } }] }));
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    spyOn(URL, "parse").mockImplementationOnce(() => {
+      throw new Error("cannot serialise");
+    });
+    expect(await complete(connection, "s", "u")).toBe("ok");
+    expect(logged.mock.calls.flat().join(" ")).toContain("[ai-tracking]");
+  });
+
   it("sends nothing without a DSN", async () => {
     delete process.env.SENTRY_DSN_AI;
     const { sent } = provider(ok({ choices: [{ message: { content: "ok" } }] }));

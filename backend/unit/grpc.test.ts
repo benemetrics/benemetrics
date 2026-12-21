@@ -190,3 +190,38 @@ describe("OTLP over gRPC", () => {
     expect(result.grpcStatus).toBe("12");
   });
 });
+
+describe("gRPC listener failures", () => {
+  it("logs a port that is taken and carries on", async () => {
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    const second = startGrpcServer(port());
+    await Bun.sleep(100);
+    second.close();
+    expect(logged.mock.calls.flat().join(" ")).toContain("OTLP gRPC");
+  });
+
+  it("does not crash when the client cancels while the trace is being stored", async () => {
+    const rejections: unknown[] = [];
+    const record = (reason: unknown) => rejections.push(reason);
+    process.on("unhandledRejection", record);
+    app().mockImplementation(async () => {
+      await Bun.sleep(100);
+    });
+    const client = http2.connect(`http://127.0.0.1:${port()}`);
+    client.on("error", () => {});
+    const request = client.request({
+      ":method": "POST",
+      ":path": exportPath,
+      "content-type": "application/grpc",
+      "x-glitchlog-key": publicKey,
+    });
+    request.on("error", () => {});
+    request.end(frame(chatTraceRequest(traceId, spanId)));
+    await Bun.sleep(30);
+    request.close(http2.constants.NGHTTP2_CANCEL);
+    client.close();
+    await Bun.sleep(200);
+    process.off("unhandledRejection", record);
+    expect(rejections).toEqual([]);
+  });
+});

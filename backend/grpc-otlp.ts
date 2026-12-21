@@ -100,6 +100,9 @@ async function exportTraces(
 export function startGrpcServer(port: number) {
   const server = http2.createServer();
   server.on("sessionError", () => {});
+  server.on("error", (error) =>
+    console.error(`[Server] OTLP gRPC listener failed: ${error.message}`),
+  );
   server.on(
     "stream",
     async (
@@ -134,6 +137,7 @@ export function startGrpcServer(port: number) {
         );
         stream.end(Buffer.alloc(5));
       } catch (error) {
+        if (stream.destroyed || stream.headersSent) return;
         const { code, message } = failure(error);
         stream.respond(
           {

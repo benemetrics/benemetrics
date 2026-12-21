@@ -43,6 +43,14 @@ export function trackingDsn() {
 }
 
 export function trackCompletion(call: TrackedCompletion) {
+  try {
+    send(call);
+  } catch (error) {
+    console.error("[ai-tracking]", error);
+  }
+}
+
+function send(call: TrackedCompletion) {
   const dsn = trackingDsn();
   if (!dsn) return;
 

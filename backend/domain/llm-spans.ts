@@ -190,6 +190,9 @@ export function mapLlmCalls(
           ),
           inputTokens: count(input),
           outputTokens: count(output),
+          reasoningTokens: count(
+            attributes["gen_ai.usage.reasoning.output_tokens"],
+          ),
           cachedTokens: count(
             attributes["gen_ai.usage.cache_read.input_tokens"],
           ),
@@ -225,6 +228,10 @@ export function mapLlmCalls(
               "gen_ai.workflow.name",
               "gen_ai.agent.name",
             ),
+          ),
+          source: text(first(attributes, "benemetrics.source") ?? resource["service.name"]),
+          finishReason: text(
+            [attributes["gen_ai.response.finish_reasons"]].flat()[0],
           ),
           flags: flagsOf(span),
           input: content(

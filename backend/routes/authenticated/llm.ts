@@ -13,6 +13,7 @@ const filters = {
   "status?": "string",
   "userId?": "string",
   "feature?": "string",
+  "source?": "string",
   "release?": "string",
   "environment?": "string",
 } as const;
@@ -190,7 +191,7 @@ export const llmRoutes = new Elysia<"/llm", AppScoped>({ prefix: "/llm" })
       query: arktype({
         ...filters,
         "groupBy?":
-          "'none' | 'model' | 'user' | 'feature' | 'release' | 'environment'",
+          "'none' | 'model' | 'user' | 'feature' | 'source' | 'release' | 'environment'",
       }),
     },
   )

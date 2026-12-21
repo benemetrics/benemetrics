@@ -49,6 +49,49 @@ const map = (
   );
 
 describe("mapLlmCalls", () => {
+  it("reads the reasoning tokens, the finish reason and the source of a call", () => {
+    const [row] = map(
+      [
+        span({
+          attributes: [
+            str("gen_ai.operation.name", "chat"),
+            int("gen_ai.usage.reasoning.output_tokens", 150),
+            {
+              key: "gen_ai.response.finish_reasons",
+              value: {
+                arrayValue: { values: [{ stringValue: "length" }, { stringValue: "stop" }] },
+              },
+            },
+            str("benemetrics.source", "checkout"),
+          ],
+        }),
+      ],
+      {},
+      [str("service.name", "ignored")],
+    );
+    expect(row).toMatchObject({
+      reasoningTokens: 150,
+      finishReason: "length",
+      source: "checkout",
+    });
+  });
+
+  it("takes the source from service.name, and a single finish reason as given", () => {
+    const [row] = map(
+      [
+        span({
+          attributes: [
+            str("gen_ai.operation.name", "chat"),
+            str("gen_ai.response.finish_reasons", "stop"),
+          ],
+        }),
+      ],
+      {},
+      [str("service.name", "billing")],
+    );
+    expect(row).toMatchObject({ source: "billing", finishReason: "stop", reasoningTokens: 0 });
+  });
+
   it("counts only whole, non-negative tokens", () => {
     const [row] = map([
       span({
@@ -100,6 +143,7 @@ describe("mapLlmCalls", () => {
       inputTokens: 1000,
       outputTokens: 200,
       cachedTokens: 400,
+      reasoningTokens: 0,
       costUsd: null,
       latencyMs: 1500,
       status: "ok",
@@ -109,6 +153,8 @@ describe("mapLlmCalls", () => {
       release: "1.4.0",
       environment: "production",
       feature: "",
+      source: "",
+      finishReason: "",
       flags: {},
       input: "",
       output: "",

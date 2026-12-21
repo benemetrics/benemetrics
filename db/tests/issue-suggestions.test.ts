@@ -140,7 +140,7 @@ describe("issueSuggestionDAO.claim", () => {
     expect(await claim(issue.id, app.id)).toBe(202);
     const queued = await suggestJobs(issue.id);
     expect(queued).toHaveLength(1);
-    expect(queued[0]!.payload as unknown).toEqual({ appId: app.id, issueId: issue.id });
+    expect(queued[0]!.payload as unknown).toEqual({ appId: app.id, issueId: issue.id, requestedBy: "writer" });
   });
 
   it("claims nothing for an unknown issue or another app's issue", async () => {

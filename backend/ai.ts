@@ -1,5 +1,11 @@
 import { trackCompletion, type CompletionTrace } from "./ai-tracking";
 
+type Usage = {
+  prompt_tokens?: unknown;
+  completion_tokens?: unknown;
+  completion_tokens_details?: { reasoning_tokens?: unknown };
+};
+
 export class AiError extends Error {}
 
 export async function complete(
@@ -17,12 +23,16 @@ export async function complete(
   };
   arm();
   const startedMs = Date.now();
-  let usage: { input: number; output: number } | undefined;
+  let usage: { input: number; output: number; reasoning: number } | undefined;
   let responseModel: string | undefined;
-  const seen = (body: { model?: unknown; usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } } | null) => {
+  const seen = (body: { model?: unknown; usage?: Usage } | null) => {
     if (typeof body?.model === "string") responseModel = body.model;
     if (typeof body?.usage?.prompt_tokens === "number" && typeof body.usage.completion_tokens === "number")
-      usage = { input: body.usage.prompt_tokens, output: body.usage.completion_tokens };
+      usage = {
+        input: body.usage.prompt_tokens,
+        output: body.usage.completion_tokens,
+        reasoning: Number(body.usage.completion_tokens_details?.reasoning_tokens) || 0,
+      };
   };
   try {
     const response = await fetch(
@@ -68,7 +78,7 @@ export async function complete(
       const handle = (line: string) => {
         const payload = line.startsWith("data:") ? line.slice(5).trim() : "";
         if (!payload || payload === "[DONE]") return;
-        let chunk: { model?: unknown; usage?: { prompt_tokens?: unknown; completion_tokens?: unknown }; error?: { message?: unknown }; choices?: { delta?: { content?: unknown }; finish_reason?: unknown }[] };
+        let chunk: { model?: unknown; usage?: Usage; error?: { message?: unknown }; choices?: { delta?: { content?: unknown }; finish_reason?: unknown }[] };
         try {
           chunk = JSON.parse(payload);
         } catch {
@@ -104,7 +114,7 @@ export async function complete(
     } else {
       const body = (await response.json().catch(() => null)) as {
         model?: unknown;
-        usage?: { prompt_tokens?: unknown; completion_tokens?: unknown };
+        usage?: Usage;
         choices?: { finish_reason?: unknown; message?: { content?: unknown } }[];
       } | null;
       seen(body);
@@ -119,7 +129,7 @@ export async function complete(
           : "The AI endpoint answered without a message",
       );
     const output = content.trim();
-    trackCompletion({ trace, baseUrl: connection.baseUrl, model: connection.model, responseModel, system, user, output, usage, startedMs, endedMs: Date.now() });
+    trackCompletion({ trace, baseUrl: connection.baseUrl, model: connection.model, responseModel, system, user, output, usage, finishReason: typeof finish === "string" ? finish : undefined, startedMs, endedMs: Date.now() });
     return output;
   } catch (error) {
     trackCompletion({

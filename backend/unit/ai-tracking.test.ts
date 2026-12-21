@@ -93,6 +93,8 @@ describe("completion tracking", () => {
       appId: "app-1",
       issueId: "issue-1",
       attempt: 2,
+      source: "web",
+      userId: "u1",
     });
 
     expect(span().traceId).toBe("0197d2a45b1e7c3a8f219a6b3c4d5e6f");
@@ -101,6 +103,43 @@ describe("completion tracking", () => {
       "benemetrics.issue.id": "issue-1",
       "gen_ai.conversation.id": "issue-1",
       "benemetrics.attempt": "2",
+      "benemetrics.source": "web",
+      "user.id": "u1",
+    });
+  });
+
+  it("records the reasoning tokens and why the model stopped", async () => {
+    const { attributes } = provider(
+      ok({
+        usage: {
+          prompt_tokens: 10,
+          completion_tokens: 90,
+          completion_tokens_details: { reasoning_tokens: 70 },
+        },
+        choices: [{ finish_reason: "length", message: { content: "cut" } }],
+      }),
+    );
+    await complete(connection, "s", "u");
+
+    expect(attributes()["gen_ai.usage.reasoning.output_tokens"]).toBe("70");
+    expect(attributes()["gen_ai.response.finish_reasons"] as unknown).toEqual({
+      values: [{ stringValue: "length" }],
+    });
+  });
+
+  it("records the finish reason of a streamed answer", async () => {
+    const chunks = [
+      { choices: [{ delta: { content: "ok" } }] },
+      { choices: [{ delta: {}, finish_reason: "stop" }] },
+    ]
+      .map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`)
+      .join("");
+    const { attributes } = provider(
+      () => new Response(chunks, { headers: { "content-type": "text/event-stream" } }),
+    );
+    await complete(connection, "s", "u", () => {});
+    expect(attributes()["gen_ai.response.finish_reasons"] as unknown).toEqual({
+      values: [{ stringValue: "stop" }],
     });
   });
 

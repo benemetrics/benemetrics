@@ -21,6 +21,10 @@ type Call = {
   model: string;
   provider: string;
   feature: string;
+  source: string;
+  userId: string;
+  finishReason: string;
+  reasoningTokens: number;
   status: string;
   inputTokens: number;
   outputTokens: number;
@@ -69,10 +73,21 @@ describe("AI fix suggestions in the LLM pages", () => {
       model: "stub-model",
       feature: "issue-suggestion",
       sessionId: issueId,
+      source: "E2E App",
+      finishReason: "stop",
+      reasoningTokens: 5,
       inputTokens: 100,
       outputTokens: 20,
       costUsd: 0.0003,
     });
+
+    expect(call!.userId).not.toBe("");
+    expect(call!.userId).not.toBe("sweeper");
+
+    const usage = (await (
+      await admin(`/api/apps/${aiApp.id}/llm/usage?from=2020-01-01T00:00:00.000Z&groupBy=source&source=E2E%20App`)
+    ).json()) as { data: { key: string; calls: number; reasoningTokens: number }[] };
+    expect(usage.data).toMatchObject([{ key: "E2E App", calls: 1, reasoningTokens: 5 }]);
 
     const trace = (await (await admin(`/api/apps/${aiApp.id}/llm/traces/${call!.traceId}`)).json()) as {
       data: { input: string; output: string }[];

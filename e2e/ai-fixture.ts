@@ -38,7 +38,11 @@ export function startAiStub() {
       const chunks = [ANSWER.slice(0, 40), ANSWER.slice(40)];
       const sse = [
         ...chunks.map((content) => ({ choices: [{ delta: { content } }] })),
-        { choices: [], usage: { prompt_tokens: 100, completion_tokens: 20 } },
+        { choices: [{ delta: {}, finish_reason: "stop" }] },
+        {
+          choices: [],
+          usage: { prompt_tokens: 100, completion_tokens: 20, completion_tokens_details: { reasoning_tokens: 5 } },
+        },
       ]
         .map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`)
         .join("");

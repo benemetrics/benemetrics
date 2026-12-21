@@ -26,7 +26,7 @@ describe("LLM calls route", () => {
     const list = spyOn(llmCallsDAO, "list").mockResolvedValue([row(2)]);
 
     const response = await read(
-      `calls?from=${from}&model=gpt-4o&status=error&userId=u1&feature=chat&release=1.0&environment=prod&kind=tool`,
+      `calls?from=${from}&model=gpt-4o&status=error&userId=u1&feature=chat&source=checkout&release=1.0&environment=prod&kind=tool`,
     );
 
     expect(await response.json()).toEqual({ data: [row(2)], nextCursor: null });
@@ -38,6 +38,7 @@ describe("LLM calls route", () => {
       status: "error",
       userId: "u1",
       feature: "chat",
+      source: "checkout",
       release: "1.0",
       environment: "prod",
       kind: "tool",
@@ -240,6 +241,14 @@ describe("LLM usage route", () => {
       to: from,
       release: "1.0",
       groupBy: "user",
+    });
+    await read(`usage?from=${from}&groupBy=source&source=checkout`);
+    expect(usage).toHaveBeenLastCalledWith({
+      projectId,
+      appId,
+      from,
+      source: "checkout",
+      groupBy: "source",
     });
     expect((await read(`usage?from=${from}&groupBy=secret`)).status).toBe(400);
   });

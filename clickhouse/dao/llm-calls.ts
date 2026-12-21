@@ -15,6 +15,7 @@ interface LlmCallFilter {
   status?: string;
   userId?: string;
   feature?: string;
+  source?: string;
   release?: string;
   environment?: string;
 }
@@ -46,7 +47,7 @@ export type LlmScoreGroup = "none" | "model" | "feature" | "release" | "day";
 type ScoreTuple = [string, string, number | null, string, string];
 
 export type LlmUsageGroup =
-  "none" | "model" | "user" | "feature" | "release" | "environment";
+  "none" | "model" | "user" | "feature" | "source" | "release" | "environment";
 
 export const llmCallsDAO = {
   async list(
@@ -79,6 +80,7 @@ export const llmCallsDAO = {
           ["status", options.status],
           ["userId", options.userId],
           ["feature", options.feature],
+          ["source", options.source],
           ["release", options.release],
           ["environment", options.environment],
         ] as const
@@ -107,19 +109,20 @@ export const llmCallsDAO = {
     const rows = await chQuery<
       Omit<
         LlmCallListRow,
-        "inputTokens" | "outputTokens" | "cachedTokens" | "scores"
+        "inputTokens" | "outputTokens" | "cachedTokens" | "reasoningTokens" | "scores"
       > & {
         inputTokens: string | number;
         outputTokens: string | number;
         cachedTokens: string | number;
+        reasoningTokens: string | number;
         scores: ScoreTuple[];
       }
     >(
       raw(
         `SELECT traceId, spanId, parentSpanId, kind, name, model, provider,
-                inputTokens, outputTokens, cachedTokens, costUsd, latencyMs,
+                inputTokens, outputTokens, cachedTokens, reasoningTokens, costUsd, latencyMs,
                 status, errorType, userId, sessionId, release, environment,
-                feature, flags, startedAt, scores
+                feature, source, finishReason, flags, startedAt, scores
            FROM ${llmCalls.qualifiedName} FINAL
            LEFT JOIN (
              SELECT traceId AS scoredTrace, spanId AS scoredSpan,
@@ -145,6 +148,7 @@ export const llmCallsDAO = {
       inputTokens: Number(row.inputTokens),
       outputTokens: Number(row.outputTokens),
       cachedTokens: Number(row.cachedTokens),
+      reasoningTokens: Number(row.reasoningTokens),
       startedAt: toIsoTimestamp(row.startedAt),
       scores: row.scores.map(([name, source, value, label, comment]) => ({
         name,
@@ -165,6 +169,7 @@ export const llmCallsDAO = {
       model: "model",
       user: "userId",
       feature: "feature",
+      source: "source",
       release: "release",
       environment: "environment",
     }[options.groupBy];
@@ -186,6 +191,7 @@ export const llmCallsDAO = {
           ["status", options.status],
           ["userId", options.userId],
           ["feature", options.feature],
+          ["source", options.source],
           ["release", options.release],
           ["environment", options.environment],
         ] as const
@@ -201,6 +207,7 @@ export const llmCallsDAO = {
       tokensIn: string | number;
       tokensOut: string | number;
       tokensCached: string | number;
+      tokensReasoning: string | number;
       cost: number;
       pricedCalls: string | number;
       errors: string | number;
@@ -213,6 +220,7 @@ export const llmCallsDAO = {
                 sum(inputTokens) AS tokensIn,
                 sum(outputTokens) AS tokensOut,
                 sum(cachedTokens) AS tokensCached,
+                sum(reasoningTokens) AS tokensReasoning,
                 sum(costUsd) AS cost,
                 countIf(costUsd IS NOT NULL) AS pricedCalls,
                 countIf(status = 'error') AS errors,
@@ -232,6 +240,7 @@ export const llmCallsDAO = {
       inputTokens: Number(row.tokensIn),
       outputTokens: Number(row.tokensOut),
       cachedTokens: Number(row.tokensCached),
+      reasoningTokens: Number(row.tokensReasoning),
       costUsd: Number(row.pricedCalls) > 0 ? Number(row.cost) : null,
       errors: Number(row.errors),
       p50: Number(row.p50),
@@ -247,19 +256,20 @@ export const llmCallsDAO = {
     const rows = await chQuery<
       Omit<
         LlmCallDetailRow,
-        "inputTokens" | "outputTokens" | "cachedTokens" | "scores"
+        "inputTokens" | "outputTokens" | "cachedTokens" | "reasoningTokens" | "scores"
       > & {
         inputTokens: string | number;
         outputTokens: string | number;
         cachedTokens: string | number;
+        reasoningTokens: string | number;
         scores: ScoreTuple[];
       }
     >(
       raw(
         `SELECT traceId, spanId, parentSpanId, kind, name, model, provider,
-                inputTokens, outputTokens, cachedTokens, costUsd, latencyMs,
+                inputTokens, outputTokens, cachedTokens, reasoningTokens, costUsd, latencyMs,
                 status, errorType, userId, sessionId, release, environment,
-                feature, flags, input, output, startedAt, scores
+                feature, source, finishReason, flags, input, output, startedAt, scores
            FROM ${llmCalls.qualifiedName} FINAL
            LEFT JOIN (
              SELECT spanId AS scoredSpan,
@@ -282,6 +292,7 @@ export const llmCallsDAO = {
       inputTokens: Number(row.inputTokens),
       outputTokens: Number(row.outputTokens),
       cachedTokens: Number(row.cachedTokens),
+      reasoningTokens: Number(row.reasoningTokens),
       startedAt: toIsoTimestamp(row.startedAt),
       scores: row.scores.map(([name, source, value, label, comment]) => ({
         name,
@@ -325,20 +336,21 @@ export const llmCallsDAO = {
     const rows = await chQuery<
       Omit<
         LlmInboxRow,
-        "inputTokens" | "outputTokens" | "cachedTokens" | "scores"
+        "inputTokens" | "outputTokens" | "cachedTokens" | "reasoningTokens" | "scores"
       > & {
         inputTokens: string | number;
         outputTokens: string | number;
         cachedTokens: string | number;
+        reasoningTokens: string | number;
         scores: ScoreTuple[];
       }
     >(
       raw(
         `WITH (SELECT avg(costUsd) FROM ${llmCalls.qualifiedName} ${meanWindow.sql}) AS meanCost
          SELECT traceId, spanId, parentSpanId, kind, name, model, provider,
-                inputTokens, outputTokens, cachedTokens, costUsd, latencyMs,
+                inputTokens, outputTokens, cachedTokens, reasoningTokens, costUsd, latencyMs,
                 status, errorType, userId, sessionId, release, environment,
-                feature, flags, startedAt, scores,
+                feature, source, finishReason, flags, startedAt, scores,
                 arrayFilter(reason -> reason != '', [
                   if(status = 'error', 'error', ''),
                   if(arrayExists(x -> ifNull(x.3 <= {lowScore:Float64}, 0), scores), 'low_score', ''),
@@ -372,6 +384,7 @@ export const llmCallsDAO = {
       inputTokens: Number(row.inputTokens),
       outputTokens: Number(row.outputTokens),
       cachedTokens: Number(row.cachedTokens),
+      reasoningTokens: Number(row.reasoningTokens),
       startedAt: toIsoTimestamp(row.startedAt),
       scores: row.scores.map(([name, source, value, label, comment]) => ({
         name,

@@ -3,6 +3,8 @@ export type CompletionTrace = {
   appId: string;
   issueId: string;
   attempt: number;
+  source: string;
+  userId: string;
 };
 
 export type TrackedCompletion = {
@@ -13,7 +15,8 @@ export type TrackedCompletion = {
   system: string;
   user: string;
   output?: string;
-  usage?: { input: number; output: number };
+  usage?: { input: number; output: number; reasoning: number };
+  finishReason?: string;
   error?: string;
   startedMs: number;
   endedMs: number;
@@ -61,6 +64,8 @@ export function trackCompletion(call: TrackedCompletion) {
           attribute("benemetrics.issue.id", call.trace.issueId),
           attribute("gen_ai.conversation.id", call.trace.issueId),
           attribute("benemetrics.attempt", call.trace.attempt),
+          attribute("benemetrics.source", call.trace.source),
+          attribute("user.id", call.trace.userId),
         ]
       : []),
     attribute("gen_ai.input.messages", messages(["system", call.system], ["user", call.user])),
@@ -69,11 +74,20 @@ export function trackCompletion(call: TrackedCompletion) {
       ? [
           attribute("gen_ai.usage.input_tokens", call.usage.input),
           attribute("gen_ai.usage.output_tokens", call.usage.output),
+          attribute("gen_ai.usage.reasoning.output_tokens", call.usage.reasoning),
         ]
       : []),
     ...(call.output === undefined
       ? []
       : [attribute("gen_ai.output.messages", messages(["assistant", call.output]))]),
+    ...(call.finishReason
+      ? [
+          {
+            key: "gen_ai.response.finish_reasons",
+            value: { arrayValue: { values: [{ stringValue: call.finishReason }] } },
+          },
+        ]
+      : []),
     ...(call.error ? [attribute("error.type", "AiError")] : []),
   ];
 

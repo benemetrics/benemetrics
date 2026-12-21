@@ -182,6 +182,7 @@ describe("issue suggest job", () => {
     spyOn(appAiSettingsDAO, "find").mockResolvedValue({ dailyLimit: null, autoMinRate: null, sendSource: true });
   });
   const load = () => {
+    spyOn(appDAO, "findById").mockResolvedValue({ name: "shop" } as never);
     spyOn(issueDAO, "findById").mockResolvedValue({ fingerprint: "fp" } as never);
     spyOn(issueEventsDAO, "latestEnvelope").mockResolvedValue({ messageId: "envelope-1", projectId, culprit: "src/a.ts" });
     spyOn(eventsDAO, "findById").mockResolvedValue({ envelopeItems } as never);
@@ -201,6 +202,26 @@ describe("issue suggest job", () => {
     expect(complete.mock.calls[0]![0]).toBe(connection);
     expect(complete.mock.calls[0]![2]).toContain("TypeError");
     expect(fill).toHaveBeenCalledWith(issueId, "add a null check", "m", null, null, claim());
+  });
+
+  it("names the app, the issue, the attempt and who asked, or the sweeper when nobody did", async () => {
+    load();
+    spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
+    const complete = spyOn(ai, "complete").mockResolvedValue("fix");
+    spyOn(issueSuggestionDAO, "fill").mockResolvedValue();
+
+    await jobHandlers["issue.suggest"]({ appId, issueId, requestedBy: "u1" }, claim());
+    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+
+    expect(complete.mock.calls[0]![4]).toEqual({
+      id: "job",
+      appId,
+      issueId,
+      attempt: 1,
+      source: "shop",
+      userId: "u1",
+    });
+    expect(complete.mock.calls[1]![4]).toMatchObject({ userId: "sweeper" });
   });
 
   it("fails and keeps the pending row while attempts remain, so the queue retries", async () => {
@@ -303,6 +324,7 @@ describe("issue suggest job with source code", () => {
     spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, refs: null, commit: null, error: null, failed: false, createdAt: "" });
     spyOn(appAiSettingsDAO, "find").mockResolvedValue({ dailyLimit: null, autoMinRate: null, sendSource });
     spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
+    spyOn(appDAO, "findById").mockResolvedValue({ name: "shop" } as never);
     spyOn(issueDAO, "findById").mockResolvedValue({ fingerprint: "fp" } as never);
     spyOn(issueEventsDAO, "latestEnvelope").mockResolvedValue({ messageId: "envelope-1", projectId, culprit: "src/a.ts" });
     spyOn(eventsDAO, "findById").mockResolvedValue({ envelopeItems: eventWith(release) } as never);

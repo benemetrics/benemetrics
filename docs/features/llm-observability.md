@@ -32,8 +32,17 @@ attribute names are read (`gen_ai.provider.name` / `gen_ai.system`,
 | `environment`  | resource `deployment.environment.name`, else `deployment.environment`           |
 | `flags`        | `feature_flag.evaluation` events on the span and its ancestors; nearest wins    |
 
-The same spans still become transactions, so errors, traces and the usual
-performance metrics keep working; the call row is an extra projection.
+The same spans still become transactions, so traces and the usual performance
+metrics keep working; the call row is an extra projection.
+
+A failed generation or tool call (span status error) also raises an issue in
+the app, so it is triaged, counted and alerted on like any error. The issue is
+titled `<error.type>: <span name> failed` (`LlmCallFailed` when the span has no
+`error.type`) and is grouped by kind, model and error type; its event carries
+the trace and span ids, the model, the provider, the release and the
+environment. An agent or workflow span that failed raises none: the step that
+failed under it already did. The event id comes from the span, so a retried
+export stores it once.
 
 Benemetrics sends its own AI fix suggestion calls to an AI app this way, when
 `SENTRY_DSN_AI` is set ([Self-tracking](self-tracking.md#ai-calls)); it is the

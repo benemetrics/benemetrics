@@ -521,6 +521,35 @@ describe("OTLP traces to an ai app", () => {
     expect(stored(pushed)).not.toHaveLength(0);
   });
 
+  const issuesOf = (pushed: ReturnType<typeof sdkApp>["pushed"]) =>
+    stored(pushed).flatMap(({ issueEvents }) => JSON.parse(issueEvents ?? "[]"));
+
+  it("raises no issue for a call that worked", async () => {
+    const { pushed } = sdkApp("ai", aiConfig);
+    await ingest("otlp/v1/traces", body);
+    expect(issuesOf(pushed)).toEqual([]);
+  });
+
+  it("raises an issue for a failed call", async () => {
+    const failing = JSON.parse(body);
+    const failedSpan = failing.resourceSpans[0].scopeSpans[0].spans[0];
+    failedSpan.status = { code: 2 };
+    failedSpan.attributes.push({
+      key: "error.type",
+      value: { stringValue: "RateLimitError" },
+    });
+    const { pushed } = sdkApp("ai", aiConfig);
+    await ingest("otlp/v1/traces", JSON.stringify(failing));
+    expect(issuesOf(pushed)).toMatchObject([
+      {
+        title: "RateLimitError: chat gpt-4o failed",
+        level: "error",
+        type: "error",
+        release: "2.0.0",
+      },
+    ]);
+  });
+
   it("stores no calls for an app of another platform", async () => {
     const { samples } = sdkApp("backend");
     expect((await ingest("otlp/v1/traces", body)).status).toBe(200);

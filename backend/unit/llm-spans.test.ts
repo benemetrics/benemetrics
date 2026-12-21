@@ -1,7 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import type { AiConfig } from "shared/apps";
 import type { OtlpKeyValue, OtlpSpan } from "../protocol/otlp";
-import { mapLlmCalls, withoutLlmContent } from "../domain/llm-spans";
+import {
+  failureEvent,
+  mapLlmCalls,
+  withoutLlmContent,
+} from "../domain/llm-spans";
 
 const priceOf = (provider: string, model: string) =>
   provider === "openai" && model.startsWith("gpt-4o")
@@ -459,5 +463,42 @@ describe("withoutLlmContent", () => {
     const [kept] = resource!.scopeSpans[0]!.spans;
     expect(keysOf(kept!.attributes)).toEqual(["gen_ai.operation.name"]);
     expect(keysOf(kept!.events?.[0]?.attributes)).toEqual(["gen_ai.response.model"]);
+  });
+});
+
+describe("failureEvent", () => {
+  const failed = (extra: Partial<OtlpSpan> = {}) =>
+    map([span({ status: { code: 2 }, ...extra })])[0]!;
+  const withError = (type: string) =>
+    failed({
+      attributes: [
+        str("gen_ai.operation.name", "chat"),
+        str("gen_ai.request.model", "gpt-4o"),
+        str("error.type", type),
+      ],
+    });
+
+  it("is an error event grouped by kind, model and error type", () => {
+    const event = failureEvent(withError("RateLimitError"));
+    expect(event).toMatchObject({
+      level: "error",
+      exception: {
+        values: [{ type: "RateLimitError", value: "chat gpt-4o failed" }],
+      },
+      fingerprint: ["generation", "gpt-4o", "RateLimitError"],
+      tags: { model: "gpt-4o", kind: "generation" },
+      contexts: { trace: { trace_id: "a".repeat(32), span_id: "b".repeat(16) } },
+    });
+  });
+
+  it("names a failure without an error type", () => {
+    expect(failureEvent(failed()).exception).toEqual({
+      values: [{ type: "LlmCallFailed", value: "chat gpt-4o failed" }],
+    });
+  });
+
+  it("keeps the same event id for the same span, so a retry stores one event", () => {
+    expect(failureEvent(failed()).event_id).toBe(failureEvent(failed()).event_id);
+    expect(failureEvent(failed()).event_id).toMatch(/^[0-9a-f]{32}$/);
   });
 });

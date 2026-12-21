@@ -2,11 +2,16 @@ import { status } from "elysia";
 import type { AiConfig } from "shared/apps";
 import type { OtlpExportTraceServiceRequest } from "../protocol/otlp";
 import { ingestLimits } from "../ingest-limits";
-import { dispatchIngestedEvent } from "./ingest";
+import { dispatchIngestedEvent, ingest } from "./ingest";
 import { metrics } from "../nats";
 import { TOPICS } from "../topics";
 import { catalog } from "../models-dev";
-import { llmMetricSamples, mapLlmCalls, withoutLlmContent } from "./llm-spans";
+import {
+  failureEvent,
+  llmMetricSamples,
+  mapLlmCalls,
+  withoutLlmContent,
+} from "./llm-spans";
 import { convertOtlpToEnvelopes } from "./otlp-convert";
 
 export async function ingestOtlpTraces(
@@ -55,6 +60,31 @@ export async function ingestOtlpTraces(
           metrics.push(TOPICS.METRICS, llmMetricSamples(calls, context)),
         ]
       : []),
+    ...calls
+      .filter((call) => call.status === "error" && call.kind !== "agent")
+      .map((call) => {
+        const event = failureEvent(call);
+        return ingest(
+          app,
+          {
+            header: {
+              event_id: event.event_id as string,
+              sent_at: receivedAt,
+            },
+            items: [
+              {
+                header: {
+                  type: "event",
+                  content_type: "application/json",
+                  length: JSON.stringify(event).length,
+                },
+                payload: event,
+              },
+            ],
+          },
+          "envelope",
+        );
+      }),
     ...envelopes.map((envelope) =>
       dispatchIngestedEvent(app, {
         id: envelope.id,

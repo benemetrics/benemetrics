@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { AiConfig } from "shared/apps";
 import { RRegex } from "shared/regex";
 import type { LlmCallRow } from "clickhouse/schema/llm-calls";
@@ -265,4 +266,26 @@ export function mapLlmCalls(
   } finally {
     for (const redaction of redactions) redaction.free();
   }
+}
+
+export function failureEvent(call: LlmCall): Record<string, unknown> {
+  const type = call.errorType.slice(0, 100) || "LlmCallFailed";
+  return {
+    event_id: createHash("sha256")
+      .update(`${call.traceId}:${call.spanId}`)
+      .digest("hex")
+      .slice(0, 32),
+    level: "error",
+    timestamp: call.startedAt,
+    ...(call.release && { release: call.release }),
+    ...(call.environment && { environment: call.environment }),
+    exception: { values: [{ type, value: `${call.name} failed` }] },
+    fingerprint: [call.kind, call.model || call.name, type],
+    tags: {
+      kind: call.kind,
+      ...(call.model && { model: call.model }),
+      ...(call.provider && { provider: call.provider }),
+    },
+    contexts: { trace: { trace_id: call.traceId, span_id: call.spanId } },
+  };
 }

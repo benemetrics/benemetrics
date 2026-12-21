@@ -268,24 +268,55 @@ export function mapLlmCalls(
   }
 }
 
-export function failureEvent(call: LlmCall): Record<string, unknown> {
-  const type = call.errorType.slice(0, 100) || "LlmCallFailed";
-  return {
-    event_id: createHash("sha256")
-      .update(`${call.traceId}:${call.spanId}`)
-      .digest("hex")
-      .slice(0, 32),
-    level: "error",
-    timestamp: call.startedAt,
-    ...(call.release && { release: call.release }),
-    ...(call.environment && { environment: call.environment }),
-    exception: { values: [{ type, value: `${call.name} failed` }] },
-    fingerprint: [call.kind, call.model || call.name, type],
-    tags: {
-      kind: call.kind,
-      ...(call.model && { model: call.model }),
-      ...(call.provider && { provider: call.provider }),
-    },
-    contexts: { trace: { trace_id: call.traceId, span_id: call.spanId } },
-  };
+export function failureEvents(
+  request: OtlpExportTraceServiceRequest,
+): Record<string, unknown>[] {
+  return (request.resourceSpans ?? []).flatMap((resourceSpans) => {
+    const resource = attributesOf(resourceSpans.resource?.attributes);
+    const release = text(resource["service.version"]);
+    const environment = text(
+      first(resource, "deployment.environment.name", "deployment.environment"),
+    );
+    return (resourceSpans.scopeSpans ?? []).flatMap((scope) =>
+      (scope.spans ?? []).flatMap((span) => {
+        const raised = span.events?.find((event) => event.name === "exception");
+        if (span.status?.code !== 2 && !raised) return [];
+        const attributes = attributesOf(span.attributes);
+        const name = span.name || "unknown";
+        const type =
+          text(
+            attributes["error.type"] ??
+              attributesOf(raised?.attributes)["exception.type"],
+          ).slice(0, 100) || "SpanFailed";
+        const model = text(
+          first(attributes, "gen_ai.response.model", "gen_ai.request.model"),
+        );
+        const provider = text(
+          first(attributes, "gen_ai.provider.name", "gen_ai.system"),
+        );
+        return [
+          {
+            event_id: createHash("sha256")
+              .update(`${span.traceId}:${span.spanId}`)
+              .digest("hex")
+              .slice(0, 32),
+            level: "error",
+            timestamp:
+              nanoToSeconds(span.endTimeUnixNano) ?? Date.now() / 1000,
+            ...(release && { release }),
+            ...(environment && { environment }),
+            exception: { values: [{ type, value: `${name} failed` }] },
+            fingerprint: [name, type],
+            tags: {
+              ...(model && { model }),
+              ...(provider && { provider }),
+            },
+            contexts: {
+              trace: { trace_id: span.traceId, span_id: span.spanId },
+            },
+          },
+        ];
+      }),
+    );
+  });
 }

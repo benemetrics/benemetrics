@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import type { AiConfig } from "shared/apps";
 import type { OtlpKeyValue, OtlpSpan } from "../protocol/otlp";
 import {
-  failureEvent,
+  failureEvents,
   mapLlmCalls,
   withoutLlmContent,
 } from "../domain/llm-spans";
@@ -466,9 +466,15 @@ describe("withoutLlmContent", () => {
   });
 });
 
-describe("failureEvent", () => {
+describe("failureEvents", () => {
+  const events = (spans: OtlpSpan[], resource: OtlpKeyValue[] = []) =>
+    failureEvents({
+      resourceSpans: [
+        { resource: { attributes: resource }, scopeSpans: [{ spans }] },
+      ],
+    });
   const failed = (extra: Partial<OtlpSpan> = {}) =>
-    map([span({ status: { code: 2 }, ...extra })])[0]!;
+    span({ status: { code: 2 }, ...extra });
   const withError = (type: string) =>
     failed({
       attributes: [
@@ -478,27 +484,66 @@ describe("failureEvent", () => {
       ],
     });
 
-  it("is an error event grouped by kind, model and error type", () => {
-    const event = failureEvent(withError("RateLimitError"));
-    expect(event).toMatchObject({
-      level: "error",
-      exception: {
-        values: [{ type: "RateLimitError", value: "chat gpt-4o failed" }],
+  it("is an error event grouped by span name and error type", () => {
+    expect(
+      events(
+        [withError("RateLimitError")],
+        [str("service.version", "2.0.0"), str("deployment.environment", "prod")],
+      ),
+    ).toMatchObject([
+      {
+        level: "error",
+        release: "2.0.0",
+        environment: "prod",
+        exception: {
+          values: [{ type: "RateLimitError", value: "chat gpt-4o failed" }],
+        },
+        fingerprint: ["chat gpt-4o", "RateLimitError"],
+        tags: { model: "gpt-4o" },
+        contexts: {
+          trace: { trace_id: "a".repeat(32), span_id: "b".repeat(16) },
+        },
       },
-      fingerprint: ["generation", "gpt-4o", "RateLimitError"],
-      tags: { model: "gpt-4o", kind: "generation" },
-      contexts: { trace: { trace_id: "a".repeat(32), span_id: "b".repeat(16) } },
+    ]);
+  });
+
+  it("covers every kind of span that failed, not only model calls", () => {
+    const agent = failed({
+      name: "invoke_agent support",
+      attributes: [str("gen_ai.operation.name", "invoke_agent")],
+    });
+    const plain = failed({ name: "GET /health", attributes: [] });
+    expect(
+      events([agent, plain]).map((event) => event.exception),
+    ).toEqual([
+      { values: [{ type: "SpanFailed", value: "invoke_agent support failed" }] },
+      { values: [{ type: "SpanFailed", value: "GET /health failed" }] },
+    ]);
+  });
+
+  it("covers a span that recorded an exception without an error status", () => {
+    const [event] = events([
+      span({
+        events: [
+          {
+            name: "exception",
+            attributes: [str("exception.type", "TimeoutError")],
+          },
+        ],
+      }),
+    ]);
+    expect(event!.exception).toEqual({
+      values: [{ type: "TimeoutError", value: "chat gpt-4o failed" }],
     });
   });
 
-  it("names a failure without an error type", () => {
-    expect(failureEvent(failed()).exception).toEqual({
-      values: [{ type: "LlmCallFailed", value: "chat gpt-4o failed" }],
-    });
+  it("skips a span that worked", () => {
+    expect(events([span()])).toEqual([]);
   });
 
   it("keeps the same event id for the same span, so a retry stores one event", () => {
-    expect(failureEvent(failed()).event_id).toBe(failureEvent(failed()).event_id);
-    expect(failureEvent(failed()).event_id).toMatch(/^[0-9a-f]{32}$/);
+    const [first] = events([failed()]);
+    expect(first!.event_id).toBe(events([failed()])[0]!.event_id);
+    expect(first!.event_id).toMatch(/^[0-9a-f]{32}$/);
   });
 });

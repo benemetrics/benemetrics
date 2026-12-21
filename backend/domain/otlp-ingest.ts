@@ -7,7 +7,7 @@ import { metrics } from "../nats";
 import { TOPICS } from "../topics";
 import { catalog } from "../models-dev";
 import {
-  failureEvent,
+  failureEvents,
   llmMetricSamples,
   mapLlmCalls,
   withoutLlmContent,
@@ -60,11 +60,9 @@ export async function ingestOtlpTraces(
           metrics.push(TOPICS.METRICS, llmMetricSamples(calls, context)),
         ]
       : []),
-    ...calls
-      .filter((call) => call.status === "error" && call.kind !== "agent")
-      .map((call) => {
-        const event = failureEvent(call);
-        return ingest(
+    ...(app.platform === "ai" ? failureEvents({ resourceSpans }) : []).map(
+      (event) =>
+        ingest(
           app,
           {
             header: {
@@ -83,8 +81,8 @@ export async function ingestOtlpTraces(
             ],
           },
           "envelope",
-        );
-      }),
+        ),
+    ),
     ...envelopes.map((envelope) =>
       dispatchIngestedEvent(app, {
         id: envelope.id,

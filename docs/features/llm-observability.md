@@ -272,3 +272,6 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
   guard that refuses a winner that regresses them.
 - A prompt version attribute, and regression alerts after a release or flag
   change.
+- A signal of whether an AI fix suggestion was used: whether the developer
+  opens the pull request with its diff, rather than a thumbs rating on the
+  suggestion's card.

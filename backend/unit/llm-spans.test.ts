@@ -350,18 +350,12 @@ describe("mapLlmCalls", () => {
       ],
     });
 
-    it("prices a call with the price the table gives for its provider and model", () => {
+    it("prices a call with the price the table gives for its provider and model, and is null, never zero, for one it does not know or a call with no tokens", () => {
       expect(map([span()])[0]!.costUsd).toBeCloseTo(
         (1000 * 2.5 + 200 * 10) / 1e6,
         10,
       );
-    });
-
-    it("is null for a provider or model the table does not know, never zero", () => {
       expect(map([gateway])[0]!.costUsd).toBeNull();
-    });
-
-    it("is null when the call reports no tokens", () => {
       const noTokens = span({
         attributes: [
           str("gen_ai.provider.name", "openai"),
@@ -390,16 +384,13 @@ describe("mapLlmCalls", () => {
       },
     ];
 
-    it("reads the arm from the span's own events, either variant name", () => {
+    it("reads the arm from the span's own events, either variant name, inheriting the ancestors' with the nearest winning, and ignores other events", () => {
       expect(
         map([span({ events: evaluation("new-prompt", "b") })])[0]!.flags,
       ).toEqual({ "new-prompt": "b" });
       expect(
         map([span({ events: evaluation("new-prompt", "a", true) })])[0]!.flags,
       ).toEqual({ "new-prompt": "a" });
-    });
-
-    it("inherits the arms of the ancestors, the nearest one winning", () => {
       const [, , call] = map([
         span({
           spanId: "1".repeat(16),
@@ -415,9 +406,6 @@ describe("mapLlmCalls", () => {
         span({ spanId: "3".repeat(16), parentSpanId: "2".repeat(16) }),
       ]);
       expect(call!.flags).toEqual({ x: "middle", y: "root" });
-    });
-
-    it("ignores events that are not flag evaluations", () => {
       expect(
         map([span({ events: [{ name: "exception", attributes: [] }] })])[0]!
           .flags,
@@ -507,7 +495,7 @@ describe("failureEvents", () => {
     ]);
   });
 
-  it("covers every kind of span that failed, not only model calls", () => {
+  it("covers every kind of span that failed, not only model calls, and a span that recorded an exception without an error status, and skips one that worked", () => {
     const agent = failed({
       name: "invoke_agent support",
       attributes: [str("gen_ai.operation.name", "invoke_agent")],
@@ -519,10 +507,7 @@ describe("failureEvents", () => {
       { values: [{ type: "SpanFailed", value: "invoke_agent support failed" }] },
       { values: [{ type: "SpanFailed", value: "GET /health failed" }] },
     ]);
-  });
-
-  it("covers a span that recorded an exception without an error status", () => {
-    const [event] = events([
+    const [recorded] = events([
       span({
         events: [
           {
@@ -532,12 +517,9 @@ describe("failureEvents", () => {
         ],
       }),
     ]);
-    expect(event!.exception).toEqual({
+    expect(recorded!.exception).toEqual({
       values: [{ type: "TimeoutError", value: "chat gpt-4o failed" }],
     });
-  });
-
-  it("skips a span that worked", () => {
     expect(events([span()])).toEqual([]);
   });
 

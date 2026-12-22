@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it, spyOn, mock } from "bun:test";
 import { readdirSync } from "node:fs";
 import { permissionRuleDAO } from "db/dao/permissions/rules";
 import { projectDAO } from "db/dao/projects";
@@ -34,12 +34,39 @@ describe("server", () => {
     );
   });
 
-  it("serves the SPA at the root and for deep links", async () => {
-    for (const path of ["/", "/projects/example/apps/example"]) {
-      const response = await fetch(`${origin}${path}`);
+  it("serves the SPA at the root and for deep links, HEAD for page requests, favicon.ico, favicon.svg and robots.txt, and a JSON 404 for an unknown API route", async () => {
+    {
+      for (const path of ["/", "/projects/example/apps/example"]) {
+        const response = await fetch(`${origin}${path}`);
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-type")).toContain("text/html");
+        expect(await response.text()).toContain('src="/assets/main.js"');
+      }
+    }
+    {
+      mock.clearAllMocks();
+      const response = await fetch(`${origin}/overview`, { method: "HEAD" });
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toContain("text/html");
-      expect(await response.text()).toContain('src="/assets/main.js"');
+    }
+    {
+      mock.clearAllMocks();
+      for (const [path, type] of [
+        ["/favicon.ico", "image/x-icon"],
+        ["/favicon.svg", "image/svg+xml"],
+        ["/robots.txt", "text/plain"],
+      ]) {
+        const response = await server.handle(new Request(`http://unit${path}`));
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-type")).toStartWith(type!);
+        expect((await response.arrayBuffer()).byteLength).toBeGreaterThan(0);
+      }
+    }
+    {
+      mock.clearAllMocks();
+      const response = await fetch(`${origin}/api/definitely-not-a-route`);
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ error: "Not found" });
     }
   });
 
@@ -51,54 +78,31 @@ describe("server", () => {
     expect(missing.status).toBe(404);
   });
 
-  it("caches content-hashed assets for good and revalidates the fixed-name ones", async () => {
-    const hashed = readdirSync(new URL("../../dist/assets", import.meta.url).pathname).find((name) => /-[a-z0-9]{8,}\./.test(name));
-    expect(hashed).toBeDefined();
-    const immutable = await fetch(`${origin}/assets/${hashed}`);
-    expect(immutable.status).toBe(200);
-    expect(immutable.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+  it("caches content-hashed assets for good and revalidates the fixed-name ones, and the fonts for good", async () => {
+    {
+      const hashed = readdirSync(new URL("../../dist/assets", import.meta.url).pathname).find((name) => /-[a-z0-9]{8,}\./.test(name));
+      expect(hashed).toBeDefined();
+      const immutable = await fetch(`${origin}/assets/${hashed}`);
+      expect(immutable.status).toBe(200);
+      expect(immutable.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
 
-    const js = await fetch(`${origin}/assets/main.js`);
-    expect(js.headers.get("cache-control")).toBe("no-cache");
-    const etag = js.headers.get("etag");
-    expect(etag).toBeTruthy();
-    const revalidated = await fetch(`${origin}/assets/main.js`, { headers: { "if-none-match": etag! } });
-    expect(revalidated.status).toBe(304);
-  });
-
-  it("caches the fonts for good", async () => {
-    const fonts = readdirSync(new URL("../../dist/assets", import.meta.url).pathname, { recursive: true }).map(String).filter((name) => name.endsWith(".woff2"));
-    expect(fonts.length).toBeGreaterThan(0);
-    for (const font of fonts) {
-      const response = await fetch(`${origin}/assets/${font}`);
-      expect(response.status).toBe(200);
-      expect(response.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      const js = await fetch(`${origin}/assets/main.js`);
+      expect(js.headers.get("cache-control")).toBe("no-cache");
+      const etag = js.headers.get("etag");
+      expect(etag).toBeTruthy();
+      const revalidated = await fetch(`${origin}/assets/main.js`, { headers: { "if-none-match": etag! } });
+      expect(revalidated.status).toBe(304);
     }
-  });
-
-  it("supports HEAD for page requests", async () => {
-    const response = await fetch(`${origin}/overview`, { method: "HEAD" });
-    expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toContain("text/html");
-  });
-
-  it("serves favicon.ico, favicon.svg and robots.txt", async () => {
-    for (const [path, type] of [
-      ["/favicon.ico", "image/x-icon"],
-      ["/favicon.svg", "image/svg+xml"],
-      ["/robots.txt", "text/plain"],
-    ]) {
-      const response = await server.handle(new Request(`http://unit${path}`));
-      expect(response.status).toBe(200);
-      expect(response.headers.get("content-type")).toStartWith(type!);
-      expect((await response.arrayBuffer()).byteLength).toBeGreaterThan(0);
+    {
+      mock.clearAllMocks();
+      const fonts = readdirSync(new URL("../../dist/assets", import.meta.url).pathname, { recursive: true }).map(String).filter((name) => name.endsWith(".woff2"));
+      expect(fonts.length).toBeGreaterThan(0);
+      for (const font of fonts) {
+        const response = await fetch(`${origin}/assets/${font}`);
+        expect(response.status).toBe(200);
+        expect(response.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      }
     }
-  });
-
-  it("answers an unknown API route with a JSON 404", async () => {
-    const response = await fetch(`${origin}/api/definitely-not-a-route`);
-    expect(response.status).toBe(404);
-    expect(await response.json()).toEqual({ error: "Not found" });
   });
 
   it("maps an unexpected error to a generic 500, hiding its detail", async () => {

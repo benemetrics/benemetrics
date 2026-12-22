@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it, spyOn, mock } from "bun:test";
 import { aiConnectionDAO } from "db/dao/ai/connection";
 import { AiError, complete } from "../ai";
 import { call, signIn } from "./helpers";
@@ -11,55 +11,59 @@ const answer = (body: unknown, status = 200) =>
   );
 
 describe("complete", () => {
-  it("posts the two messages to the chat completions URL and answers the trimmed content", async () => {
-    const fetched = answer({ choices: [{ message: { content: "  fix it\n" } }] });
-    expect(await complete({ ...connection, baseUrl: "https://ai.test/v1/" }, "be brief", "boom")).toBe("fix it");
-    const [url, init] = fetched.mock.calls[0]!;
-    expect(url).toBe("https://ai.test/v1/chat/completions");
-    expect(init?.method).toBe("POST");
-    expect(JSON.parse(init?.body as string)).toEqual({
-      model: "m",
-      messages: [
-        { role: "system", content: "be brief" },
-        { role: "user", content: "boom" },
-      ],
-    });
-    expect(new Headers(init?.headers).has("authorization")).toBe(false);
+  it("posts the two messages to the chat completions URL, answers the trimmed content, and sends the key as a bearer token when there is one", async () => {
+    {
+      const fetched = answer({ choices: [{ message: { content: "  fix it\n" } }] });
+      expect(await complete({ ...connection, baseUrl: "https://ai.test/v1/" }, "be brief", "boom")).toBe("fix it");
+      const [url, init] = fetched.mock.calls[0]!;
+      expect(url).toBe("https://ai.test/v1/chat/completions");
+      expect(init?.method).toBe("POST");
+      expect(JSON.parse(init?.body as string)).toEqual({
+        model: "m",
+        messages: [
+          { role: "system", content: "be brief" },
+          { role: "user", content: "boom" },
+        ],
+      });
+      expect(new Headers(init?.headers).has("authorization")).toBe(false);
+    }
+    {
+      mock.clearAllMocks();
+      const fetched = answer({ choices: [{ message: { content: "ok" } }] });
+      await complete({ ...connection, apiKey: "k" }, "s", "u");
+      expect(new Headers(fetched.mock.calls[0]![1]?.headers).get("authorization")).toBe(
+        "Bearer k",
+      );
+    }
   });
 
-  it("sends the key as a bearer token when there is one", async () => {
-    const fetched = answer({ choices: [{ message: { content: "ok" } }] });
-    await complete({ ...connection, apiKey: "k" }, "s", "u");
-    expect(new Headers(fetched.mock.calls[0]![1]?.headers).get("authorization")).toBe(
-      "Bearer k",
-    );
-  });
-
-  it("reports the provider's own error text with a failed status", async () => {
-    answer({ error: { type: "invalid_request_error", message: "model: unknown model" } }, 400);
-    await expect(complete(connection, "s", "u")).rejects.toThrow("The AI endpoint answered 400: model: unknown model");
-    spyOn(globalThis, "fetch").mockResolvedValue(new Response("<html>bad gateway</html>", { status: 502 }));
-    await expect(complete(connection, "s", "u")).rejects.toThrow("The AI endpoint answered 502: <html>bad gateway</html>");
-    spyOn(globalThis, "fetch").mockResolvedValue(new Response("x".repeat(500), { status: 500 }));
-    await expect(complete(connection, "s", "u")).rejects.toThrow(`The AI endpoint answered 500: ${"x".repeat(200)}`);
-  });
-
-  it("says when the model ran out of tokens before answering", async () => {
-    answer({ choices: [{ finish_reason: "length", message: { content: null, reasoning: "thinking…" } }] });
-    await expect(complete(connection, "s", "u")).rejects.toThrow(
-      "The AI endpoint ran out of tokens before answering",
-    );
-  });
-
-  it("throws an AiError for a failed status, no choices, empty content and a network failure", async () => {
-    answer({ error: "no" }, 500);
-    await expect(complete(connection, "s", "u")).rejects.toBeInstanceOf(AiError);
-    answer({ choices: [] });
-    await expect(complete(connection, "s", "u")).rejects.toBeInstanceOf(AiError);
-    answer({ choices: [{ message: { content: "   " } }] });
-    await expect(complete(connection, "s", "u")).rejects.toBeInstanceOf(AiError);
-    spyOn(globalThis, "fetch").mockRejectedValue(new Error("down"));
-    await expect(complete(connection, "s", "u")).rejects.toBeInstanceOf(AiError);
+  it("reports the provider's own error text, says when the model ran out of tokens, and throws an AiError for a failed status, no choices, empty content and a network failure", async () => {
+    {
+      answer({ error: { type: "invalid_request_error", message: "model: unknown model" } }, 400);
+      await expect(complete(connection, "s", "u")).rejects.toThrow("The AI endpoint answered 400: model: unknown model");
+      spyOn(globalThis, "fetch").mockResolvedValue(new Response("<html>bad gateway</html>", { status: 502 }));
+      await expect(complete(connection, "s", "u")).rejects.toThrow("The AI endpoint answered 502: <html>bad gateway</html>");
+      spyOn(globalThis, "fetch").mockResolvedValue(new Response("x".repeat(500), { status: 500 }));
+      await expect(complete(connection, "s", "u")).rejects.toThrow(`The AI endpoint answered 500: ${"x".repeat(200)}`);
+    }
+    {
+      mock.clearAllMocks();
+      answer({ choices: [{ finish_reason: "length", message: { content: null, reasoning: "thinking…" } }] });
+      await expect(complete(connection, "s", "u")).rejects.toThrow(
+        "The AI endpoint ran out of tokens before answering",
+      );
+    }
+    {
+      mock.clearAllMocks();
+      answer({ error: "no" }, 500);
+      await expect(complete(connection, "s", "u")).rejects.toBeInstanceOf(AiError);
+      answer({ choices: [] });
+      await expect(complete(connection, "s", "u")).rejects.toBeInstanceOf(AiError);
+      answer({ choices: [{ message: { content: "   " } }] });
+      await expect(complete(connection, "s", "u")).rejects.toBeInstanceOf(AiError);
+      spyOn(globalThis, "fetch").mockRejectedValue(new Error("down"));
+      await expect(complete(connection, "s", "u")).rejects.toBeInstanceOf(AiError);
+    }
   });
 });
 
@@ -93,38 +97,40 @@ describe("complete streaming", () => {
     expect(JSON.parse(fetched.mock.calls[0]![1]?.body as string).stream).toBe(true);
   });
 
-  it("reads events split across network chunks", async () => {
-    const event = data({ content: "whole" });
-    sse([event.slice(0, 20), event.slice(20, 45), event.slice(45)]);
-    const deltas: string[] = [];
-    expect(await complete(connection, "s", "u", (text) => deltas.push(text))).toBe("whole");
-    expect(deltas).toEqual(["whole"]);
-  });
-
-  it("still works when the provider ignores stream and answers JSON, passing the whole text once", async () => {
-    answer({ choices: [{ message: { content: " fix " } }] });
-    const deltas: string[] = [];
-    expect(await complete(connection, "s", "u", (text) => deltas.push(text))).toBe("fix");
-    expect(deltas).toEqual([" fix "]);
-  });
-
-  it("fails with the provider's message when the stream carries an error", async () => {
-    sse([data({ content: "part" }), `data: ${JSON.stringify({ error: { message: "upstream broke" } })}\n\n`]);
-    const error = await complete(connection, "s", "u", () => {}).catch((cause: unknown) => cause);
-    expect(error).toBeInstanceOf(AiError);
-    expect((error as Error).message).toContain("upstream broke");
-  });
-
-  it("says when the stream ends having only reasoned, or had no answer", async () => {
-    sse([data({ reasoning: "thinking" }, "length")]);
-    await expect(complete(connection, "s", "u", () => {})).rejects.toThrow("ran out of tokens before answering");
-    sse([data({}, "stop")]);
-    await expect(complete(connection, "s", "u", () => {})).rejects.toThrow("answered without a message");
-  });
-
-  it("reports a failed status as before", async () => {
-    answer({ error: { message: "bad key" } }, 401);
-    await expect(complete(connection, "s", "u", () => {})).rejects.toThrow("The AI endpoint answered 401: bad key");
+  it("reads streamed events split across network chunks, still works when the provider answers JSON, and fails with the provider's message when the stream errors, only reasoned, had no answer or the status failed", async () => {
+    {
+      const event = data({ content: "whole" });
+      sse([event.slice(0, 20), event.slice(20, 45), event.slice(45)]);
+      const deltas: string[] = [];
+      expect(await complete(connection, "s", "u", (text) => deltas.push(text))).toBe("whole");
+      expect(deltas).toEqual(["whole"]);
+    }
+    {
+      mock.clearAllMocks();
+      answer({ choices: [{ message: { content: " fix " } }] });
+      const deltas: string[] = [];
+      expect(await complete(connection, "s", "u", (text) => deltas.push(text))).toBe("fix");
+      expect(deltas).toEqual([" fix "]);
+    }
+    {
+      mock.clearAllMocks();
+      sse([data({ content: "part" }), `data: ${JSON.stringify({ error: { message: "upstream broke" } })}\n\n`]);
+      const error = await complete(connection, "s", "u", () => {}).catch((cause: unknown) => cause);
+      expect(error).toBeInstanceOf(AiError);
+      expect((error as Error).message).toContain("upstream broke");
+    }
+    {
+      mock.clearAllMocks();
+      sse([data({ reasoning: "thinking" }, "length")]);
+      await expect(complete(connection, "s", "u", () => {})).rejects.toThrow("ran out of tokens before answering");
+      sse([data({}, "stop")]);
+      await expect(complete(connection, "s", "u", () => {})).rejects.toThrow("answered without a message");
+    }
+    {
+      mock.clearAllMocks();
+      answer({ error: { message: "bad key" } }, 401);
+      await expect(complete(connection, "s", "u", () => {})).rejects.toThrow("The AI endpoint answered 401: bad key");
+    }
   });
 });
 

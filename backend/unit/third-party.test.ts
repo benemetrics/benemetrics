@@ -2,14 +2,11 @@ import { describe, expect, it } from "bun:test";
 import { thirdPartyPackage } from "../domain/third-party";
 
 describe("thirdPartyPackage", () => {
-  it("names the package from the last node_modules segment", () => {
+  it("names the package from the last node_modules segment, with @scope/name", () => {
     expect(thirdPartyPackage("webpack://app/./node_modules/a/node_modules/lodash/fp.js", { lodash: "4.17.21" })).toEqual({
       name: "lodash",
       version: "4.17.21",
     });
-  });
-
-  it("handles @scope/name", () => {
     expect(thirdPartyPackage("/srv/node_modules/@sentry/node/index.js", { "@sentry/node": "8.0.0" })).toEqual({
       name: "@sentry/node",
       version: "8.0.0",
@@ -25,9 +22,6 @@ describe("thirdPartyPackage", () => {
       name: "@a/b",
       version: "2.0.0",
     });
-  });
-
-  it("does not read inherited properties of modules", () => {
     expect(thirdPartyPackage("/srv/node_modules/constructor/x.js", {})).toEqual({ name: "constructor", version: null });
   });
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, mock } from "bun:test";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { unzipSync } from "fflate";
 import { mapRecord } from "shared/log-pipeline";
@@ -39,21 +39,23 @@ describe("demo payloads", () => {
     ]);
   });
 
-  it("stores an error under the id its issue points to", () => {
-    const event = errorEvent(errorKinds[0]!, ctx) as Record<string, any>;
-    const parsed = parseEnvelope(envelope([{ type: "event", payload: event }]))!;
-    expect(extractEventId(parsed)).toBe(event.event_id);
-  });
-
-  it("builds an error with a usable id, a stack and the context the UI reads", () => {
-    for (const kind of errorKinds) {
-      const event = errorEvent(kind, ctx) as Record<string, any>;
-      expect(usableEventId(event.event_id)).toBe(true);
-      expect(event.exception.values[0].type).toBe(kind.type);
-      expect(event.exception.values[0].stacktrace.frames.length).toBeGreaterThan(1);
-      expect(event.release).toBe("2.4.1");
-      expect(event.user.email).toContain("@");
-      expect(event.timestamp).toBe(ctx.now / 1000);
+  it("stores an error under the id its issue points to, with a usable id, a stack and the context the UI reads", () => {
+    {
+      const event = errorEvent(errorKinds[0]!, ctx) as Record<string, any>;
+      const parsed = parseEnvelope(envelope([{ type: "event", payload: event }]))!;
+      expect(extractEventId(parsed)).toBe(event.event_id);
+    }
+    {
+      mock.clearAllMocks();
+      for (const kind of errorKinds) {
+        const event = errorEvent(kind, ctx) as Record<string, any>;
+        expect(usableEventId(event.event_id)).toBe(true);
+        expect(event.exception.values[0].type).toBe(kind.type);
+        expect(event.exception.values[0].stacktrace.frames.length).toBeGreaterThan(1);
+        expect(event.release).toBe("2.4.1");
+        expect(event.user.email).toContain("@");
+        expect(event.timestamp).toBe(ctx.now / 1000);
+      }
     }
   });
 
@@ -140,20 +142,22 @@ describe("demo payloads", () => {
     expect(recording.payload.map((entry: { type: number }) => entry.type)).toContain(2);
   });
 
-  it("picks an error kind of the app's platform, the frequent ones more often", () => {
-    const counts = new Map<string, number>();
-    for (let index = 0; index < 2000; index += 1) {
-      const kind = pickKind("backend");
-      expect(kind.platform).toBe("backend");
-      counts.set(kind.type, (counts.get(kind.type) ?? 0) + 1);
+  it("picks an error kind of the app's platform, the frequent ones more often, and times a transaction of the platform with vitals only on the frontend", () => {
+    {
+      const counts = new Map<string, number>();
+      for (let index = 0; index < 2000; index += 1) {
+        const kind = pickKind("backend");
+        expect(kind.platform).toBe("backend");
+        counts.set(kind.type, (counts.get(kind.type) ?? 0) + 1);
+      }
+      expect(counts.get("ConnectionError")!).toBeGreaterThan(counts.get("Error") ?? 0);
     }
-    expect(counts.get("ConnectionError")!).toBeGreaterThan(counts.get("Error") ?? 0);
-  });
-
-  it("times a transaction of the platform, with vitals only on the frontend", () => {
-    expect((randomTransaction("frontend", ctx) as any).measurements.lcp.value).toBeGreaterThan(0);
-    expect((randomTransaction("backend", ctx) as any).measurements).toBeUndefined();
-    expect(String((randomTransaction("backend", ctx) as any).transaction)).toMatch(/^(GET|POST) \/api\//);
+    {
+      mock.clearAllMocks();
+      expect((randomTransaction("frontend", ctx) as any).measurements.lcp.value).toBeGreaterThan(0);
+      expect((randomTransaction("backend", ctx) as any).measurements).toBeUndefined();
+      expect(String((randomTransaction("backend", ctx) as any).transaction)).toMatch(/^(GET|POST) \/api\//);
+    }
   });
 
   it("builds feedback", () => {

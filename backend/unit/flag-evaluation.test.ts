@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it, spyOn, mock } from "bun:test";
 import { appDAO } from "db/dao/apps";
 import {
   featureFlagDAO,
@@ -52,85 +52,87 @@ const matchAttr = (operator: string, ruleValue: unknown, userValue: unknown) =>
   );
 
 describe("targeting operators", () => {
-  it("compares strings, sets and numbers, coercing rule text to typed values", () => {
-    for (const [operator, user, rule, match] of [
-      ["equals", "a", "a", true],
-      ["equals", "a", "b", false],
-      ["not_equals", "a", "b", true],
-      ["not_equals", "a", "a", false],
-      // Rule text coerces, so UI strings match typed SDK context values.
-      ["equals", true, "true", true],
-      ["equals", "true", true, true],
-      ["equals", 42, "42", true],
-      ["equals", "007", 7, false],
-      ["not_equals", true, "true", false],
-      ["contains", "hello", "ell", true],
-      ["contains", "hello", "zzz", false],
-      ["not_contains", "hello", "zzz", true],
-      ["not_contains", "hello", "ell", false],
-      ["starts_with", "hello", "he", true],
-      ["starts_with", "hello", "lo", false],
-      ["ends_with", "hello", "lo", true],
-      ["ends_with", "hello", "he", false],
-      ["in", "a", ["a", "b"], true],
-      ["in", "c", ["a", "b"], false],
-      ["not_in", "c", ["a", "b"], true],
-      ["not_in", "a", ["a", "b"], false],
-      ["in", true, ["true", "x"], true],
-      ["in", "007", [7], false],
-      ["greater_than", 10, 5, true],
-      ["greater_than", 5, 10, false],
-      ["less_than", 5, 10, true],
-      ["less_than", 10, 5, false],
-      ["greater_than_or_equal", 10, 10, true],
-      ["greater_than_or_equal", 9, 10, false],
-      ["less_than_or_equal", 10, 10, true],
-      ["less_than_or_equal", 11, 10, false],
-    ] as const)
-      expect([operator, user, rule, matchAttr(operator, rule, user)]).toEqual([
-        operator,
-        user,
-        rule,
-        match,
-      ]);
-  });
-
-  it("treats a missing attribute and an unknown operator as no match", () => {
-    expect(
-      isSegmentMatch(
-        [{ attribute: "user.missing", operator: "equals", value: "x" }],
-        "u",
-      ),
-    ).toBe(false);
-    expect(matchAttr("between", "x", "x")).toBe(false);
-  });
-
-  it("reads an unprefixed attribute from the context, and user.id as the targeting key", () => {
-    expect(
-      isSegmentMatch(
-        [{ attribute: "country", operator: "equals", value: "US" }],
-        "u",
-        { country: "US" },
-      ),
-    ).toBe(true);
-    expect(
-      isSegmentMatch(
-        [{ attribute: "user.id", operator: "equals", value: "target-user" }],
-        "target-user",
-      ),
-    ).toBe(true);
-  });
-
-  it("matches every rule, or any with match any; no rules match everyone", () => {
-    const rules = [
-      { attribute: "user.plan", operator: "equals", value: "pro" },
-      { attribute: "user.plan", operator: "equals", value: "beta" },
-    ];
-    expect(isSegmentMatch(rules, "u", { plan: "beta" }, "any")).toBe(true);
-    expect(isSegmentMatch(rules, "u", { plan: "free" }, "any")).toBe(false);
-    expect(isSegmentMatch(rules, "u", { plan: "beta" })).toBe(false);
-    expect(isSegmentMatch([], "u", undefined, "any")).toBe(true);
-    expect(isSegmentMatch([], "u")).toBe(true);
+  it("evaluates targeting rules: operators coerce rule text to typed values, a missing attribute or unknown operator never matches, unprefixed attributes and user.id read from the context, and rules match all or any", () => {
+    {
+      for (const [operator, user, rule, match] of [
+        ["equals", "a", "a", true],
+        ["equals", "a", "b", false],
+        ["not_equals", "a", "b", true],
+        ["not_equals", "a", "a", false],
+        // Rule text coerces, so UI strings match typed SDK context values.
+        ["equals", true, "true", true],
+        ["equals", "true", true, true],
+        ["equals", 42, "42", true],
+        ["equals", "007", 7, false],
+        ["not_equals", true, "true", false],
+        ["contains", "hello", "ell", true],
+        ["contains", "hello", "zzz", false],
+        ["not_contains", "hello", "zzz", true],
+        ["not_contains", "hello", "ell", false],
+        ["starts_with", "hello", "he", true],
+        ["starts_with", "hello", "lo", false],
+        ["ends_with", "hello", "lo", true],
+        ["ends_with", "hello", "he", false],
+        ["in", "a", ["a", "b"], true],
+        ["in", "c", ["a", "b"], false],
+        ["not_in", "c", ["a", "b"], true],
+        ["not_in", "a", ["a", "b"], false],
+        ["in", true, ["true", "x"], true],
+        ["in", "007", [7], false],
+        ["greater_than", 10, 5, true],
+        ["greater_than", 5, 10, false],
+        ["less_than", 5, 10, true],
+        ["less_than", 10, 5, false],
+        ["greater_than_or_equal", 10, 10, true],
+        ["greater_than_or_equal", 9, 10, false],
+        ["less_than_or_equal", 10, 10, true],
+        ["less_than_or_equal", 11, 10, false],
+      ] as const)
+        expect([operator, user, rule, matchAttr(operator, rule, user)]).toEqual([
+          operator,
+          user,
+          rule,
+          match,
+        ]);
+    }
+    {
+      mock.clearAllMocks();
+      expect(
+        isSegmentMatch(
+          [{ attribute: "user.missing", operator: "equals", value: "x" }],
+          "u",
+        ),
+      ).toBe(false);
+      expect(matchAttr("between", "x", "x")).toBe(false);
+    }
+    {
+      mock.clearAllMocks();
+      expect(
+        isSegmentMatch(
+          [{ attribute: "country", operator: "equals", value: "US" }],
+          "u",
+          { country: "US" },
+        ),
+      ).toBe(true);
+      expect(
+        isSegmentMatch(
+          [{ attribute: "user.id", operator: "equals", value: "target-user" }],
+          "target-user",
+        ),
+      ).toBe(true);
+    }
+    {
+      mock.clearAllMocks();
+      const rules = [
+        { attribute: "user.plan", operator: "equals", value: "pro" },
+        { attribute: "user.plan", operator: "equals", value: "beta" },
+      ];
+      expect(isSegmentMatch(rules, "u", { plan: "beta" }, "any")).toBe(true);
+      expect(isSegmentMatch(rules, "u", { plan: "free" }, "any")).toBe(false);
+      expect(isSegmentMatch(rules, "u", { plan: "beta" })).toBe(false);
+      expect(isSegmentMatch([], "u", undefined, "any")).toBe(true);
+      expect(isSegmentMatch([], "u")).toBe(true);
+    }
   });
 });
 
@@ -168,129 +170,135 @@ describe("matchedSegmentIds", () => {
 describe("evaluateFlag", () => {
   const inAudience = new Set([audience]);
 
-  it("serves the default to anyone outside every attached group", () => {
-    for (const [flag, matched] of [
-      [makeFlag({ segments: [] }), new Set<string>()],
-      [makeFlag(), new Set(["another"])],
-    ] as const)
-      expect(evaluateFlag(flag, "u", matched)).toEqual({
-        variantKey: "default",
-        value: "control",
-        reason: "DEFAULT",
-      });
-  });
-
-  it("splits the audience by weight, the same way for the same user", () => {
-    const flag = makeFlag();
-    const seen = new Set<string>();
-    for (let i = 0; i < 50; i += 1) {
-      const result = evaluateFlag(flag, `user-${i}`, inAudience);
-      expect(result.reason).toBe("SPLIT");
-      expect(evaluateFlag(flag, `user-${i}`, inAudience)).toEqual(result);
-      seen.add(result.variantKey);
+  it("serves the default to anyone outside every attached group, and with no arms, no weight, or the unweighted remainder", () => {
+    {
+      for (const [flag, matched] of [
+        [makeFlag({ segments: [] }), new Set<string>()],
+        [makeFlag(), new Set(["another"])],
+      ] as const)
+        expect(evaluateFlag(flag, "u", matched)).toEqual({
+          variantKey: "default",
+          value: "control",
+          reason: "DEFAULT",
+        });
     }
-    expect(seen).toEqual(new Set(["control", "treatment"]));
+    {
+      mock.clearAllMocks();
+      const value = (variants: FeatureFlagRow["variants"], key = "u") =>
+        evaluateFlag(makeFlag({ variants }), key, inAudience);
+      for (const variants of [[], [{ ...arms[1]!, weight: 0 }]])
+        expect(value(variants)).toEqual({
+          variantKey: "default",
+          value: "control",
+          reason: "SPLIT",
+        });
+
+      const seen = new Set<string>();
+      const partial = [
+        { ...arms[0]!, weight: 50 },
+        { ...arms[1]!, weight: 30 },
+      ];
+      for (let i = 0; i < 40; i += 1)
+        seen.add(value(partial, `remainder-${i}`).variantKey);
+      expect(seen).toEqual(new Set(["control", "treatment", "default"]));
+    }
   });
 
-  it("serves the flag default with no arms, no weight, or the unweighted remainder", () => {
-    const value = (variants: FeatureFlagRow["variants"], key = "u") =>
-      evaluateFlag(makeFlag({ variants }), key, inAudience);
-    for (const variants of [[], [{ ...arms[1]!, weight: 0 }]])
-      expect(value(variants)).toEqual({
-        variantKey: "default",
-        value: "control",
-        reason: "SPLIT",
-      });
+  it("splits the audience by weight the same way for the same user, serves a full-weight arm to everyone and sub-1% arms on permille buckets, and splits the same users independently for flags with similar keys", () => {
+    {
+      const flag = makeFlag();
+      const seen = new Set<string>();
+      for (let i = 0; i < 50; i += 1) {
+        const result = evaluateFlag(flag, `user-${i}`, inAudience);
+        expect(result.reason).toBe("SPLIT");
+        expect(evaluateFlag(flag, `user-${i}`, inAudience)).toEqual(result);
+        seen.add(result.variantKey);
+      }
+      expect(seen).toEqual(new Set(["control", "treatment"]));
+    }
+    {
+      mock.clearAllMocks();
+      for (const key of ["a", "b", "c"])
+        expect(
+          evaluateFlag(
+            makeFlag({ variants: [{ ...arms[1]!, weight: 100 }] }),
+            key,
+            inAudience,
+          ).variantKey,
+        ).toBe("treatment");
 
-    const seen = new Set<string>();
-    const partial = [
-      { ...arms[0]!, weight: 50 },
-      { ...arms[1]!, weight: 30 },
-    ];
-    for (let i = 0; i < 40; i += 1)
-      seen.add(value(partial, `remainder-${i}`).variantKey);
-    expect(seen).toEqual(new Set(["control", "treatment", "default"]));
-  });
-
-  it("serves a full-weight arm to everyone, and sub-1% arms on permille buckets", () => {
-    for (const key of ["a", "b", "c"])
-      expect(
-        evaluateFlag(
-          makeFlag({ variants: [{ ...arms[1]!, weight: 100 }] }),
-          key,
-          inAudience,
-        ).variantKey,
-      ).toBe("treatment");
-
-    const tiny = makeFlag({ variants: [{ ...arms[1]!, weight: 0.4 }] });
-    const seen = new Set<string>();
-    for (let i = 0; i < 5000; i += 1)
-      seen.add(evaluateFlag(tiny, `tiny-${i}`, inAudience).variantKey);
-    // 0.4% serves ~4 in 1000: on %100 buckets this arm could never serve.
-    expect(seen).toEqual(new Set(["treatment", "default"]));
-  });
-
-  it("splits the same users independently for flags with similar keys", () => {
-    const users = Array.from({ length: 300 }, (_, i) => `assign-user-${i}`);
-    const armOf = (key: string, user: string) =>
-      evaluateFlag(makeFlag({ key }), user, inAudience).variantKey;
-    for (let n = 0; n < 200; n += 1) {
-      const stamp = 1797377000000 + n * 1000;
-      const same = users.filter(
-        (user) => armOf(`left-${stamp}`, user) === armOf(`right-${stamp + 7}`, user),
-      ).length;
-      expect(same).toBeGreaterThan(105);
-      expect(same).toBeLessThan(195);
+      const tiny = makeFlag({ variants: [{ ...arms[1]!, weight: 0.4 }] });
+      const seen = new Set<string>();
+      for (let i = 0; i < 5000; i += 1)
+        seen.add(evaluateFlag(tiny, `tiny-${i}`, inAudience).variantKey);
+      // 0.4% serves ~4 in 1000: on %100 buckets this arm could never serve.
+      expect(seen).toEqual(new Set(["treatment", "default"]));
+    }
+    {
+      mock.clearAllMocks();
+      const users = Array.from({ length: 300 }, (_, i) => `assign-user-${i}`);
+      const armOf = (key: string, user: string) =>
+        evaluateFlag(makeFlag({ key }), user, inAudience).variantKey;
+      for (let n = 0; n < 200; n += 1) {
+        const stamp = 1797377000000 + n * 1000;
+        const same = users.filter(
+          (user) => armOf(`left-${stamp}`, user) === armOf(`right-${stamp + 7}`, user),
+        ).length;
+        expect(same).toBeGreaterThan(105);
+        expect(same).toBeLessThan(195);
+      }
     }
   });
 });
 
 describe("computeResults", () => {
-  it("finds a significant winner against the arm serving the default", async () => {
-    const flag = makeFlag();
-    const counts = spyOn(flagResultDAO, "countByFlags").mockResolvedValue([
-      { flagId: flag.id, variantKey: "control", participants: 100, conversions: 20 },
-      { flagId: flag.id, variantKey: "treatment", participants: 100, conversions: 100 },
-    ]);
-    const results = await computeResults(flag);
-    expect(counts).toHaveBeenCalledWith(projectId, [flag]);
-    const [control, treatment] = results.variants;
-    expect(control).toMatchObject({ participants: 100, conversionRate: 0.2 });
-    expect(control!.pValue).toBeUndefined();
-    expect(treatment).toMatchObject({
-      participants: 100,
-      conversionRate: 1,
-      isSignificant: true,
-      relativeImprovement: 4,
-    });
-    expect(treatment!.pValue).toBeLessThan(0.01);
-    expect(treatment!.confidenceInterval).toHaveLength(2);
-    expect(results.recommendation).toEqual({
-      winner: "treatment",
-      confidence: "high",
-      action: "implement",
-    });
-  });
+  it("finds a significant winner against the arm serving the default, and recommends continuing at equal rates", async () => {
+    {
+      const flag = makeFlag();
+      const counts = spyOn(flagResultDAO, "countByFlags").mockResolvedValue([
+        { flagId: flag.id, variantKey: "control", participants: 100, conversions: 20 },
+        { flagId: flag.id, variantKey: "treatment", participants: 100, conversions: 100 },
+      ]);
+      const results = await computeResults(flag);
+      expect(counts).toHaveBeenCalledWith(projectId, [flag]);
+      const [control, treatment] = results.variants;
+      expect(control).toMatchObject({ participants: 100, conversionRate: 0.2 });
+      expect(control!.pValue).toBeUndefined();
+      expect(treatment).toMatchObject({
+        participants: 100,
+        conversionRate: 1,
+        isSignificant: true,
+        relativeImprovement: 4,
+      });
+      expect(treatment!.pValue).toBeLessThan(0.01);
+      expect(treatment!.confidenceInterval).toHaveLength(2);
+      expect(results.recommendation).toEqual({
+        winner: "treatment",
+        confidence: "high",
+        action: "implement",
+      });
+    }
+    {
+      mock.clearAllMocks();
+      const flag = makeFlag();
+      spyOn(flagResultDAO, "countByFlags").mockResolvedValue([
+        { flagId: flag.id, variantKey: "control", participants: 50, conversions: 25 },
+        { flagId: flag.id, variantKey: "treatment", participants: 50, conversions: 25 },
+        { flagId: flag.id, variantKey: "default", participants: 3, conversions: 0 },
+      ]);
 
-  it("recommends continuing at equal rates, and shows the default arm's servings", async () => {
-    const flag = makeFlag();
-    spyOn(flagResultDAO, "countByFlags").mockResolvedValue([
-      { flagId: flag.id, variantKey: "control", participants: 50, conversions: 25 },
-      { flagId: flag.id, variantKey: "treatment", participants: 50, conversions: 25 },
-      { flagId: flag.id, variantKey: "default", participants: 3, conversions: 0 },
-    ]);
-
-    const results = await computeResults(flag);
-    expect(results.variants.map(({ key }) => key)).toEqual([
-      "control",
-      "treatment",
-      "default",
-    ]);
-    expect(results.variants[1]!.isSignificant).toBe(false);
-    expect(results.recommendation).toEqual({
-      confidence: "low",
-      action: "continue",
-    });
+      const results = await computeResults(flag);
+      expect(results.variants.map(({ key }) => key)).toEqual([
+        "control",
+        "treatment",
+        "default",
+      ]);
+      expect(results.variants[1]!.isSignificant).toBe(false);
+      expect(results.recommendation).toEqual({
+        confidence: "low",
+        action: "continue",
+      });
+    }
   });
 });
 
@@ -419,62 +427,64 @@ describe("OFREP evaluation", () => {
     ]);
   });
 
-  it("answers a matching ETag with an empty 304, logging nothing", async () => {
-    const { push } = sdkApp([makeFlag()]);
-    const body = { context: { targetingKey: "u" } };
+  it("answers a matching ETag with an empty 304 logging nothing, 404 once the project is gone, and evaluates one flag like the bulk route", async () => {
+    {
+      const { push } = sdkApp([makeFlag()]);
+      const body = { context: { targetingKey: "u" } };
 
-    for (const [path, headers] of [
-      [withKey("/ofrep/v1/evaluate/flags"), { "if-none-match": '"v1"' }],
-      [withKey("/ofrep/v1/evaluate/flags"), { "if-none-match": 'W/"v1"' }],
-      [withKey('/ofrep/v1/evaluate/flags?flagConfigEtag="v1"'), {}],
-    ] as const) {
-      const response = await sdk(path, body, headers);
-      expect(response.status).toBe(304);
-      expect(await response.text()).toBe("");
+      for (const [path, headers] of [
+        [withKey("/ofrep/v1/evaluate/flags"), { "if-none-match": '"v1"' }],
+        [withKey("/ofrep/v1/evaluate/flags"), { "if-none-match": 'W/"v1"' }],
+        [withKey('/ofrep/v1/evaluate/flags?flagConfigEtag="v1"'), {}],
+      ] as const) {
+        const response = await sdk(path, body, headers);
+        expect(response.status).toBe(304);
+        expect(await response.text()).toBe("");
+      }
+      expect(push).not.toHaveBeenCalled();
     }
-    expect(push).not.toHaveBeenCalled();
-  });
+    {
+      mock.clearAllMocks();
+      sdkApp().config.mockResolvedValue(undefined);
+      expect(
+        (
+          await sdk(withKey("/ofrep/v1/evaluate/flags"), {
+            context: { targetingKey: "u" },
+          })
+        ).status,
+      ).toBe(404);
+    }
+    {
+      mock.clearAllMocks();
+      const flag = makeFlag();
+      sdkApp([flag]);
 
-  it("answers 404 once the project is gone or being deleted", async () => {
-    sdkApp().config.mockResolvedValue(undefined);
-    expect(
-      (
-        await sdk(withKey("/ofrep/v1/evaluate/flags"), {
-          context: { targetingKey: "u" },
-        })
-      ).status,
-    ).toBe(404);
-  });
+      const response = await sdk(withKey("/ofrep/v1/evaluate/flags/checkout"), {
+        context: { targetingKey: "user-1" },
+      });
+      expect(response.status).toBe(200);
+      const served = evaluateFlag(flag, "user-1", new Set([audience]));
+      expect(await response.json()).toMatchObject({
+        key: "checkout",
+        variant: served.variantKey,
+        reason: "SPLIT",
+      });
 
-  it("evaluates one flag like the bulk route, and answers an unknown key with FLAG_NOT_FOUND (404)", async () => {
-    const flag = makeFlag();
-    sdkApp([flag]);
+      // No targeting key buckets the empty key.
+      const anonymous = await sdk(withKey("/ofrep/v1/evaluate/flags/checkout"), {
+        context: {},
+      });
+      expect(await anonymous.json()).toMatchObject({
+        variant: evaluateFlag(flag, "", new Set([audience])).variantKey,
+      });
 
-    const response = await sdk(withKey("/ofrep/v1/evaluate/flags/checkout"), {
-      context: { targetingKey: "user-1" },
-    });
-    expect(response.status).toBe(200);
-    const served = evaluateFlag(flag, "user-1", new Set([audience]));
-    expect(await response.json()).toMatchObject({
-      key: "checkout",
-      variant: served.variantKey,
-      reason: "SPLIT",
-    });
-
-    // No targeting key buckets the empty key.
-    const anonymous = await sdk(withKey("/ofrep/v1/evaluate/flags/checkout"), {
-      context: {},
-    });
-    expect(await anonymous.json()).toMatchObject({
-      variant: evaluateFlag(flag, "", new Set([audience])).variantKey,
-    });
-
-    const missing = await sdk(withKey("/ofrep/v1/evaluate/flags/missing"), {});
-    expect(missing.status).toBe(404);
-    expect(await missing.json()).toMatchObject({
-      key: "missing",
-      errorCode: "FLAG_NOT_FOUND",
-    });
+      const missing = await sdk(withKey("/ofrep/v1/evaluate/flags/missing"), {});
+      expect(missing.status).toBe(404);
+      expect(await missing.json()).toMatchObject({
+        key: "missing",
+        errorCode: "FLAG_NOT_FOUND",
+      });
+    }
   });
 });
 
@@ -501,38 +511,40 @@ describe("flag tracking", () => {
     ] as never);
   });
 
-  it("answers an unknown flag with 404 and an inactive one with 400", async () => {
-    const { push } = sdkApp([makeFlag({ key: "paused", status: "paused" })]);
-    const body = { userId: "u", metric: "conversion" };
+  it("answers an unknown flag with 404 and an inactive one with 400, and keeps results off the SDK surface", async () => {
+    {
+      const { push } = sdkApp([makeFlag({ key: "paused", status: "paused" })]);
+      const body = { userId: "u", metric: "conversion" };
 
-    expect(
-      (
-        await sdk(withKey("/api/benemetrics/flags/track"), {
-          ...body,
-          flagKey: "checkout",
-        })
-      ).status,
-    ).toBe(404);
-    expect(
-      (
-        await sdk(withKey("/api/benemetrics/flags/track"), {
-          ...body,
-          flagKey: "paused",
-        })
-      ).status,
-    ).toBe(400);
-    expect(push).not.toHaveBeenCalled();
-  });
-
-  it("keeps results off the SDK surface", async () => {
-    for (const path of ["results", "users", "user/u"])
       expect(
         (
-          await api.handle(
-            new Request(`http://unit/api/benemetrics/flags/f/${path}`),
-          )
+          await sdk(withKey("/api/benemetrics/flags/track"), {
+            ...body,
+            flagKey: "checkout",
+          })
         ).status,
       ).toBe(404);
+      expect(
+        (
+          await sdk(withKey("/api/benemetrics/flags/track"), {
+            ...body,
+            flagKey: "paused",
+          })
+        ).status,
+      ).toBe(400);
+      expect(push).not.toHaveBeenCalled();
+    }
+    {
+      mock.clearAllMocks();
+      for (const path of ["results", "users", "user/u"])
+        expect(
+          (
+            await api.handle(
+              new Request(`http://unit/api/benemetrics/flags/f/${path}`),
+            )
+          ).status,
+        ).toBe(404);
+    }
   });
 });
 
@@ -591,84 +603,88 @@ describe("flag results and promote", () => {
     expect(winners).toHaveBeenCalledWith([flag]);
   });
 
-  it("refuses a malformed winner id list, or more than 50 ids (400)", async () => {
-    signIn();
-    spyOn(scopeDAO, "check").mockResolvedValue({ writable: false });
-    const findByIds = spyOn(featureFlagDAO, "findByIds");
-    const uuid = crypto.randomUUID();
-    for (const ids of [
-      "nope",
-      Array.from({ length: 51 }, () => uuid).join("&ids="),
-    ])
-      expect(
-        (
-          await call(
-            "GET",
-            `/api/projects/${projectId}/feature-flags/winners?ids=${ids}`,
-          )
-        ).status,
-      ).toBe(400);
-    expect(findByIds).not.toHaveBeenCalled();
-  });
-
-  it("retires every arm and serves the winner's value", async () => {
-    const flag = makeFlag();
-    const publish = admin(flag);
-    significant(flag);
-    spyOn(featureFlagDAO, "updateMerged").mockImplementation((async (
-      _id: string,
-      _projectId: string,
-      build: (row: FeatureFlagRow) => object,
-    ) => ({ ...flag, ...build(flag) })) as never);
-
-    for (const body of [{ key: "treatment" }, undefined]) {
-      const response = await call("POST", `${flagPath(flag)}/promote`, body);
-      expect(response.status).toBe(200);
-      const promoted = (await response.json()) as FeatureFlagRow;
-      expect(promoted.variants.map(({ weight }) => weight)).toEqual([0, 0]);
-      expect(promoted.value).toBe("treatment");
+  it("refuses a malformed winner id list or more than 50 ids, and an unknown, insignificant or non-string winner (400)", async () => {
+    {
+      signIn();
+      spyOn(scopeDAO, "check").mockResolvedValue({ writable: false });
+      const findByIds = spyOn(featureFlagDAO, "findByIds");
+      const uuid = crypto.randomUUID();
+      for (const ids of [
+        "nope",
+        Array.from({ length: 51 }, () => uuid).join("&ids="),
+      ])
+        expect(
+          (
+            await call(
+              "GET",
+              `/api/projects/${projectId}/feature-flags/winners?ids=${ids}`,
+            )
+          ).status,
+        ).toBe(400);
+      expect(findByIds).not.toHaveBeenCalled();
     }
-    // The project's SDKs refetch, told the ETag the cache now serves.
-    expect(publish).toHaveBeenCalledWith(
-      `${TOPICS.FLAGS_CHANGED}.${projectId}`,
-      '"v2"',
-    );
+    {
+      mock.clearAllMocks();
+      const flag = makeFlag();
+      admin(flag);
+      significant(flag);
+      const update = spyOn(featureFlagDAO, "updateMerged");
+
+      for (const body of [{ key: "nope" }, { key: "control" }, { key: 1 }])
+        expect(
+          (await call("POST", `${flagPath(flag)}/promote`, body)).status,
+        ).toBe(400);
+      expect(update).not.toHaveBeenCalled();
+    }
   });
 
-  it("preserves JSON string values when promoting a winner", async () => {
-    const flag = makeFlag({ type: "json", value: '"control"', variants: arms.map((arm) => ({ ...arm, value: arm.key === "treatment" ? "true" : "control" })) });
-    admin(flag);
-    significant(flag);
-    spyOn(featureFlagDAO, "updateMerged").mockImplementation((async (
-      _id: string, _projectId: string, build: (row: FeatureFlagRow) => object,
-    ) => ({ ...flag, ...build(flag) })) as never);
-    const response = await call("POST", `${flagPath(flag)}/promote`, { key: "treatment" });
-    expect(response.status).toBe(200);
-    const promoted = await response.json() as FeatureFlagRow;
-    expect(JSON.parse(promoted.value)).toBe("true");
-    expect(evaluateFlag(promoted, "user", new Set()).value).toBe("true");
-  });
+  it("retires every arm and serves the winner's value, preserving JSON strings, and refuses to promote when the flag changed after its results were read", async () => {
+    {
+      const flag = makeFlag();
+      const publish = admin(flag);
+      significant(flag);
+      spyOn(featureFlagDAO, "updateMerged").mockImplementation((async (
+        _id: string,
+        _projectId: string,
+        build: (row: FeatureFlagRow) => object,
+      ) => ({ ...flag, ...build(flag) })) as never);
 
-  it("refuses to promote when the flag changed after its results were read", async () => {
-    const flag = makeFlag();
-    admin(flag);
-    significant(flag);
-    spyOn(featureFlagDAO, "updateMerged").mockImplementation((async (
-      _id: string, _projectId: string, build: (row: FeatureFlagRow) => object,
-    ) => ({ ...flag, ...build({ ...flag, updatedAt: "2026-12-10T00:00:00.000Z", variants: flag.variants.map((v) => v.key === "treatment" ? { ...v, value: "different" } : v) }) })) as never);
-    expect((await call("POST", `${flagPath(flag)}/promote`, { key: "treatment" })).status).toBe(409);
-  });
-
-  it("refuses an unknown, insignificant or non-string winner (400)", async () => {
-    const flag = makeFlag();
-    admin(flag);
-    significant(flag);
-    const update = spyOn(featureFlagDAO, "updateMerged");
-
-    for (const body of [{ key: "nope" }, { key: "control" }, { key: 1 }])
-      expect(
-        (await call("POST", `${flagPath(flag)}/promote`, body)).status,
-      ).toBe(400);
-    expect(update).not.toHaveBeenCalled();
+      for (const body of [{ key: "treatment" }, undefined]) {
+        const response = await call("POST", `${flagPath(flag)}/promote`, body);
+        expect(response.status).toBe(200);
+        const promoted = (await response.json()) as FeatureFlagRow;
+        expect(promoted.variants.map(({ weight }) => weight)).toEqual([0, 0]);
+        expect(promoted.value).toBe("treatment");
+      }
+      // The project's SDKs refetch, told the ETag the cache now serves.
+      expect(publish).toHaveBeenCalledWith(
+        `${TOPICS.FLAGS_CHANGED}.${projectId}`,
+        '"v2"',
+      );
+    }
+    {
+      mock.clearAllMocks();
+      const flag = makeFlag({ type: "json", value: '"control"', variants: arms.map((arm) => ({ ...arm, value: arm.key === "treatment" ? "true" : "control" })) });
+      admin(flag);
+      significant(flag);
+      spyOn(featureFlagDAO, "updateMerged").mockImplementation((async (
+        _id: string, _projectId: string, build: (row: FeatureFlagRow) => object,
+      ) => ({ ...flag, ...build(flag) })) as never);
+      const response = await call("POST", `${flagPath(flag)}/promote`, { key: "treatment" });
+      expect(response.status).toBe(200);
+      const promoted = await response.json() as FeatureFlagRow;
+      expect(JSON.parse(promoted.value)).toBe("true");
+      expect(evaluateFlag(promoted, "user", new Set()).value).toBe("true");
+    }
+    {
+      mock.clearAllMocks();
+      const flag = makeFlag();
+      admin(flag);
+      significant(flag);
+      spyOn(featureFlagDAO, "updateMerged").mockImplementation((async (
+        _id: string, _projectId: string, build: (row: FeatureFlagRow) => object,
+      ) => ({ ...flag, ...build({ ...flag, updatedAt: "2026-12-10T00:00:00.000Z", variants: flag.variants.map((v) => v.key === "treatment" ? { ...v, value: "different" } : v) }) })) as never);
+      expect((await call("POST", `${flagPath(flag)}/promote`, { key: "treatment" })).status).toBe(409);
+    }
   });
 });

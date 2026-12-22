@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { beforeEach, describe, expect, it, spyOn, mock } from "bun:test";
 import { appDAO } from "db/dao/apps";
 import { projectDAO } from "db/dao/projects";
 import { featureFlagDAO } from "db/dao/feature-flags";
@@ -37,73 +37,75 @@ const noChildren = () =>
   );
 
 describe("project delete job", () => {
-  it("deletes the flags, segments and channels a page at a time, then the apps", async () => {
-    const order: string[] = [];
-    spyOn(projectDAO, "deleteInactive").mockImplementation((async () => { order.push("project"); }) as never);
-    for (const [name, dao] of [
-      ["flags", featureFlagDAO],
-      ["segments", segmentDAO],
-      ["channels", alertChannelDAO],
-    ] as const) {
-      const page = pages([{ id: "1" }], []);
-      spyOn(dao, "deleteByProject").mockImplementation((id) => {
-        expect(id).toBe(projectId);
-        order.push(name);
-        return page() as never;
+  it("deletes the flags, segments and channels a page at a time, then the apps one at a time forgetting each one's keys, and stops once another worker holds the job", async () => {
+    {
+      const order: string[] = [];
+      spyOn(projectDAO, "deleteInactive").mockImplementation((async () => { order.push("project"); }) as never);
+      for (const [name, dao] of [
+        ["flags", featureFlagDAO],
+        ["segments", segmentDAO],
+        ["channels", alertChannelDAO],
+      ] as const) {
+        const page = pages([{ id: "1" }], []);
+        spyOn(dao, "deleteByProject").mockImplementation((id) => {
+          expect(id).toBe(projectId);
+          order.push(name);
+          return page() as never;
+        });
+      }
+      spyOn(appDAO, "deleteNext").mockImplementation(async () => {
+        order.push("apps");
+        return { cursor: null, publicKey: null, tokenHash: null };
       });
+
+      await jobHandlers["project.delete"]({ projectId }, claim());
+
+      // Each table until a page comes back empty, the apps last.
+      expect(order).toEqual([
+        "flags",
+        "flags",
+        "segments",
+        "segments",
+        "channels",
+        "channels",
+        "apps",
+        "project",
+      ]);
     }
-    spyOn(appDAO, "deleteNext").mockImplementation(async () => {
-      order.push("apps");
-      return { cursor: null, publicKey: null, tokenHash: null };
-    });
+    {
+      mock.clearAllMocks();
+      noChildren();
+      spyOn(projectDAO, "deleteInactive").mockResolvedValue(undefined as never);
+      const next = spyOn(appDAO, "deleteNext").mockImplementation(
+        pages(
+          { cursor: appId, publicKey: "key", tokenHash: "hash" },
+          { cursor: null, publicKey: null, tokenHash: null },
+        ) as never,
+      );
+      const forget = spyOn(cache, "forget");
+      const job = claim();
 
-    await jobHandlers["project.delete"]({ projectId }, claim());
+      await jobHandlers["project.delete"]({ projectId }, job);
 
-    // Each table until a page comes back empty, the apps last.
-    expect(order).toEqual([
-      "flags",
-      "flags",
-      "segments",
-      "segments",
-      "channels",
-      "channels",
-      "apps",
-      "project",
-    ]);
-  });
+      expect(next).toHaveBeenCalledTimes(2);
+      expect(next).toHaveBeenCalledWith(projectId, job);
+      expect(job.cursor).toBe(appId);
+      // The route retired the scopes: only the app's own keys.
+      expect(forget).toHaveBeenCalledWith(
+        cache.keys.apps.byPublicKey("key"),
+        cache.keys.apps.byToken("hash"),
+      );
+    }
+    {
+      mock.clearAllMocks();
+      noChildren();
+      spyOn(projectDAO, "deleteInactive").mockResolvedValue(undefined as never);
+      const next = spyOn(appDAO, "deleteNext").mockResolvedValue(undefined);
 
-  it("deletes the apps one at a time, forgetting each one's keys", async () => {
-    noChildren();
-    spyOn(projectDAO, "deleteInactive").mockResolvedValue(undefined as never);
-    const next = spyOn(appDAO, "deleteNext").mockImplementation(
-      pages(
-        { cursor: appId, publicKey: "key", tokenHash: "hash" },
-        { cursor: null, publicKey: null, tokenHash: null },
-      ) as never,
-    );
-    const forget = spyOn(cache, "forget");
-    const job = claim();
+      await jobHandlers["project.delete"]({ projectId }, claim());
 
-    await jobHandlers["project.delete"]({ projectId }, job);
-
-    expect(next).toHaveBeenCalledTimes(2);
-    expect(next).toHaveBeenCalledWith(projectId, job);
-    expect(job.cursor).toBe(appId);
-    // The route retired the scopes: only the app's own keys.
-    expect(forget).toHaveBeenCalledWith(
-      cache.keys.apps.byPublicKey("key"),
-      cache.keys.apps.byToken("hash"),
-    );
-  });
-
-  it("stops once another worker holds the job", async () => {
-    noChildren();
-    spyOn(projectDAO, "deleteInactive").mockResolvedValue(undefined as never);
-    const next = spyOn(appDAO, "deleteNext").mockResolvedValue(undefined);
-
-    await jobHandlers["project.delete"]({ projectId }, claim());
-
-    expect(next).toHaveBeenCalledTimes(1);
+      expect(next).toHaveBeenCalledTimes(1);
+    }
   });
 });
 
@@ -148,24 +150,26 @@ describe("project duplicate job", () => {
 });
 
 describe("purge job", () => {
-  it("purges a whole project", async () => {
-    const purge = spyOn(retentionDAO, "purgeProject").mockResolvedValue();
-    const replays = spyOn(ingest, "purgeReplays").mockResolvedValue();
+  it("purges a whole project and a deleted app's data", async () => {
+    {
+      const purge = spyOn(retentionDAO, "purgeProject").mockResolvedValue();
+      const replays = spyOn(ingest, "purgeReplays").mockResolvedValue();
 
-    await jobHandlers["app.purge"]({ projectId }, claim());
+      await jobHandlers["app.purge"]({ projectId }, claim());
 
-    expect(purge).toHaveBeenCalledWith(projectId);
-    expect(replays).toHaveBeenCalledWith(projectId);
-  });
+      expect(purge).toHaveBeenCalledWith(projectId);
+      expect(replays).toHaveBeenCalledWith(projectId);
+    }
+    {
+      mock.clearAllMocks();
+      const purge = spyOn(retentionDAO, "purgeApp").mockResolvedValue();
+      const replays = spyOn(ingest, "purgeReplays").mockResolvedValue();
 
-  it("purges a deleted app's data", async () => {
-    const purge = spyOn(retentionDAO, "purgeApp").mockResolvedValue();
-    const replays = spyOn(ingest, "purgeReplays").mockResolvedValue();
+      await jobHandlers["app.purge"]({ projectId, appId }, claim());
 
-    await jobHandlers["app.purge"]({ projectId, appId }, claim());
-
-    expect(purge).toHaveBeenCalledWith(projectId, appId);
-    expect(replays).toHaveBeenCalledWith(projectId, appId);
+      expect(purge).toHaveBeenCalledWith(projectId, appId);
+      expect(replays).toHaveBeenCalledWith(projectId, appId);
+    }
   });
 });
 
@@ -224,75 +228,79 @@ describe("issue suggest job", () => {
     expect(complete.mock.calls[1]![4]).toMatchObject({ userId: "sweeper" });
   });
 
-  it("fails and keeps the pending row while attempts remain, so the queue retries", async () => {
-    load();
-    spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
-    spyOn(ai, "complete").mockRejectedValue(new ai.AiError("down"));
-    const drop = spyOn(issueSuggestionDAO, "fail").mockResolvedValue();
-    const fill = spyOn(issueSuggestionDAO, "fill").mockResolvedValue();
-    const note = spyOn(issueSuggestionDAO, "noteError").mockResolvedValue();
+  it("fails and keeps the pending row while attempts remain so the queue retries, records a generic reason for an error that is not the AI endpoint's, rethrows the original error when recording fails too, and does nothing for a row that already failed", async () => {
+    {
+      load();
+      spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
+      spyOn(ai, "complete").mockRejectedValue(new ai.AiError("down"));
+      const drop = spyOn(issueSuggestionDAO, "fail").mockResolvedValue();
+      const fill = spyOn(issueSuggestionDAO, "fill").mockResolvedValue();
+      const note = spyOn(issueSuggestionDAO, "noteError").mockResolvedValue();
 
-    await expect(
-      jobHandlers["issue.suggest"]({ appId, issueId }, { ...claim(), attempts: 3 }),
-    ).rejects.toBeInstanceOf(ai.AiError);
+      await expect(
+        jobHandlers["issue.suggest"]({ appId, issueId }, { ...claim(), attempts: 3 }),
+      ).rejects.toBeInstanceOf(ai.AiError);
 
-    expect(drop).not.toHaveBeenCalled();
-    expect(fill).not.toHaveBeenCalled();
-    expect(note).toHaveBeenCalledWith(issueId, "down", { ...claim(), attempts: 3 });
+      expect(drop).not.toHaveBeenCalled();
+      expect(fill).not.toHaveBeenCalled();
+      expect(note).toHaveBeenCalledWith(issueId, "down", { ...claim(), attempts: 3 });
+    }
+    {
+      mock.clearAllMocks();
+      load();
+      spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
+      spyOn(ai, "complete").mockRejectedValue(new Error("password=hunter2 refused"));
+      const note = spyOn(issueSuggestionDAO, "noteError").mockResolvedValue();
+      await expect(jobHandlers["issue.suggest"]({ appId, issueId }, claim())).rejects.toThrow("hunter2");
+      expect(note).toHaveBeenCalledWith(issueId, "Unexpected error", claim());
+    }
+    {
+      mock.clearAllMocks();
+      load();
+      spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
+      spyOn(ai, "complete").mockRejectedValue(new ai.AiError("down"));
+      spyOn(issueSuggestionDAO, "noteError").mockRejectedValue(new Error("db down"));
+      await expect(jobHandlers["issue.suggest"]({ appId, issueId }, claim())).rejects.toThrow("down");
+    }
+    {
+      mock.clearAllMocks();
+      load();
+      spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, refs: null, commit: null, error: "x", failed: true, createdAt: "", generationId: "" });
+      const complete = spyOn(ai, "complete");
+      await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+      expect(complete).not.toHaveBeenCalled();
+    }
   });
 
-  it("records a generic reason for an error that is not the AI endpoint's, and still rethrows", async () => {
-    load();
-    spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
-    spyOn(ai, "complete").mockRejectedValue(new Error("password=hunter2 refused"));
-    const note = spyOn(issueSuggestionDAO, "noteError").mockResolvedValue();
-    await expect(jobHandlers["issue.suggest"]({ appId, issueId }, claim())).rejects.toThrow("hunter2");
-    expect(note).toHaveBeenCalledWith(issueId, "Unexpected error", claim());
-  });
+  it("gives up on its fourth claim without asking the model, and drops the row when the issue or its latest event is gone", async () => {
+    {
+      load();
+      spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
+      const complete = spyOn(ai, "complete");
+      const drop = spyOn(issueSuggestionDAO, "fail").mockResolvedValue();
 
-  it("rethrows the original error when recording the reason fails too", async () => {
-    load();
-    spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
-    spyOn(ai, "complete").mockRejectedValue(new ai.AiError("down"));
-    spyOn(issueSuggestionDAO, "noteError").mockRejectedValue(new Error("db down"));
-    await expect(jobHandlers["issue.suggest"]({ appId, issueId }, claim())).rejects.toThrow("down");
-  });
+      await jobHandlers["issue.suggest"]({ appId, issueId }, { ...claim(), attempts: 4 });
 
-  it("does nothing for a row that already failed", async () => {
-    load();
-    spyOn(issueSuggestionDAO, "find").mockResolvedValue({ text: null, model: null, refs: null, commit: null, error: "x", failed: true, createdAt: "", generationId: "" });
-    const complete = spyOn(ai, "complete");
-    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
-    expect(complete).not.toHaveBeenCalled();
-  });
-
-  it("gives up on its fourth claim: drops the row and does not ask the model", async () => {
-    load();
-    spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
-    const complete = spyOn(ai, "complete");
-    const drop = spyOn(issueSuggestionDAO, "fail").mockResolvedValue();
-
-    await jobHandlers["issue.suggest"]({ appId, issueId }, { ...claim(), attempts: 4 });
-
-    expect(drop).toHaveBeenCalledWith(issueId, { ...claim(), attempts: 4 });
-    expect(complete).not.toHaveBeenCalled();
-  });
-
-  it("drops the row when the issue or its latest event is gone", async () => {
-    spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
-    const complete = spyOn(ai, "complete");
-    const drop = spyOn(issueSuggestionDAO, "fail").mockResolvedValue();
-    spyOn(issueDAO, "findById").mockResolvedValue(undefined);
-    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
-    spyOn(issueDAO, "findById").mockResolvedValue({ fingerprint: "fp" } as never);
-    spyOn(issueEventsDAO, "latestEnvelope").mockResolvedValue(undefined);
-    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
-    spyOn(issueEventsDAO, "latestEnvelope").mockResolvedValue({ messageId: "envelope-1", projectId, culprit: "" });
-    spyOn(eventsDAO, "findById").mockResolvedValue(undefined);
-    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
-    expect(drop).toHaveBeenCalledTimes(3);
-    expect(drop.mock.calls.every(([, , reason]) => typeof reason === "string")).toBe(true);
-    expect(complete).not.toHaveBeenCalled();
+      expect(drop).toHaveBeenCalledWith(issueId, { ...claim(), attempts: 4 });
+      expect(complete).not.toHaveBeenCalled();
+    }
+    {
+      mock.clearAllMocks();
+      spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(connection);
+      const complete = spyOn(ai, "complete");
+      const drop = spyOn(issueSuggestionDAO, "fail").mockResolvedValue();
+      spyOn(issueDAO, "findById").mockResolvedValue(undefined);
+      await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+      spyOn(issueDAO, "findById").mockResolvedValue({ fingerprint: "fp" } as never);
+      spyOn(issueEventsDAO, "latestEnvelope").mockResolvedValue(undefined);
+      await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+      spyOn(issueEventsDAO, "latestEnvelope").mockResolvedValue({ messageId: "envelope-1", projectId, culprit: "" });
+      spyOn(eventsDAO, "findById").mockResolvedValue(undefined);
+      await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+      expect(drop).toHaveBeenCalledTimes(3);
+      expect(drop.mock.calls.every(([, , reason]) => typeof reason === "string")).toBe(true);
+      expect(complete).not.toHaveBeenCalled();
+    }
   });
 });
 
@@ -396,49 +404,53 @@ describe("issue suggest job with source code", () => {
     expect(fill).toHaveBeenCalledWith(issueId, "fix", "m", null, null, claim());
   });
 
-  it("streams the answer's pieces to the suggestion's live subject and flushes before filling", async () => {
-    const { complete, fill } = arrange();
-    const order: string[] = [];
-    const publish = spyOn(natsStream, "publish").mockImplementation((async () => void order.push("publish")) as never);
-    complete.mockImplementation(async (_c, _s, _u, onDelta) => {
-      onDelta?.("Use a ");
-      onDelta?.("guard.");
-      return "Use a guard.";
-    });
-    fill.mockImplementation(async () => void order.push("fill"));
-    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
-    expect(order).toEqual(["publish", "fill"]);
-    expect(publish.mock.calls[0]![0]).toBe(`benemetrics.live.suggestions.${appId}.${issueId}`);
-    expect(JSON.parse(String(publish.mock.calls[0]![1]))).toMatchObject({ generationId: "job", attempt: 1, offset: 0, text: "Use a guard." });
+  it("streams the answer's pieces to the suggestion's live subject, flushing before filling and before rethrowing a failed attempt", async () => {
+    {
+      const { complete, fill } = arrange();
+      const order: string[] = [];
+      const publish = spyOn(natsStream, "publish").mockImplementation((async () => void order.push("publish")) as never);
+      complete.mockImplementation(async (_c, _s, _u, onDelta) => {
+        onDelta?.("Use a ");
+        onDelta?.("guard.");
+        return "Use a guard.";
+      });
+      fill.mockImplementation(async () => void order.push("fill"));
+      await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+      expect(order).toEqual(["publish", "fill"]);
+      expect(publish.mock.calls[0]![0]).toBe(`benemetrics.live.suggestions.${appId}.${issueId}`);
+      expect(JSON.parse(String(publish.mock.calls[0]![1]))).toMatchObject({ generationId: "job", attempt: 1, offset: 0, text: "Use a guard." });
+    }
+    {
+      mock.clearAllMocks();
+      const { complete } = arrange();
+      const publish = spyOn(natsStream, "publish").mockResolvedValue(undefined as never);
+      complete.mockImplementation(async (_c, _s, _u, onDelta) => {
+        onDelta?.("half");
+        throw new ai.AiError("cut off");
+      });
+      spyOn(issueSuggestionDAO, "noteError").mockResolvedValue();
+      await expect(jobHandlers["issue.suggest"]({ appId, issueId }, claim())).rejects.toThrow("cut off");
+      expect(publish).toHaveBeenCalledTimes(1);
+    }
   });
 
-  it("flushes the pieces received before a failed attempt, then rethrows", async () => {
-    const { complete } = arrange();
-    const publish = spyOn(natsStream, "publish").mockResolvedValue(undefined as never);
-    complete.mockImplementation(async (_c, _s, _u, onDelta) => {
-      onDelta?.("half");
-      throw new ai.AiError("cut off");
-    });
-    spyOn(issueSuggestionDAO, "noteError").mockResolvedValue();
-    await expect(jobHandlers["issue.suggest"]({ appId, issueId }, claim())).rejects.toThrow("cut off");
-    expect(publish).toHaveBeenCalledTimes(1);
-  });
-
-  it("a blob missing from the store degrades to the no-code prompt", async () => {
-    const { load, complete, fill } = arrange();
-    load.mockResolvedValue({});
-    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
-    expect(complete.mock.calls[0]![2]).not.toContain("CODE");
-    expect(fill).toHaveBeenCalledWith(issueId, "fix", "m", null, null, claim());
-  });
-
-  it("a removed AI connection fails the row, with a reason, without loading anything", async () => {
-    const { load, complete, fail } = arrange();
-    spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(undefined);
-    await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
-    expect(fail).toHaveBeenCalledWith(issueId, claim(), "AI is not configured");
-    expect(load).not.toHaveBeenCalled();
-    expect(complete).not.toHaveBeenCalled();
+  it("degrades to the no-code prompt when a blob is missing, and a removed AI connection fails the row with a reason, loading nothing", async () => {
+    {
+      const { load, complete, fill } = arrange();
+      load.mockResolvedValue({});
+      await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+      expect(complete.mock.calls[0]![2]).not.toContain("CODE");
+      expect(fill).toHaveBeenCalledWith(issueId, "fix", "m", null, null, claim());
+    }
+    {
+      mock.clearAllMocks();
+      const { load, complete, fail } = arrange();
+      spyOn(aiConnectionDAO, "findWithKey").mockResolvedValue(undefined);
+      await jobHandlers["issue.suggest"]({ appId, issueId }, claim());
+      expect(fail).toHaveBeenCalledWith(issueId, claim(), "AI is not configured");
+      expect(load).not.toHaveBeenCalled();
+      expect(complete).not.toHaveBeenCalled();
+    }
   });
 });
 

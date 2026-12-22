@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, mock } from "bun:test";
 import { findLinearTicket, listLinearTeams } from "../linear";
 
 const original = globalThis.fetch;
@@ -35,22 +35,24 @@ describe("findLinearTicket", () => {
     expect(body.variables).toEqual({ id: issueId });
   });
 
-  it("returns the ticket Linear finds", async () => {
-    answer(found({ identifier: "ENG-7", url: "https://linear.app/x/issue/ENG-7" }));
+  it("returns the ticket Linear finds, or null when it finds nothing or a node without an identifier or url", async () => {
+    {
+      answer(found({ identifier: "ENG-7", url: "https://linear.app/x/issue/ENG-7" }));
 
-    expect(await findLinearTicket(key, issueId)).toEqual({
-      identifier: "ENG-7",
-      url: "https://linear.app/x/issue/ENG-7",
-    });
-  });
-
-  it("returns null when Linear finds nothing or a node without an identifier or url", async () => {
-    answer(found(undefined));
-    expect(await findLinearTicket(key, issueId)).toBeNull();
-    answer(found({ identifier: "ENG-7" }));
-    expect(await findLinearTicket(key, issueId)).toBeNull();
-    answer(found({ url: "https://linear.app/x" }));
-    expect(await findLinearTicket(key, issueId)).toBeNull();
+      expect(await findLinearTicket(key, issueId)).toEqual({
+        identifier: "ENG-7",
+        url: "https://linear.app/x/issue/ENG-7",
+      });
+    }
+    {
+      mock.clearAllMocks();
+      answer(found(undefined));
+      expect(await findLinearTicket(key, issueId)).toBeNull();
+      answer(found({ identifier: "ENG-7" }));
+      expect(await findLinearTicket(key, issueId)).toBeNull();
+      answer(found({ url: "https://linear.app/x" }));
+      expect(await findLinearTicket(key, issueId)).toBeNull();
+    }
   });
 
   it("throws without the key or the response text on a non-2xx, a GraphQL errors body and a rejected fetch", async () => {
@@ -78,22 +80,24 @@ describe("findLinearTicket", () => {
 });
 
 describe("listLinearTeams", () => {
-  it("asks for the teams with the key as the authorization and returns id, key and name", async () => {
-    const calls = answer({ data: { teams: { nodes: [{ id: "t1", key: "ENG", name: "Engineering", extra: 1 }] } } });
+  it("asks for the teams with the key as the authorization and returns id, key and name, none when Linear sends none", async () => {
+    {
+      const calls = answer({ data: { teams: { nodes: [{ id: "t1", key: "ENG", name: "Engineering", extra: 1 }] } } });
 
-    expect(await listLinearTeams(key)).toEqual([{ id: "t1", key: "ENG", name: "Engineering" }]);
+      expect(await listLinearTeams(key)).toEqual([{ id: "t1", key: "ENG", name: "Engineering" }]);
 
-    const [call] = calls;
-    expect(call?.url).toBe("https://api.linear.app/graphql");
-    expect((call?.init.headers as Record<string, string>)["Authorization"]).toBe(key);
-    expect(JSON.parse(String(call?.init.body)).query).toContain("teams");
-  });
-
-  it("returns no teams when Linear sends none", async () => {
-    answer({ data: { teams: { nodes: [] } } });
-    expect(await listLinearTeams(key)).toEqual([]);
-    answer({ data: {} });
-    expect(await listLinearTeams(key)).toEqual([]);
+      const [call] = calls;
+      expect(call?.url).toBe("https://api.linear.app/graphql");
+      expect((call?.init.headers as Record<string, string>)["Authorization"]).toBe(key);
+      expect(JSON.parse(String(call?.init.body)).query).toContain("teams");
+    }
+    {
+      mock.clearAllMocks();
+      answer({ data: { teams: { nodes: [] } } });
+      expect(await listLinearTeams(key)).toEqual([]);
+      answer({ data: {} });
+      expect(await listLinearTeams(key)).toEqual([]);
+    }
   });
 
   it("throws fixed messages without the key or Linear's text", async () => {

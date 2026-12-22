@@ -231,10 +231,10 @@ describe("Sentry events on every platform", () => {
     exception: { values: [{ type: "TypeError", value: "boom" }] },
   });
 
-  it.each(platforms)(
-    "raises an issue with its release and environment for a %s app, from a store call and an envelope",
-    async (platform) => {
+  it("raises an issue with its release and environment for an app of every platform, from a store call and an envelope", async () => {
+    for (const platform of platforms) {
       const { pushed } = sdkApp(platform);
+      pushed.mockClear();
       await ingest("store/", event);
       await ingest(
         "envelope/",
@@ -248,8 +248,8 @@ describe("Sentry events on every platform", () => {
           { title: "TypeError: boom", release: "1.2.3", environment: "prod" },
         ]);
       }
-    },
-  );
+    }
+  });
 });
 
 describe("ingest caps", () => {
@@ -428,10 +428,10 @@ describe("OTLP traces", () => {
       ],
     });
 
-  it.each(platforms)(
-    "raises an issue for a failed span of a %s app",
-    async (platform) => {
+  it("raises an issue for a failed span of an app of every platform, none for a span that worked, and stores the release of the resource", async () => {
+    for (const platform of platforms) {
       const { pushed } = sdkApp(platform);
+      pushed.mockClear();
       await ingest("otlp/v1/traces", failedTrace("TimeoutError"));
       expect(
         stored(pushed).flatMap(({ issueEvents }) =>
@@ -446,11 +446,9 @@ describe("OTLP traces", () => {
           environment: "prod",
         },
       ]);
-    },
-  );
-
-  it("raises no issue for a span that worked, and stores the release of the resource", async () => {
+    }
     const { pushed } = sdkApp();
+    pushed.mockClear();
     await ingest(
       "otlp/v1/traces",
       failedTrace().replace('"status":{"code":2},', ""),

@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it, spyOn, mock } from "bun:test";
 import { llmCallsDAO, metricsDAO } from "clickhouse";
 import { scopeDAO } from "db/dao/permissions/scope";
 import { metrics, TOPICS } from "../nats";
@@ -21,86 +21,88 @@ const row = (n: number) =>
   }) as never;
 
 describe("LLM calls route", () => {
-  it("reads the app's calls with its filters, newest first", async () => {
-    reach();
-    const list = spyOn(llmCallsDAO, "list").mockResolvedValue([row(2)]);
+  it("reads the app's calls with its filters newest first, answers a cursor when the page is full and continues from it, filters by a score or review, and rejects a bad cursor, missing start or bad limit (400), unreachable without access", async () => {
+    {
+      reach();
+      const list = spyOn(llmCallsDAO, "list").mockResolvedValue([row(2)]);
 
-    const response = await read(
-      `calls?from=${from}&model=gpt-4o&status=error&userId=u1&feature=chat&source=checkout&release=1.0&environment=prod&kind=tool`,
-    );
+      const response = await read(
+        `calls?from=${from}&model=gpt-4o&status=error&userId=u1&feature=chat&source=checkout&release=1.0&environment=prod&kind=tool`,
+      );
 
-    expect(await response.json()).toEqual({ data: [row(2)], nextCursor: null });
-    expect(list).toHaveBeenCalledWith({
-      projectId,
-      appId,
-      from,
-      model: "gpt-4o",
-      status: "error",
-      userId: "u1",
-      feature: "chat",
-      source: "checkout",
-      release: "1.0",
-      environment: "prod",
-      kind: "tool",
-      limit: 20,
-    });
-  });
+      expect(await response.json()).toEqual({ data: [row(2)], nextCursor: null });
+      expect(list).toHaveBeenCalledWith({
+        projectId,
+        appId,
+        from,
+        model: "gpt-4o",
+        status: "error",
+        userId: "u1",
+        feature: "chat",
+        source: "checkout",
+        release: "1.0",
+        environment: "prod",
+        kind: "tool",
+        limit: 20,
+      });
+    }
+    {
+      mock.clearAllMocks();
+      reach();
+      const list = spyOn(llmCallsDAO, "list").mockResolvedValue([
+        row(3),
+        row(2),
+        row(1),
+      ]);
 
-  it("answers a cursor when the page is full, and continues from it", async () => {
-    reach();
-    const list = spyOn(llmCallsDAO, "list").mockResolvedValue([
-      row(3),
-      row(2),
-      row(1),
-    ]);
+      const first = (await (await read(`calls?from=${from}&limit=2`)).json()) as {
+        data: unknown[];
+        nextCursor: string;
+      };
+      expect(first.data).toEqual([row(3), row(2)]);
+      expect(list.mock.calls[0]![0]).toMatchObject({ limit: 2 });
 
-    const first = (await (await read(`calls?from=${from}&limit=2`)).json()) as {
-      data: unknown[];
-      nextCursor: string;
-    };
-    expect(first.data).toEqual([row(3), row(2)]);
-    expect(list.mock.calls[0]![0]).toMatchObject({ limit: 2 });
-
-    await read(`calls?from=${from}&limit=2&cursor=${first.nextCursor}`);
-    expect(list.mock.calls[1]![0]).toMatchObject({
-      cursor: { timestamp: "2026-12-09T00:02:00.000Z", id: "s2" },
-    });
-  });
-
-  it("filters by a score, by a ceiling on it, and by whether a person reviewed the call", async () => {
-    reach();
-    const list = spyOn(llmCallsDAO, "list").mockResolvedValue([]);
-    await read(`calls?from=${from}&score=thumb&maxScore=0.5&reviewed=false`);
-    expect(list.mock.calls[0]![0]).toMatchObject({
-      score: "thumb",
-      maxScore: 0.5,
-      reviewed: false,
-    });
-    await read(`calls?from=${from}&reviewed=true`);
-    expect(list.mock.calls[1]![0]).toMatchObject({ reviewed: true });
-    for (const query of ["maxScore=1", "score=a&maxScore=x", "reviewed=maybe"])
-      expect((await read(`calls?from=${from}&${query}`)).status).toBe(400);
-    expect(list).toHaveBeenCalledTimes(2);
-  });
-
-  it("rejects a bad cursor, a missing start or a bad limit (400)", async () => {
-    reach();
-    const list = spyOn(llmCallsDAO, "list");
-    for (const query of [
-      `from=${from}&cursor=nonsense`,
-      `from=${from}&cursor=${Buffer.from('{"timestamp":"x","id":1}').toString("base64url")}`,
-      "limit=5",
-      `from=${from}&limit=0`,
-      `from=${from}&limit=101`,
-    ])
-      expect((await read(`calls?${query}`)).status).toBe(400);
-    expect(list).not.toHaveBeenCalled();
-  });
-
-  it("is unreachable without access to the app", async () => {
-    signIn();
-    spyOn(scopeDAO, "app").mockResolvedValue(undefined);
-    expect((await read(`calls?from=${from}`)).status).toBe(404);
+      await read(`calls?from=${from}&limit=2&cursor=${first.nextCursor}`);
+      expect(list.mock.calls[1]![0]).toMatchObject({
+        cursor: { timestamp: "2026-12-09T00:02:00.000Z", id: "s2" },
+      });
+    }
+    {
+      mock.clearAllMocks();
+      reach();
+      const list = spyOn(llmCallsDAO, "list").mockResolvedValue([]);
+      await read(`calls?from=${from}&score=thumb&maxScore=0.5&reviewed=false`);
+      expect(list.mock.calls[0]![0]).toMatchObject({
+        score: "thumb",
+        maxScore: 0.5,
+        reviewed: false,
+      });
+      await read(`calls?from=${from}&reviewed=true`);
+      expect(list.mock.calls[1]![0]).toMatchObject({ reviewed: true });
+      for (const query of ["maxScore=1", "score=a&maxScore=x", "reviewed=maybe"])
+        expect((await read(`calls?from=${from}&${query}`)).status).toBe(400);
+      expect(list).toHaveBeenCalledTimes(2);
+    }
+    {
+      mock.clearAllMocks();
+      reach();
+      const list = spyOn(llmCallsDAO, "list");
+      for (const query of [
+        `from=${from}&cursor=nonsense`,
+        `from=${from}&cursor=${Buffer.from('{"timestamp":"x","id":1}').toString("base64url")}`,
+        "limit=5",
+        `from=${from}&limit=0`,
+        `from=${from}&limit=101`,
+      ])
+        expect((await read(`calls?${query}`)).status).toBe(400);
+      expect(list).not.toHaveBeenCalled();
+    }
+    {
+      mock.clearAllMocks();
+      signIn();
+      spyOn(scopeDAO, "app").mockResolvedValue(undefined);
+      expect((await read(`calls?from=${from}`)).status).toBe(404);
+    }
   });
 });
 
@@ -108,31 +110,33 @@ describe("LLM score route", () => {
   const score = { traceId: "t", spanId: "s", name: "review", value: false };
   const write = () => call("POST", `/api/apps/${appId}/llm/scores`, score);
 
-  it("stores a reviewer's label as a human score", async () => {
-    signIn();
-    spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable: true });
-    const push = spyOn(metrics, "push").mockReturnValue(undefined as never);
-    expect((await write()).status).toBe(200);
-    expect(push.mock.calls[0]![0]).toBe(TOPICS.LLM_SCORES);
-    expect(push.mock.calls[0]![1]).toMatchObject([
-      { projectId, appId, ...score, value: 0, source: "human" },
-    ]);
-  });
-
-  it("refuses a reader (403) and a source of the caller's choosing (400)", async () => {
-    reach();
-    const push = spyOn(metrics, "push").mockReturnValue(undefined as never);
-    expect((await write()).status).toBe(403);
-    spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable: true });
-    expect(
-      (
-        await call("POST", `/api/apps/${appId}/llm/scores`, {
-          ...score,
-          source: "judge",
-        })
-      ).status,
-    ).toBe(400);
-    expect(push).not.toHaveBeenCalled();
+  it("stores a reviewer's label as a human score, refusing a reader (403) and a source of the caller's choosing (400)", async () => {
+    {
+      signIn();
+      spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable: true });
+      const push = spyOn(metrics, "push").mockReturnValue(undefined as never);
+      expect((await write()).status).toBe(200);
+      expect(push.mock.calls[0]![0]).toBe(TOPICS.LLM_SCORES);
+      expect(push.mock.calls[0]![1]).toMatchObject([
+        { projectId, appId, ...score, value: 0, source: "human" },
+      ]);
+    }
+    {
+      mock.clearAllMocks();
+      reach();
+      const push = spyOn(metrics, "push").mockReturnValue(undefined as never);
+      expect((await write()).status).toBe(403);
+      spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable: true });
+      expect(
+        (
+          await call("POST", `/api/apps/${appId}/llm/scores`, {
+            ...score,
+            source: "judge",
+          })
+        ).status,
+      ).toBe(400);
+      expect(push).not.toHaveBeenCalled();
+    }
   });
 });
 
@@ -249,17 +253,19 @@ describe("LLM usage route", () => {
 });
 
 describe("LLM trace route", () => {
-  it("reads one trace of the app", async () => {
-    reach();
-    const trace = spyOn(llmCallsDAO, "trace").mockResolvedValue([row(1)]);
-    expect(await (await read("traces/abc")).json()).toEqual({ data: [row(1)] });
-    expect(trace).toHaveBeenCalledWith(projectId, appId, "abc");
-  });
-
-  it("answers 404 for a trace the app has none of", async () => {
-    reach();
-    spyOn(llmCallsDAO, "trace").mockResolvedValue([]);
-    expect((await read("traces/abc")).status).toBe(404);
+  it("reads one trace of the app, and answers 404 for one the app has none of", async () => {
+    {
+      reach();
+      const trace = spyOn(llmCallsDAO, "trace").mockResolvedValue([row(1)]);
+      expect(await (await read("traces/abc")).json()).toEqual({ data: [row(1)] });
+      expect(trace).toHaveBeenCalledWith(projectId, appId, "abc");
+    }
+    {
+      mock.clearAllMocks();
+      reach();
+      spyOn(llmCallsDAO, "trace").mockResolvedValue([]);
+      expect((await read("traces/abc")).status).toBe(404);
+    }
   });
 });
 

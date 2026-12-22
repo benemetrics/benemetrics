@@ -368,18 +368,7 @@ describe("OTLP value and kind switches", () => {
 });
 
 describe("parsePrometheusText", () => {
-  it("skips series named like a metric derived from events", async () => {
-    const samples = await parsePrometheusText([
-      "error_count 7",
-      "event_count 7",
-      "duration 7",
-      "failure_rate 1",
-      "queue_depth 3",
-    ]);
-    expect(samples.map((sample) => sample.metric)).toEqual(["queue_depth"]);
-  });
-
-  it("parses counters, gauges, labels and timestamps", async () => {
+  it("parses counters, gauges, labels and timestamps, unescaping label values, and skips derived series, buckets, non-finite values and malformed lines", async () => {
     const samples = await parsePrometheusText([
       "# HELP checkout_orders_total Total orders.",
       "# TYPE checkout_orders_total counter",
@@ -388,7 +377,6 @@ describe("parsePrometheusText", () => {
       "checkout_temp_celsius 23.5",
       "",
     ]);
-    // Each label set is its own dimension, in label-name order.
     expect(samples).toEqual([
       {
         metric: "checkout_orders_total",
@@ -409,32 +397,40 @@ describe("parsePrometheusText", () => {
         tags: {},
       },
     ]);
-  });
-
-  it("skips buckets, non-finite values and malformed lines", async () => {
-    const lines = [
-      'http_request_duration_seconds_bucket{le="0.1"} 5',
-      "http_request_duration_seconds_sum 12.5",
-      "http_request_duration_seconds_count 5",
-      "broken_nan NaN",
-      "broken_inf +Inf",
-      "not a sample line",
-      "other_metric 1",
-    ];
     expect(
-      (await parsePrometheusText(lines)).map((s) => s.metric).sort(),
+      (
+        await parsePrometheusText([
+          "error_count 7",
+          "event_count 7",
+          "duration 7",
+          "failure_rate 1",
+          "queue_depth 3",
+        ])
+      ).map((sample) => sample.metric),
+    ).toEqual(["queue_depth"]);
+    expect(
+      (
+        await parsePrometheusText([
+          'http_request_duration_seconds_bucket{le="0.1"} 5',
+          "http_request_duration_seconds_sum 12.5",
+          "http_request_duration_seconds_count 5",
+          "broken_nan NaN",
+          "broken_inf +Inf",
+          "not a sample line",
+          "other_metric 1",
+        ])
+      )
+        .map((s) => s.metric)
+        .sort(),
     ).toEqual([
       "http_request_duration_seconds_count",
       "http_request_duration_seconds_sum",
       "other_metric",
     ]);
-  });
-
-  it("unescapes label values", async () => {
-    const [sample] = await parsePrometheusText([
+    const [escaped] = await parsePrometheusText([
       'msg_total{path="a\\"b\\\\c\\nd"} 1',
     ]);
-    expect(sample?.tags).toEqual({ path: 'a"b\\c\nd' });
+    expect(escaped?.tags).toEqual({ path: 'a"b\\c\nd' });
   });
 
   it("stops reading the source once it has 1000 samples", async () => {
@@ -451,7 +447,7 @@ describe("parsePrometheusText", () => {
 });
 
 describe("egress guard", () => {
-  it("denies dangerous IP literals", async () => {
+  it("denies dangerous IP literals, allows loopback, private and public ones, and fails closed on unresolvable hosts", async () => {
     for (const raw of [
       "http://169.254.169.254/latest/meta-data/",
       "http://169.254.169.254:80/",
@@ -467,9 +463,6 @@ describe("egress guard", () => {
     ]) {
       await expect(assertSafeEgressUrl(raw)).rejects.toThrow("egress denied");
     }
-  });
-
-  it("allows loopback, private and public literals", async () => {
     for (const raw of [
       "http://127.0.0.1/",
       "http://10.0.0.5/",
@@ -478,64 +471,47 @@ describe("egress guard", () => {
       "http://8.8.8.8/",
       "http://[::ffff:10.0.0.5]/",
     ]) {
-      // Literals need no DNS, so this stays offline-safe.
       expect((await assertSafeEgressUrl(raw)).hostname).toContain(
         raw.includes("[") ? "::" : raw.split("/")[2]!.split(":")[0]!,
       );
     }
-  });
-
-  it("fails closed on unresolvable hosts", async () => {
     await expect(
       assertSafeEgressUrl("http://nonexistent.invalid/"),
     ).rejects.toThrow("could not be resolved");
   });
 
-  it("refuses redirects into denied ranges", async () => {
-    const server = Bun.serve({
+  it("fetches allowed targets and refuses redirects into denied ranges", async () => {
+    const redirect = Bun.serve({
       port: 0,
       fetch: () => Response.redirect("http://169.254.169.254/", 302),
     });
-    try {
-      await expect(
-        fetchEgress(`http://127.0.0.1:${server.port}/`),
-      ).rejects.toThrow("disallowed");
-    } finally {
-      server.stop();
-    }
-  });
-
-  it("fetches allowed targets", async () => {
-    const server = Bun.serve({
+    const target = Bun.serve({
       port: 0,
       fetch: () => new Response("ok"),
     });
     try {
-      const response = await fetchEgress(`http://127.0.0.1:${server.port}/`);
+      await expect(
+        fetchEgress(`http://127.0.0.1:${redirect.port}/`),
+      ).rejects.toThrow("disallowed");
+      const response = await fetchEgress(`http://127.0.0.1:${target.port}/`);
       expect(response.status).toBe(200);
       expect(await response.text()).toBe("ok");
     } finally {
-      server.stop();
+      redirect.stop();
+      target.stop();
     }
   });
 });
 
 describe("log regex gate", () => {
-  it("accepts safe patterns", async () => {
+  it("accepts safe patterns, and rejects invalid, overlong and lookaround ones, which the linear-time engine lacks", async () => {
     expect(checkLogRegex("(?<msg>.*)")).toBeNull();
     expect(checkLogRegex("^(?<ts>\\S+) (?<level>\\w+) (?<msg>.*)$")).toBeNull();
-  });
-
-  it("rejects invalid and overlong patterns", async () => {
     expect(checkLogRegex("(?<msg>")).not.toBeNull();
     expect(checkLogRegex(`(?<m>${"a".repeat(300)})`)).toContain("exceeds");
-  });
-
-  it("rejects lookarounds, which the linear-time engine lacks", async () => {
     expect(checkLogRegex("(?<msg>a(?=b))")).toContain("not supported");
   });
 
-  // JS RegExp backtracks exponentially on these; the engine matches linearly.
   it("runs catastrophic-backtracking patterns in linear time", async () => {
     for (const pattern of ["(?<m>(b+)+)$", "(?<m>(x+x+)+)y"]) {
       expect(checkLogRegex(pattern)).toBeNull();

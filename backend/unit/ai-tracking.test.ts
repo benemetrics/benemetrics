@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn, mock } from "bun:test";
 import { AiError, complete } from "../ai";
 import { catalog } from "../models-dev";
 
@@ -53,161 +53,165 @@ describe("completion tracking", () => {
     delete process.env.SENTRY_DSN_AI;
   });
 
-  it("sends one gen_ai span to the AI app the DSN names, with the model, tokens and messages", async () => {
-    const { sent, span, attributes } = provider(
-      ok({
-        model: "m-2026",
-        usage: { prompt_tokens: 120, completion_tokens: 30 },
-        choices: [{ message: { content: "fix it" } }],
-      }),
-    );
-    await complete(connection, "be brief", "boom");
-
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.url).toBe(
-      "http://bm.test:8080/api/7/otlp/v1/traces?sentry_key=abc",
-    );
-    expect(sent[0]!.init.method).toBe("POST");
-    expect(new Headers(sent[0]!.init.headers).get("content-type")).toBe(
-      "application/json",
-    );
-    expect(span().traceId).toMatch(/^[0-9a-f]{32}$/);
-    expect(span().spanId).toMatch(/^[0-9a-f]{16}$/);
-    expect(
-      BigInt(span().endTimeUnixNano) >= BigInt(span().startTimeUnixNano),
-    ).toBe(true);
-    expect(attributes()).toMatchObject({
-      "gen_ai.operation.name": "chat",
-      "gen_ai.provider.name": "ai.test",
-      "gen_ai.request.model": "m",
-      "gen_ai.response.model": "m-2026",
-      "gen_ai.usage.input_tokens": "120",
-      "gen_ai.usage.output_tokens": "30",
-      "benemetrics.feature": "issue-suggestion",
-    });
-    expect(JSON.parse(attributes()["gen_ai.input.messages"]!)).toEqual([
-      { role: "system", parts: [{ type: "text", content: "be brief" }] },
-      { role: "user", parts: [{ type: "text", content: "boom" }] },
-    ]);
-    expect(JSON.parse(attributes()["gen_ai.output.messages"]!)).toEqual([
-      { role: "assistant", parts: [{ type: "text", content: "fix it" }] },
-    ]);
-    expect(span().status).toBeUndefined();
-  });
-
-  it("names a well-known endpoint by its OpenTelemetry provider so its price is known", async () => {
-    const { sent } = provider(ok({ choices: [{ message: { content: "ok" } }] }));
-    for (const baseUrl of [
-      "https://api.openai.com/v1",
-      "https://generativelanguage.googleapis.com/v1beta/openai",
-      "https://openrouter.ai/api/v1",
-    ])
-      await complete({ ...connection, baseUrl }, "s", "u");
-    expect(
-      sent.map(
-        ({ init }) =>
-          JSON.parse(init.body as string).resourceSpans[0].scopeSpans[0].spans[0].attributes.find(
-            (entry: { key: string }) => entry.key === "gen_ai.provider.name",
-          ).value.stringValue,
-      ),
-    ).toEqual(["openai", "gcp.gemini", "openrouter"]);
-  });
-
-  it("names the issue, its app and the attempt, and puts every attempt of a job in one trace", async () => {
-    const { span, attributes } = provider(ok({ choices: [{ message: { content: "ok" } }] }));
-    await complete(connection, "s", "u", undefined, {
-      id: "0197d2a4-5b1e-7c3a-8f21-9a6b3c4d5e6f",
-      appId: "app-1",
-      issueId: "issue-1",
-      attempt: 2,
-      source: "web",
-      userId: "u1",
-    });
-
-    expect(span().traceId).toBe("0197d2a45b1e7c3a8f219a6b3c4d5e6f");
-    expect(attributes()).toMatchObject({
-      "benemetrics.app.id": "app-1",
-      "benemetrics.issue.id": "issue-1",
-      "gen_ai.conversation.id": "issue-1",
-      "benemetrics.attempt": "2",
-      "benemetrics.source": "web",
-      "user.id": "u1",
-    });
-  });
-
-  it("records the reasoning tokens and why the model stopped", async () => {
-    const { attributes } = provider(
-      ok({
-        usage: {
-          prompt_tokens: 10,
-          completion_tokens: 90,
-          completion_tokens_details: { reasoning_tokens: 70 },
-        },
-        choices: [{ finish_reason: "length", message: { content: "cut" } }],
-      }),
-    );
-    await complete(connection, "s", "u");
-
-    expect(attributes()["gen_ai.usage.reasoning.output_tokens"]).toBe("70");
-    expect(attributes()["gen_ai.response.finish_reasons"] as unknown).toEqual({
-      values: [{ stringValue: "length" }],
-    });
-  });
-
-  it("records the finish reason of a streamed answer", async () => {
-    const chunks = [
-      { choices: [{ delta: { content: "ok" } }] },
-      { choices: [{ delta: {}, finish_reason: "stop" }] },
-    ]
-      .map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`)
-      .join("");
-    const { attributes } = provider(
-      () => new Response(chunks, { headers: { "content-type": "text/event-stream" } }),
-    );
-    await complete(connection, "s", "u", () => {});
-    expect(attributes()["gen_ai.response.finish_reasons"] as unknown).toEqual({
-      values: [{ stringValue: "stop" }],
-    });
-  });
-
-  it("marks a failed call as an error with the provider's reason", async () => {
-    const { span, attributes } = provider(
-      () =>
-        new Response(JSON.stringify({ error: { message: "unknown model" } }), {
-          status: 400,
+  it("sends one gen_ai span to the AI app the DSN names, with the model, tokens and messages, naming a well-known endpoint by its OpenTelemetry provider, and the issue, its app and the attempt in one trace", async () => {
+    {
+      const { sent, span, attributes } = provider(
+        ok({
+          model: "m-2026",
+          usage: { prompt_tokens: 120, completion_tokens: 30 },
+          choices: [{ message: { content: "fix it" } }],
         }),
-    );
-    await expect(complete(connection, "s", "u")).rejects.toThrow("unknown model");
+      );
+      await complete(connection, "be brief", "boom");
 
-    expect(span().status).toEqual({
-      code: 2,
-      message: "The AI endpoint answered 400: unknown model",
-    });
-    expect(attributes()["error.type"]).toBe("AiError");
-    expect(attributes()["gen_ai.output.messages"]).toBeUndefined();
+      expect(sent).toHaveLength(1);
+      expect(sent[0]!.url).toBe(
+        "http://bm.test:8080/api/7/otlp/v1/traces?sentry_key=abc",
+      );
+      expect(sent[0]!.init.method).toBe("POST");
+      expect(new Headers(sent[0]!.init.headers).get("content-type")).toBe(
+        "application/json",
+      );
+      expect(span().traceId).toMatch(/^[0-9a-f]{32}$/);
+      expect(span().spanId).toMatch(/^[0-9a-f]{16}$/);
+      expect(
+        BigInt(span().endTimeUnixNano) >= BigInt(span().startTimeUnixNano),
+      ).toBe(true);
+      expect(attributes()).toMatchObject({
+        "gen_ai.operation.name": "chat",
+        "gen_ai.provider.name": "ai.test",
+        "gen_ai.request.model": "m",
+        "gen_ai.response.model": "m-2026",
+        "gen_ai.usage.input_tokens": "120",
+        "gen_ai.usage.output_tokens": "30",
+        "benemetrics.feature": "issue-suggestion",
+      });
+      expect(JSON.parse(attributes()["gen_ai.input.messages"]!)).toEqual([
+        { role: "system", parts: [{ type: "text", content: "be brief" }] },
+        { role: "user", parts: [{ type: "text", content: "boom" }] },
+      ]);
+      expect(JSON.parse(attributes()["gen_ai.output.messages"]!)).toEqual([
+        { role: "assistant", parts: [{ type: "text", content: "fix it" }] },
+      ]);
+      expect(span().status).toBeUndefined();
+    }
+    {
+      mock.clearAllMocks();
+      const { sent } = provider(ok({ choices: [{ message: { content: "ok" } }] }));
+      for (const baseUrl of [
+        "https://api.openai.com/v1",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        "https://openrouter.ai/api/v1",
+      ])
+        await complete({ ...connection, baseUrl }, "s", "u");
+      expect(
+        sent.map(
+          ({ init }) =>
+            JSON.parse(init.body as string).resourceSpans[0].scopeSpans[0].spans[0].attributes.find(
+              (entry: { key: string }) => entry.key === "gen_ai.provider.name",
+            ).value.stringValue,
+        ),
+      ).toEqual(["openai", "gcp.gemini", "openrouter"]);
+    }
+    {
+      mock.clearAllMocks();
+      const { span, attributes } = provider(ok({ choices: [{ message: { content: "ok" } }] }));
+      await complete(connection, "s", "u", undefined, {
+        id: "0197d2a4-5b1e-7c3a-8f21-9a6b3c4d5e6f",
+        appId: "app-1",
+        issueId: "issue-1",
+        attempt: 2,
+        source: "web",
+        userId: "u1",
+      });
+
+      expect(span().traceId).toBe("0197d2a45b1e7c3a8f219a6b3c4d5e6f");
+      expect(attributes()).toMatchObject({
+        "benemetrics.app.id": "app-1",
+        "benemetrics.issue.id": "issue-1",
+        "gen_ai.conversation.id": "issue-1",
+        "benemetrics.attempt": "2",
+        "benemetrics.source": "web",
+        "user.id": "u1",
+      });
+    }
   });
 
-  it("reads the tokens of a streamed answer when the provider reports them", async () => {
-    const chunks = [
-      { choices: [{ delta: { content: "fix" } }] },
-      { choices: [{ delta: { content: " it" }, finish_reason: "stop" }] },
-      { choices: [], usage: { prompt_tokens: 9, completion_tokens: 2 } },
-    ]
-      .map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`)
-      .join("");
-    const { attributes } = provider(
-      () =>
-        new Response(`${chunks}data: [DONE]\n\n`, {
-          headers: { "content-type": "text/event-stream" },
+  it("records the reasoning tokens and why the model stopped, the finish reason and tokens of a streamed answer, and marks a failed call as an error with the provider's reason", async () => {
+    {
+      const { attributes } = provider(
+        ok({
+          usage: {
+            prompt_tokens: 10,
+            completion_tokens: 90,
+            completion_tokens_details: { reasoning_tokens: 70 },
+          },
+          choices: [{ finish_reason: "length", message: { content: "cut" } }],
         }),
-    );
-    expect(await complete(connection, "s", "u", () => {})).toBe("fix it");
+      );
+      await complete(connection, "s", "u");
 
-    expect(attributes()["gen_ai.usage.input_tokens"]).toBe("9");
-    expect(attributes()["gen_ai.usage.output_tokens"]).toBe("2");
-    expect(JSON.parse(attributes()["gen_ai.output.messages"]!)).toEqual([
-      { role: "assistant", parts: [{ type: "text", content: "fix it" }] },
-    ]);
+      expect(attributes()["gen_ai.usage.reasoning.output_tokens"]).toBe("70");
+      expect(attributes()["gen_ai.response.finish_reasons"] as unknown).toEqual({
+        values: [{ stringValue: "length" }],
+      });
+    }
+    {
+      mock.clearAllMocks();
+      const chunks = [
+        { choices: [{ delta: { content: "ok" } }] },
+        { choices: [{ delta: {}, finish_reason: "stop" }] },
+      ]
+        .map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`)
+        .join("");
+      const { attributes } = provider(
+        () => new Response(chunks, { headers: { "content-type": "text/event-stream" } }),
+      );
+      await complete(connection, "s", "u", () => {});
+      expect(attributes()["gen_ai.response.finish_reasons"] as unknown).toEqual({
+        values: [{ stringValue: "stop" }],
+      });
+    }
+    {
+      mock.clearAllMocks();
+      const { span, attributes } = provider(
+        () =>
+          new Response(JSON.stringify({ error: { message: "unknown model" } }), {
+            status: 400,
+          }),
+      );
+      await expect(complete(connection, "s", "u")).rejects.toThrow("unknown model");
+
+      expect(span().status).toEqual({
+        code: 2,
+        message: "The AI endpoint answered 400: unknown model",
+      });
+      expect(attributes()["error.type"]).toBe("AiError");
+      expect(attributes()["gen_ai.output.messages"]).toBeUndefined();
+    }
+    {
+      mock.clearAllMocks();
+      const chunks = [
+        { choices: [{ delta: { content: "fix" } }] },
+        { choices: [{ delta: { content: " it" }, finish_reason: "stop" }] },
+        { choices: [], usage: { prompt_tokens: 9, completion_tokens: 2 } },
+      ]
+        .map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`)
+        .join("");
+      const { attributes } = provider(
+        () =>
+          new Response(`${chunks}data: [DONE]\n\n`, {
+            headers: { "content-type": "text/event-stream" },
+          }),
+      );
+      expect(await complete(connection, "s", "u", () => {})).toBe("fix it");
+
+      expect(attributes()["gen_ai.usage.input_tokens"]).toBe("9");
+      expect(attributes()["gen_ai.usage.output_tokens"]).toBe("2");
+      expect(JSON.parse(attributes()["gen_ai.output.messages"]!)).toEqual([
+        { role: "assistant", parts: [{ type: "text", content: "fix it" }] },
+      ]);
+    }
   });
 
   it("reports an unusable base URL as the AI error it is", async () => {

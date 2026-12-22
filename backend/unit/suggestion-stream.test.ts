@@ -30,7 +30,7 @@ describe("suggestionStream", () => {
     expect(String(publish.mock.calls[0]![1]).endsWith("\n")).toBe(true);
   });
 
-  it("flush publishes what is buffered at once, and nothing when empty", () => {
+  it("flush publishes what is buffered at once, and nothing when empty, and a failed publish is dropped without throwing", async () => {
     const publish = publishes();
     const stream = suggestionStream(appId, issueId, job);
     stream.flush();
@@ -39,13 +39,10 @@ describe("suggestionStream", () => {
     stream.flush();
     stream.flush();
     expect(sent(publish).map(({ line }) => line.text)).toEqual(["tail"]);
-  });
-
-  it("drops a failed publish without throwing", async () => {
     spyOn(natsStream, "publish").mockRejectedValue(new Error("nats down"));
-    const stream = suggestionStream(appId, issueId, job);
-    stream.push("x");
-    stream.flush();
+    const failing = suggestionStream(appId, issueId, job);
+    failing.push("x");
+    failing.flush();
     await Bun.sleep(10);
   });
 });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, mock } from "bun:test";
 import { decodeTraceRequest } from "../protocol/otlp-proto";
 import {
   arrayValue,
@@ -110,44 +110,46 @@ describe("decodeTraceRequest", () => {
     });
   });
 
-  it("decodes nested array and map values and negative integers", () => {
-    const value = kvlistValue(
-      keyValue("list", arrayValue(stringValue("a"), intValue(-2))),
-    );
-    const message = len(1, len(2, len(2, len(9, keyValue("messages", value)))));
-    const [decoded] =
-      decodeTraceRequest(message).resourceSpans?.[0]?.scopeSpans?.[0]?.spans ??
-      [];
-    expect(decoded?.attributes).toEqual([
-      {
-        key: "messages",
-        value: {
-          kvlistValue: {
-            values: [
-              {
-                key: "list",
-                value: {
-                  arrayValue: {
-                    values: [{ stringValue: "a" }, { intValue: "-2" }],
+  it("decodes nested array and map values and negative integers, skips fields it does not know, and rejects a truncated message", () => {
+    {
+      const value = kvlistValue(
+        keyValue("list", arrayValue(stringValue("a"), intValue(-2))),
+      );
+      const message = len(1, len(2, len(2, len(9, keyValue("messages", value)))));
+      const [decoded] =
+        decodeTraceRequest(message).resourceSpans?.[0]?.scopeSpans?.[0]?.spans ??
+        [];
+      expect(decoded?.attributes).toEqual([
+        {
+          key: "messages",
+          value: {
+            kvlistValue: {
+              values: [
+                {
+                  key: "list",
+                  value: {
+                    arrayValue: {
+                      values: [{ stringValue: "a" }, { intValue: "-2" }],
+                    },
                   },
                 },
-              },
-            ],
+              ],
+            },
           },
         },
-      },
-    ]);
-  });
-
-  it("skips fields it does not know", () => {
-    const withUnknown = Buffer.concat([num(99, 7), request, len(98, "x")]);
-    expect(
-      decodeTraceRequest(withUnknown).resourceSpans?.[0]?.scopeSpans?.[0]
-        ?.spans?.[0]?.name,
-    ).toBe("chat gpt-4o");
-  });
-
-  it("rejects a truncated message", () => {
-    expect(() => decodeTraceRequest(request.subarray(0, 30))).toThrow();
+      ]);
+    }
+    {
+      mock.clearAllMocks();
+      const withUnknown = Buffer.concat([num(99, 7), request, len(98, "x")]);
+      expect(
+        decodeTraceRequest(withUnknown).resourceSpans?.[0]?.scopeSpans?.[0]
+          ?.spans?.[0]?.name,
+      ).toBe("chat gpt-4o");
+    }
+    {
+      mock.clearAllMocks();
+      expect(() => decodeTraceRequest(request.subarray(0, 30))).toThrow();
+    }
   });
 });

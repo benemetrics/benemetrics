@@ -195,7 +195,7 @@ describe("sourcesFromMap", () => {
     }
   });
 
-  it("skips node_modules, vendor, webpack runtime, ignoreList entries, null content and files over 200 KB", () => {
+  it("skips node_modules, vendor, webpack runtime, ignoreList entries, null content and files over 200 KB, drops a key that appears twice with different content, reads an indexed map's sections, and returns undefined when nothing is left or the text is not a map", () => {
     const big = "x".repeat(200_001);
     expect(
       sourcesFromMap(
@@ -207,27 +207,18 @@ describe("sourcesFromMap", () => {
       ),
     ).toEqual({ "src/ok.ts": "ok" });
     expect(sourcesFromMap(flat(["a.ts"], ["a"], { x_google_ignoreList: [0] }))).toBeUndefined();
-  });
-
-  it("drops a key that appears twice with different content and keeps an identical repeat", () => {
     expect(
       sourcesFromMap(flat(["a.ts", "a.ts", "b.ts", "b.ts"], ["one", "two", "same", "same"])),
     ).toEqual({ "b.ts": "same" });
-  });
-
-  it("reads an indexed map's sections and skips a section whose sources and sourcesContent lengths differ", () => {
     const section = (map: object) => ({ offset: { line: 0, column: 0 }, map });
-    const map = JSON.stringify({
+    const indexed = JSON.stringify({
       version: 3,
       sections: [
         section({ version: 3, sources: ["bad1.ts", "bad2.ts"], sourcesContent: [], names: [], mappings: "AAAA" }),
         section({ version: 3, sources: ["good.ts"], sourcesContent: ["G"], names: [], mappings: "AAAA" }),
       ],
     });
-    expect(sourcesFromMap(map)).toEqual({ "good.ts": "G" });
-  });
-
-  it("returns undefined when nothing is left or the text is not a map", () => {
+    expect(sourcesFromMap(indexed)).toEqual({ "good.ts": "G" });
     expect(sourcesFromMap(flat(["a.ts"], [null]))).toBeUndefined();
     expect(sourcesFromMap("not json")).toBeUndefined();
     expect(sourcesFromMap(JSON.stringify({ version: 3, sources: ["a.ts"], mappings: "AAAA" }))).toBeUndefined();
@@ -634,13 +625,14 @@ describe("loadSources", () => {
   const appId = "0190f5a0-0000-7000-8000-0000000000a1";
   const own = (checksum: string) => `sourcemaps/${appId}/${checksum}.sources`;
 
-  it("merges blobs and skips one missing from the store", async () => {
+  it("merges blobs, skipping one missing from the store and one named in two blobs with different content, and reads only the app's own prefix, ignoring anything that is not a checksum", async () => {
     bodies.set(own(a), JSON.stringify({ "a.ts": "A" }));
     bodies.set(own(b), JSON.stringify({ "b.ts": "B" }));
     expect({ ...(await loadSources(appId, [a, b, c, a])) }).toEqual({ "a.ts": "A", "b.ts": "B" });
-  });
-
-  it("reads only the app's own prefix and ignores anything that is not a checksum", async () => {
+    bodies.set(own(a), JSON.stringify({ "same.ts": "S", "clash.ts": "one", "a.ts": "A" }));
+    bodies.set(own(b), JSON.stringify({ "same.ts": "S", "clash.ts": "two", "b.ts": "B" }));
+    expect({ ...(await loadSources(appId, [a, b])) }).toEqual({ "same.ts": "S", "a.ts": "A", "b.ts": "B" });
+    bodies.clear();
     bodies.set(`sourcemaps/other/${a}.sources`, JSON.stringify({ "x.ts": "X" }));
     bodies.set(own(a), JSON.stringify({ "a.ts": "A" }));
     const loaded = await loadSources(appId, [a, "../other/" + a, "not-a-checksum", "A".repeat(64)]);
@@ -648,21 +640,13 @@ describe("loadSources", () => {
     expect(reads.every((read) => read.includes(`sourcemaps/${appId}/`))).toBe(true);
   });
 
-  it("drops a source named in two blobs with different content, and keeps one with the same content", async () => {
-    bodies.set(own(a), JSON.stringify({ "same.ts": "S", "clash.ts": "one", "a.ts": "A" }));
-    bodies.set(own(b), JSON.stringify({ "same.ts": "S", "clash.ts": "two", "b.ts": "B" }));
-    expect({ ...(await loadSources(appId, [a, b])) }).toEqual({ "same.ts": "S", "a.ts": "A", "b.ts": "B" });
-  });
-
-  it("skips an object larger than the remaining budget before buffering it", async () => {
+  it("skips an object larger than the remaining budget before buffering it, and never reads more than 25 MB in total", async () => {
     bodies.set(own(a), JSON.stringify({ "a.ts": "A" }));
     bodies.set(own(b), JSON.stringify({ "b.ts": "B" }));
     sizes.set(own(a), 26 * 2 ** 20);
     expect({ ...(await loadSources(appId, [a, b])) }).toEqual({ "b.ts": "B" });
     expect(reads).not.toContain(`text ${own(a)}`);
-  });
-
-  it("never reads more than 25 MB in total", async () => {
+    sizes.clear();
     for (const checksum of [a, b, c]) bodies.set(own(checksum), JSON.stringify({ [`${checksum[0]}.ts`]: "x" }));
     sizes.set(own(a), 20 * 2 ** 20);
     sizes.set(own(b), 20 * 2 ** 20);

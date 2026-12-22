@@ -37,7 +37,7 @@ describe("Jira requests", () => {
     expect(calls[0]?.url).toBe("https://acme.atlassian.net/rest/api/3/project/search?maxResults=100&startAt=0");
   });
 
-  it("walks every page of projects", async () => {
+  it("walks every page of projects, and stops after 10", async () => {
     const urls: string[] = [];
     const pages = [
       { values: [{ id: "1", key: "A", name: "A" }], isLast: false, startAt: 0, maxResults: 50 },
@@ -50,9 +50,7 @@ describe("Jira requests", () => {
 
     expect((await listJiraProjects(access)).map(({ key }) => key)).toEqual(["A", "B"]);
     expect(urls[1]).toContain("startAt=50");
-  });
 
-  it("stops after 10 pages of projects", async () => {
     let asked = 0;
     globalThis.fetch = (async () => {
       asked++;
@@ -82,7 +80,7 @@ describe("Jira requests", () => {
 });
 
 describe("findJiraTicket", () => {
-  it("searches the description for the issue id as a phrase", async () => {
+  it("searches the description for the issue id as a phrase, escaping quotes and backslashes, and returns the ticket key and its browse url, or null", async () => {
     const calls = answer({ issues: [{ key: "OPS-12" }] });
 
     await findJiraTicket(access, issueId);
@@ -92,17 +90,11 @@ describe("findJiraTicket", () => {
     expect(url.searchParams.get("jql")).toBe(`description ~ "\\"${issueId}\\""`);
     expect(url.searchParams.get("maxResults")).toBe("1");
     expect(url.searchParams.get("fields")).toBe("key");
-  });
 
-  it("escapes quotes and backslashes in the id", async () => {
-    const calls = answer({ issues: [] });
-
+    const escaped = answer({ issues: [] });
     await findJiraTicket(access, 'a"b\\c');
+    expect(new URL(escaped[0]!.url).searchParams.get("jql")).toBe('description ~ "\\"a\\\\\\"b\\\\\\\\c\\""');
 
-    expect(new URL(calls[0]!.url).searchParams.get("jql")).toBe('description ~ "\\"a\\\\\\"b\\\\\\\\c\\""');
-  });
-
-  it("returns the ticket key and its browse url, or null", async () => {
     answer({ issues: [{ key: "OPS-12" }] });
     expect(await findJiraTicket(access, issueId)).toEqual({
       identifier: "OPS-12",

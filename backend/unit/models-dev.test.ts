@@ -174,30 +174,21 @@ describe("models.dev catalog", () => {
       return modelsDev().prices();
     };
 
-    it("prices a model by its provider and its exact name, per million tokens", async () => {
+    it("prices a model by its provider and its exact name, per million tokens, a dated or latest variant by the longest listed name, and keeps each provider's own price, whichever name it goes by", async () => {
       const price = await priceOf();
       expect(price("openai", "gpt-4o")).toEqual({ inputPerMTok: 2.5, outputPerMTok: 10 });
       expect(price("OpenAI", "gpt-4o")).toEqual({ inputPerMTok: 2.5, outputPerMTok: 10 });
-    });
 
-    it("prices a dated or latest variant by the longest listed name, never another variant", async () => {
-      const price = await priceOf();
       expect(price("openai", "gpt-4o-mini-2099-01-01")).toEqual(price("openai", "gpt-4o-mini"));
       expect(price("openai", "gpt-4o-2099-01-01")).toEqual(price("openai", "gpt-4o"));
       expect(price("openai", "gpt-4o-latest")).toEqual(price("openai", "gpt-4o"));
       expect(price("openai", "gpt-4o-audio-preview-x")).toBeUndefined();
-    });
 
-    it("keeps each provider's own price for the same model name", async () => {
-      const price = await priceOf();
       expect(price("anthropic", "claude-sonnet-4-6")).toBeDefined();
       expect(price("openai", "claude-sonnet-4-6")).toBeUndefined();
       expect(price("azure", "gpt-4o")).toEqual({ inputPerMTok: 2.75, outputPerMTok: 11 });
       expect(price("openrouter", "openai/gpt-4o")).toBeDefined();
-    });
 
-    it("reads the OpenTelemetry names of the first-party providers and the clouds", async () => {
-      const price = await priceOf();
       expect(price("gcp.gemini", "gemini-2.5-flash")).toBeDefined();
       expect(price("gemini", "gemini-2.5-flash")).toEqual(price("gcp.gemini", "gemini-2.5-flash"));
       expect(price("xai", "grok-4.3")).toEqual(price("x_ai", "grok-4.3"));

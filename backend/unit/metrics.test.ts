@@ -110,7 +110,7 @@ describe("metric breakdown route", () => {
 });
 
 describe("metric stats route", () => {
-  it("reads one metric's stats, or one of its dimensions", async () => {
+  it("reads one metric's stats, or one of its dimensions, and answers the stats the read finds", async () => {
     reach();
     const stats = spyOn(metricsDAO, "stats").mockResolvedValue(undefined);
     const response = await read(`stats?metric=lcp&from=${from}&to=${at(HOUR)}`);
@@ -129,6 +129,20 @@ describe("metric stats route", () => {
     expect(stats.mock.calls[1]![0]).toMatchObject({
       metric: "jobs",
       dimension: 'queue="a"',
+    });
+    const found = {
+      count: 4,
+      mean: 4.5,
+      p50: 4,
+      p75: 5,
+      p95: 6,
+      p99: 6,
+      latest: 6,
+      increase: 0,
+    };
+    stats.mockResolvedValue(found);
+    expect(await (await read("stats?metric=queue_depth")).json()).toEqual({
+      data: found,
     });
   });
 
@@ -153,25 +167,7 @@ describe("metric stats route", () => {
     ).toBe(400);
   });
 
-  it("answers the stats the read finds", async () => {
-    reach();
-    const found = {
-      count: 4,
-      mean: 4.5,
-      p50: 4,
-      p75: 5,
-      p95: 6,
-      p99: 6,
-      latest: 6,
-      increase: 0,
-    };
-    spyOn(metricsDAO, "stats").mockResolvedValue(found);
-    expect(await (await read("stats?metric=queue_depth")).json()).toEqual({
-      data: found,
-    });
-  });
-
-  it("rejects no metric, a long metric or dimension, an inverted range and a window over 7 days (400)", async () => {
+  it("rejects no metric, a long metric or dimension, an inverted range and a window over 7 days (400), and reads a window of up to 7 days", async () => {
     reach();
     const stats = spyOn(metricsDAO, "stats");
     for (const query of [
@@ -184,11 +180,7 @@ describe("metric stats route", () => {
     ])
       expect((await read(`stats?${query}`)).status).toBe(400);
     expect(stats).not.toHaveBeenCalled();
-  });
-
-  it("reads a window of up to 7 days", async () => {
-    reach();
-    const stats = spyOn(metricsDAO, "stats").mockResolvedValue(undefined);
+    stats.mockResolvedValue(undefined);
     const response = await read(`stats?metric=x&from=${from}&to=${at(7 * 24 * HOUR)}`);
     expect(response.status).toBe(200);
     expect(stats).toHaveBeenCalledTimes(1);

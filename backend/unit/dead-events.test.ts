@@ -54,71 +54,75 @@ function streams(seqs: number[], kept: number[]) {
 }
 
 describe("dead event list", () => {
-  it("lists the events advisories newest first with a preview of the original, and marks one that is gone", async () => {
-    admin();
-    const { getBatch } = streams([6, 7, 8], [7]);
+  it("lists the events advisories newest first with a preview of the original, marking one that is gone, and answers an empty page for an empty DLQ", async () => {
+    {
+      admin();
+      const { getBatch } = streams([6, 7, 8], [7]);
 
-    const response = await call("GET", "/api/dead-events?limit=3&cursor=9");
+      const response = await call("GET", "/api/dead-events?limit=3&cursor=9");
 
-    expect(getBatch).toHaveBeenCalledWith(STREAMS.DLQ, {
-      seq: 1,
-      batch: 100,
-      next_by_subj: MAX_DELIVERIES.events,
-    });
-    expect(await response.json()).toEqual([
-      {
-        seq: 8,
-        subject: null,
-        preview: null,
-        attempts: 100,
-        error: "original event unavailable",
-        failedAt: "2026-12-09T10:00:00.000Z",
-      },
-      {
-        seq: 7,
-        subject,
-        preview: data.slice(0, 500),
-        attempts: 100,
-        error: "max deliveries exceeded",
-        failedAt: "2026-12-09T10:00:00.000Z",
-      },
-      expect.objectContaining({ seq: 6 }),
-    ]);
-  });
-
-  it("answers an empty page for an empty DLQ", async () => {
-    admin();
-    streams([], []);
-    expect(await (await call("GET", "/api/dead-events")).json()).toEqual([]);
+      expect(getBatch).toHaveBeenCalledWith(STREAMS.DLQ, {
+        seq: 1,
+        batch: 100,
+        next_by_subj: MAX_DELIVERIES.events,
+      });
+      expect(await response.json()).toEqual([
+        {
+          seq: 8,
+          subject: null,
+          preview: null,
+          attempts: 100,
+          error: "original event unavailable",
+          failedAt: "2026-12-09T10:00:00.000Z",
+        },
+        {
+          seq: 7,
+          subject,
+          preview: data.slice(0, 500),
+          attempts: 100,
+          error: "max deliveries exceeded",
+          failedAt: "2026-12-09T10:00:00.000Z",
+        },
+        expect.objectContaining({ seq: 6 }),
+      ]);
+    }
+    {
+      mock.clearAllMocks();
+      admin();
+      streams([], []);
+      expect(await (await call("GET", "/api/dead-events")).json()).toEqual([]);
+    }
   });
 });
 
 describe("dead event entry", () => {
-  it("dismisses an entry with its original, and answers 200 for one already gone", async () => {
-    admin();
-    const { deleted } = streams([4, 5], [4]);
-    for (const seq of [4, 5, 99])
-      expect((await call("DELETE", `/api/dead-events/${seq}`)).status).toBe(200);
-    expect(deleted).toEqual([
-      [STREAMS.CONSUMERS, 104],
-      [STREAMS.DLQ, 4],
-      [STREAMS.DLQ, 5],
-    ]);
-  });
+  it("dismisses an entry with its original, answering 200 for one already gone, and resends the original to its subject, 404 when either is gone", async () => {
+    {
+      admin();
+      const { deleted } = streams([4, 5], [4]);
+      for (const seq of [4, 5, 99])
+        expect((await call("DELETE", `/api/dead-events/${seq}`)).status).toBe(200);
+      expect(deleted).toEqual([
+        [STREAMS.CONSUMERS, 104],
+        [STREAMS.DLQ, 4],
+        [STREAMS.DLQ, 5],
+      ]);
+    }
+    {
+      mock.clearAllMocks();
+      admin();
+      const { deleted } = streams([4, 5], [4]);
+      const publish = spyOn(natsStream, "publish").mockResolvedValue(undefined as never);
 
-  it("resends the original to its subject and drops both, or 404s when either is gone", async () => {
-    admin();
-    const { deleted } = streams([4, 5], [4]);
-    const publish = spyOn(natsStream, "publish").mockResolvedValue(undefined as never);
-
-    expect((await call("POST", "/api/dead-events/4/resend")).status).toBe(200);
-    expect(publish).toHaveBeenCalledWith(subject, new TextEncoder().encode(data));
-    expect(deleted).toEqual([
-      [STREAMS.CONSUMERS, 104],
-      [STREAMS.DLQ, 4],
-    ]);
-    for (const seq of [5, 99])
-      expect((await call("POST", `/api/dead-events/${seq}/resend`)).status).toBe(404);
+      expect((await call("POST", "/api/dead-events/4/resend")).status).toBe(200);
+      expect(publish).toHaveBeenCalledWith(subject, new TextEncoder().encode(data));
+      expect(deleted).toEqual([
+        [STREAMS.CONSUMERS, 104],
+        [STREAMS.DLQ, 4],
+      ]);
+      for (const seq of [5, 99])
+        expect((await call("POST", `/api/dead-events/${seq}/resend`)).status).toBe(404);
+    }
   });
 
   it("rejects a sequence, cursor or limit out of range (400)", async () => {

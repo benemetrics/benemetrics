@@ -1,5 +1,5 @@
 import * as Sentry from "@sentry/bun";
-import { afterEach, expect, it } from "bun:test";
+import { afterEach, expect, it, mock } from "bun:test";
 import { join } from "node:path";
 import { startCaptureListener, type CaptureListener } from "../../e2e/capture-listener";
 import { createObservability } from "../observability";
@@ -27,11 +27,21 @@ it("runs the callback and sends nothing when disabled", async () => {
   expect(() => obs.annotate({ a: 1 })).not.toThrow();
 });
 
-it("creates no transaction for a span outside a request", async () => {
-  const { listener, obs } = enabled();
-  await obs.span({ name: "q", op: "db" }, async () => 1);
-  await obs.flush();
-  expect(listener.transactions()).toEqual([]);
+it("creates no transaction for a span outside a request, and ignores an annotation outside a request or when disabled", async () => {
+  {
+    const { listener, obs } = enabled();
+    await obs.span({ name: "q", op: "db" }, async () => 1);
+    await obs.flush();
+    expect(listener.transactions()).toEqual([]);
+  }
+  {
+    mock.clearAllMocks();
+    const { listener, obs } = enabled();
+    obs.annotate({ "cache.hit": true });
+    createObservability(undefined).annotate({ "cache.hit": true });
+    await obs.flush();
+    expect(listener.transactions()).toEqual([]);
+  }
 });
 
 it("nests child spans under one transaction with their ops", async () => {
@@ -59,14 +69,6 @@ it("annotates the innermost active span", async () => {
   });
   await obs.flush();
   expect(listener.transactions()[0]?.spans[0]?.data["cache.hit"]).toBe(true);
-});
-
-it("ignores an annotation outside a request or when disabled", async () => {
-  const { listener, obs } = enabled();
-  obs.annotate({ "cache.hit": true });
-  createObservability(undefined).annotate({ "cache.hit": true });
-  await obs.flush();
-  expect(listener.transactions()).toEqual([]);
 });
 
 it("renames the request transaction by pattern", async () => {
@@ -162,14 +164,16 @@ async function crash(body: string) {
   return { code: await child.exited, listener };
 }
 
-it("reports an uncaught exception and still exits non-zero", async () => {
-  const { code, listener } = await crash(`setTimeout(() => { throw new Error("uncaught-boom") }, 10);`);
-  expect(code).not.toBe(0);
-  expect(listener.errors().map((error) => error.message)).toContain("uncaught-boom");
-});
-
-it("reports an unhandled rejection and still exits non-zero", async () => {
-  const { code, listener } = await crash(`Promise.reject(new Error("rejected-boom")); await Bun.sleep(200);`);
-  expect(code).not.toBe(0);
-  expect(listener.errors().map((error) => error.message)).toContain("rejected-boom");
+it("reports an uncaught exception and an unhandled rejection, and still exits non-zero", async () => {
+  {
+    const { code, listener } = await crash(`setTimeout(() => { throw new Error("uncaught-boom") }, 10);`);
+    expect(code).not.toBe(0);
+    expect(listener.errors().map((error) => error.message)).toContain("uncaught-boom");
+  }
+  {
+    mock.clearAllMocks();
+    const { code, listener } = await crash(`Promise.reject(new Error("rejected-boom")); await Bun.sleep(200);`);
+    expect(code).not.toBe(0);
+    expect(listener.errors().map((error) => error.message)).toContain("rejected-boom");
+  }
 });

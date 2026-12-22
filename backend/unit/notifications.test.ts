@@ -75,149 +75,155 @@ function streams(
 }
 
 describe("notification DLQ list", () => {
-  it("pages below the cursor, newest first, and marks an original that is gone", async () => {
-    admin();
-    const { getBatch } = streams([6, 7, 8, 9, 10], [7]);
+  it("pages below the cursor, newest first, marking an original that is gone, showing the raw message of one that could not be parsed, and starting from the newest without a cursor", async () => {
+    {
+      admin();
+      const { getBatch } = streams([6, 7, 8, 9, 10], [7]);
 
-    const response = await call(
-      "GET",
-      "/api/notifications/dlq?limit=3&cursor=9",
-    );
+      const response = await call(
+        "GET",
+        "/api/notifications/dlq?limit=3&cursor=9",
+      );
 
-    expect(getBatch).toHaveBeenCalledWith(STREAMS.DLQ, {
-      seq: 1,
-      batch: 100,
-      next_by_subj: MAX_DELIVERIES.notifications,
-    });
-    expect(await response.json()).toEqual([
-      {
-        seq: 8,
-        notification: null,
-        channel: null,
-        attempts: 5,
-        preview: null,
-        error: "original delivery unavailable",
-        failedAt: "2026-12-09T10:00:00.000Z",
-      },
-      {
-        seq: 7,
-        ...delivery,
-        preview: null,
-        attempts: 5,
-        error: "max deliveries exceeded",
-        failedAt: "2026-12-09T10:00:00.000Z",
-      },
-      expect.objectContaining({ seq: 6 }),
-    ]);
+      expect(getBatch).toHaveBeenCalledWith(STREAMS.DLQ, {
+        seq: 1,
+        batch: 100,
+        next_by_subj: MAX_DELIVERIES.notifications,
+      });
+      expect(await response.json()).toEqual([
+        {
+          seq: 8,
+          notification: null,
+          channel: null,
+          attempts: 5,
+          preview: null,
+          error: "original delivery unavailable",
+          failedAt: "2026-12-09T10:00:00.000Z",
+        },
+        {
+          seq: 7,
+          ...delivery,
+          preview: null,
+          attempts: 5,
+          error: "max deliveries exceeded",
+          failedAt: "2026-12-09T10:00:00.000Z",
+        },
+        expect.objectContaining({ seq: 6 }),
+      ]);
+    }
+    {
+      mock.clearAllMocks();
+      admin();
+      streams([7], [7], [], { 7: `{"title":${"x".repeat(600)}` });
+
+      const response = await call("GET", "/api/notifications/dlq");
+
+      expect(await response.json()).toEqual([
+        {
+          seq: 7,
+          notification: null,
+          channel: null,
+          attempts: 5,
+          preview: `{"title":${"x".repeat(600)}`.slice(0, 500),
+          error: "unparsable delivery",
+          failedAt: "2026-12-09T10:00:00.000Z",
+        },
+      ]);
+    }
+    {
+      mock.clearAllMocks();
+      admin();
+      const { getBatch } = streams([1, 2, 3], []);
+      await call("GET", "/api/notifications/dlq");
+      expect(getBatch).toHaveBeenCalledWith(STREAMS.DLQ, {
+        seq: 1,
+        batch: 100,
+        next_by_subj: MAX_DELIVERIES.notifications,
+      });
+    }
   });
 
-  it("shows the raw message of an original that could not be parsed", async () => {
-    admin();
-    streams([7], [7], [], { 7: `{"title":${"x".repeat(600)}` });
+  it("answers an empty page when no advisory of the consumer is stored or the DLQ is missing or empty, and lists only the notification advisories, scanning back past other entries", async () => {
+    {
+      admin();
+      const { getBatch } = streams([], [], [3, 4]);
+      getBatch.mockRejectedValue(
+        Object.assign(new JetStreamError("message not found"), { code: 404 }),
+      );
 
-    const response = await call("GET", "/api/notifications/dlq");
+      expect(await (await call("GET", "/api/notifications/dlq")).json()).toEqual([]);
+    }
+    {
+      mock.clearAllMocks();
+      admin();
+      const { getBatch } = streams([1, 250], [], [2, 120, 249]);
 
-    expect(await response.json()).toEqual([
-      {
-        seq: 7,
-        notification: null,
-        channel: null,
-        attempts: 5,
-        preview: `{"title":${"x".repeat(600)}`.slice(0, 500),
-        error: "unparsable delivery",
-        failedAt: "2026-12-09T10:00:00.000Z",
-      },
-    ]);
-  });
+      const entries = (await (
+        await call("GET", "/api/notifications/dlq?limit=2")
+      ).json()) as { seq: number }[];
 
-  it("starts from the newest entry without a cursor", async () => {
-    admin();
-    const { getBatch } = streams([1, 2, 3], []);
-    await call("GET", "/api/notifications/dlq");
-    expect(getBatch).toHaveBeenCalledWith(STREAMS.DLQ, {
-      seq: 1,
-      batch: 100,
-      next_by_subj: MAX_DELIVERIES.notifications,
-    });
-  });
-
-  it("answers an empty page when no advisory of the consumer is stored (a window with none is a 404)", async () => {
-    admin();
-    const { getBatch } = streams([], [], [3, 4]);
-    getBatch.mockRejectedValue(
-      Object.assign(new JetStreamError("message not found"), { code: 404 }),
-    );
-
-    expect(await (await call("GET", "/api/notifications/dlq")).json()).toEqual([]);
-  });
-
-  it("lists only the notification advisories, scanning back past stretches of other entries", async () => {
-    admin();
-    const { getBatch } = streams([1, 250], [], [2, 120, 249]);
-
-    const entries = (await (
-      await call("GET", "/api/notifications/dlq?limit=2")
-    ).json()) as { seq: number }[];
-
-    expect(entries.map(({ seq }) => seq)).toEqual([250, 1]);
-    expect(getBatch).toHaveBeenCalledTimes(3);
-  });
-
-  it("answers an empty page for a missing or empty DLQ", async () => {
-    admin();
-    const get = spyOn(natsStream.streams, "get").mockRejectedValue(
-      new Error("stream not found"),
-    );
-    expect(await (await call("GET", "/api/notifications/dlq")).json()).toEqual(
-      [],
-    );
-    get.mockResolvedValue({
-      info: async () => ({ state: { messages: 0, last_seq: 4 } }),
-    } as never);
-    expect(await (await call("GET", "/api/notifications/dlq")).json()).toEqual(
-      [],
-    );
+      expect(entries.map(({ seq }) => seq)).toEqual([250, 1]);
+      expect(getBatch).toHaveBeenCalledTimes(3);
+    }
+    {
+      mock.clearAllMocks();
+      admin();
+      const get = spyOn(natsStream.streams, "get").mockRejectedValue(
+        new Error("stream not found"),
+      );
+      expect(await (await call("GET", "/api/notifications/dlq")).json()).toEqual(
+        [],
+      );
+      get.mockResolvedValue({
+        info: async () => ({ state: { messages: 0, last_seq: 4 } }),
+      } as never);
+      expect(await (await call("GET", "/api/notifications/dlq")).json()).toEqual(
+        [],
+      );
+    }
   });
 });
 
 describe("notification DLQ entry", () => {
-  it("dismisses an entry with its original, and answers 200 for one already gone", async () => {
-    admin();
-    const { deleted } = streams([4, 5], [4]);
+  it("dismisses an entry with its original, answering 200 for one gone, and resends the original and drops both, or 404s when either is gone", async () => {
+    {
+      admin();
+      const { deleted } = streams([4, 5], [4]);
 
-    for (const seq of [4, 5, 99])
-      expect(
-        (await call("DELETE", `/api/notifications/dlq/${seq}`)).status,
-      ).toBe(200);
-    expect(deleted).toEqual([
-      [STREAMS.QUEUE, 104],
-      [STREAMS.DLQ, 4],
-      [STREAMS.DLQ, 5],
-    ]);
-  });
+      for (const seq of [4, 5, 99])
+        expect(
+          (await call("DELETE", `/api/notifications/dlq/${seq}`)).status,
+        ).toBe(200);
+      expect(deleted).toEqual([
+        [STREAMS.QUEUE, 104],
+        [STREAMS.DLQ, 4],
+        [STREAMS.DLQ, 5],
+      ]);
+    }
+    {
+      mock.clearAllMocks();
+      admin();
+      const { deleted } = streams([4, 5], [4]);
+      const publish = spyOn(natsStream, "publish").mockResolvedValue(
+        undefined as never,
+      );
 
-  it("resends the original and drops both, or 404s when either is gone", async () => {
-    admin();
-    const { deleted } = streams([4, 5], [4]);
-    const publish = spyOn(natsStream, "publish").mockResolvedValue(
-      undefined as never,
-    );
-
-    expect((await call("POST", "/api/notifications/dlq/4/resend")).status).toBe(
-      200,
-    );
-    expect(publish).toHaveBeenCalledWith(
-      TOPICS.NOTIFY,
-      new TextEncoder().encode(JSON.stringify(delivery)),
-    );
-    expect(deleted).toEqual([
-      [STREAMS.QUEUE, 104],
-      [STREAMS.DLQ, 4],
-    ]);
-    for (const seq of [5, 99])
-      expect(
-        (await call("POST", `/api/notifications/dlq/${seq}/resend`)).status,
-      ).toBe(404);
+      expect((await call("POST", "/api/notifications/dlq/4/resend")).status).toBe(
+        200,
+      );
+      expect(publish).toHaveBeenCalledWith(
+        TOPICS.NOTIFY,
+        new TextEncoder().encode(JSON.stringify(delivery)),
+      );
+      expect(deleted).toEqual([
+        [STREAMS.QUEUE, 104],
+        [STREAMS.DLQ, 4],
+      ]);
+      for (const seq of [5, 99])
+        expect(
+          (await call("POST", `/api/notifications/dlq/${seq}/resend`)).status,
+        ).toBe(404);
+    }
   });
 
   it("rejects a sequence, cursor or limit out of range (400)", async () => {

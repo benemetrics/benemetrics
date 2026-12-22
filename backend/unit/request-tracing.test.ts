@@ -10,22 +10,24 @@ afterEach(() => listeners.splice(0).forEach((listener) => listener.stop()));
 
 const get = (path: string, method = "GET") => new Request(`http://unit${path}`, { method });
 
-it.each([
-  ["GET", "/api/apps/abc", true],
-  ["GET", "/api/projects", true],
-  ["GET", "/api/events", true],
-  ["POST", "/api/k/envelope/", false],
-  ["POST", "/api/k/envelope", false],
-  ["POST", "/api/k/store/", false],
-  ["POST", "/api/k/otlp/v1/traces", false],
-  ["POST", "/api/k/logs", false],
-  ["POST", "/api/0/organizations/o/chunk-upload/", false],
-  ["POST", "/api/benemetrics/flags/track", false],
-  ["GET", "/livez", false],
-  ["GET", "/assets/main.js", false],
-  ["POST", "/ofrep/v1/evaluate/flags/x", false],
-])("decides whether %s %s is traced", (method, path, traced) => {
-  expect(isTraced(get(path, method))).toBe(traced);
+it("decides which requests are traced: the API, not the public routes, the health check or the assets", () => {
+  for (const [method, path, traced] of [
+    ["GET", "/api/apps/abc", true],
+    ["GET", "/api/projects", true],
+    ["GET", "/api/events", true],
+    ["POST", "/api/k/envelope/", false],
+    ["POST", "/api/k/envelope", false],
+    ["POST", "/api/k/store/", false],
+    ["POST", "/api/k/otlp/v1/traces", false],
+    ["POST", "/api/k/logs", false],
+    ["POST", "/api/0/organizations/o/chunk-upload/", false],
+    ["POST", "/api/benemetrics/flags/track", false],
+    ["GET", "/livez", false],
+    ["GET", "/assets/main.js", false],
+    ["POST", "/ofrep/v1/evaluate/flags/x", false],
+  ] as const) {
+    expect(isTraced(get(path, method))).toBe(traced);
+  }
 });
 
 function traced() {
@@ -70,17 +72,13 @@ it("marks a throwing route's transaction failed", async () => {
   expect(listener.transactions()[0]?.status).not.toBe("ok");
 });
 
-it("creates no transaction for a public route", async () => {
+it("creates no transaction for a public route, and serves requests untouched when disabled", async () => {
   const { listener, obs, app } = traced();
   await app.handle(get("/api/k/envelope/", "POST"));
   await obs.flush();
   expect(listener.transactions()).toEqual([]);
-});
-
-it("serves requests untouched when disabled", async () => {
-  const app = new Elysia().use(requestTracing(createObservability(undefined))).get("/api/apps/:id", ({ params }) => params.id);
-  const response = await app.handle(get("/api/apps/abc"));
-  expect(await response.text()).toBe("abc");
+  const disabled = new Elysia().use(requestTracing(createObservability(undefined))).get("/api/apps/:id", ({ params }) => params.id);
+  expect(await (await disabled.handle(get("/api/apps/abc"))).text()).toBe("abc");
 });
 
 const server = new Elysia()
@@ -90,17 +88,13 @@ const server = new Elysia()
   })
   .get("/validated", () => "ok", { query: t.Object({ a: t.String() }) });
 
-it("reports a 500 once", async () => {
+it("reports a 500 once, and neither a 400 nor a 404", async () => {
   const report = spyOn(observability, "report");
   expect((await server.handle(get("/boom"))).status).toBe(500);
   expect(report).toHaveBeenCalledTimes(1);
-});
-
-it("reports neither a 400 nor a 404", async () => {
-  const report = spyOn(observability, "report");
   expect((await server.handle(get("/validated"))).status).toBe(400);
   expect((await server.handle(get("/missing"))).status).toBe(404);
-  expect(report).not.toHaveBeenCalled();
+  expect(report).toHaveBeenCalledTimes(1);
 });
 
 it("keeps concurrent requests apart: each is named by its own route and holds its own spans", async () => {

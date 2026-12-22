@@ -2,8 +2,9 @@
 
 **Know when your software breaks, and why.** Benemetrics is a self-hosted
 alternative to Sentry. It collects the errors, slowdowns and user sessions of
-your apps in one place, alerts your team, and lets you roll out features
-safely, all on servers you control.
+your apps in one place, watches what your AI agents and LLM calls cost and how
+well they answer, alerts your team, and lets you roll out features safely, all
+on servers you control.
 
 It speaks the Sentry protocol, so if you already use a Sentry SDK you only
 change one line: the address it reports to.
@@ -51,6 +52,24 @@ that you read next to their errors.
 
 Every version your apps report appears on a Releases tab, with its crash-free
 sessions and the issues it introduced or brought back.
+
+### AI and LLM observability
+
+An app of the **AI** kind receives OpenTelemetry traces (OTLP over HTTP or
+gRPC) that follow the GenAI conventions. Each model call, tool call and agent
+step is stored with its model, tokens, latency, cost and error, priced from the
+public [models.dev](https://models.dev) catalog. You get cost and token charts,
+a list of calls, a trace page that shows every step of an agent run, and a
+Releases tab that compares calls, cost, errors, latency and scores per
+version. Failed calls become issues.
+
+People, your code or a judge model can score a call, and anyone with write
+access can rate it with a thumb and a comment from the trace page. Feature
+flags show how each variant performs on cost, latency and scores.
+
+Prompts are never stored with the trace by default. An administrator picks
+what is kept: nothing, content with the patterns you list redacted, or
+everything. More in [LLM observability](docs/features/llm-observability.md).
 
 ### Alerts
 
@@ -118,7 +137,7 @@ to the internet.
 ## Start collecting data
 
 1. Sign in as an administrator and create a **project**, then an **app** in it
-   (a website, a backend service or a mobile app).
+   (a website, a backend service, a mobile app or an AI agent).
 2. Copy the app's **DSN**, the address it reports to.
 3. Put it in your Sentry SDK:
 
@@ -131,6 +150,11 @@ Errors, performance data and replays start appearing in the app.
 For a website, also list the sites it runs on under **Allowed origins** in the
 app's settings. Browsers are only accepted from those addresses, and a new app
 allows none. More in [Apps](docs/features/apps.md).
+
+For an AI app, point your OpenTelemetry exporter at the server instead and send
+the app's key; until the first call arrives, the app's **Performance** tab prints
+the exact settings. More in
+[LLM observability](docs/features/llm-observability.md).
 
 ## Run it for real
 
@@ -152,6 +176,7 @@ Each feature has a plain description of what it does, and what it does not do:
 [Apps](docs/features/apps.md) ·
 [Projects and access](docs/features/projects.md) ·
 [Releases](docs/features/releases.md) ·
+[LLM observability](docs/features/llm-observability.md) ·
 [Performance metrics](docs/features/performance-metrics.md) ·
 [Feature flags](docs/features/feature-flags.md) ·
 [Deployment](docs/features/deployment.md)

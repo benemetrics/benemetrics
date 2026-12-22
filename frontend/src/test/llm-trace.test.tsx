@@ -13,16 +13,21 @@ const step = (spanId: string, kind: string) => ({
   traceId: "t1", spanId, parentSpanId: "", kind, name: `${kind} step`, model: "gpt-4o", provider: "openai",
   inputTokens: 100, outputTokens: 20, cachedTokens: 0, reasoningTokens: 0, costUsd: 0.01, latencyMs: 900, status: "ok",
   errorType: "", userId: "u1", sessionId: "", release: "", environment: "", feature: "", source: "",
-  finishReason: "stop", flags: {}, startedAt: new Date().toISOString(), scores: kind === "generation" ? scores : [],
+  finishReason: "stop", flags: {}, startedAt: new Date().toISOString(),
   input: kind === "generation" ? JSON.stringify([{ role: "user", content: "hello there" }]) : "",
   output: kind === "generation" ? "general reply" : "",
 });
 const posted: unknown[] = [];
+const scoreRequests: URL[] = [];
 globalThis.fetch = (async (input: Request | string, init?: RequestInit) => {
   const url = new URL(typeof input === "string" ? input : input.url, "http://localhost");
   if (url.pathname.endsWith("/llm/scores") && init?.method === "POST") {
     posted.push(JSON.parse(String(init.body)));
     return new Response(null, { status: 200 });
+  }
+  if (url.pathname.endsWith("/llm/scores")) {
+    scoreRequests.push(url);
+    return Response.json({ data: scores.map((score) => ({ traceId: "t1", spanId: "s1", ...(score as object) })), nextCursor: null });
   }
   return Response.json({ data: Array.from({ length: spans }, (_, i) => step(`s${i + 1}`, i % 2 ? "tool" : "generation")) });
 }) as unknown as typeof fetch;
@@ -30,6 +35,7 @@ globalThis.fetch = (async (input: Request | string, init?: RequestInit) => {
 afterEach(() => {
   cleanup();
   posted.length = 0;
+  scoreRequests.length = 0;
   scores = [];
   spans = 2;
 });
@@ -73,6 +79,15 @@ it("says when a trace has more spans than the 200 it shows, and not otherwise", 
   spans = 200;
   show(true);
   expect(await screen.findByText(/Showing the first 200 spans of this trace/)).toBeTruthy();
+});
+
+it("reads the scores of the trace from their own route, by trace id", async () => {
+  scores = human(1, "clear");
+  show(true);
+  await screen.findByText("Rate this call");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Good answer" }).getAttribute("aria-pressed")).toBe("true"));
+  expect(scoreRequests).toHaveLength(1);
+  expect(scoreRequests[0]!.searchParams.getAll("traceIds").join(",").split(",")).toEqual(["t1"]);
 });
 
 it("shows no rating section to people who cannot write", async () => {

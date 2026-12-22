@@ -36,16 +36,13 @@ export interface LlmScore {
 export type LlmCallListRow = Omit<
   LlmCallRow,
   "projectId" | "appId" | "input" | "output" | "receivedAt"
-> & { scores: LlmScore[] };
+>;
 
-export type LlmCallDetailRow = Omit<
-  LlmCallRow,
-  "projectId" | "appId" | "receivedAt"
-> & { scores: LlmScore[] };
+export type LlmCallDetailRow = Omit<LlmCallRow, "projectId" | "appId" | "receivedAt">;
 
-export type LlmScoreGroup = "none" | "model" | "feature" | "release" | "day";
+export type LlmScoreRow = LlmScore & { traceId: string; spanId: string };
 
-type ScoreTuple = [string, string, number | null, string, string];
+export type LlmScoreGroup = "none" | "model" | "feature" | "release" | "day" | "arm";
 
 export type LlmUsageGroup =
   | "none"
@@ -130,39 +127,22 @@ export const llmCallsDAO = {
         ? "costUsd DESC, spanId DESC"
         : "startedAt DESC, spanId DESC";
     const rows = await chQuery<
-      Omit<
-        LlmCallListRow,
-        "inputTokens" | "outputTokens" | "cachedTokens" | "reasoningTokens" | "scores"
-      > & {
+      Omit<LlmCallListRow, "inputTokens" | "outputTokens" | "cachedTokens" | "reasoningTokens"> & {
         inputTokens: string | number;
         outputTokens: string | number;
         cachedTokens: string | number;
         reasoningTokens: string | number;
-        scores: ScoreTuple[];
       }
     >(
       raw(
-        `WITH page AS (
-           SELECT traceId, spanId, parentSpanId, kind, name, model, provider,
-                  inputTokens, outputTokens, cachedTokens, reasoningTokens, costUsd, latencyMs,
-                  status, errorType, userId, sessionId, release, environment,
-                  feature, source, finishReason, flags, startedAt
-             FROM ${llmCalls.qualifiedName} FINAL
-             ${filters.sql}
-            ORDER BY ${order}
-            LIMIT {limit:UInt32}
-         )
-         SELECT page.*, scores
-           FROM page
-           LEFT JOIN (
-             SELECT traceId AS scoredTrace, spanId AS scoredSpan,
-                    groupArray(tuple(name, source, value, label, comment)) AS scores
-               FROM ${llmScores.qualifiedName} FINAL
-              WHERE projectId = {projectId:String} AND appId = {appId:String}
-                AND traceId IN (SELECT traceId FROM page)
-              GROUP BY traceId, spanId
-           ) AS scored ON traceId = scoredTrace AND spanId = scoredSpan
-          ORDER BY ${order}`,
+        `SELECT traceId, spanId, parentSpanId, kind, name, model, provider,
+                inputTokens, outputTokens, cachedTokens, reasoningTokens, costUsd, latencyMs,
+                status, errorType, userId, sessionId, release, environment,
+                feature, source, finishReason, flags, startedAt
+           FROM ${llmCalls.qualifiedName} FINAL
+           ${filters.sql}
+          ORDER BY ${order}
+          LIMIT {limit:UInt32}`,
         mergeParams([filters.params, { limit: limit + 1 }]),
       ),
     );
@@ -173,13 +153,6 @@ export const llmCallsDAO = {
       cachedTokens: Number(row.cachedTokens),
       reasoningTokens: Number(row.reasoningTokens),
       startedAt: toIsoTimestamp(row.startedAt),
-      scores: row.scores.map(([name, source, value, label, comment]) => ({
-        name,
-        source,
-        value: value === null ? null : Number(value),
-        label,
-        comment,
-      })),
     }));
   },
 
@@ -324,31 +297,19 @@ export const llmCallsDAO = {
     traceId: string,
   ): Promise<LlmCallDetailRow[]> {
     const rows = await chQuery<
-      Omit<
-        LlmCallDetailRow,
-        "inputTokens" | "outputTokens" | "cachedTokens" | "reasoningTokens" | "scores"
-      > & {
+      Omit<LlmCallDetailRow, "inputTokens" | "outputTokens" | "cachedTokens" | "reasoningTokens"> & {
         inputTokens: string | number;
         outputTokens: string | number;
         cachedTokens: string | number;
         reasoningTokens: string | number;
-        scores: ScoreTuple[];
       }
     >(
       raw(
         `SELECT traceId, spanId, parentSpanId, kind, name, model, provider,
                 inputTokens, outputTokens, cachedTokens, reasoningTokens, costUsd, latencyMs,
                 status, errorType, userId, sessionId, release, environment,
-                feature, source, finishReason, flags, input, output, startedAt, scores
+                feature, source, finishReason, flags, input, output, startedAt
            FROM ${llmCalls.qualifiedName} FINAL
-           LEFT JOIN (
-             SELECT spanId AS scoredSpan,
-                    groupArray(tuple(name, source, value, label, comment)) AS scores
-               FROM ${llmScores.qualifiedName} FINAL
-              WHERE projectId = {projectId:String} AND appId = {appId:String}
-                AND traceId = {traceId:String}
-              GROUP BY spanId
-           ) AS scored ON spanId = scoredSpan
           WHERE projectId = {projectId:String}
             AND appId = {appId:String}
             AND traceId = {traceId:String}
@@ -364,14 +325,45 @@ export const llmCallsDAO = {
       cachedTokens: Number(row.cachedTokens),
       reasoningTokens: Number(row.reasoningTokens),
       startedAt: toIsoTimestamp(row.startedAt),
-      scores: row.scores.map(([name, source, value, label, comment]) => ({
-        name,
-        source,
-        value: value === null ? null : Number(value),
-        label,
-        comment,
-      })),
     }));
+  },
+
+  async scores(options: {
+    projectId: string;
+    appId: string;
+    traceIds: string[];
+    cursor?: { traceId: string; spanId: string; name: string; source: string };
+    limit?: number;
+  }): Promise<LlmScoreRow[]> {
+    const filters = where([
+      raw(`projectId = {projectId:String} AND appId = {appId:String}`, {
+        projectId: options.projectId,
+        appId: options.appId,
+      }),
+      raw(`traceId IN {traceIds:Array(String)}`, { traceIds: options.traceIds }),
+      options.cursor
+        ? raw(
+            `(traceId, spanId, name, source) > ({cursorTrace:String}, {cursorSpan:String}, {cursorName:String}, {cursorSource:String})`,
+            {
+              cursorTrace: options.cursor.traceId,
+              cursorSpan: options.cursor.spanId,
+              cursorName: options.cursor.name,
+              cursorSource: options.cursor.source,
+            },
+          )
+        : undefined,
+    ]);
+    const rows = await chQuery<LlmScoreRow>(
+      raw(
+        `SELECT traceId, spanId, name, source, value, label, comment
+           FROM ${llmScores.qualifiedName} FINAL
+           ${filters.sql}
+          ORDER BY traceId, spanId, name, source
+          LIMIT {limit:UInt32}`,
+        mergeParams([filters.params, { limit: chLimit(options.limit) + 1 }]),
+      ),
+    );
+    return rows.map((row) => ({ ...row, value: row.value === null ? null : Number(row.value) }));
   },
 
   async scoreUsage(options: {
@@ -380,6 +372,7 @@ export const llmCallsDAO = {
     from: string;
     to?: string;
     groupBy: LlmScoreGroup;
+    flag?: string;
     limit?: number;
   }) {
     const limit = options.groupBy === "day" ? 200 : chLimit(options.limit);
@@ -389,6 +382,7 @@ export const llmCallsDAO = {
       feature: "feature",
       release: "release",
       day: "toString(toDate(startedAt, 'UTC'))",
+      arm: "flags[{flag:String}]",
     }[options.groupBy];
     const filters = where([
       raw(`projectId = {projectId:String}`, { projectId: options.projectId }),
@@ -401,6 +395,9 @@ export const llmCallsDAO = {
             to: options.to,
           })
         : undefined,
+      options.flag === undefined
+        ? undefined
+        : raw(`kind = 'generation' AND mapContains(flags, {flag:String})`, { flag: options.flag }),
     ]);
     const rows = await chQuery<{
       key: string;
@@ -429,7 +426,7 @@ export const llmCallsDAO = {
                     )
                ) AS scored
                INNER JOIN (
-                 SELECT traceId, spanId, model, feature, release, startedAt
+                 SELECT traceId, spanId, model, feature, release, flags, startedAt
                    FROM ${llmCalls.qualifiedName} FINAL
                    ${filters.sql}
                ) AS calls ON scoredTrace = traceId AND scoredSpan = spanId
@@ -482,48 +479,20 @@ export const llmCallsDAO = {
       cost: number;
       pricedCalls: string | number;
       p95: number;
-      scores: [string, number | null, string | number][];
     }>(
       raw(
-        `SELECT arm, calls, traces, errors, tokensIn, tokensOut, cost, pricedCalls,
-                p95, scores
-           FROM (
-             SELECT flags[{flag:String}] AS arm,
-                    count() AS calls,
-                    uniqExact(traceId) AS traces,
-                    countIf(status = 'error') AS errors,
-                    sum(inputTokens) AS tokensIn,
-                    sum(outputTokens) AS tokensOut,
-                    sum(costUsd) AS cost,
-                    countIf(costUsd IS NOT NULL) AS pricedCalls,
-                    quantile(0.95)(latencyMs) AS p95
-               FROM ${llmCalls.qualifiedName} FINAL
-               ${filters.sql}
-              GROUP BY arm
-           ) AS armed
-           LEFT JOIN (
-             SELECT scoredArm,
-                    groupArraySorted(100)(tuple(scoreName, scoreMean, scoreCount)) AS scores
-               FROM (
-                 SELECT scoredArm, scoreName,
-                        avg(scoreValue) AS scoreMean,
-                        countIf(scoreValue IS NOT NULL) AS scoreCount
-                   FROM (
-                     SELECT traceId AS scoredTrace, spanId AS scoredSpan,
-                            name AS scoreName, value AS scoreValue
-                       FROM ${llmScores.qualifiedName} FINAL
-                      WHERE projectId = {projectId:String} AND appId = {appId:String}
-                        AND traceId IN (SELECT traceId FROM ${llmCalls.qualifiedName} ${filters.sql})
-                   ) AS scored
-                   INNER JOIN (
-                     SELECT traceId, spanId, flags[{flag:String}] AS scoredArm
-                       FROM ${llmCalls.qualifiedName} FINAL
-                       ${filters.sql}
-                   ) AS calls ON scoredTrace = traceId AND scoredSpan = spanId
-                  GROUP BY scoredArm, scoreName
-               )
-              GROUP BY scoredArm
-           ) AS arm_scores ON arm = scoredArm
+        `SELECT flags[{flag:String}] AS arm,
+                count() AS calls,
+                uniqExact(traceId) AS traces,
+                countIf(status = 'error') AS errors,
+                sum(inputTokens) AS tokensIn,
+                sum(outputTokens) AS tokensOut,
+                sum(costUsd) AS cost,
+                countIf(costUsd IS NOT NULL) AS pricedCalls,
+                quantile(0.95)(latencyMs) AS p95
+           FROM ${llmCalls.qualifiedName} FINAL
+           ${filters.sql}
+          GROUP BY arm
           ORDER BY calls DESC, arm ASC
           LIMIT 100`,
         filters.params,
@@ -538,11 +507,6 @@ export const llmCallsDAO = {
       outputTokens: Number(row.tokensOut),
       costUsd: Number(row.pricedCalls) > 0 ? Number(row.cost) : null,
       p95: Number(row.p95),
-      scores: row.scores.map(([name, mean, count]) => ({
-        name,
-        mean: mean === null ? null : Number(mean),
-        count: Number(count),
-      })),
     }));
   },
 };

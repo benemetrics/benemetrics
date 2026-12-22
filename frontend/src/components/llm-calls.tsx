@@ -4,7 +4,7 @@ import { llmWindows } from "@/lib/llm";
 import { Btn, Pill } from "@/components/ui-kit";
 import { CallRow } from "@/components/llm-call-row";
 import type { AppOutlet } from "@/hooks/use-apps";
-import { useLlmCalls, type LlmFilters } from "@/hooks/use-llm";
+import { useLlmCalls, useLlmScores, type LlmFilters } from "@/hooks/use-llm";
 
 const dimensions = ["model", "userId", "feature", "source", "release", "environment", "status", "reviewed"] as const;
 
@@ -21,6 +21,7 @@ export function LlmCalls() {
     ...Object.fromEntries(dimensions.flatMap((key) => (search.get(key) ? [[key, search.get(key)!]] : []))),
   };
   const calls = useLlmCalls(app.id, filters);
+  const scores = useLlmScores(app.id, calls.data?.map((call) => call.traceId) ?? []);
   const set = (key: string, value: string | null) =>
     setSearch((current) => {
       const next = new URLSearchParams(current);
@@ -85,7 +86,11 @@ export function LlmCalls() {
       ) : (
         <div className="space-y-2">
           {calls.data.map((call) => (
-            <CallRow key={`${call.traceId}-${call.spanId}`} call={call} />
+            <CallRow
+              key={`${call.traceId}-${call.spanId}`}
+              call={call}
+              scores={scores.data?.filter((score) => score.traceId === call.traceId && score.spanId === call.spanId)}
+            />
           ))}
           {calls.moreError && (
             <p role="alert" className="text-sm text-destructive">

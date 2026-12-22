@@ -12,12 +12,17 @@ const call = (spanId: string, name: string) => ({
   traceId: `t-${spanId}`, spanId, parentSpanId: "", kind: "generation", name, model: "gpt-4o", provider: "openai",
   inputTokens: 1000, outputTokens: 200, cachedTokens: 0, reasoningTokens: 0, costUsd: 0.5, latencyMs: 1500,
   status: "ok", errorType: "", userId: "", sessionId: "", release: "2.0.0", environment: "", feature: "",
-  source: "", finishReason: "", flags: {}, startedAt: new Date().toISOString(), scores: [],
+  source: "", finishReason: "", flags: {}, startedAt: new Date().toISOString(),
 });
 const requested: URL[] = [];
 globalThis.fetch = (async (input: Request | string) => {
   const url = new URL(typeof input === "string" ? input : input.url, "http://localhost");
   requested.push(url);
+  if (url.pathname.endsWith("/llm/scores"))
+    return Response.json({
+      data: [{ traceId: "t-s1", spanId: "s1", name: "review", source: "human", value: 1, label: "true", comment: "" }],
+      nextCursor: null,
+    });
   if (url.pathname.endsWith("/llm/calls"))
     return url.searchParams.get("cursor")
       ? Response.json({ data: [call("s3", "chat third")], nextCursor: null })
@@ -59,6 +64,15 @@ it("lists an ai app's calls on its Traces tab, each linking to its details, and 
   expect(await screen.findByText("chat third")).toBeTruthy();
   expect(callRequests().at(-1)!.searchParams.get("cursor")).toBe("next");
   expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+});
+
+it("shows each call's scores, read from the scores route for the traces on the page", async () => {
+  show("ai");
+  const row = (await screen.findByText("chat first")).closest("a")!;
+  await waitFor(() => expect(row.textContent).toContain("human"));
+  expect((await screen.findByText("chat second")).closest("a")!.textContent).not.toContain("human");
+  const scoreRequests = requested.filter(({ pathname }) => pathname.endsWith("/llm/scores"));
+  expect(scoreRequests.at(-1)!.searchParams.getAll("traceIds").join(",").split(",").sort()).toEqual(["t-s1", "t-s2"]);
 });
 
 it("reads the last 24 hours, narrowed by the filters of the address, which can be removed or changed", async () => {

@@ -15,6 +15,10 @@ const serve = (apps: unknown[], arms: unknown[]) => {
         (apps as { platform: string }[]).filter((app) => app.platform === url.searchParams.get("platform")),
       );
     if (url.pathname === "/api/apps/ai1/llm/flags/new-prompt/arms") return Response.json({ data: arms });
+    if (url.pathname === "/api/apps/ai1/llm/scores/usage" && url.searchParams.get("groupBy") === "arm" && url.searchParams.get("flag") === "new-prompt")
+      return Response.json({
+        data: (arms as { arm: string }[]).map(({ arm }) => ({ key: arm, name: "review", scores: 4, numeric: 4, mean: 0.5 })),
+      });
     return Response.json([]);
   }) as typeof fetch;
 };
@@ -28,7 +32,6 @@ const arm = (key: string, errors: number) => ({
   outputTokens: 500,
   costUsd: 0.5,
   p95: 2000,
-  scores: [{ name: "review", mean: 0.5, count: 4 }],
 });
 
 it("shows each arm's LLM results beside a flag, when the project has an ai app", async () => {

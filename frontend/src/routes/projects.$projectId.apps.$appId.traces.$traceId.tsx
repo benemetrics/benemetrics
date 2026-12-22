@@ -8,17 +8,19 @@ import { Messages, ScorePills, Thumbs } from "@/components/llm-scores";
 import { Link, useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
 import type { AppOutlet } from "@/hooks/use-apps";
-import { useLlmTrace, type LlmTraceCall } from "@/hooks/use-llm";
+import { useLlmScores, useLlmTrace, type LlmScore, type LlmTraceCall } from "@/hooks/use-llm";
 
 function Step({
   appId,
   call,
+  scores,
   depth,
   contentOff,
   canWrite,
 }: {
   appId: string;
   call: LlmTraceCall;
+  scores: LlmScore[] | null;
   depth: number;
   contentOff: boolean;
   canWrite: boolean;
@@ -42,9 +44,9 @@ function Step({
           <span>{formatMs(call.latencyMs)}</span>
         </span>
       </div>
-      {(call.errorType || call.finishReason || Object.keys(call.flags).length > 0 || call.scores.length > 0) && (
+      {(call.errorType || call.finishReason || Object.keys(call.flags).length > 0 || (scores?.length ?? 0) > 0) && (
         <div className="mt-2 flex flex-wrap gap-2">
-          <ScorePills scores={call.scores} />
+          <ScorePills scores={scores ?? []} />
           {call.errorType && <Pill tone="destructive">{call.errorType}</Pill>}
           {call.finishReason && (
             <Pill tone={call.finishReason === "length" ? "destructive" : "muted"}>{call.finishReason}</Pill>
@@ -61,10 +63,10 @@ function Step({
       {contentOff && !call.input && !call.output && call.kind !== "agent" && (
         <p className="mt-2 text-xs text-muted-foreground">Content is not stored for this app.</p>
       )}
-      {canWrite && call.kind === "generation" && (
+      {canWrite && call.kind === "generation" && scores && (
         <div className="mt-3 space-y-2 border-t pt-3">
           <h3 className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Rate this call</h3>
-          <Thumbs appId={appId} traceId={call.traceId} spanId={call.spanId} scores={call.scores} />
+          <Thumbs appId={appId} traceId={call.traceId} spanId={call.spanId} scores={scores} />
         </div>
       )}
     </div>
@@ -75,6 +77,7 @@ export default function LlmTracePage() {
   const params = useParams();
   const { app, canWrite } = useOutletContext<AppOutlet>();
   const trace = useLlmTrace(app.id, params.traceId!);
+  const scores = useLlmScores(app.id, [params.traceId!]);
   if (trace.notFound) return <NotFoundPage />;
   if (trace.error)
     return (
@@ -132,6 +135,7 @@ export default function LlmTracePage() {
             appId={app.id}
             canWrite={canWrite}
             call={row}
+            scores={scores.data?.filter((score) => score.spanId === row.spanId) ?? null}
             depth={depth}
             contentOff={app.aiConfig?.contentMode !== "full" && app.aiConfig?.contentMode !== "redacted"}
           />

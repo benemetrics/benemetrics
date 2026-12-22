@@ -58,16 +58,43 @@ describe("LLM scores", () => {
     expect(await spans("score=quality&maxScore=3&reviewed=true")).toEqual([two.spanId]);
     expect(await spans("score=quality&reviewed=false")).toEqual([]);
     expect(await spans("score=other")).toEqual([]);
-    const reviewed = await readApp<{ data: { spanId: string; scores: { name: string; value: number }[] }[] }>(
+    const reviewed = await readApp<{ data: Record<string, unknown>[] }>(
       app,
       `/llm/calls?from=${from}&score=quality&maxScore=3`,
     );
-    expect(reviewed.data).toMatchObject([{ spanId: two.spanId, scores: [{ name: "quality", value: 2 }] }]);
+    expect(reviewed.data).toMatchObject([{ spanId: two.spanId }]);
+    expect(reviewed.data[0]).not.toHaveProperty("scores");
 
+    type Scores = { data: { traceId: string; spanId: string; name: string; value: number }[]; nextCursor: string | null };
+    const ids = [one, two, three].map(({ traceId }) => traceId).join(",");
+    const read = await readApp<Scores>(app, `/llm/scores?traceIds=${ids}`);
+    expect(read.data.map(({ spanId, name, value }) => ({ spanId, name, value })).sort((x, y) => x.value - y.value)).toEqual([
+      { spanId: two.spanId, name: "quality", value: 2 },
+      { spanId: one.spanId, name: "quality", value: 5 },
+    ]);
+    expect(read.nextCursor).toBeNull();
+    const first = await readApp<Scores>(app, `/llm/scores?traceIds=${ids}&limit=1`);
+    expect(first.data).toHaveLength(1);
+    expect(first.nextCursor).not.toBeNull();
+    const second = await readApp<Scores>(app, `/llm/scores?traceIds=${ids}&limit=1&cursor=${first.nextCursor}`);
+    expect(second.data).toHaveLength(1);
+    expect(second.data[0]!.spanId).not.toBe(first.data[0]!.spanId);
+    expect(second.nextCursor).toBeNull();
+    expect(await readApp<Scores>(app, `/llm/scores?traceIds=${three.traceId}`)).toEqual({ data: [], nextCursor: null });
+    const trace = await readApp<{ data: Record<string, unknown>[] }>(app, `/llm/traces/${one.traceId}`);
+    expect(trace.data).toHaveLength(1);
+    expect(trace.data[0]).not.toHaveProperty("scores");
+
+    const armScores = await readApp<{ data: { key: string; name: string; scores: number; mean: number }[] }>(
+      app,
+      `/llm/scores/usage?from=${from}&groupBy=arm&flag=prompt-v`,
+    );
+    expect(armScores.data).toMatchObject([{ key: "a", name: "quality", scores: 2, mean: 3.5 }]);
     const arms = await readApp<{ data: { arm: string; calls: number; traces: number }[] }>(
       app,
       `/llm/flags/prompt-v/arms?from=${from}`,
     );
+    expect(arms.data[0]).not.toHaveProperty("scores");
     expect([...arms.data].sort((x, y) => x.arm.localeCompare(y.arm))).toMatchObject([
       { arm: "a", calls: 2, traces: 2 },
       { arm: "b", calls: 1, traces: 1 },

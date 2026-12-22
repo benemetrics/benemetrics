@@ -24,7 +24,7 @@ export type LlmGroup = "none" | "model" | "user" | "feature" | "source" | "relea
 
 type Calls = ReturnType<typeof client.api.apps>["llm"]["calls"]["get"];
 export type LlmCall = Data<Calls>["data"][number];
-export type LlmScore = LlmCall["scores"][number];
+export type LlmScore = Data<ReturnType<typeof client.api.apps>["llm"]["scores"]["get"]>["data"][number];
 export type ScoreGroup = "none" | "model" | "feature" | "release" | "day";
 export type LlmTraceCall = Data<
   ReturnType<ReturnType<typeof client.api.apps>["llm"]["traces"]>["get"]
@@ -110,11 +110,51 @@ export function useScoreTrends(appId: string, from: string, groupBy: ScoreGroup)
   );
 }
 
+export function useLlmScores(appId: string, traceIds: string[]) {
+  const ids = [...new Set(traceIds)];
+  return useResource(
+    async (signal) => {
+      const rows: LlmScore[] = [];
+      for (let from = 0; from < ids.length; from += 100) {
+        let cursor: string | undefined;
+        do {
+          const page = await call(
+            client.api.apps({ appId }).llm.scores.get({
+              query: { traceIds: ids.slice(from, from + 100), ...(cursor && { cursor }) },
+              ...abortable(signal),
+            }),
+          );
+          rows.push(...page.data);
+          cursor = page.nextCursor ?? undefined;
+        } while (cursor);
+      }
+      return rows;
+    },
+    [appId, ids.join(",")],
+    { fallbackError: "Failed to load the scores.", enabled: ids.length > 0 },
+  );
+}
+
 export function useLlmTrace(appId: string, traceId: string) {
   return useResource(
     async (signal) => (await call(client.api.apps({ appId }).llm.traces({ traceId }).get(abortable(signal)))).data,
     [appId, traceId],
     { fallbackError: "Failed to load the trace." },
+  );
+}
+
+export function useLlmArmScores(appId: string | undefined, flagKey: string, from: string) {
+  return useResource(
+    async (signal) =>
+      (
+        await call(
+          client.api
+            .apps({ appId: appId! })
+            .llm.scores.usage.get({ query: { from, groupBy: "arm", flag: flagKey }, ...abortable(signal) }),
+        )
+      ).data,
+    [appId, flagKey, from],
+    { fallbackError: "Failed to load the LLM scores.", enabled: appId !== undefined },
   );
 }
 

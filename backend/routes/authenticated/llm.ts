@@ -96,6 +96,58 @@ export const llmRoutes = new Elysia<"/llm", AppScoped>({ prefix: "/llm" })
     { body: scoreBody.omit("source").onUndeclaredKey("reject") },
   )
   .get(
+    "/scores",
+    async ({ app, query: { traceIds, cursor, limit } }) => {
+      const after = cursor
+        ? arktype({ traceId: "string", spanId: "string", name: "string", source: "string" })(
+            await Promise.try(() =>
+              JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")),
+            ).catch(() => null),
+          )
+        : undefined;
+      if (after instanceof arktype.errors)
+        return status(400, { error: "Invalid score cursor" });
+      const requested = limit ?? 100;
+      const rows = await llmCallsDAO.scores({
+        projectId: app.projectId,
+        appId: app.id,
+        traceIds: [traceIds].flat(),
+        limit: requested,
+        ...(after && { cursor: after }),
+      });
+      const data = rows.slice(0, requested);
+      const last = data.at(-1);
+      return {
+        data,
+        nextCursor:
+          rows.length > requested && last
+            ? Buffer.from(
+                JSON.stringify({
+                  traceId: last.traceId,
+                  spanId: last.spanId,
+                  name: last.name,
+                  source: last.source,
+                }),
+              ).toString("base64url")
+            : null,
+      };
+    },
+    {
+      query: arktype({
+        traceIds: "string | string[]",
+        "cursor?": "string",
+        "limit?": "string.integer.parse",
+      }).narrow(
+        (query, ctx) =>
+          ([query.traceIds].flat().length <= 100 &&
+            [query.traceIds].flat().every(Boolean) &&
+            (query.limit === undefined ||
+              (query.limit >= 1 && query.limit <= 100))) ||
+          ctx.mustBe("1 to 100 trace ids and a limit between 1 and 100"),
+      ),
+    },
+  )
+  .get(
     "/flags/:flagKey/arms",
     async ({ app, params: { flagKey }, query }) => ({
       data: await llmCallsDAO.arms({
@@ -132,8 +184,13 @@ export const llmRoutes = new Elysia<"/llm", AppScoped>({ prefix: "/llm" })
       query: arktype({
         from: "string.date.iso",
         "to?": "string.date.iso",
-        "groupBy?": "'none' | 'model' | 'feature' | 'release' | 'day'",
-      }),
+        "flag?": "1 <= string <= 200",
+        "groupBy?": "'none' | 'model' | 'feature' | 'release' | 'day' | 'arm'",
+      }).narrow(
+        (query, ctx) =>
+          (query.groupBy === "arm") === (query.flag !== undefined) ||
+          ctx.mustBe("sent with a flag exactly when grouped by arm"),
+      ),
     },
   )
   .get(

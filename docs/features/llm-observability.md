@@ -72,6 +72,10 @@ quickest way to see real data in these pages.
   Patterns are linear-time regular expressions, validated on save (400).
 - `full`: content as sent.
 
+Changing the mode applies to the calls that arrive afterwards. What is already
+stored stays as it was stored: switching to `off` does not erase it, and call
+details keep showing it.
+
 Content is cut at 32,768 characters. For tool calls the content is the
 arguments and the result. A failed call's status message follows the same mode,
 because providers often echo the prompt in it; the `error.type` attribute is
@@ -129,9 +133,7 @@ The table is partitioned by the day of the call, so the retention drops whole
 days and a read of `FINAL` merges one day at a time, and a bloom-filter index on
 the trace id keeps opening a trace from reading the app's history. A call
 that started more than 30 days before it arrived, or a day after, is dropped on
-the way in, so one batch never spans more partitions than ClickHouse accepts. The calls
-list reads its scores for the page it returns, not for the whole window, unless
-it filters on a score.
+the way in, so one batch never spans more partitions than ClickHouse accepts.
 
 ### Hourly rollup
 
@@ -142,7 +144,8 @@ the window is longer than two days and the request neither groups by user nor
 filters on one (the rollup has no user): the totals, the table and the cost
 chart of a 7 or 30 day window read hundreds of rows instead of every call, and
 cost no more as volume grows. Shorter windows, a user, the calls list, the
-costliest calls, scores and flag arms still read the calls.
+costliest calls and flag arms still read the calls; the score reads join them
+to the scores.
 
 A sweep (`backend/llm-rollup.ts`, every minute, one replica at a time through a
 Redis lock) keeps it current: it recomputes every hour of every app that
@@ -183,8 +186,12 @@ not recorded: a call has one `human` score per name, and the last one to arrive
 wins, whoever sent it. The table
   follows the events retention and is purged with its app or project.
 
-Reads show scores beside their calls: `GET /llm/calls` and the trace carry a
-`scores` list per call, and `/llm/calls` filters by `score` (a name),
+A call carries no scores: they are their own collection, `GET /llm/scores`
+(`traceIds`, 1 to 100 trace ids, repeated or comma-separated, and `limit` 1 to
+100 with a `cursor`), which returns `{data, nextCursor}` of `{traceId, spanId,
+name, source, value, label, comment}` ordered by trace, span, name and source.
+The pages read it for the calls they show, in a request of their own after the
+calls. `/llm/calls` filters by `score` (a name),
 `maxScore` (with `score`: a value at or below it) and `reviewed`
 (`true`: has a `human` score; `false`: has none). `sort=cost` returns the costliest priced
 calls of the window instead, most expensive first, with no next page (`limit`
@@ -217,7 +224,8 @@ provider credentials.
 
 `GET /llm/scores/usage` returns, per group and score name, how many scores
 there are, how many carry a number, and their mean. `groupBy` is `none`,
-`model`, `feature`, `release` or `day` (the day the call started). It joins
+`model`, `feature`, `release`, `day` (the day the call started) or `arm` (the
+variant of the `flag` sent with it, required exactly then). It joins
 scores to calls, so a score whose call is outside the window or not stored
 does not count. It returns at most 100 rows, the groups of the most recent call first (a release by its last call, not by its name). The overview page shows it as **Scores by** release, day, model
 or feature.
@@ -256,7 +264,8 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
 | `GET /llm/calls`                   | `{data, nextCursor}`: calls without content, newest first, filterable by model, user, feature, source, release, environment, kind, status and time |
 | `GET /llm/usage`                   | `{data}`: calls, tokens in/out/cached/reasoning, cost, latency and the first and last call (`firstSeen`, `lastSeen`; to the hour when the rollup answers), grouped by `none`, `model`, `user`, `feature`, `source`, `release`, `environment`, `hour` or `day` (time groups answer oldest bucket last, at most 200; `release` answers the 100 releases called most recently, latest call first; the others the 20 with most calls) |
 | `GET /llm/traces/:traceId`         | `{data}`: the first 200 calls of one trace with content; 404 when empty      |
-| `GET /llm/flags/:flagKey/arms`     | `{data}`: per arm calls, traces, errors, tokens, cost, p95, scores            |
+| `GET /llm/flags/:flagKey/arms`     | `{data}`: per arm calls, traces, errors, tokens, cost, p95 (its scores: `/llm/scores/usage?groupBy=arm&flag=`) |
+| `GET /llm/scores`                  | `{data, nextCursor}`: the scores of up to 100 traces, paged                  |
 | `GET /llm/scores/usage`            | `{data}`: `{key, name, scores, numeric, mean}` per group and score name      |
 | `POST /llm/scores`                 | A human score (write access); no body in the answer                          |
 | `POST /api/:id/llm/scores`         | A score from an app, with its key                                            |

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { EditStep } from "@/components/create-forms";
 import { useProjectAiApps } from "@/hooks/use-projects";
-import { useLlmArms } from "@/hooks/use-llm";
+import { useLlmArmScores, useLlmArms } from "@/hooks/use-llm";
 import { compact } from "@/lib/data";
 import { compareArms, formatCost, formatMs } from "@/lib/llm";
 
@@ -25,9 +25,20 @@ export function FlagLlmArms({
   const [from, setFrom] = useState(() => new Date(Date.now() - windows["7d"]).toISOString());
   const app = aiApps.find((candidate) => candidate.id === picked) ?? aiApps[0];
   const arms = useLlmArms(app?.id, flagKey, from);
+  const armScores = useLlmArmScores(app?.id, flagKey, from);
   if (!app) return null;
 
-  const rows = arms.data ? compareArms(arms.data, baseline) : [];
+  const rows = arms.data
+    ? compareArms(
+        arms.data.map((arm) => ({
+          ...arm,
+          scores: (armScores.data ?? [])
+            .filter((score) => score.key === arm.arm)
+            .map(({ name, mean, numeric }) => ({ name, mean, count: numeric })),
+        })),
+        baseline,
+      )
+    : [];
   const scoreNames = [...new Set(rows.flatMap((row) => Object.keys(row.scores)))].sort();
   const select = "rounded-md border bg-background px-2 py-1 text-xs";
 

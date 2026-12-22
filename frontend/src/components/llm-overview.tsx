@@ -9,6 +9,7 @@ import { Link, useParams } from "@/components/app-link";
 import type { AppOutlet } from "@/hooks/use-apps";
 import {
   useLlmCalls,
+  useLlmScores,
   useLlmUsage,
   useScoreTrends,
   type LlmFilters,
@@ -39,6 +40,7 @@ export function LlmOverview() {
   const totals = useLlmUsage(app.id, filters, "none");
   const usage = useLlmUsage(app.id, { from }, groupBy);
   const costly = useLlmCalls(app.id, { ...filters, sort: "cost", limit: 5 });
+  const costlyScores = useLlmScores(app.id, costly.data?.map((call) => call.traceId) ?? []);
   const [trendBy, setTrendBy] = useState<Exclude<ScoreGroup, "none">>("release");
   const trends = useScoreTrends(app.id, from, trendBy);
   const total = totals.data?.[0];
@@ -146,7 +148,11 @@ export function LlmOverview() {
         ) : (
           <div className="space-y-2">
             {costly.data.map((call) => (
-              <CallRow key={`${call.traceId}-${call.spanId}`} call={call} />
+              <CallRow
+                key={`${call.traceId}-${call.spanId}`}
+                call={call}
+                scores={costlyScores.data?.filter((score) => score.traceId === call.traceId && score.spanId === call.spanId)}
+              />
             ))}
           </div>
         )}

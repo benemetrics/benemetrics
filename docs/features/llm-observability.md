@@ -233,7 +233,7 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
 | Route                              | Returns                                                                      |
 | ---------------------------------- | ---------------------------------------------------------------------------- |
 | `GET /llm/calls`                   | `{data, nextCursor}`: calls without content, newest first, filterable by model, user, feature, source, release, environment, kind, status and time |
-| `GET /llm/usage`                   | `{data}`: calls, tokens in/out/cached/reasoning, cost and latency, grouped by `none`, `model`, `user`, `feature`, `source`, `release`, `environment`, `hour` or `day` (time groups answer oldest bucket last, at most 200) |
+| `GET /llm/usage`                   | `{data}`: calls, tokens in/out/cached/reasoning, cost, latency and the first and last call (`firstSeen`, `lastSeen`; to the hour when the rollup answers), grouped by `none`, `model`, `user`, `feature`, `source`, `release`, `environment`, `hour` or `day` (time groups answer oldest bucket last, at most 200; `release` answers the latest call first, the others the most calls first) |
 | `GET /llm/traces/:traceId`         | `{data}`: the first 200 calls of one trace with content; 404 when empty      |
 | `GET /llm/flags/:flagKey/arms`     | `{data}`: per arm calls, traces, errors, tokens, cost, p95, scores            |
 | `GET /llm/scores/usage`            | `{data}`: `{key, name, scores, numeric, mean}` per group and score name      |
@@ -255,8 +255,9 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
   window's calls (24 hours, 7 days by default, or 30), compared on calls, cost,
   cost per call, tokens, error rate, p95 latency and the mean of each score,
   with a link to the release's issues. It reads `GET /llm/usage` and
-  `GET /llm/scores/usage` grouped by `release`, in the order of the most calls
-  first, at most 20 releases; calls without a release are one row shown as `—`.
+  `GET /llm/scores/usage` grouped by `release`: the 20 releases called most
+  recently, newest first, each with the time of its last call; calls without a
+  release are one row shown as `—`.
 - **LLM trace**: the steps of one trace as a tree with tokens, cost, latency,
   flags and errors, and the content when it is stored.
 - **LLM review**: the human labelling queue.

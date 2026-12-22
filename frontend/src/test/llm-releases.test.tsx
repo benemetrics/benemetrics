@@ -8,8 +8,9 @@ const { default: ReleasesPage } = await import("@/routes/projects.$projectId.app
 const { setSessionTokens } = await import("@/lib/api");
 
 const requested: URL[] = [];
-const usage = (key: string, calls: number, costUsd: number | null, errors: number) => ({
-  key, calls, inputTokens: calls * 100, outputTokens: calls * 20, cachedTokens: 0, reasoningTokens: 0,
+const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+const usage = (key: string, calls: number, costUsd: number | null, errors: number, lastSeen = hoursAgo(3)) => ({
+  key, firstSeen: hoursAgo(70), lastSeen, calls, inputTokens: calls * 100, outputTokens: calls * 20, cachedTokens: 0, reasoningTokens: 0,
   costUsd, errors, p50: 800, p95: 2500,
 });
 globalThis.fetch = (async (input: Request | string) => {
@@ -23,7 +24,7 @@ globalThis.fetch = (async (input: Request | string) => {
       ],
     });
   if (url.pathname.endsWith("/llm/usage"))
-    return Response.json({ data: [usage("2.0.0", 40, 0.8, 4), usage("1.0.0", 10, 0.5, 0), usage("", 2, null, 0)] });
+    return Response.json({ data: [usage("2.0.0", 40, 0.8, 4), usage("1.0.0", 10, 0.5, 0, hoursAgo(50)), usage("", 2, null, 0)] });
   return new Response("", { status: 500 });
 }) as unknown as typeof fetch;
 
@@ -59,6 +60,8 @@ it("compares an ai app's releases by their calls: cost, cost per call, errors, l
   expect(row.textContent).toContain("10%");
   expect(row.textContent).toContain("2.5 s");
   expect(row.textContent).toContain("quality 4.25 (8)");
+  expect(row.textContent).toContain("3 hours ago");
+  expect(screen.getByText("1.0.0").closest("tr")!.textContent).toContain("2 days ago");
   expect(screen.getByText("1.0.0").closest("tr")!.textContent).toContain("quality 3.10 (5)");
   expect(screen.getAllByText("—")[0]!.closest("tr")!.textContent).toContain("2");
   expect(requested.map(({ pathname }) => pathname.split("/").slice(-2).join("/")).sort()).toEqual([

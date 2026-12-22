@@ -119,6 +119,44 @@ describe("LLM usage reads", () => {
     expect(query.mock.calls.at(-1)![0].params!.limit).toBe(200);
   });
 
+  it("tells when each group was first and last called, and lists the releases by their latest call, the other groups by their calls", async () => {
+    const row = {
+      key: "2.0.0",
+      calls: 3,
+      tokensIn: 30,
+      tokensOut: 6,
+      tokensCached: 0,
+      tokensReasoning: 0,
+      cost: 0.3,
+      pricedCalls: 3,
+      errors: 0,
+      p50: 1,
+      p95: 2,
+      firstSeen: "2026-12-20 10:00:00.000",
+      lastSeen: "2026-12-22 08:30:00.000",
+    };
+    spyOn(client, "chQuery").mockResolvedValue([row]);
+    const [usage] = await llmCallsDAO.usage({
+      projectId: "p",
+      appId: "a",
+      from: new Date(Date.now() - 7 * 86_400_000).toISOString(),
+      groupBy: "release",
+    });
+    expect(usage).toMatchObject({
+      key: "2.0.0",
+      firstSeen: "2026-12-20T10:00:00.000Z",
+      lastSeen: "2026-12-22T08:30:00.000Z",
+    });
+    for (const window of [7, 1]) {
+      expect(await sqlOf({ groupBy: "release", from: new Date(Date.now() - window * 86_400_000).toISOString() })).toContain(
+        "ORDER BY lastSeen DESC, key ASC",
+      );
+      expect(await sqlOf({ from: new Date(Date.now() - window * 86_400_000).toISOString() })).toContain(
+        "ORDER BY calls DESC, key ASC",
+      );
+    }
+  });
+
   it("reads the rollup for a window of days", async () => {
     const sql = await sqlOf({});
     expect(sql).toContain("benemetrics_llm_hourly` FINAL");

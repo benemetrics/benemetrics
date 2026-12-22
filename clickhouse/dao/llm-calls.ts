@@ -263,9 +263,13 @@ export const llmCallsDAO = {
       errors: string | number;
       p50: number;
       p95: number;
+      firstSeen: string;
+      lastSeen: string;
     }>(
       raw(
         `SELECT ${group} AS key,
+                min(${time}) AS firstSeen,
+                max(${time}) AS lastSeen,
                 ${
                   rolled
                     ? `sum(calls) AS calls,
@@ -293,7 +297,7 @@ export const llmCallsDAO = {
            FROM ${rolled ? llmHourly.qualifiedName : llmCalls.qualifiedName} FINAL
            ${filters.sql}
           GROUP BY key
-          ORDER BY ${options.groupBy === "hour" || options.groupBy === "day" ? "key DESC" : "calls DESC, key ASC"}
+          ORDER BY ${options.groupBy === "hour" || options.groupBy === "day" ? "key DESC" : options.groupBy === "release" ? "lastSeen DESC, key ASC" : "calls DESC, key ASC"}
           LIMIT {limit:UInt32}`,
         mergeParams([filters.params, { limit }]),
       ),
@@ -309,6 +313,8 @@ export const llmCallsDAO = {
       errors: Number(row.errors),
       p50: Number(row.p50),
       p95: Number(row.p95),
+      firstSeen: toIsoTimestamp(row.firstSeen),
+      lastSeen: toIsoTimestamp(row.lastSeen),
     }));
   },
 

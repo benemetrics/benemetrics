@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { compact } from "@/lib/data";
 import { formatCost, formatMs, llmWindows } from "@/lib/llm";
+import { timeAgoReal } from "@/lib/time";
 import { Link, useParams } from "@/components/app-link";
 import type { AppOutlet } from "@/hooks/use-apps";
 import { useLlmUsage, useScoreTrends } from "@/hooks/use-llm";
@@ -47,6 +48,7 @@ export function LlmReleases() {
             <thead className="text-left font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
               <tr>
                 <th className="p-2">Release</th>
+                <th className="p-2">Last call</th>
                 <th className="p-2 text-right">Calls</th>
                 <th className="p-2 text-right">Cost</th>
                 <th className="p-2 text-right">Per call</th>
@@ -61,6 +63,7 @@ export function LlmReleases() {
               {usage.data.map((row) => (
                 <tr key={row.key} className="border-t">
                   <td className="p-2 font-mono">{row.key || "—"}</td>
+                  <td className="p-2 text-muted-foreground">{timeAgoReal(row.lastSeen)}</td>
                   <td className="p-2 text-right">{compact(row.calls)}</td>
                   <td className="p-2 text-right">{formatCost(row.costUsd)}</td>
                   <td className="p-2 text-right">

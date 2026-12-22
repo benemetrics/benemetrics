@@ -174,11 +174,16 @@ caps it); it takes no cursor.
 
 ## Rating
 
-Each model call of a trace page has a "Rate this call" section: a thumbs up or
-down, recorded as the `human` score `review`, and an optional comment. It needs
-write access to the app. The score is eventually consistent (it reaches the
-lists after NATS delivers it). The Traces tab filters the calls by review
-(`reviewed`): not reviewed, to find what still needs a look, or reviewed.
+Each model call of a call details page has a "Rate this call" section: a
+thumbs up and a thumbs down, and a comment. The call's saved rating is lit
+(the `human` score `review`, read with the call) and its saved comment is in
+the input. Clicking a thumb saves the rating with the saved comment; editing
+the comment shows a save icon inside the input (or press Enter), which saves
+the comment with the current rating and nothing else. A comment needs a rating
+first, since a score always has a value. The page needs write access to rate. The score
+is eventually consistent (it reaches the lists after NATS delivers it). The
+Traces tab filters the calls by review (`reviewed`): not reviewed, to find what
+still needs a look, or reviewed.
 
 ## Replay
 

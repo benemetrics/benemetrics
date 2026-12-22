@@ -64,7 +64,7 @@ function Step({
       {canWrite && call.kind === "generation" && (
         <div className="mt-3 space-y-2 border-t pt-3">
           <h3 className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Rate this call</h3>
-          <Thumbs appId={appId} traceId={call.traceId} spanId={call.spanId} />
+          <Thumbs appId={appId} traceId={call.traceId} spanId={call.spanId} scores={call.scores} />
         </div>
       )}
     </div>

@@ -7,11 +7,12 @@ const { createMemoryRouter, Outlet, RouterProvider } = await import("react-route
 const { default: TracePage } = await import("@/routes/projects.$projectId.apps.$appId.traces.$traceId");
 const { setSessionTokens } = await import("@/lib/api");
 
+let scores: unknown[] = [];
 const step = (spanId: string, kind: string) => ({
   traceId: "t1", spanId, parentSpanId: "", kind, name: `${kind} step`, model: "gpt-4o", provider: "openai",
   inputTokens: 100, outputTokens: 20, cachedTokens: 0, reasoningTokens: 0, costUsd: 0.01, latencyMs: 900, status: "ok",
   errorType: "", userId: "u1", sessionId: "", release: "", environment: "", feature: "", source: "",
-  finishReason: "stop", flags: {}, startedAt: new Date().toISOString(), scores: [],
+  finishReason: "stop", flags: {}, startedAt: new Date().toISOString(), scores: kind === "generation" ? scores : [],
   input: kind === "generation" ? JSON.stringify([{ role: "user", content: "hello there" }]) : "",
   output: kind === "generation" ? "general reply" : "",
 });
@@ -28,7 +29,12 @@ globalThis.fetch = (async (input: Request | string, init?: RequestInit) => {
 afterEach(() => {
   cleanup();
   posted.length = 0;
+  scores = [];
 });
+
+const human = (value: number, comment = "") => [
+  { name: "review", source: "human", value, label: value ? "true" : "false", comment },
+];
 
 function show(canWrite: boolean) {
   setSessionTokens({ idToken: `h.${btoa(JSON.stringify({ groups: [] }))}.s` });
@@ -53,9 +59,8 @@ it("opens the details of a call, with a section to rate it on each model call an
   expect(await screen.findByText("generation step")).toBeTruthy();
   expect(screen.getAllByText("Rate this call")).toHaveLength(1);
   expect(screen.getByRole("link", { name: "← Traces" }).getAttribute("href")).toBe("/projects/p/apps/a1/traces");
-  fireEvent.change(screen.getByLabelText("Comment"), { target: { value: "wrong tool" } });
   fireEvent.click(screen.getByLabelText("Bad answer"));
-  await waitFor(() => expect(posted).toEqual([{ traceId: "t1", spanId: "s1", name: "review", value: false, comment: "wrong tool" }]));
+  await waitFor(() => expect(posted).toEqual([{ traceId: "t1", spanId: "s1", name: "review", value: false }]));
 });
 
 it("shows no rating section to people who cannot write", async () => {
@@ -70,4 +75,53 @@ it("shows the input and the output of a call, labelled, and nothing to expand", 
   expect(input.textContent).toContain("Input");
   expect(screen.getByText("general reply").closest("section")!.textContent).toContain("Output");
   expect(document.querySelector("details, summary")).toBeNull();
+});
+
+it("lights the icon of the saved rating, and puts the saved comment in the input", async () => {
+  scores = human(1, "clear and short");
+  show(true);
+  await screen.findByText("generation step");
+  expect(screen.getByLabelText("Good answer").getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByLabelText("Bad answer").getAttribute("aria-pressed")).toBe("false");
+  expect((screen.getByLabelText("Comment") as HTMLInputElement).value).toBe("clear and short");
+  expect(screen.queryByLabelText("Save comment")).toBeNull();
+});
+
+it("lights the other icon when the rating changes, keeping the saved comment and not the one being typed", async () => {
+  scores = human(1, "clear and short");
+  show(true);
+  await screen.findByText("generation step");
+  fireEvent.change(screen.getByLabelText("Comment"), { target: { value: "still typing" } });
+  fireEvent.click(screen.getByLabelText("Bad answer"));
+  await waitFor(() =>
+    expect(posted).toEqual([{ traceId: "t1", spanId: "s1", name: "review", value: false, comment: "clear and short" }]),
+  );
+  expect(screen.getByLabelText("Bad answer").getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByLabelText("Good answer").getAttribute("aria-pressed")).toBe("false");
+  expect((screen.getByLabelText("Comment") as HTMLInputElement).value).toBe("still typing");
+});
+
+it("shows a save icon in the input once the comment is edited, and saves only the comment with the current rating", async () => {
+  scores = human(0);
+  show(true);
+  await screen.findByText("generation step");
+  expect(screen.queryByLabelText("Save comment")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Comment"), { target: { value: "wrong tool" } });
+  fireEvent.click(screen.getByLabelText("Save comment"));
+  await waitFor(() =>
+    expect(posted).toEqual([{ traceId: "t1", spanId: "s1", name: "review", value: false, comment: "wrong tool" }]),
+  );
+  await waitFor(() => expect(screen.queryByLabelText("Save comment")).toBeNull());
+  expect(screen.getByLabelText("Bad answer").getAttribute("aria-pressed")).toBe("true");
+});
+
+it("cannot save a comment before the call has a rating", async () => {
+  show(true);
+  await screen.findByText("generation step");
+  fireEvent.change(screen.getByLabelText("Comment"), { target: { value: "no rating yet" } });
+  const save = screen.getByLabelText("Save comment") as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  expect(save.title).toBe("Rate the call first");
+  fireEvent.click(save);
+  expect(posted).toHaveLength(0);
 });

@@ -1,4 +1,4 @@
-import { ThumbsDown, ThumbsUp } from "lucide-react";
+import { Save, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Btn, Pill } from "@/components/ui-kit";
@@ -24,15 +24,19 @@ export function Thumbs({
   appId,
   traceId,
   spanId,
+  scores,
 }: {
   appId: string;
   traceId: string;
   spanId: string;
+  scores: LlmScore[];
 }) {
-  const [comment, setComment] = useState("");
+  const saved = scores.find((score) => score.name === "review" && score.source === "human");
+  const [rating, setRating] = useState<boolean | null>(saved?.value == null ? null : saved.value > 0);
+  const [savedComment, setSavedComment] = useState(saved?.comment ?? "");
+  const [comment, setComment] = useState(savedComment);
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState<boolean | null>(null);
-  const send = async (value: boolean) => {
+  const send = async (value: boolean, text: string) => {
     setSending(true);
     try {
       await call(
@@ -41,11 +45,11 @@ export function Thumbs({
           spanId,
           name: "review",
           value,
-          ...(comment.trim() && { comment: comment.trim() }),
+          ...(text && { comment: text }),
         }),
       );
-      setSent(value);
-      setComment("");
+      setRating(value);
+      setSavedComment(text);
       toast.success("Review saved");
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not save the review");
@@ -53,23 +57,46 @@ export function Thumbs({
       setSending(false);
     }
   };
+  const rate = (value: boolean, label: string, Icon: typeof ThumbsUp) => (
+    <Btn
+      aria-label={label}
+      aria-pressed={rating === value}
+      disabled={sending}
+      className={rating === value ? "border-primary bg-primary/15 text-primary" : undefined}
+      onClick={() => send(value, savedComment)}
+    >
+      <Icon className="h-3.5 w-3.5" />
+    </Btn>
+  );
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Btn aria-label="Good answer" disabled={sending} onClick={() => send(true)}>
-        <ThumbsUp className="h-3.5 w-3.5" />
-      </Btn>
-      <Btn aria-label="Bad answer" disabled={sending} onClick={() => send(false)}>
-        <ThumbsDown className="h-3.5 w-3.5" />
-      </Btn>
-      <input
-        aria-label="Comment"
-        placeholder="comment (optional)"
-        className="min-w-0 flex-1 rounded-md border bg-background px-2.5 py-1.5 text-xs"
-        maxLength={2000}
-        value={comment}
-        onChange={(event) => setComment(event.target.value)}
-      />
-      {sent !== null && <Pill tone="primary">saved: {sent ? "good" : "bad"}</Pill>}
+      {rate(true, "Good answer", ThumbsUp)}
+      {rate(false, "Bad answer", ThumbsDown)}
+      <div className="relative min-w-0 flex-1">
+        <input
+          aria-label="Comment"
+          placeholder="comment (optional)"
+          className="w-full rounded-md border bg-background py-1.5 pl-2.5 pr-8 text-xs"
+          maxLength={2000}
+          value={comment}
+          onChange={(event) => setComment(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && comment !== savedComment && rating !== null) void send(rating, comment);
+          }}
+        />
+        {comment !== savedComment && (
+          <button
+            type="button"
+            aria-label="Save comment"
+            title={rating === null ? "Rate the call first" : "Save comment"}
+            disabled={sending || rating === null}
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-primary disabled:opacity-40"
+            onClick={() => rating !== null && void send(rating, comment)}
+          >
+            <Save className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
     </div>
   );
 }

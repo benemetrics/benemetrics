@@ -36,27 +36,38 @@ const count = (value: unknown) =>
     ? Math.floor(value)
     : 0;
 
-const isKept = ({ key = "" }: OtlpKeyValue) =>
-  ["user.id", "enduser.id", "session.id", "error.type"].includes(key) ||
-  (/^(gen_ai|benemetrics|feature_flag|exception|sentry\.measurement)\./.test(key) &&
-    !/^gen_ai\.(input\.messages|output\.messages|system_instructions|tool\.(call\.(arguments|result)|definitions)|(prompt|completion)(\..*)?)$/.test(key));
+const isContent = (key: string) =>
+  /^gen_ai\.(input\.messages|output\.messages|system_instructions|tool\.(call\.(arguments|result)|definitions)|(prompt|completion)(\..*)?)$/.test(
+    key,
+  );
 
-export const withoutLlmContent = (request: OtlpExportTraceServiceRequest) => ({
-  resourceSpans: (request.resourceSpans ?? []).map((resourceSpans) => ({
-    ...resourceSpans,
-    scopeSpans: (resourceSpans.scopeSpans ?? []).map((scope) => ({
-      ...scope,
-      spans: (scope.spans ?? []).map((span) => ({
-        ...span,
-        attributes: (span.attributes ?? []).filter(isKept),
-        events: (span.events ?? []).map((event) => ({
-          ...event,
-          attributes: (event.attributes ?? []).filter(isKept),
+const isKnown = (key: string) =>
+  ["user.id", "enduser.id", "session.id", "error.type"].includes(key) ||
+  /^(gen_ai|benemetrics|feature_flag|exception|sentry\.measurement)\./.test(key);
+
+export const withoutLlmContent = (
+  request: OtlpExportTraceServiceRequest,
+  contentMode: AiConfig["contentMode"],
+) => {
+  const isKept = ({ key = "" }: OtlpKeyValue) =>
+    !isContent(key) && (contentMode !== "off" || isKnown(key));
+  return {
+    resourceSpans: (request.resourceSpans ?? []).map((resourceSpans) => ({
+      ...resourceSpans,
+      scopeSpans: (resourceSpans.scopeSpans ?? []).map((scope) => ({
+        ...scope,
+        spans: (scope.spans ?? []).map((span) => ({
+          ...span,
+          attributes: (span.attributes ?? []).filter(isKept),
+          events: (span.events ?? []).map((event) => ({
+            ...event,
+            attributes: (event.attributes ?? []).filter(isKept),
+          })),
         })),
       })),
     })),
-  })),
-});
+  };
+};
 
 export function llmMetricSamples(
   calls: LlmCall[],

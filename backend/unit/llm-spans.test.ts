@@ -509,7 +509,7 @@ describe("withoutLlmContent", () => {
           ],
         },
       ],
-    }).resourceSpans;
+    }, "full").resourceSpans;
     const [kept] = resource!.scopeSpans[0]!.spans;
     expect(keysOf(kept!.attributes)).toEqual(["gen_ai.operation.name"]);
     expect(keysOf(kept!.events?.[0]?.attributes)).toEqual(["gen_ai.response.model"]);
@@ -517,8 +517,8 @@ describe("withoutLlmContent", () => {
 });
 
 describe("withoutLlmContent, for any instrumentation", () => {
-  it("keeps only the known non-content attributes, so prompts under other names never become tags", () => {
-    const [kept] = withoutLlmContent({
+  it("keeps only the known non-content attributes when the content mode is off, so prompts under other names never become tags", () => {
+    const request = {
       resourceSpans: [
         {
           scopeSpans: [
@@ -545,14 +545,30 @@ describe("withoutLlmContent, for any instrumentation", () => {
           ],
         },
       ],
-    }).resourceSpans[0]!.scopeSpans[0]!.spans;
-    expect((kept!.attributes ?? []).map(({ key }) => key)).toEqual([
+    };
+    const keys = (mode: "off" | "redacted" | "full") =>
+      (withoutLlmContent(request, mode).resourceSpans[0]!.scopeSpans[0]!.spans[0]!.attributes ?? []).map(({ key }) => key);
+    expect(keys("off")).toEqual([
       "gen_ai.operation.name",
       "gen_ai.usage.input_tokens",
       "benemetrics.feature",
       "user.id",
       "error.type",
     ]);
+    for (const mode of ["redacted", "full"] as const)
+      expect(keys(mode)).toEqual([
+        "gen_ai.operation.name",
+        "gen_ai.usage.input_tokens",
+        "benemetrics.feature",
+        "user.id",
+        "error.type",
+        "input.value",
+        "output.value",
+        "llm.input_messages.0.message.content",
+        "traceloop.entity.input",
+        "langfuse.observation.input",
+        "http.url",
+      ]);
   });
 });
 

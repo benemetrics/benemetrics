@@ -55,7 +55,7 @@ export async function ingestOtlpTraces(
   const receivedAt = new Date().toISOString();
   const envelopes = convertOtlpToEnvelopes(
     app.platform === "ai"
-      ? withoutLlmContent({ resourceSpans })
+      ? withoutLlmContent({ resourceSpans }, app.aiConfig?.contentMode ?? "off")
       : { resourceSpans },
   );
   const calls =

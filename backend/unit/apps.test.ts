@@ -564,69 +564,71 @@ describe("app replay route", () => {
   const replay = (query = "") =>
     call("GET", `/api/apps/${appId}/replays/${replayId}${query}`);
 
-  it("lists the app's own segments a page at a time, with presigned URLs", async () => {
-    signIn();
-    reach();
-    const list = mock(async () => ({
-      contents: [
-        { key: `${prefix}1.json`, size: 3 },
-        { key: `${prefix}2.json` },
-      ],
-      isTruncated: true,
-    }));
-    spyOn(objectStoreModule, "objectStore").mockReturnValue({
-      list,
-      presign: (key: string) => `https://s3/${key}`,
-    } as never);
-
-    const body = (await (
-      await replay(`?limit=500&cursor=${prefix}0.json`)
-    ).json()) as {
-      expiresAt: string;
-      segments: unknown[];
-      nextCursor: string;
-      hasMore: boolean;
-    };
-
-    // The prefix comes from the scope-checked app, never the request.
-    expect(list).toHaveBeenCalledWith({
-      prefix,
-      maxKeys: 50,
-      startAfter: `${prefix}0.json`,
-    });
-    expect(body).not.toHaveProperty("available");
-    expect(body).toMatchObject({
-      segments: [
-        { key: `${prefix}1.json`, url: `https://s3/${prefix}1.json`, bytes: 3 },
-        { key: `${prefix}2.json`, url: `https://s3/${prefix}2.json`, bytes: 0 },
-      ],
-      nextCursor: `${prefix}2.json`,
-      hasMore: true,
-    });
-    expect(Date.parse(body.expiresAt)).toBeGreaterThan(Date.now());
-  });
-
-  it("refuses a cursor outside the app's replay (400), and answers 503 when object storage fails", async () => {
+  it("lists the app's own replay segments a page at a time with presigned URLs, refusing a cursor outside the app's replay (400), and answering 503 when object storage fails", async () => {
     {
       signIn();
       reach();
-      const other = replayObjectPrefix(projectId, crypto.randomUUID(), replayId);
-      expect((await replay(`?cursor=${other}1.json`)).status).toBe(400);
+      const list = mock(async () => ({
+        contents: [
+          { key: `${prefix}1.json`, size: 3 },
+          { key: `${prefix}2.json` },
+        ],
+        isTruncated: true,
+      }));
+      spyOn(objectStoreModule, "objectStore").mockReturnValue({
+        list,
+        presign: (key: string) => `https://s3/${key}`,
+      } as never);
+
+      const body = (await (
+        await replay(`?limit=500&cursor=${prefix}0.json`)
+      ).json()) as {
+        expiresAt: string;
+        segments: unknown[];
+        nextCursor: string;
+        hasMore: boolean;
+      };
+
+      // The prefix comes from the scope-checked app, never the request.
+      expect(list).toHaveBeenCalledWith({
+        prefix,
+        maxKeys: 50,
+        startAfter: `${prefix}0.json`,
+      });
+      expect(body).not.toHaveProperty("available");
+      expect(body).toMatchObject({
+        segments: [
+          { key: `${prefix}1.json`, url: `https://s3/${prefix}1.json`, bytes: 3 },
+          { key: `${prefix}2.json`, url: `https://s3/${prefix}2.json`, bytes: 0 },
+        ],
+        nextCursor: `${prefix}2.json`,
+        hasMore: true,
+      });
+      expect(Date.parse(body.expiresAt)).toBeGreaterThan(Date.now());
     }
     {
       mock.clearAllMocks();
-      signIn();
-      reach();
-      spyOn(console, "error").mockImplementation(() => {});
-      spyOn(objectStoreModule, "objectStore").mockReturnValue({
-        list: async () => Promise.reject(new Error("down")),
-      } as never);
+      {
+        signIn();
+        reach();
+        const other = replayObjectPrefix(projectId, crypto.randomUUID(), replayId);
+        expect((await replay(`?cursor=${other}1.json`)).status).toBe(400);
+      }
+      {
+        mock.clearAllMocks();
+        signIn();
+        reach();
+        spyOn(console, "error").mockImplementation(() => {});
+        spyOn(objectStoreModule, "objectStore").mockReturnValue({
+          list: async () => Promise.reject(new Error("down")),
+        } as never);
 
-      const response = await replay();
-      expect(response.status).toBe(503);
-      expect(await response.json()).toEqual({
-        error: "Replay storage temporarily unavailable",
-      });
+        const response = await replay();
+        expect(response.status).toBe(503);
+        expect(await response.json()).toEqual({
+          error: "Replay storage temporarily unavailable",
+        });
+      }
     }
   });
 });

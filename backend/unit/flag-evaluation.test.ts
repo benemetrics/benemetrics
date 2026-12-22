@@ -356,75 +356,77 @@ function sdkApp(flags: FeatureFlagRow[] = [], etag = '"v1"') {
 }
 
 describe("OFREP evaluation", () => {
-  it("takes the key in the query or X-Sentry-Auth, never X-API-Key or Bearer (401)", async () => {
-    sdkApp();
-    const body = { context: { targetingKey: "u" } };
+  it("takes the key in the query or X-Sentry-Auth, never X-API-Key or Bearer (401), and evaluates the project's flags logging exposures for active ones only", async () => {
+    {
+      sdkApp();
+      const body = { context: { targetingKey: "u" } };
 
-    expect((await sdk(withKey("/ofrep/v1/evaluate/flags"), body)).status).toBe(
-      200,
-    );
-    expect(
-      (
-        await sdk("/ofrep/v1/evaluate/flags", body, {
-          "x-sentry-auth": `Sentry sentry_key=${publicKey}`,
-        })
-      ).status,
-    ).toBe(200);
-    for (const header of <Record<string, string>[]>[
-      { "x-api-key": publicKey },
-      { authorization: `Bearer ${publicKey}` },
-    ])
-      expect((await sdk("/ofrep/v1/evaluate/flags", body, header)).status).toBe(
-        401,
+      expect((await sdk(withKey("/ofrep/v1/evaluate/flags"), body)).status).toBe(
+        200,
       );
-  });
+      expect(
+        (
+          await sdk("/ofrep/v1/evaluate/flags", body, {
+            "x-sentry-auth": `Sentry sentry_key=${publicKey}`,
+          })
+        ).status,
+      ).toBe(200);
+      for (const header of <Record<string, string>[]>[
+        { "x-api-key": publicKey },
+        { authorization: `Bearer ${publicKey}` },
+      ])
+        expect((await sdk("/ofrep/v1/evaluate/flags", body, header)).status).toBe(
+          401,
+        );
+    }
+    {
+      mock.clearAllMocks();
+      const active = makeFlag();
+      const draft = makeFlag({ key: "draft", status: "draft" });
+      const { config, push } = sdkApp([active, draft]);
 
-  it("evaluates the project's flags, logging exposures for active ones only", async () => {
-    const active = makeFlag();
-    const draft = makeFlag({ key: "draft", status: "draft" });
-    const { config, push } = sdkApp([active, draft]);
-
-    const response = await sdk(withKey("/ofrep/v1/evaluate/flags"), {
-      context: { targetingKey: "u" },
-    });
-    expect(response.status).toBe(200);
-    expect(response.headers.get("etag")).toBe('"v1"');
-    expect(response.headers.get("last-modified")).toBeNull();
-    const { flags, metadata, eventStreams } = (await response.json()) as {
-      flags: Array<{ key: string; reason: string; variant: string }>;
-      metadata: unknown;
-      eventStreams: Array<{ url: string }>;
-    };
-    expect(config).toHaveBeenCalledWith(projectId);
-    const served = evaluateFlag(active, "u", new Set([audience]));
-    expect(flags).toEqual([
-      {
-        key: "checkout",
-        value: served.value,
-        reason: "SPLIT",
-        variant: served.variantKey,
-        metadata: { flagType: "string" },
-      },
-      {
-        key: "draft",
-        value: "control",
-        reason: "DISABLED",
-        variant: "default",
-        metadata: { flagType: "string" },
-      },
-    ] as never);
-    expect(metadata).toEqual({ version: '"v1"' });
-    expect(eventStreams[0]!.url).toContain(`sentry_key=${publicKey}`);
-    // One batch onto NATS, never awaited on ClickHouse.
-    expect(push).toHaveBeenCalledWith(TOPICS.FLAG_EXPOSURES, [
-      {
-        projectId,
-        flagId: active.id,
-        measurementVersion: active.measurementVersion,
-        userId: "u",
-        variantKey: served.variantKey,
-      },
-    ]);
+      const response = await sdk(withKey("/ofrep/v1/evaluate/flags"), {
+        context: { targetingKey: "u" },
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("etag")).toBe('"v1"');
+      expect(response.headers.get("last-modified")).toBeNull();
+      const { flags, metadata, eventStreams } = (await response.json()) as {
+        flags: Array<{ key: string; reason: string; variant: string }>;
+        metadata: unknown;
+        eventStreams: Array<{ url: string }>;
+      };
+      expect(config).toHaveBeenCalledWith(projectId);
+      const served = evaluateFlag(active, "u", new Set([audience]));
+      expect(flags).toEqual([
+        {
+          key: "checkout",
+          value: served.value,
+          reason: "SPLIT",
+          variant: served.variantKey,
+          metadata: { flagType: "string" },
+        },
+        {
+          key: "draft",
+          value: "control",
+          reason: "DISABLED",
+          variant: "default",
+          metadata: { flagType: "string" },
+        },
+      ] as never);
+      expect(metadata).toEqual({ version: '"v1"' });
+      expect(eventStreams[0]!.url).toContain(`sentry_key=${publicKey}`);
+      // One batch onto NATS, never awaited on ClickHouse.
+      expect(push).toHaveBeenCalledWith(TOPICS.FLAG_EXPOSURES, [
+        {
+          projectId,
+          flagId: active.id,
+          measurementVersion: active.measurementVersion,
+          userId: "u",
+          variantKey: served.variantKey,
+        },
+      ]);
+    }
   });
 
   it("answers a matching ETag with an empty 304 logging nothing, 404 once the project is gone, and evaluates one flag like the bulk route", async () => {

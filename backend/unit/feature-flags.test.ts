@@ -189,66 +189,69 @@ describe("flag create", () => {
 });
 
 describe("flag list", () => {
-  it("passes the page and filters to the DAO, and refuses an unknown status (400)", async () => {
-    writer();
-    const list = spyOn(featureFlagDAO, "list").mockResolvedValue([flag]);
+  it("passes the page and filters to the DAO, refusing an unknown status (400), and the declared fields, with the value as text, to one statement", async () => {
+    {
+      writer();
+      const list = spyOn(featureFlagDAO, "list").mockResolvedValue([flag]);
 
-    const response = await call(
-      "GET",
-      `${flagsPath}?limit=2&status=active&type=string&search=CHECK&cursor=${flagId}`,
-    );
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual([flag]);
-    expect(list).toHaveBeenCalledWith({
-      projectId,
-      limit: 2,
-      status: "active",
-      type: "string",
-      search: "CHECK",
-      cursor: flagId,
-    });
+      const response = await call(
+        "GET",
+        `${flagsPath}?limit=2&status=active&type=string&search=CHECK&cursor=${flagId}`,
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual([flag]);
+      expect(list).toHaveBeenCalledWith({
+        projectId,
+        limit: 2,
+        status: "active",
+        type: "string",
+        search: "CHECK",
+        cursor: flagId,
+      });
 
-    expect((await call("GET", `${flagsPath}?status=bogus`)).status).toBe(400);
-    expect(list).toHaveBeenCalledTimes(1);
+      expect((await call("GET", `${flagsPath}?status=bogus`)).status).toBe(400);
+      expect(list).toHaveBeenCalledTimes(1);
+    }
+    {
+      mock.clearAllMocks();
+      const publish = writer();
+      const patched = {
+        ...flag,
+        description: "Patched",
+        value: "true",
+        segments: [segmentId],
+        primaryMetric: "signup",
+      };
+      const update = spyOn(featureFlagDAO, "update").mockResolvedValue(patched);
+
+      const response = await call("PATCH", flagPath, {
+        type: "boolean",
+        description: "Patched",
+        value: true,
+        variants: [],
+        segments: [segmentId],
+        primaryMetric: "signup",
+        // Undeclared: the key and internal columns are not editable.
+        id: crypto.randomUUID(),
+        key: "renamed",
+        updatedAt: "1970-01-01T00:00:00.000Z",
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(patched);
+      expect(update).toHaveBeenCalledWith(flagId, projectId, {
+        type: "boolean",
+        description: "Patched",
+        value: "true",
+        variants: [],
+        segments: [segmentId],
+        primaryMetric: "signup",
+      });
+      expect(publish).toHaveBeenCalledWith(changed, etag);
+    }
   });
 });
 
 describe("flag patch", () => {
-  it("passes the declared fields, with the value as text, to one statement", async () => {
-    const publish = writer();
-    const patched = {
-      ...flag,
-      description: "Patched",
-      value: "true",
-      segments: [segmentId],
-      primaryMetric: "signup",
-    };
-    const update = spyOn(featureFlagDAO, "update").mockResolvedValue(patched);
-
-    const response = await call("PATCH", flagPath, {
-      type: "boolean",
-      description: "Patched",
-      value: true,
-      variants: [],
-      segments: [segmentId],
-      primaryMetric: "signup",
-      // Undeclared: the key and internal columns are not editable.
-      id: crypto.randomUUID(),
-      key: "renamed",
-      updatedAt: "1970-01-01T00:00:00.000Z",
-    });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual(patched);
-    expect(update).toHaveBeenCalledWith(flagId, projectId, {
-      type: "boolean",
-      description: "Patched",
-      value: "true",
-      variants: [],
-      segments: [segmentId],
-      primaryMetric: "signup",
-    });
-    expect(publish).toHaveBeenCalledWith(changed, etag);
-  });
 
   it("checks the value and arms against the type sent, answers the statement's refusal with 400 and a missing or foreign flag with 404, telling no one", async () => {
     {
@@ -307,69 +310,72 @@ describe("flag patch", () => {
 });
 
 describe("flag status", () => {
-  it("moves a flag between statuses, but never out of archived (400)", async () => {
-    const publish = writer();
-    const setStatus = spyOn(featureFlagDAO, "setStatus").mockResolvedValue({
-      flag: { ...flag, status: "paused" },
-    });
+  it("moves a flag between statuses, never out of archived (400), and deletes a draft, answering a gone or foreign flag with 200 and refusing a served one (400)", async () => {
+    {
+      const publish = writer();
+      const setStatus = spyOn(featureFlagDAO, "setStatus").mockResolvedValue({
+        flag: { ...flag, status: "paused" },
+      });
 
-    const paused = await call("POST", `${flagPath}/status`, {
-      status: "paused",
-    });
-    expect(paused.status).toBe(200);
-    expect(await paused.json()).toMatchObject({ status: "paused" });
-    expect(setStatus).toHaveBeenCalledWith(flagId, projectId, "paused");
-    expect(publish).toHaveBeenCalledWith(changed, etag);
+      const paused = await call("POST", `${flagPath}/status`, {
+        status: "paused",
+      });
+      expect(paused.status).toBe(200);
+      expect(await paused.json()).toMatchObject({ status: "paused" });
+      expect(setStatus).toHaveBeenCalledWith(flagId, projectId, "paused");
+      expect(publish).toHaveBeenCalledWith(changed, etag);
 
-    publish.mockClear();
-    // Archived: the statement changed nothing.
-    setStatus.mockResolvedValue({ flag: null });
-    expect(
-      (await call("POST", `${flagPath}/status`, { status: "active" })).status,
-    ).toBe(400);
-    setStatus.mockResolvedValue(undefined);
-    expect(
-      (await call("POST", `${flagPath}/status`, { status: "active" })).status,
-    ).toBe(404);
-    expect(publish).not.toHaveBeenCalled();
-    expect(
-      (await call("POST", `${flagPath}/status`, { status: "bogus" })).status,
-    ).toBe(400);
+      publish.mockClear();
+      // Archived: the statement changed nothing.
+      setStatus.mockResolvedValue({ flag: null });
+      expect(
+        (await call("POST", `${flagPath}/status`, { status: "active" })).status,
+      ).toBe(400);
+      setStatus.mockResolvedValue(undefined);
+      expect(
+        (await call("POST", `${flagPath}/status`, { status: "active" })).status,
+      ).toBe(404);
+      expect(publish).not.toHaveBeenCalled();
+      expect(
+        (await call("POST", `${flagPath}/status`, { status: "bogus" })).status,
+      ).toBe(400);
+    }
+    {
+      mock.clearAllMocks();
+      {
+        const publish = writer();
+        const remove = spyOn(featureFlagDAO, "delete").mockResolvedValue({
+          status: "draft",
+          deleted: true,
+        });
+
+        const response = await call("DELETE", flagPath);
+        expect(response.status).toBe(200);
+        expect(await response.text()).toBe("");
+        expect(remove).toHaveBeenCalledWith(flagId, projectId);
+        expect(publish).toHaveBeenCalledWith(changed, etag);
+
+        publish.mockClear();
+        remove.mockResolvedValue(undefined);
+        expect((await call("DELETE", flagPath)).status).toBe(200);
+        expect(publish).not.toHaveBeenCalled();
+      }
+      {
+        mock.clearAllMocks();
+        const publish = writer();
+        spyOn(featureFlagDAO, "delete").mockResolvedValue({
+          status: "active",
+          deleted: false,
+        });
+
+        expect((await call("DELETE", flagPath)).status).toBe(400);
+        expect(publish).not.toHaveBeenCalled();
+      }
+    }
   });
 });
 
 describe("flag delete", () => {
-  it("deletes a draft, answering a gone or foreign flag with 200 and refusing to delete a served one (400)", async () => {
-    {
-      const publish = writer();
-      const remove = spyOn(featureFlagDAO, "delete").mockResolvedValue({
-        status: "draft",
-        deleted: true,
-      });
-
-      const response = await call("DELETE", flagPath);
-      expect(response.status).toBe(200);
-      expect(await response.text()).toBe("");
-      expect(remove).toHaveBeenCalledWith(flagId, projectId);
-      expect(publish).toHaveBeenCalledWith(changed, etag);
-
-      publish.mockClear();
-      remove.mockResolvedValue(undefined);
-      expect((await call("DELETE", flagPath)).status).toBe(200);
-      expect(publish).not.toHaveBeenCalled();
-    }
-    {
-      mock.clearAllMocks();
-      const publish = writer();
-      spyOn(featureFlagDAO, "delete").mockResolvedValue({
-        status: "active",
-        deleted: false,
-      });
-
-      expect((await call("DELETE", flagPath)).status).toBe(400);
-      expect(publish).not.toHaveBeenCalled();
-    }
-  });
 });
 
 describe("flag lookups", () => {
@@ -483,67 +489,69 @@ describe("segment routes", () => {
     }
   });
 
-  it("refuses invalid rules and match modes on create and patch (400)", async () => {
-    writer();
-    const create = spyOn(segmentDAO, "create");
-    const update = spyOn(segmentDAO, "update");
+  it("refuses invalid rules and match modes on create and patch (400), and lists a page of the project's segments", async () => {
+    {
+      writer();
+      const create = spyOn(segmentDAO, "create");
+      const update = spyOn(segmentDAO, "update");
 
-    for (const [invalid, error] of [
-      [
-        { attribute: "request.headers.x", operator: "equals", value: "1" },
-        'must start with "user." or "context."',
-      ],
-      [
-        { attribute: "user.plan", operator: "in", value: "pro" },
-        "requires an array value",
-      ],
-      [
-        { attribute: "user.plan", operator: "equals", value: ["pro"] },
-        "requires a scalar value",
-      ],
-      [
-        { attribute: "user.plan", operator: "between", value: "1" },
-        "Invalid request",
-      ],
-    ] as const) {
-      const created = await call("POST", segmentsPath, {
-        name: "bad",
-        rules: [invalid],
-      });
-      expect(created.status).toBe(400);
-      expect(((await created.json()) as { error: string }).error).toContain(
-        error,
-      );
-      expect(
-        (await call("PATCH", segmentPath, { rules: [invalid] })).status,
-      ).toBe(400);
-    }
-    expect(
-      (
-        await call("POST", segmentsPath, {
+      for (const [invalid, error] of [
+        [
+          { attribute: "request.headers.x", operator: "equals", value: "1" },
+          'must start with "user." or "context."',
+        ],
+        [
+          { attribute: "user.plan", operator: "in", value: "pro" },
+          "requires an array value",
+        ],
+        [
+          { attribute: "user.plan", operator: "equals", value: ["pro"] },
+          "requires a scalar value",
+        ],
+        [
+          { attribute: "user.plan", operator: "between", value: "1" },
+          "Invalid request",
+        ],
+      ] as const) {
+        const created = await call("POST", segmentsPath, {
           name: "bad",
-          match: "sometimes",
-          rules: [],
-        })
-      ).status,
-    ).toBe(400);
-    expect(create).not.toHaveBeenCalled();
-    expect(update).not.toHaveBeenCalled();
-  });
+          rules: [invalid],
+        });
+        expect(created.status).toBe(400);
+        expect(((await created.json()) as { error: string }).error).toContain(
+          error,
+        );
+        expect(
+          (await call("PATCH", segmentPath, { rules: [invalid] })).status,
+        ).toBe(400);
+      }
+      expect(
+        (
+          await call("POST", segmentsPath, {
+            name: "bad",
+            match: "sometimes",
+            rules: [],
+          })
+        ).status,
+      ).toBe(400);
+      expect(create).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+    }
+    {
+      mock.clearAllMocks();
+      writer();
+      const list = spyOn(segmentDAO, "list").mockResolvedValue([
+        segment,
+      ] as never);
 
-  it("lists a page of the project's segments", async () => {
-    writer();
-    const list = spyOn(segmentDAO, "list").mockResolvedValue([
-      segment,
-    ] as never);
-
-    const response = await call("GET", `${segmentsPath}?limit=100`);
-    expect(await response.json()).toEqual([segment]);
-    expect(list).toHaveBeenCalledWith({
-      projectId,
-      limit: 100,
-      cursor: undefined,
-    });
+      const response = await call("GET", `${segmentsPath}?limit=100`);
+      expect(await response.json()).toEqual([segment]);
+      expect(list).toHaveBeenCalledWith({
+        projectId,
+        limit: 100,
+        cursor: undefined,
+      });
+    }
   });
 
   it("patches, 404s and deletes a segment within the project, telling the evaluators only when its audience changes or it is deleted", async () => {

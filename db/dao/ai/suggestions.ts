@@ -21,8 +21,7 @@ function pendingClaim(issueId: string, job: SuggestionClaim) {
     eq(issueSuggestions.failed, false),
     exists(
       db.select({ id: jobs.id }).from(jobs)
-        .where(and(eq(jobs.id, job.id), eq(jobs.attempts, job.attempts)))
-        .for("update"),
+        .where(and(eq(jobs.id, job.id), eq(jobs.attempts, job.attempts))),
     ),
   );
 }

@@ -27,7 +27,7 @@ export const issueDAO = {
           fingerprint: sql<string>`${data.fingerprint}`.as("fingerprint"),
           lastSeen: sql<string>`${data.receivedAt}::timestamptz`.as("last_seen"),
           createdAt: sql<string>`${data.receivedAt}::timestamptz`.as("created_at"),
-        }).from(activeApps).where(eq(activeApps.id, data.appId)).for("share"))
+        }).from(activeApps).where(eq(activeApps.id, data.appId)))
         .onConflictDoUpdate({
           target: [issues.appId, issues.fingerprint],
           set: {

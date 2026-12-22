@@ -285,8 +285,9 @@ versions is gone, and its saved targets were dropped by a migration.
   the same statement. A repeat queues nothing. The route invalidates the
   app's credential and access caches after commit. The job deletes issues and
   source-map rows in pages of 1000, removes the bodies and finally deletes
-  the inactive app row. Inserts of issues and source maps lock an active app,
-  so they cannot race past deactivation. Once the final app is gone, its job
+  the inactive app row. Nothing locks an app: an issue or source map inserted
+  while the app is being deleted makes the final delete fail on its foreign key,
+  and the job retries and removes it. Once the final app is gone, its job
   also removes an inactive project whose other children have been removed.
   A failure retries the job; upload chunks expire through bucket lifecycle.
 - **Duplicate project:** copies app names and platforms only. New keys are
@@ -427,8 +428,9 @@ live here.
   hash (`appKeyFields`), which `forgetApps` forgets with the scopes (the
   project delete job forgets `appRoots` alone: see
   [projects.md](projects.md#implementation-notes)).
-- Saving log configuration locks the app while it reads its public key, so a
-  concurrent rotation cannot leave the new key's cached configuration stale.
+- Saving log configuration reads the app's public key in the same statement,
+  without a lock. A key rotation that commits during the save can leave the
+  new key's cached configuration stale for up to its 300 s TTL.
 - Permissions are resolved once per request by the resolver of
   `routes/authenticated/index.ts`, through `accessFor(user)`
   (`backend/access.ts`). An app's access is its project's, cached with its
@@ -529,7 +531,8 @@ after they were resolved. See [releases](releases.md).
 
 ### Rules and replays
 
-- An alert rule PATCH merges inside `updateMerged`, against the locked row:
+- An alert rule PATCH merges inside `updateMerged`: it reads the row with its `xmin`
+  and writes only if `xmin` is unchanged, else rereads and merges again, so
   concurrent PATCHes merge onto the latest state instead of overwriting it.
 - A rule carries its target channels twice: `channelIds` for the
   evaluator and `channels` (named) for the alerts page, which pages its

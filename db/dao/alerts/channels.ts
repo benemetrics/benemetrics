@@ -8,7 +8,7 @@ import { channelWithConfigFields } from "db/schema/channel-config";
 import { alertConnections } from "db/schema/alert-connections";
 import { channelConfigWrites } from "./channel-config";
 import type { AlertChannelType } from "backend/protocol/alerting";
-import { and, count, desc, eq, exists, gt, inArray, lt, sql } from "drizzle-orm";
+import { and, count, desc, eq, exists, gt, inArray, lt, notExists, sql } from "drizzle-orm";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { whereNotNull } from "db/utils";
 import { openSecret } from "db/secret-box";
@@ -29,8 +29,7 @@ export const alertChannelDAO = {
             })
             .from(projects)
             .innerJoin(alertConnections, eq(alertConnections.id, data.connectionId))
-            .where(and(eq(projects.id, data.projectId), eq(projects.active, true)))
-            .for("share", { of: [projects] }),
+            .where(and(eq(projects.id, data.projectId), eq(projects.active, true))),
         )
         .returning(),
     );
@@ -143,39 +142,50 @@ export const alertChannelDAO = {
   /**
    * Deletes the channel unless it is the only target of some rule (that rule
    * would silently widen to every project channel). Returns the blocking rule
-   * names. The channel row lock makes a concurrent rule PATCH that targets
-   * this channel wait, then fail on the foreign key, instead of racing the
-   * check.
+   * names, or nothing when the channel is not in the project. One statement:
+   * a rule PATCH that commits between its snapshot and its write can still
+   * make the channel the rule's only target, and then the delete goes through.
    */
-  deleteUnlessSoleTarget: (projectId: string, id: string) =>
-    db.transaction(async (tx) => {
-      const [channel] = await tx
-        .select({ id: alertChannels.id })
-        .from(alertChannels)
-        .where(
-          and(eq(alertChannels.projectId, projectId), eq(alertChannels.id, id)),
-        )
-        .for("update");
-      if (!channel) return undefined;
-      const blocking = await tx
+  deleteUnlessSoleTarget: (projectId: string, id: string) => {
+    const blocking = db.$with("blocking").as(
+      db
         .select({ name: alertRules.name })
         .from(alertRuleChannels)
         .innerJoin(alertRules, eq(alertRules.id, alertRuleChannels.ruleId))
         .where(
           inArray(
             alertRuleChannels.ruleId,
-            tx
+            db
               .select({ ruleId: alertRuleChannels.ruleId })
               .from(alertRuleChannels)
               .where(eq(alertRuleChannels.channelId, id)),
           ),
         )
         .groupBy(alertRuleChannels.ruleId, alertRules.name)
-        .having(eq(count(), 1));
-      if (blocking.length === 0)
-        await tx.delete(alertChannels).where(eq(alertChannels.id, id));
-      return blocking.map((rule) => rule.name);
-    }),
+        .having(eq(count(), 1))
+        .limit(MAX_LIMIT),
+    );
+    const deleted = db.$with("deleted").as(
+      db
+        .delete(alertChannels)
+        .where(
+          and(
+            eq(alertChannels.projectId, projectId),
+            eq(alertChannels.id, id),
+            notExists(db.select({ name: blocking.name }).from(blocking)),
+          ),
+        )
+        .returning({ id: alertChannels.id }),
+    );
+    return db
+      .with(blocking, deleted)
+      .select({
+        names: sql<string[]>`coalesce(${db.select({ names: sql`jsonb_agg(${blocking.name})` }).from(blocking)}, '[]'::jsonb)`,
+      })
+      .from(alertChannels)
+      .where(and(eq(alertChannels.projectId, projectId), eq(alertChannels.id, id)))
+      .then(([row]) => row?.names);
+  },
 
   list: (projectId: string, page: { cursor?: string; limit?: number }) =>
     db

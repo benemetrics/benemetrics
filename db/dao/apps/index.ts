@@ -52,8 +52,7 @@ export const appDAO = {
               platform: sql<string>`${data.platform}`.as("platform"),
             })
             .from(activeProjects)
-            .where(eq(activeProjects.id, data.projectId))
-            .for("share"),
+            .where(eq(activeProjects.id, data.projectId)),
         )
         .returning({
           ...appPublicFields,
@@ -334,7 +333,7 @@ export const appAiDAO = {
   set: (appId: string, data: { aiConfig: AiConfig }) => {
     const app = db.$with("app").as(
       db.select({ id: apps.id, publicKey: sql<string>`${hexKey(apps.publicKey)}`.as("public_key") })
-        .from(apps).where(and(eq(apps.id, appId), eq(apps.active, true))).for("update"),
+        .from(apps).where(and(eq(apps.id, appId), eq(apps.active, true))),
     );
     const saved = db.$with("saved").as(
       db.insert(appAi)
@@ -354,7 +353,7 @@ export const appServiceDAO = {
   set: (appId: string, data: { logConfig: LogConfig }) => {
     const app = db.$with("app").as(
       db.select({ id: apps.id, publicKey: sql<string>`${hexKey(apps.publicKey)}`.as("public_key") })
-        .from(apps).where(and(eq(apps.id, appId), eq(apps.active, true))).for("update"),
+        .from(apps).where(and(eq(apps.id, appId), eq(apps.active, true))),
     );
     const saved = db.$with("saved").as(
       db.insert(appServices)
@@ -405,7 +404,7 @@ export const appSdkDAO = {
           .select({ appId: activeApps.id, platform: activeApps.platform })
           .from(activeApps)
           .innerJoin(activeProjects, eq(activeProjects.id, activeApps.projectId))
-          .where(eq(activeApps.id, appId)).for("share"),
+          .where(eq(activeApps.id, appId)),
       );
     const rotated = db.$with("rotated").as(
       db

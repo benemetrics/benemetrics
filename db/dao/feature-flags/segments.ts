@@ -97,8 +97,7 @@ export const segmentDAO = {
       db
         .select({ id: projects.id })
         .from(projects)
-        .where(and(eq(projects.id, data.projectId), eq(projects.active, true)))
-        .for("share"),
+        .where(and(eq(projects.id, data.projectId), eq(projects.active, true))),
     );
     const saved = db.$with("saved").as(
       db

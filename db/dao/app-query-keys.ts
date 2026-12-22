@@ -14,8 +14,7 @@ export const appQueryKeyDAO = {
         .select({ appId: activeApps.id })
         .from(activeApps)
         .innerJoin(activeProjects, eq(activeProjects.id, activeApps.projectId))
-        .where(eq(activeApps.id, appId))
-        .for("share"),
+        .where(eq(activeApps.id, appId)),
     );
     const rotated = db.$with("rotated").as(
       db

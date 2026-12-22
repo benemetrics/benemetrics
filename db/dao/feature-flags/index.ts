@@ -118,15 +118,13 @@ export const featureFlagDAO = {
       db
         .select({ id: projects.id })
         .from(projects)
-        .where(and(eq(projects.id, data.projectId), eq(projects.active, true)))
-        .for("share"),
+        .where(and(eq(projects.id, data.projectId), eq(projects.active, true))),
     );
     const valid = db.$with("valid").as(
       db
         .select({ id: segments.id })
         .from(segments)
-        .where(and(inArray(segments.id, segmentIds), eq(segments.projectId, data.projectId)))
-        .for("key share", { of: [segments] }),
+        .where(and(inArray(segments.id, segmentIds), eq(segments.projectId, data.projectId))),
     );
     const saved = db.$with("saved").as(
       db
@@ -368,8 +366,7 @@ export const featureFlagDAO = {
       db
         .select({ id: segments.id })
         .from(segments)
-        .where(and(inArray(segments.id, segmentIds), eq(segments.projectId, projectId)))
-        .for("key share", { of: [segments] }),
+        .where(and(inArray(segments.id, segmentIds), eq(segments.projectId, projectId))),
     );
     const variantInput = db.$with("variant_input").as(
       db
@@ -645,30 +642,29 @@ export const featureFlagDAO = {
     id: string,
     projectId: string,
     build: (current: FeatureFlagRow) => FeatureFlagPatch,
-  ) =>
-    db.transaction(async (tx) => {
-      // Lock the base row first; the aggregate select cannot use FOR UPDATE.
-      const [locked] = await tx
-        .select({ id: featureFlags.id })
-        .from(featureFlags)
-        .where(
-          and(eq(featureFlags.id, id), eq(featureFlags.projectId, projectId)),
-        )
-        .for("update");
-      if (!locked) return;
-      const { variants, ...values } = build(
-        requiredRow((await selectFlags(eq(featureFlags.id, id), tx))[0]),
-      );
-      // updatedAt is always set (it versions the ETag), so the SET is never
-      // empty even when only the variants change.
-      await tx
-        .update(featureFlags)
-        .set({ ...values, measurementVersion: sql`gen_random_uuid()::text`, updatedAt: sql`now()` })
-        .where(eq(featureFlags.id, id));
-      if (variants !== undefined) await setVariants(id, variants, tx);
-      const [updated] = await selectFlags(eq(featureFlags.id, id), tx);
-      return updated;
-    }),
+  ) => {
+    for (let attempt = 1; ; attempt += 1) {
+      const outcome = await db.transaction(async (tx) => {
+        const owned = and(eq(featureFlags.id, id), eq(featureFlags.projectId, projectId));
+        const [stamp] = await tx.select({ version: sql<string>`xmin::text` }).from(featureFlags).where(owned);
+        const [current] = await selectFlags(owned, tx);
+        if (!stamp || !current) return "gone";
+        const { variants, ...values } = build(current);
+        // updatedAt is always set (it versions the ETag), so the SET is never
+        // empty even when only the variants change.
+        const [saved] = await tx
+          .update(featureFlags)
+          .set({ ...values, measurementVersion: sql`gen_random_uuid()::text`, updatedAt: sql`now()` })
+          .where(and(eq(featureFlags.id, id), sql`xmin::text = ${stamp.version}`))
+          .returning({ id: featureFlags.id });
+        if (!saved) return "changed";
+        if (variants !== undefined) await setVariants(id, variants, tx);
+        return (await selectFlags(eq(featureFlags.id, id), tx))[0];
+      });
+      if (outcome !== "changed") return outcome === "gone" ? undefined : outcome;
+      if (attempt >= 10) throw new Error("The flag keeps changing");
+    }
+  },
 
   list: async (options: {
     cursor?: string;

@@ -83,8 +83,7 @@ export const projectDAO = {
                 ),
             })
             .from(activeProjects)
-            .where(eq(activeProjects.id, sourceId))
-            .for("share"),
+            .where(eq(activeProjects.id, sourceId)),
         )
         .returning(projectPublicFields),
     );
@@ -156,8 +155,7 @@ export const projectDAO = {
       db
         .select({ targetId: sql<string>`${activeProjects.id}`.as("target_id") })
         .from(activeProjects)
-        .where(eq(activeProjects.id, projectId))
-        .for("share"),
+        .where(eq(activeProjects.id, projectId)),
     );
     const moved = db.$with("moved").as(
       db
@@ -427,7 +425,7 @@ export const projectDAO = {
     db.delete(projects).where(and(
       eq(projects.id, id),
       eq(projects.active, false),
-      notExists(db.select({ id: apps.id }).from(apps).where(eq(apps.projectId, id))),
+      notExists(db.select({ id: apps.id }).from(apps).where(and(eq(apps.projectId, id), eq(apps.active, false)))),
       exists(db.select({ id: jobs.id }).from(jobs).where(and(eq(jobs.id, job.id), eq(jobs.attempts, job.attempts)))),
     )),
 

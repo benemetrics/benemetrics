@@ -34,8 +34,7 @@ export const appAiSettingsDAO = {
             sendSource: sql<boolean>`${settings.sendSource}::boolean`.as("send_source"),
           })
           .from(activeApps)
-          .where(eq(activeApps.id, appId))
-          .for("no key update"),
+          .where(eq(activeApps.id, appId)),
       )
       .onConflictDoUpdate({
         target: appAiSettings.appId,

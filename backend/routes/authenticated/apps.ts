@@ -282,11 +282,15 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
   .get(
     "/events/:eventId/issue",
     async ({ app, params: { eventId } }) => {
-      const fingerprint = await issueEventsDAO.fingerprintOf(app.id, eventId);
-      const [issue] = fingerprint
-        ? await issueDAO.findByIdentity(app.id, [fingerprint])
-        : [];
-      return issue ? { id: issue.id } : status(404, "");
+      const field = `event:${eventId}`;
+      const id = (await cached(keys.issues(app.id), {
+        [field]: async () => {
+          const fingerprint = await issueEventsDAO.fingerprintOf(app.id, eventId);
+          const [issue] = fingerprint ? await issueDAO.findByIdentity(app.id, [fingerprint]) : [];
+          return issue?.id;
+        },
+      }))[field];
+      return id ? { id } : status(404, "");
     },
     { params: arktype({ appId: "string.uuid", eventId: "string" }) },
   )

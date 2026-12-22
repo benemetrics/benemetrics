@@ -4,6 +4,7 @@ import { issueEventsDAO, type IssueListRow } from "clickhouse";
 import { status } from "elysia";
 import { type as arktype } from "arktype";
 import { ISSUE_STATUSES, type IssueStatus } from "shared/issues";
+import { cached, keys } from "../cache";
 import { stringArray } from "./route-schemas";
 
 export const PAGE_SIZE = 20;
@@ -218,6 +219,11 @@ export async function listIssues(
     meta: { sort: sortValue, nextCursor },
   };
 }
+
+// An issue's fingerprint never changes, so the issue-scoped reads look it up
+// from the cache instead of querying Postgres before ClickHouse.
+export const issueFingerprint = async (appId: string, id: string) =>
+  (await cached(keys.issues(appId), { [id]: async () => (await issueDAO.findById(id, appId))?.fingerprint }))[id];
 
 export async function findIssue(
   appId: string,

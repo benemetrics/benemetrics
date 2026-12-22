@@ -9,6 +9,8 @@ import { db } from "db";
 import { issueDAO } from "db/dao/issues";
 import { issueSuggestionDAO } from "db/dao/ai/suggestions";
 import * as nats from "../nats";
+import * as cache from "../cache";
+import { keys } from "../cache";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import { scopeDAO } from "db/dao/permissions/scope";
@@ -502,6 +504,7 @@ describe("issue routes", () => {
         data: [{ bucket: "2026-12-15 10:00:00", count: 3 }],
       });
       expect(histogram).toHaveBeenCalledWith({ appId, fingerprint: "a" });
+      expect(cache.cached).toHaveBeenCalledWith(keys.issues(appId), { [issueId]: expect.any(Function) });
     }
     {
       mock.clearAllMocks();

@@ -125,11 +125,8 @@ export function ProjectChannels({ projectId, canWrite }: { projectId: string; ca
                     disabled={!canWrite}
                     onClick={async () => {
                       try {
-                        const { result } = await call(
-                          client.api.projects({ projectId }).channels({ channelId: c.id }).test.post(),
-                        );
-                        if (result.ok) toast.success(`${c.name} notified`);
-                        else toast.error("error" in result ? result.error : `${c.name} test failed`);
+                        await call(client.api.projects({ projectId }).channels({ channelId: c.id }).test.post());
+                        toast.success(`${c.name} notified`);
                       } catch (cause) {
                         toast.error(
                           cause instanceof Error ? cause.message : "Test delivery failed",

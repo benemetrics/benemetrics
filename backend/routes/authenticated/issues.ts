@@ -9,6 +9,7 @@ import { issueEventsDAO } from "clickhouse";
 import { cursorQuery } from "../../domain/route-schemas";
 import {
   findIssue,
+  issueFingerprint,
   issueFiltersSchema,
   listIssues,
   PAGE_SIZE,
@@ -48,12 +49,12 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
   .get(
     "/:id/events",
     async ({ app, params: { id }, query }) => {
-      const issue = await issueDAO.findById(id, app.id);
-      if (!issue) return status(404, "");
+      const fingerprint = await issueFingerprint(app.id, id);
+      if (!fingerprint) return status(404, "");
       return {
         data: await issueEventsDAO.timeline({
           appId: app.id,
-          fingerprint: issue.fingerprint,
+          fingerprint,
           cursor: query.cursor,
           limit: query.limit ?? PAGE_SIZE,
         }),
@@ -64,12 +65,12 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
   .get(
     "/:id/histogram",
     async ({ app, params: { id } }) => {
-      const issue = await issueDAO.findById(id, app.id);
-      if (!issue) return status(404, "");
+      const fingerprint = await issueFingerprint(app.id, id);
+      if (!fingerprint) return status(404, "");
       return {
         data: await issueEventsDAO.histogram({
           appId: app.id,
-          fingerprint: issue.fingerprint,
+          fingerprint,
         }),
       };
     },
@@ -100,12 +101,12 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
   .get(
     "/:id/tags/:key",
     async ({ app, params: { id, key }, query }) => {
-      const issue = await issueDAO.findById(id, app.id);
-      if (!issue) return status(404, "");
+      const fingerprint = await issueFingerprint(app.id, id);
+      if (!fingerprint) return status(404, "");
       return {
         data: await issueEventsDAO.tagBreakdown({
           appId: app.id,
-          fingerprint: issue.fingerprint,
+          fingerprint,
           key,
           limit: query.limit,
         }),

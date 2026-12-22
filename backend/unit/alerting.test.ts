@@ -182,9 +182,8 @@ describe("channel routes", () => {
     const log = spyOn(console, "error").mockReturnValue();
 
     const ok = await call("POST", `${channelPath}/test`);
-    expect(await ok.json()).toEqual({
-      result: { channelId, channelName: "ops", type: "webhook", ok: true },
-    });
+    expect(ok.status).toBe(200);
+    expect(await ok.text()).toBe("");
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({ ruleName: "ops" }),
       { url: "http://hooks.example.com" },
@@ -192,10 +191,8 @@ describe("channel routes", () => {
 
     send.mockRejectedValue(new Error("connect failed for https://hooks.example.com/private-token"));
     const failed = await call("POST", `${channelPath}/test`);
-    expect(failed.status).toBe(200);
-    expect(await failed.json()).toMatchObject({
-      result: { ok: false, error: "delivery failed" },
-    });
+    expect(failed.status).toBe(502);
+    expect(await failed.json()).toEqual({ error: "delivery failed" });
     expect(JSON.stringify(log.mock.calls)).not.toContain("private-token");
   });
 });

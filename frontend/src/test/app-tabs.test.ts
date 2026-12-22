@@ -24,6 +24,22 @@ describe("App tab bar by platform", () => {
     expect(labels({ platform: "backend" })).not.toContain("Metrics setup");
   });
 
+  it("shows the LLM tabs only for ai apps, which keep releases", () => {
+    expect(labels({ platform: "ai" })).toEqual(
+      expect.arrayContaining(["Performance", "Traces", "Releases", "Issues"]),
+    );
+    expect(labels({ platform: "ai" })).not.toContain("LLM");
+    expect(labels({ platform: "ai" })).not.toContain("LLM review");
+    expect(labels({ platform: "ai" })).not.toContain("LLM inbox");
+    expect(labels({ platform: "ai" })).not.toContain("LLM setup");
+    expect(labels({ platform: "ai" })).not.toContain("Log setup");
+    for (const platform of ["service", "frontend", "backend", "mobile"] as const) {
+      expect(labels({ platform })).not.toContain("LLM");
+      expect(labels({ platform })).not.toContain("LLM inbox");
+      expect(labels({ platform })).not.toContain("Traces");
+    }
+  });
+
   it("always shows issues, events, performance and alerts", () => {
     for (const platform of ["service", "frontend"] as const) {
       expect(labels({ platform })).toEqual(
@@ -39,9 +55,9 @@ describe("App tab bar by platform", () => {
     }
   });
 
-  it("shows the AI tab to admins on every platform and to no one else", () => {
-    for (const platform of ["service", "frontend", "backend", "mobile"] as const) {
-      expect(labels({ platform }, true)).toContain("AI");
+  it("has no AI tab: the app's AI settings are in Settings", () => {
+    for (const platform of ["service", "frontend", "backend", "mobile", "ai"] as const) {
+      expect(labels({ platform }, true)).not.toContain("AI");
       expect(labels({ platform })).not.toContain("AI");
     }
   });

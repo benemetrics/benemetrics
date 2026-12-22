@@ -3,7 +3,7 @@
  * release's issues classified from their state in Postgres.
  */
 import type { IssueStatus } from "shared/issues";
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it, spyOn, mock } from "bun:test";
 import { issueDAO } from "db/dao/issues";
 import { scopeDAO } from "db/dao/permissions/scope";
 import { releaseEventsDAO } from "clickhouse";
@@ -50,43 +50,45 @@ describe("summarizeReleases", () => {
 });
 
 describe("release route", () => {
-  it("looks up each issue state once across the app's releases", async () => {
-    signIn();
-    spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable: false });
-    const issue = { fingerprint: "a", isNew: true, fatal: false };
-    const list = spyOn(releaseEventsDAO, "list").mockResolvedValue([
-      release("2.0", [issue]),
-      release("1.0", [issue]),
-    ]);
-    const states = spyOn(issueDAO, "findReleaseStates").mockResolvedValue([
-      state("a"),
-    ]);
+  it("looks up each issue state once across the app's releases and caches the crash-free figures and release totals per app", async () => {
+    {
+      signIn();
+      spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable: false });
+      const issue = { fingerprint: "a", isNew: true, fatal: false };
+      const list = spyOn(releaseEventsDAO, "list").mockResolvedValue([
+        release("2.0", [issue]),
+        release("1.0", [issue]),
+      ]);
+      const states = spyOn(issueDAO, "findReleaseStates").mockResolvedValue([
+        state("a"),
+      ]);
 
-    const response = await call("GET", `/api/apps/${appId}/releases`);
+      const response = await call("GET", `/api/apps/${appId}/releases`);
 
-    expect(list).toHaveBeenCalledWith(projectId, appId, { limit: 20, after: undefined });
-    expect(states).toHaveBeenCalledWith(appId, ["a"]);
-    expect(
-      ((await response.json()) as { data: { newIssueCount: number }[] }).data.map(
-        ({ newIssueCount }) => newIssueCount,
-      ),
-    ).toEqual([1, 1]);
-  });
+      expect(list).toHaveBeenCalledWith(projectId, appId, { limit: 20, after: undefined });
+      expect(states).toHaveBeenCalledWith(appId, ["a"]);
+      expect(
+        ((await response.json()) as { data: { newIssueCount: number }[] }).data.map(
+          ({ newIssueCount }) => newIssueCount,
+        ),
+      ).toEqual([1, 1]);
+    }
+    {
+      mock.clearAllMocks();
+      signIn();
+      spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable: false });
+      spyOn(releaseEventsDAO, "crashFree").mockResolvedValue({ sessionCount: 4, crashedSessionCount: 1 });
+      spyOn(releaseEventsDAO, "totals").mockResolvedValue({ active: 1, dead: 2, eventCount: 3 });
+      const cached = spyOn(cache, "cached");
+      cached.mockClear();
 
-  it("caches the crash-free figures and release totals per app", async () => {
-    signIn();
-    spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable: false });
-    spyOn(releaseEventsDAO, "crashFree").mockResolvedValue({ sessionCount: 4, crashedSessionCount: 1 });
-    spyOn(releaseEventsDAO, "totals").mockResolvedValue({ active: 1, dead: 2, eventCount: 3 });
-    const cached = spyOn(cache, "cached");
-    cached.mockClear();
-
-    expect(await (await call("GET", `/api/apps/${appId}/crash-free`)).json()).toEqual({ sessionCount: 4, crashedSessionCount: 1 });
-    expect(await (await call("GET", `/api/apps/${appId}/releases/totals`)).json()).toEqual({ active: 1, dead: 2, eventCount: 3 });
-    expect(cached.mock.calls.filter(([root]) => root.startsWith("releases:")).map(([root, loads]) => [root, Object.keys(loads)])).toEqual([
-      [`releases:${projectId}:${appId}`, ["crashFree"]],
-      [`releases:${projectId}:${appId}`, ["totals"]],
-    ]);
+      expect(await (await call("GET", `/api/apps/${appId}/crash-free`)).json()).toEqual({ sessionCount: 4, crashedSessionCount: 1 });
+      expect(await (await call("GET", `/api/apps/${appId}/releases/totals`)).json()).toEqual({ active: 1, dead: 2, eventCount: 3 });
+      expect(cached.mock.calls.filter(([root]) => root.startsWith("releases:")).map(([root, loads]) => [root, Object.keys(loads)])).toEqual([
+        [`releases:${projectId}:${appId}`, ["crashFree"]],
+        [`releases:${projectId}:${appId}`, ["totals"]],
+      ]);
+    }
   });
 
   it("404s an app out of scope, such as a deleted one", async () => {

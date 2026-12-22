@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it, spyOn, mock } from "bun:test";
 import { connectionDAO } from "db/dao/connections";
 import { scopeDAO } from "db/dao/permissions/scope";
 import * as jira from "../jira";
@@ -36,33 +36,35 @@ describe("issue ticket route", () => {
     expect(find).toHaveBeenCalledWith(key, issueId);
   });
 
-  it("answers 404 with no connection or a foreign issue, without calling Linear", async () => {
-    reach();
-    const keyFor = spyOn(connectionDAO, "trackerForIssue").mockResolvedValue(undefined);
-    const find = spyOn(linear, "findLinearTicket");
+  it("answers 404 with no connection, a foreign issue or when Linear finds nothing, and 502 when it fails, with no upstream text", async () => {
+    {
+      reach();
+      const keyFor = spyOn(connectionDAO, "trackerForIssue").mockResolvedValue(undefined);
+      const find = spyOn(linear, "findLinearTicket");
 
-    expect((await call("GET", path)).status).toBe(404);
-    expect(keyFor).toHaveBeenCalledWith(appId, issueId);
-    expect(find).not.toHaveBeenCalled();
-  });
+      expect((await call("GET", path)).status).toBe(404);
+      expect(keyFor).toHaveBeenCalledWith(appId, issueId);
+      expect(find).not.toHaveBeenCalled();
+    }
+    {
+      mock.clearAllMocks();
+      reach();
+      spyOn(connectionDAO, "trackerForIssue").mockResolvedValue({ type: "linear", apiKey: key });
+      spyOn(linear, "findLinearTicket").mockResolvedValue(null);
 
-  it("answers 404 when Linear finds nothing", async () => {
-    reach();
-    spyOn(connectionDAO, "trackerForIssue").mockResolvedValue({ type: "linear", apiKey: key });
-    spyOn(linear, "findLinearTicket").mockResolvedValue(null);
+      expect((await call("GET", path)).status).toBe(404);
+    }
+    {
+      mock.clearAllMocks();
+      reach();
+      spyOn(connectionDAO, "trackerForIssue").mockResolvedValue({ type: "linear", apiKey: key });
+      spyOn(linear, "findLinearTicket").mockRejectedValue(new Error("upstream-marker"));
 
-    expect((await call("GET", path)).status).toBe(404);
-  });
+      const response = await call("GET", path);
 
-  it("answers 502 when Linear fails, with no upstream text", async () => {
-    reach();
-    spyOn(connectionDAO, "trackerForIssue").mockResolvedValue({ type: "linear", apiKey: key });
-    spyOn(linear, "findLinearTicket").mockRejectedValue(new Error("upstream-marker"));
-
-    const response = await call("GET", path);
-
-    expect(response.status).toBe(502);
-    expect(await response.text()).not.toContain("upstream-marker");
+      expect(response.status).toBe(502);
+      expect(await response.text()).not.toContain("upstream-marker");
+    }
   });
 
   it("asks for a token (401) and for an app in scope (404)", async () => {
@@ -93,37 +95,39 @@ describe("issue ticket route", () => {
     expect(findLinear).not.toHaveBeenCalled();
   });
 
-  it("answers 404 when Jira finds nothing", async () => {
-    reach();
-    spyOn(connectionDAO, "trackerForIssue").mockResolvedValue({ type: "jira", ...access });
-    spyOn(jira, "findJiraTicket").mockResolvedValue(null);
+  it("answers 404 when Jira finds nothing, and 502 when it fails or the stored secret cannot be opened, logging a fixed line and never the token", async () => {
+    {
+      reach();
+      spyOn(connectionDAO, "trackerForIssue").mockResolvedValue({ type: "jira", ...access });
+      spyOn(jira, "findJiraTicket").mockResolvedValue(null);
 
-    expect((await call("GET", path)).status).toBe(404);
-  });
+      expect((await call("GET", path)).status).toBe(404);
+    }
+    {
+      mock.clearAllMocks();
+      reach();
+      spyOn(connectionDAO, "trackerForIssue").mockResolvedValue({ type: "jira", ...access });
+      spyOn(jira, "findJiraTicket").mockRejectedValue(new Error("Jira responded with status 401"));
+      const log = spyOn(console, "error").mockImplementation(() => {});
 
-  it("answers 502 when Jira fails, logs a fixed line and never the token", async () => {
-    reach();
-    spyOn(connectionDAO, "trackerForIssue").mockResolvedValue({ type: "jira", ...access });
-    spyOn(jira, "findJiraTicket").mockRejectedValue(new Error("Jira responded with status 401"));
-    const log = spyOn(console, "error").mockImplementation(() => {});
+      const response = await call("GET", path);
 
-    const response = await call("GET", path);
+      expect(response.status).toBe(502);
+      expect(log).toHaveBeenCalledWith(`[jira] lookup failed for issue ${issueId}: Jira responded with status 401`);
+      expect(JSON.stringify(log.mock.calls)).not.toContain(access.apiToken);
+    }
+    {
+      mock.clearAllMocks();
+      reach();
+      spyOn(connectionDAO, "trackerForIssue").mockRejectedValue(new Error("SECRETS_ENCRYPTION_KEY must be 32 bytes, base64 encoded"));
+      const log = spyOn(console, "error").mockImplementation(() => {});
 
-    expect(response.status).toBe(502);
-    expect(log).toHaveBeenCalledWith(`[jira] lookup failed for issue ${issueId}: Jira responded with status 401`);
-    expect(JSON.stringify(log.mock.calls)).not.toContain(access.apiToken);
-  });
+      const response = await call("GET", path);
 
-  it("answers 502 and logs when the stored secret cannot be opened", async () => {
-    reach();
-    spyOn(connectionDAO, "trackerForIssue").mockRejectedValue(new Error("SECRETS_ENCRYPTION_KEY must be 32 bytes, base64 encoded"));
-    const log = spyOn(console, "error").mockImplementation(() => {});
-
-    const response = await call("GET", path);
-
-    expect(response.status).toBe(502);
-    expect(log).toHaveBeenCalledWith(
-      `[tracker] lookup failed for issue ${issueId}: SECRETS_ENCRYPTION_KEY must be 32 bytes, base64 encoded`,
-    );
+      expect(response.status).toBe(502);
+      expect(log).toHaveBeenCalledWith(
+        `[tracker] lookup failed for issue ${issueId}: SECRETS_ENCRYPTION_KEY must be 32 bytes, base64 encoded`,
+      );
+    }
   });
 });

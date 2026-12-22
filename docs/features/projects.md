@@ -95,7 +95,9 @@ not hold back the rest.
   connection, for the channel form's select. Any signed-in user; never a host
   or a credential.
 - `GET /api/projects/:id/apps`: a page of the project's apps, oldest first
-  (`cursor`, `limit`), each with its unresolved issues as `openIssues`.
+  (`cursor`, `limit`), each with its unresolved issues as `openIssues`. A
+  `platform` limits the page to apps of that platform (a flag's LLM results ask
+  for `ai`).
 - `GET /api/projects/:id/events/count?since=`: `{ count }`, the project's
   events received since `since` (ISO 8601), over the last 24 hours at
   most: an older `since` counts from 24 hours ago. The browser picks it:

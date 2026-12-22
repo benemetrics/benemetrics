@@ -42,4 +42,10 @@ export const logConfigSchema = arktype({
   version: "number.integer > 0",
 });
 
+export const aiConfigSchema = arktype({
+  contentMode: "'off' | 'redacted' | 'full'",
+  redactions: arktype("string <= 256").array().atMostLength(50),
+}).onUndeclaredKey("reject");
+
+export type AiConfig = typeof aiConfigSchema.infer;
 export type LogConfig = typeof logConfigSchema.infer;

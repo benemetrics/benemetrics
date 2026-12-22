@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, test, mock } from "bun:test";
 import type { ServerMetadata } from "openid-client";
 import { renderPage } from "../../frontend/server";
 
@@ -18,38 +18,40 @@ const render = async (env: Record<string, string | undefined>, metadata?: Server
   }
 };
 
-test("renders the requested page with escaped public runtime configuration", async () => {
-  const response = await render({
-    OIDC_CLIENT_ID: 'client"/><script>bad()</script>',
-    OIDC_CLIENT_SECRET: "private-secret",
-  });
-  const html = await response.text();
-  expect(response.headers.get("content-type")).toContain("text/html");
-  expect(html).toContain("Projects");
-  expect(html).toContain("Loading projects");
-  expect(html).toContain("OIDC_CLIENT_ID");
-  expect(html).not.toContain('<script>bad()</script>');
-  expect(html).not.toContain("private-secret");
-  expect(html).toContain('/assets/main.js');
-});
-
-test("server renders deep links and the login callback", async () => {
-  for (const path of ["/auth/callback?code=example", "/settings/permissions", "/projects/0190f5a0-0000-7000-8000-000000000001"]) {
-    const response = await render({}, undefined, `http://localhost${path}`);
-    expect(await response.text()).toContain('id="root"');
+test("renders the requested page with escaped public runtime configuration, deep links and the login callback, and the frontend self-tracking DSN only when it is set", async () => {
+  {
+    const response = await render({
+      OIDC_CLIENT_ID: 'client"/><script>bad()</script>',
+      OIDC_CLIENT_SECRET: "private-secret",
+    });
+    const html = await response.text();
+    expect(response.headers.get("content-type")).toContain("text/html");
+    expect(html).toContain("Projects");
+    expect(html).toContain("Loading projects");
+    expect(html).toContain("OIDC_CLIENT_ID");
+    expect(html).not.toContain('<script>bad()</script>');
+    expect(html).not.toContain("private-secret");
+    expect(html).toContain('/assets/main.js');
   }
-});
-
-test("renders the frontend self-tracking DSN as runtime configuration", async () => {
-  const html = await (
-    await render({ SENTRY_DSN_FRONTEND: "http://k@h/1" })
-  ).text();
-  expect(html).toContain('<meta data-oidc="" name="SENTRY_DSN_FRONTEND" content="http://k@h/1"/>');
-});
-
-test("renders no self-tracking tag when the DSN is unset", async () => {
-  const html = await (await render({ SENTRY_DSN_FRONTEND: undefined })).text();
-  expect(html).not.toContain("SENTRY_DSN_FRONTEND");
+  {
+    mock.clearAllMocks();
+    for (const path of ["/auth/callback?code=example", "/settings/permissions", "/projects/0190f5a0-0000-7000-8000-000000000001"]) {
+      const response = await render({}, undefined, `http://localhost${path}`);
+      expect(await response.text()).toContain('id="root"');
+    }
+  }
+  {
+    mock.clearAllMocks();
+    const html = await (
+      await render({ SENTRY_DSN_FRONTEND: "http://k@h/1" })
+    ).text();
+    expect(html).toContain('<meta data-oidc="" name="SENTRY_DSN_FRONTEND" content="http://k@h/1"/>');
+  }
+  {
+    mock.clearAllMocks();
+    const html = await (await render({ SENTRY_DSN_FRONTEND: undefined })).text();
+    expect(html).not.toContain("SENTRY_DSN_FRONTEND");
+  }
 });
 
 const metadata = {
@@ -94,54 +96,80 @@ const runSignInScript = async (
   return { classes, storage, destination, window, listeners, reloaded };
 };
 
-test("the page injects the provider's metadata for the browser", async () => {
-  const html = await (await render(signIn, metadata)).text();
-  const content = /name="OIDC_METADATA" content="([^"]*)"/.exec(html)![1]!.replaceAll("&quot;", '"');
-  expect(JSON.parse(content)).toEqual({
-    issuer: "https://idp.test",
-    token_endpoint: "https://idp.test/token",
-    authorization_response_iss_parameter_supported: true,
-  });
+test("the page injects the provider's metadata for the browser, and none when it cannot start a login", async () => {
+  {
+    const html = await (await render(signIn, metadata)).text();
+    const content = /name="OIDC_METADATA" content="([^"]*)"/.exec(html)![1]!.replaceAll("&quot;", '"');
+    expect(JSON.parse(content)).toEqual({
+      issuer: "https://idp.test",
+      token_endpoint: "https://idp.test/token",
+      authorization_response_iss_parameter_supported: true,
+    });
+  }
+  {
+    mock.clearAllMocks();
+    const { authorization_endpoint: _, ...withoutAuthorization } = metadata;
+    expect(await (await render(signIn, withoutAuthorization)).text()).not.toContain("OIDC_METADATA");
+    expect(await (await render({ OIDC_CLIENT_ID: undefined }, metadata)).text()).not.toContain("OIDC_METADATA");
+  }
 });
 
-test("the page injects no metadata when it cannot start a login", async () => {
-  const { authorization_endpoint: _, ...withoutAuthorization } = metadata;
-  expect(await (await render(signIn, withoutAuthorization)).text()).not.toContain("OIDC_METADATA");
-  expect(await (await render({ OIDC_CLIENT_ID: undefined }, metadata)).text()).not.toContain("OIDC_METADATA");
-});
-
-test("a failed signIn is not remembered, so the next call tries again", async () => {
-  const script = (await signInScript(signIn))!;
-  let attempts = 0;
-  const flaky = {
-    getRandomValues: crypto.getRandomValues.bind(crypto),
-    subtle: {
-      digest: (...args: Parameters<typeof crypto.subtle.digest>) =>
-        ++attempts === 1 ? Promise.reject(new Error("no")) : crypto.subtle.digest(...args),
-    },
-  };
-  const window: { signIn?: () => Promise<boolean> } = {};
-  const visited: string[] = [];
-  new Function("document", "sessionStorage", "location", "crypto", "window", script)(
-    { documentElement: { classList: { add() {} } } },
-    { getItem: () => "h.p.s", setItem() {} },
-    { pathname: "/", search: "", hash: "", origin: "http://localhost", assign: (to: string) => visited.push(to) },
-    flaky,
-    { ...window, addEventListener() {}, set signIn(value: () => Promise<boolean>) { window.signIn = value; } },
-  );
-  await expect(window.signIn!()).rejects.toThrow("no");
-  expect(await window.signIn!()).toBe(true);
-  expect(visited).toHaveLength(1);
-});
-
-test("signIn called again while the redirect is under way keeps the same state and verifier", async () => {
-  const { window, storage, destination } = await runSignInScript((await signInScript(signIn))!);
-  const state = storage.get("benemetrics.oidc.state");
-  const verifier = storage.get("benemetrics.oidc.verifier");
-  expect(destination).toContain("https://idp.test/auth");
-  expect(await window.signIn!()).toBe(true);
-  expect(storage.get("benemetrics.oidc.state")).toBe(state!);
-  expect(storage.get("benemetrics.oidc.verifier")).toBe(verifier!);
+test("signIn: a failed one is not remembered, one called again while the redirect is under way keeps the same state and verifier, and it exists even when session storage cannot be read", async () => {
+  {
+    const script = (await signInScript(signIn))!;
+    let attempts = 0;
+    const flaky = {
+      getRandomValues: crypto.getRandomValues.bind(crypto),
+      subtle: {
+        digest: (...args: Parameters<typeof crypto.subtle.digest>) =>
+          ++attempts === 1 ? Promise.reject(new Error("no")) : crypto.subtle.digest(...args),
+      },
+    };
+    const window: { signIn?: () => Promise<boolean> } = {};
+    const visited: string[] = [];
+    new Function("document", "sessionStorage", "location", "crypto", "window", script)(
+      { documentElement: { classList: { add() {} } } },
+      { getItem: () => "h.p.s", setItem() {} },
+      { pathname: "/", search: "", hash: "", origin: "http://localhost", assign: (to: string) => visited.push(to) },
+      flaky,
+      { ...window, addEventListener() {}, set signIn(value: () => Promise<boolean>) { window.signIn = value; } },
+    );
+    await expect(window.signIn!()).rejects.toThrow("no");
+    expect(await window.signIn!()).toBe(true);
+    expect(visited).toHaveLength(1);
+  }
+  {
+    mock.clearAllMocks();
+    const { window, storage, destination } = await runSignInScript((await signInScript(signIn))!);
+    const state = storage.get("benemetrics.oidc.state");
+    const verifier = storage.get("benemetrics.oidc.verifier");
+    expect(destination).toContain("https://idp.test/auth");
+    expect(await window.signIn!()).toBe(true);
+    expect(storage.get("benemetrics.oidc.state")).toBe(state!);
+    expect(storage.get("benemetrics.oidc.verifier")).toBe(verifier!);
+  }
+  {
+    mock.clearAllMocks();
+    const script = (await signInScript(signIn))!;
+    const window: { signIn?: unknown } = {};
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      get: () => {
+        throw new Error("blocked");
+      },
+    });
+    try {
+      new Function("document", "location", "crypto", "window", script)(
+        { documentElement: { classList: { add() {} } } },
+        { pathname: "/", search: "", hash: "", origin: "http://localhost", assign() {} },
+        crypto,
+        window,
+      );
+    } finally {
+      delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+    }
+    expect(typeof window.signIn).toBe("function");
+  }
 });
 
 test("a page restored from the back/forward cache while leaving reloads, instead of keeping the splash", async () => {
@@ -152,108 +180,94 @@ test("a page restored from the back/forward cache while leaving reloads, instead
   expect(reloaded.count).toBe(1);
 });
 
-test("signIn exists even when session storage cannot be read", async () => {
-  const script = (await signInScript(signIn))!;
-  const window: { signIn?: unknown } = {};
-  Object.defineProperty(globalThis, "sessionStorage", {
-    configurable: true,
-    get: () => {
-      throw new Error("blocked");
-    },
-  });
-  try {
-    new Function("document", "location", "crypto", "window", script)(
-      { documentElement: { classList: { add() {} } } },
-      { pathname: "/", search: "", hash: "", origin: "http://localhost", assign() {} },
-      crypto,
-      window,
-    );
-  } finally {
-    delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
-  }
-  expect(typeof window.signIn).toBe("function");
-});
-
 test("the head script leaves signIn for the app, which uses it again for a 401 or a sign out", async () => {
   const { window, destination } = await runSignInScript((await signInScript(signIn))!, { credential: "h.p.s" });
   expect(destination).toBeNull();
   expect(await window.signIn!()).toBe(true);
 });
 
-test("a signed-out visitor is sent to the provider from the head, with PKCE and a way back", async () => {
-  const { classes, storage, destination } = await runSignInScript((await signInScript(signIn))!);
-  expect(classes.has("signing-in")).toBe(true);
-  const url = new URL(destination!);
-  expect(`${url.origin}${url.pathname}`).toBe("https://idp.test/auth");
-  expect(url.searchParams.get("x")).toBe("1");
-  expect(url.searchParams.get("client_id")).toBe("client");
-  expect(url.searchParams.get("response_type")).toBe("code");
-  expect(url.searchParams.get("redirect_uri")).toBe("http://localhost/auth/callback");
-  expect(url.searchParams.get("scope")).toBe("openid groups offline_access");
-  expect(url.searchParams.get("code_challenge_method")).toBe("S256");
-  const verifier = storage.get("benemetrics.oidc.verifier")!;
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
-  expect(url.searchParams.get("code_challenge")).toBe(Buffer.from(digest).toString("base64url"));
-  expect(url.searchParams.get("state")).toBe(storage.get("benemetrics.oidc.state")!);
-  expect(storage.get("benemetrics.oidc.returnTo")).toBe("/projects?tab=1#top");
-});
-
-test("an unmatched route is sent to the provider too", async () => {
-  const { destination } = await runSignInScript((await signInScript(signIn))!, {}, "http://localhost/nope");
-  expect(destination).toContain("https://idp.test/auth");
-});
-
-test("an expired token with no refresh token is sent to the provider", async () => {
-  const { destination } = await runSignInScript((await signInScript(signIn))!, { credential: "h.p.s", expires: Date.now() - 1000 });
-  expect(destination).toContain("https://idp.test/auth");
-});
-
-test("a live token leaves the page alone", async () => {
-  const script = (await signInScript(signIn))!;
-  for (const session of [{ credential: "h.p.s" }, { credential: "h.p.s", expires: Date.now() + 3_600_000 }]) {
-    const { classes, destination } = await runSignInScript(script, session);
-    expect(classes.size).toBe(0);
-    expect(destination).toBeNull();
+test("a signed-out visitor, an unmatched route and an expired token with no refresh token are sent to the provider from the head, with PKCE and a way back", async () => {
+  {
+    const { classes, storage, destination } = await runSignInScript((await signInScript(signIn))!);
+    expect(classes.has("signing-in")).toBe(true);
+    const url = new URL(destination!);
+    expect(`${url.origin}${url.pathname}`).toBe("https://idp.test/auth");
+    expect(url.searchParams.get("x")).toBe("1");
+    expect(url.searchParams.get("client_id")).toBe("client");
+    expect(url.searchParams.get("response_type")).toBe("code");
+    expect(url.searchParams.get("redirect_uri")).toBe("http://localhost/auth/callback");
+    expect(url.searchParams.get("scope")).toBe("openid groups offline_access");
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    const verifier = storage.get("benemetrics.oidc.verifier")!;
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+    expect(url.searchParams.get("code_challenge")).toBe(Buffer.from(digest).toString("base64url"));
+    expect(url.searchParams.get("state")).toBe(storage.get("benemetrics.oidc.state")!);
+    expect(storage.get("benemetrics.oidc.returnTo")).toBe("/projects?tab=1#top");
+  }
+  {
+    mock.clearAllMocks();
+    const { destination } = await runSignInScript((await signInScript(signIn))!, {}, "http://localhost/nope");
+    expect(destination).toContain("https://idp.test/auth");
+  }
+  {
+    mock.clearAllMocks();
+    const { destination } = await runSignInScript((await signInScript(signIn))!, { credential: "h.p.s", expires: Date.now() - 1000 });
+    expect(destination).toContain("https://idp.test/auth");
   }
 });
 
-test("an expired token with a refresh token shows the splash while the app swaps it, without leaving", async () => {
-  const { classes, destination } = await runSignInScript((await signInScript(signIn))!, {
-    credential: "h.p.s",
-    expires: Date.now() - 1000,
-    refresh: "r",
-  });
-  expect(classes.has("signing-in")).toBe(true);
-  expect(destination).toBeNull();
-});
-
-test("the login callback and a provider error show the splash without looping to the provider", async () => {
-  const script = (await signInScript(signIn))!;
-  for (const url of ["http://localhost/auth/callback?code=c&state=s", "http://localhost/?auth_error=1"]) {
-    const { classes, destination } = await runSignInScript(script, {}, url);
+test("a live token leaves the page alone, and an expired one with a refresh token shows the splash while the app swaps it, without leaving", async () => {
+  {
+    const script = (await signInScript(signIn))!;
+    for (const session of [{ credential: "h.p.s" }, { credential: "h.p.s", expires: Date.now() + 3_600_000 }]) {
+      const { classes, destination } = await runSignInScript(script, session);
+      expect(classes.size).toBe(0);
+      expect(destination).toBeNull();
+    }
+  }
+  {
+    mock.clearAllMocks();
+    const { classes, destination } = await runSignInScript((await signInScript(signIn))!, {
+      credential: "h.p.s",
+      expires: Date.now() - 1000,
+      refresh: "r",
+    });
     expect(classes.has("signing-in")).toBe(true);
     expect(destination).toBeNull();
   }
 });
 
-test("signIn does nothing after a provider error, so the app cannot loop", async () => {
-  const { window, destination } = await runSignInScript((await signInScript(signIn))!, { credential: "h.p.s" }, "http://localhost/?auth_error=1");
-  expect(await window.signIn!()).toBe(false);
-  expect(destination).toBeNull();
+test("the login callback and a provider error show the splash without looping to the provider, and signIn does nothing after a provider error", async () => {
+  {
+    const script = (await signInScript(signIn))!;
+    for (const url of ["http://localhost/auth/callback?code=c&state=s", "http://localhost/?auth_error=1"]) {
+      const { classes, destination } = await runSignInScript(script, {}, url);
+      expect(classes.has("signing-in")).toBe(true);
+      expect(destination).toBeNull();
+    }
+  }
+  {
+    mock.clearAllMocks();
+    const { window, destination } = await runSignInScript((await signInScript(signIn))!, { credential: "h.p.s" }, "http://localhost/?auth_error=1");
+    expect(await window.signIn!()).toBe(false);
+    expect(destination).toBeNull();
+  }
 });
 
-test("renders no sign-in script when sign-in is not configured or discovery is missing", async () => {
-  expect(await signInScript({})).toBeUndefined();
-  expect(await (await render(signIn)).text()).not.toContain("benemetrics.credential");
-});
-
-test("the page carries a splash with the logo and name outside the app root when sign-in is configured", async () => {
-  const html = await (await render(signIn, metadata)).text();
-  expect(html).toMatch(/<div id="splash"[^>]*>.*<svg.*benemetrics.*<\/div><div id="root">/s);
-  expect(await (await render({})).text()).not.toContain("splash");
-});
-
-test("a provider value cannot close the script tag", async () => {
-  const html = await (await render(signIn, { ...metadata, authorization_endpoint: "https://idp.test/</script><b>" })).text();
-  expect(html).not.toContain("<b>");
+test("renders no sign-in script when sign-in is not configured, carries a splash with the logo and name outside the app root when it is, and a provider value cannot close the script tag", async () => {
+  {
+    expect(await signInScript({})).toBeUndefined();
+    expect(await (await render(signIn)).text()).not.toContain("benemetrics.credential");
+  }
+  {
+    mock.clearAllMocks();
+    const html = await (await render(signIn, metadata)).text();
+    expect(html).toMatch(/<div id="splash"[^>]*>.*<svg.*benemetrics.*<\/div><div id="root">/s);
+    expect(await (await render({})).text()).not.toContain("splash");
+  }
+  {
+    mock.clearAllMocks();
+    const html = await (await render(signIn, { ...metadata, authorization_endpoint: "https://idp.test/</script><b>" })).text();
+    expect(html).not.toContain("<b>");
+  }
 });

@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it, spyOn, mock } from "bun:test";
 import { metricCardDAO } from "db/dao/metric-cards";
 import { scopeDAO } from "db/dao/permissions/scope";
 import { call, signIn } from "./helpers";
@@ -26,30 +26,32 @@ const row = {
 } as const;
 
 describe("metric card routes", () => {
-  it("adds a card with a trimmed metric, no dimension and no suffix by default", async () => {
-    reach();
-    const create = spyOn(metricCardDAO, "create").mockResolvedValue(row);
-    const response = await call("POST", cards, {
-      ...spec,
-      metric: " queue_depth ",
-    });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual(row);
-    expect(create).toHaveBeenCalledWith(appId, {
-      ...spec,
-      dimension: null,
-      suffix: "",
-    });
-  });
-
-  it("answers 409 when the app already has 12 cards", async () => {
-    reach();
-    spyOn(metricCardDAO, "create").mockResolvedValue(undefined);
-    const response = await call("POST", cards, spec);
-    expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({
-      error: "An app has at most 12 metric cards",
-    });
+  it("adds a card with a trimmed metric, no dimension and no suffix by default, and answers 409 when the app already has 12", async () => {
+    {
+      reach();
+      const create = spyOn(metricCardDAO, "create").mockResolvedValue(row);
+      const response = await call("POST", cards, {
+        ...spec,
+        metric: " queue_depth ",
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(row);
+      expect(create).toHaveBeenCalledWith(appId, {
+        ...spec,
+        dimension: null,
+        suffix: "",
+      });
+    }
+    {
+      mock.clearAllMocks();
+      reach();
+      spyOn(metricCardDAO, "create").mockResolvedValue(undefined);
+      const response = await call("POST", cards, spec);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({
+        error: "An app has at most 12 metric cards",
+      });
+    }
   });
 
   it("rejects a bad card (400) without writing", async () => {
@@ -77,40 +79,42 @@ describe("metric card routes", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
-  it("edits a card of the app, or answers 404", async () => {
-    reach();
-    const update = spyOn(metricCardDAO, "update").mockResolvedValue({
-      ...row,
-      label: "Depth",
-      position: 2.5,
-    });
-    const patch = { label: "Depth", position: 2.5 };
-    expect((await call("PATCH", `${cards}/${cardId}`, patch)).status).toBe(200);
-    expect(update).toHaveBeenCalledWith(appId, cardId, patch);
-    update.mockResolvedValue(undefined);
-    expect((await call("PATCH", `${cards}/${cardId}`, patch)).status).toBe(404);
-  });
-
-  it("removes a card with an empty 200, also when it is gone", async () => {
-    reach();
-    const remove = spyOn(metricCardDAO, "delete").mockResolvedValue(
-      [] as never,
-    );
-    for (let i = 0; i < 2; i++) {
-      const response = await call("DELETE", `${cards}/${cardId}`);
-      expect(response.status).toBe(200);
-      expect(await response.text()).toBe("");
+  it("edits a card of the app or answers 404, removes one with an empty 200 also when it is gone, and lists and resets the app's cards", async () => {
+    {
+      reach();
+      const update = spyOn(metricCardDAO, "update").mockResolvedValue({
+        ...row,
+        label: "Depth",
+        position: 2.5,
+      });
+      const patch = { label: "Depth", position: 2.5 };
+      expect((await call("PATCH", `${cards}/${cardId}`, patch)).status).toBe(200);
+      expect(update).toHaveBeenCalledWith(appId, cardId, patch);
+      update.mockResolvedValue(undefined);
+      expect((await call("PATCH", `${cards}/${cardId}`, patch)).status).toBe(404);
     }
-    expect(remove).toHaveBeenCalledWith(appId, cardId);
-  });
-
-  it("lists and resets the app's cards", async () => {
-    reach();
-    spyOn(metricCardDAO, "list").mockResolvedValue([row]);
-    const reset = spyOn(metricCardDAO, "reset").mockResolvedValue([]);
-    expect(await (await call("GET", cards)).json()).toEqual([row]);
-    expect((await call("POST", `${cards}/reset`)).status).toBe(200);
-    expect(reset).toHaveBeenCalledWith(appId);
+    {
+      mock.clearAllMocks();
+      reach();
+      const remove = spyOn(metricCardDAO, "delete").mockResolvedValue(
+        [] as never,
+      );
+      for (let i = 0; i < 2; i++) {
+        const response = await call("DELETE", `${cards}/${cardId}`);
+        expect(response.status).toBe(200);
+        expect(await response.text()).toBe("");
+      }
+      expect(remove).toHaveBeenCalledWith(appId, cardId);
+    }
+    {
+      mock.clearAllMocks();
+      reach();
+      spyOn(metricCardDAO, "list").mockResolvedValue([row]);
+      const reset = spyOn(metricCardDAO, "reset").mockResolvedValue([]);
+      expect(await (await call("GET", cards)).json()).toEqual([row]);
+      expect((await call("POST", `${cards}/reset`)).status).toBe(200);
+      expect(reset).toHaveBeenCalledWith(appId);
+    }
   });
 
   it("lets a reader list the cards but not change them (403)", async () => {

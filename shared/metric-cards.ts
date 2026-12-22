@@ -76,4 +76,10 @@ export const defaultMetricCards: Record<Platform, MetricCardSpec[]> = {
     card("Requests/min", "duration", "per_minute", "number"),
   ],
   service: [],
+  ai: [
+    card("Cost per call (USD)", "llm_cost", "mean", "number"),
+    card("p95 latency", "llm_latency", "p95", "duration"),
+    card("Tokens/min", "llm_tokens", "per_minute", "number"),
+    card("Failure rate", "failure_rate", "mean", "percent"),
+  ],
 };

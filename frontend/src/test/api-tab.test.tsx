@@ -11,6 +11,8 @@ globalThis.fetch = (async (_path: string) =>
 
 afterEach(cleanup);
 
+const endpoint = (route: string) => screen.getByText(`GET ${route}`).closest("details")!;
+
 const open = () => {
   const context = { app: { id: "a1", name: "worker" }, updateApp: () => {}, canWrite: true };
   const router = createMemoryRouter(
@@ -44,7 +46,7 @@ it("documents every readable route with the app's own URL", async () => {
     "/releases/totals",
     "/measurements",
   ]) {
-    const section = screen.getByRole("region", { name: `GET ${route}` });
+    const section = endpoint(route);
     expect(within(section).getByLabelText("Request").textContent).toContain(
       `http://localhost/api/apps/a1${route}`,
     );
@@ -52,14 +54,24 @@ it("documents every readable route with the app's own URL", async () => {
   }
 });
 
+it("collapses every endpoint until it is opened", async () => {
+  open();
+  await screen.findByText("bmq_1234…");
+  const details = endpoint("/releases");
+  expect(details.open).toBe(false);
+  expect(details.querySelector("summary")?.textContent).toContain("GET /releases");
+  expect(document.querySelectorAll("details")).toHaveLength(7);
+  expect([...document.querySelectorAll("details")].some((one) => one.open)).toBe(false);
+});
+
 it("explains the parameters of the metric reads and what a key cannot do", async () => {
   open();
   await screen.findByText("bmq_1234…");
 
-  const series = screen.getByRole("region", { name: "GET /metrics/series" });
+  const series = endpoint("/metrics/series");
   for (const name of ["metric", "dimension", "from", "to", "stepSeconds", "top"])
     expect(within(series).getByText(name)).toBeTruthy();
-  const stats = screen.getByRole("region", { name: "GET /metrics/stats" });
+  const stats = endpoint("/metrics/stats");
   expect(within(stats).getByText(/7 days/)).toBeTruthy();
   expect(screen.getByText(/403/)).toBeTruthy();
 });

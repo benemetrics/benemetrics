@@ -39,6 +39,7 @@ jobs:
           bash helm/benemetrics/tests/nats-upgrade.sh
           bash helm/benemetrics/tests/objectstorage-secret.sh
           bash helm/benemetrics/tests/images.sh
+          bash helm/benemetrics/tests/otlp-grpc.sh
           bash helm/benemetrics/tests/database-secret.sh
           bash helm/benemetrics/tests/clickhouse-secret.sh
           bash helm/benemetrics/tests/nats-servers-secret.sh

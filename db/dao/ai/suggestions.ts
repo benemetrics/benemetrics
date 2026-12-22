@@ -38,6 +38,7 @@ export const issueSuggestionDAO = {
         error: issueSuggestions.error,
         failed: issueSuggestions.failed,
         createdAt: issueSuggestions.createdAt,
+        generationId: issueSuggestions.generationId,
       })
       .from(issueSuggestions)
       .innerJoin(issues, eq(issues.id, issueSuggestions.issueId))
@@ -139,7 +140,7 @@ export const issueSuggestionDAO = {
             .select({
               id: claimed.generationId,
               name: sql<"issue.suggest">`${"issue.suggest"}::text`.as("name"),
-              payload: sql<{ appId: string; issueId: string }>`jsonb_build_object('appId', ${appId}::text, 'issueId', ${claimed.issueId})`.as("payload"),
+              payload: sql<{ appId: string; issueId: string; requestedBy: string }>`jsonb_build_object('appId', ${appId}::text, 'issueId', ${claimed.issueId}, 'requestedBy', ${user.id}::text)`.as("payload"),
             })
             .from(claimed),
         )

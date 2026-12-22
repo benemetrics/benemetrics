@@ -86,6 +86,8 @@ await redis.flushdb();
     ["CONSUMERS", "clickhouse-metrics", "benemetrics.metrics"],
     ["CONSUMERS", "clickhouse-flag-exposures", "benemetrics.flags.exposures"],
     ["CONSUMERS", "clickhouse-flag-metrics", "benemetrics.flags.metrics"],
+    ["CONSUMERS", "clickhouse-llm-calls", "benemetrics.llm.calls"],
+    ["CONSUMERS", "clickhouse-llm-scores", "benemetrics.llm.scores"],
     ["CONSUMERS", STREAM_CONSUMERS.events, "benemetrics.events.*.*"],
     ["QUEUE", STREAM_CONSUMERS.notifications, "snotify.deliver"],
   ] as const) {

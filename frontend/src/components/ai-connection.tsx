@@ -6,6 +6,8 @@ import { abortable, call, client, type Data } from "@/lib/client";
 
 type Connection = Data<typeof client.api.settings.ai["get"]>;
 
+const otherModel = "__other";
+
 const inputClass = "block w-full rounded-md border bg-background px-2.5 py-2";
 
 export function AiConnection() {
@@ -39,6 +41,16 @@ function ConnectionForm({ initial }: { initial: Connection }) {
   const [apiKey, setApiKey] = useState("");
   const [busy, setBusy] = useState(false);
   const configured = saved.baseUrl !== "";
+  const providers = useResource((signal) => call(client.api.settings.ai.providers.get(abortable(signal))), []);
+  const provider = providers.data?.find((candidate) => candidate.baseUrl === baseUrl.trim());
+  const models = useResource(
+    (signal) => call(client.api.settings.ai.providers({ providerId: provider!.id }).models.get(abortable(signal))),
+    [provider?.id],
+    { enabled: provider !== undefined },
+  );
+  const listed = provider && !models.loading && !models.error && !models.notFound ? models.data : null;
+  const picked = listed?.find((entry) => entry.id === model);
+  const [other, setOther] = useState(false);
   const dropsKey = saved.keyConfigured && !apiKey && baseUrl.trim() !== saved.baseUrl;
 
   async function save(event: FormEvent, clearKey = false) {
@@ -78,14 +90,50 @@ function ConnectionForm({ initial }: { initial: Connection }) {
   return (
     <form onSubmit={save} className="space-y-3">
       <fieldset disabled={busy} className="space-y-3">
-        <label className="block space-y-1 text-sm">
-          <span>AI base URL</span>
-          <input type="url" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.openai.com/v1" className={inputClass} />
-        </label>
-        <label className="block space-y-1 text-sm">
-          <span>AI model</span>
-          <input value={model} onChange={(event) => setModel(event.target.value)} className={inputClass} />
-        </label>
+        {providers.data && (
+          <label className="block space-y-1 text-sm">
+            <span>AI provider</span>
+            <select value={provider?.baseUrl ?? ""} onChange={(event) => (setBaseUrl(event.target.value), setModel(""), setOther(false))} className={inputClass}>
+              <option value="">Custom</option>
+              {providers.data.map((candidate) => (
+                <option key={candidate.baseUrl} value={candidate.baseUrl}>{candidate.name}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        {!provider && !providers.loading && (
+          <label className="block space-y-1 text-sm">
+            <span>AI base URL</span>
+            <input type="url" value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.openai.com/v1" className={inputClass} />
+          </label>
+        )}
+        <div className="space-y-1">
+          <label className="block space-y-1 text-sm">
+            <span>AI model</span>
+            {listed && !other && (model === "" || listed.some((entry) => entry.id === model)) ? (
+              <select
+                value={model}
+                onChange={(event) => (event.target.value === otherModel ? (setOther(true), setModel("")) : setModel(event.target.value))}
+                className={inputClass}
+              >
+                <option value="">Choose a model</option>
+                {listed.map((entry) => (
+                  <option key={entry.id} value={entry.id}>{entry.id}</option>
+                ))}
+                <option value={otherModel}>Other…</option>
+              </select>
+            ) : provider && models.loading ? (
+              <select disabled className={inputClass}>
+                <option>Loading models…</option>
+              </select>
+            ) : (
+              <input value={model} onChange={(event) => setModel(event.target.value)} className={inputClass} />
+            )}
+          </label>
+          {picked && picked.inputPerMTok !== null && (
+            <p className="text-xs text-muted-foreground">${picked.inputPerMTok} in · ${picked.outputPerMTok} out per M tokens</p>
+          )}
+        </div>
         <label className="block space-y-1 text-sm">
           <span>AI API key</span>
           <input type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={saved.keyConfigured ? "Saved. Leave blank to keep it" : "Optional"} className={inputClass} />

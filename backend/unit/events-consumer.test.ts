@@ -38,21 +38,23 @@ it("applies the lines that parse but never acks a message with one that does not
   expect(JSON.stringify(log.mock.calls)).not.toContain("private-token");
 });
 
-it("leaves the message unacked when applying an event fails, so it is redelivered", async () => {
-  spyOn(tracking, "applyIngestedEvent").mockRejectedValue(new Error("db down"));
-  spyOn(console, "error").mockReturnValue();
-  const { message, ack } = messageOf(line("a", "[]"));
+it("leaves the message unacked when applying an event fails, so it is redelivered, and acks one whose lines all parse", async () => {
+  {
+    spyOn(tracking, "applyIngestedEvent").mockRejectedValue(new Error("db down"));
+    spyOn(console, "error").mockReturnValue();
+    const { message, ack } = messageOf(line("a", "[]"));
 
-  await handleEvents(message);
+    await handleEvents(message);
 
-  expect(ack).not.toHaveBeenCalled();
-});
+    expect(ack).not.toHaveBeenCalled();
+  }
+  {
+    mock.clearAllMocks();
+    spyOn(tracking, "applyIngestedEvent").mockResolvedValue();
+    const { message, ack } = messageOf(line("a", "[]"), line("b"));
 
-it("acks a message whose lines all parse", async () => {
-  spyOn(tracking, "applyIngestedEvent").mockResolvedValue();
-  const { message, ack } = messageOf(line("a", "[]"), line("b"));
+    await handleEvents(message);
 
-  await handleEvents(message);
-
-  expect(ack).toHaveBeenCalled();
+    expect(ack).toHaveBeenCalled();
+  }
 });

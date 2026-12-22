@@ -8,10 +8,7 @@ import {
 } from "@nats-io/jetstream";
 import { env } from "bun";
 import { STREAM_CONSUMERS } from "./stream-consumers";
-import { natsEvents } from "clickhouse/schema/events";
-import { natsFlagExposures } from "clickhouse/schema/flag-exposures";
-import { natsFlagMetrics } from "clickhouse/schema/flag-metrics";
-import { natsMetrics } from "clickhouse/schema/metrics";
+import { natsTables } from "clickhouse/schema/nats-tables";
 import { MAX_DELIVERIES, STREAMS, TOPICS } from "./topics";
 import { Bucket } from "./nats-bucket";
 
@@ -74,6 +71,8 @@ await ensureStream({
     TOPICS.METRICS,
     TOPICS.FLAG_EXPOSURES,
     TOPICS.FLAG_METRICS,
+    TOPICS.LLM_CALLS,
+    TOPICS.LLM_SCORES,
   ],
   allow_batched: true,
   retention: RetentionPolicy.Interest,
@@ -184,7 +183,7 @@ const consumerConfigs: Array<{
   // Every ClickHouse NATS engine table pulls from its own durable consumer.
   // ClickHouse never creates it, and the engine table attaches by name at
   // ClickHouse init, so it is created here, before.
-  ...[natsEvents, natsMetrics, natsFlagExposures, natsFlagMetrics].map(
+  ...natsTables.map(
     ({ spec }) => ({
       stream: STREAMS.CONSUMERS,
       name: spec.consumer,

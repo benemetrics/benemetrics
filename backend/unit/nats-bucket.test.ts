@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, mock } from "bun:test";
 import { Bucket, NatsPayloadTooLargeError, NatsPublishError } from "../nats-bucket";
 
 describe("NATS batches", () => {
@@ -45,45 +45,47 @@ describe("NATS batches", () => {
     }
   });
 
-  it("splits a batch at the broker byte limit and rejects an oversized row alone", async () => {
-    const sent: string[] = [];
-    const bucket = new Bucket(async (_subject, payload) => { sent.push(payload); }, () => 12);
-    try {
-      const first = bucket.push("events", { v: "é" });
-      const second = bucket.push("events", { v: "a" });
-      await expect(bucket.push("events", { v: "too long" })).rejects.toBeInstanceOf(NatsPayloadTooLargeError);
-      expect(first).toBe(second);
-      await first;
-      expect(sent).toEqual(['{"v":"é"}\n', '{"v":"a"}\n']);
-    } finally {
-      await bucket.stop();
+  it("splits a batch at the broker byte limit, rejecting an oversized row alone, packing at most 64 KiB per message, or up to the limit when raised", async () => {
+    {
+      const sent: string[] = [];
+      const bucket = new Bucket(async (_subject, payload) => { sent.push(payload); }, () => 12);
+      try {
+        const first = bucket.push("events", { v: "é" });
+        const second = bucket.push("events", { v: "a" });
+        await expect(bucket.push("events", { v: "too long" })).rejects.toBeInstanceOf(NatsPayloadTooLargeError);
+        expect(first).toBe(second);
+        await first;
+        expect(sent).toEqual(['{"v":"é"}\n', '{"v":"a"}\n']);
+      } finally {
+        await bucket.stop();
+      }
     }
-  });
-
-  it("packs at most 64 KiB per message and sends a larger row alone", async () => {
-    const sent: string[] = [];
-    const bucket = new Bucket(async (_subject, payload) => { sent.push(payload); }, () => 1_048_576);
-    try {
-      const small = { v: "a".repeat(1000) };
-      const large = { v: "b".repeat(100_000) };
-      await bucket.push("events", [...Array.from({ length: 100 }, () => small), large, small]);
-      expect(sent.every((payload) => payload === `${JSON.stringify(large)}\n` || Buffer.byteLength(payload) <= 65_536)).toBe(true);
-      expect(sent).toContain(`${JSON.stringify(large)}\n`);
-      expect(sent.join("").split("\n").length - 1).toBe(102);
-    } finally {
-      await bucket.stop();
+    {
+      mock.clearAllMocks();
+      const sent: string[] = [];
+      const bucket = new Bucket(async (_subject, payload) => { sent.push(payload); }, () => 1_048_576);
+      try {
+        const small = { v: "a".repeat(1000) };
+        const large = { v: "b".repeat(100_000) };
+        await bucket.push("events", [...Array.from({ length: 100 }, () => small), large, small]);
+        expect(sent.every((payload) => payload === `${JSON.stringify(large)}\n` || Buffer.byteLength(payload) <= 65_536)).toBe(true);
+        expect(sent).toContain(`${JSON.stringify(large)}\n`);
+        expect(sent.join("").split("\n").length - 1).toBe(102);
+      } finally {
+        await bucket.stop();
+      }
     }
-  });
-
-  it("packs up to the broker limit when the packing size is raised", async () => {
-    const sent: string[] = [];
-    const bucket = new Bucket(async (_subject, payload) => { sent.push(payload); }, () => 1_048_576, 1_048_576);
-    try {
-      await bucket.push("events", Array.from({ length: 100 }, () => ({ v: "a".repeat(1000) })));
-      expect(sent).toHaveLength(1);
-      expect(Buffer.byteLength(sent[0]!)).toBeGreaterThan(65_536);
-    } finally {
-      await bucket.stop();
+    {
+      mock.clearAllMocks();
+      const sent: string[] = [];
+      const bucket = new Bucket(async (_subject, payload) => { sent.push(payload); }, () => 1_048_576, 1_048_576);
+      try {
+        await bucket.push("events", Array.from({ length: 100 }, () => ({ v: "a".repeat(1000) })));
+        expect(sent).toHaveLength(1);
+        expect(Buffer.byteLength(sent[0]!)).toBeGreaterThan(65_536);
+      } finally {
+        await bucket.stop();
+      }
     }
   });
 

@@ -2,7 +2,11 @@ import type { IssueFilter } from "backend/domain/issue-types";
 import { chInsert, chQuery } from "../client";
 import { chLimit, descKeyset, MAX_LIMIT } from "../cursor";
 import { mergeParams, raw, where, type Fragment } from "../params";
-import { issueEvents, type IssueEventRow } from "../schema/events";
+import {
+  issueEvents,
+  issueStats,
+  type IssueEventRow,
+} from "../schema/events";
 
 export interface IssueListRow {
   fingerprint: string;
@@ -60,7 +64,7 @@ function filterConditions(filter: IssueFilter): Fragment {
       parts.push(
         raw(
           latest
-            ? `argMax(${column}, receivedAt) IN {${field}:Array(String)}`
+            ? `latest_${column} IN {${field}:Array(String)}`
             : `countIf(${column} IN {${field}:Array(String)}) > 0`,
           { [field]: included },
         ),
@@ -71,7 +75,7 @@ function filterConditions(filter: IssueFilter): Fragment {
       parts.push(
         raw(
           latest
-            ? `argMax(${column}, receivedAt) NOT IN {${name}:Array(String)}`
+            ? `latest_${column} NOT IN {${name}:Array(String)}`
             : `countIf(${column} IN {${name}:Array(String)}) = 0`,
           { [name]: excluded },
         ),
@@ -252,13 +256,40 @@ export const issueEventsDAO = {
       options.cursor ? cursorWhere(sort, options.cursor) : undefined,
     ]);
     const limit = chLimit(options.limit);
+    const f = options.filter ?? {};
+    const stats = ![
+      f.levels,
+      f.excludedLevels,
+      f.environments,
+      f.excludedEnvironments,
+      f.users,
+      f.excludedUsers,
+      f.releases,
+      f.excludedReleases,
+      f.tags,
+      f.excludedTags,
+    ].some((list) => list?.length);
 
     return chQuery<IssueListRow>(
       raw(
         `SELECT *
            FROM (
              SELECT fingerprint,
-                    uniqExact(eventId) AS event_count,
+                    ${
+                      stats
+                        ? `uniqCombined64Merge(events) AS event_count,
+                    uniqCombined64Merge(users) AS user_count,
+                    min(firstSeen) AS first_seen,
+                    max(receivedAt) AS last_seen,
+                    argMaxMerge(latestTitle) AS latest_title,
+                    argMaxMerge(latestCulprit) AS latest_culprit,
+                    argMaxMerge(latestLevel) AS latest_level,
+                    argMaxMerge(latestType) AS latest_type,
+                    argMinMerge(firstRelease) AS first_release,
+                    argMaxMerge(lastRelease) AS last_release,
+                    argMaxMerge(latestTags) AS latest_tags,
+                    argMaxMerge(latestEventId) AS latest_event_id`
+                        : `uniqExact(eventId) AS event_count,
                     uniqExactIf(user, user != '') AS user_count,
                     min(receivedAt) AS first_seen,
                     max(receivedAt) AS last_seen,
@@ -269,8 +300,9 @@ export const issueEventsDAO = {
                     argMin(release, tuple(receivedAt, eventId)) AS first_release,
                     argMax(release, receivedAt) AS last_release,
                     argMax(tags, receivedAt) AS latest_tags,
-                    argMax(eventId, receivedAt) AS latest_event_id
-               FROM ${issueEvents.qualifiedName}
+                    argMax(eventId, receivedAt) AS latest_event_id`
+                    }
+               FROM ${stats ? issueStats.qualifiedName : issueEvents.qualifiedName}
               WHERE appId = {appId:String}
                 ${options.fingerprint ? "AND fingerprint = {fingerprint:String}" : ""}
                 ${options.fingerprints?.length ? "AND fingerprint IN {fingerprints:Array(String)}" : ""}

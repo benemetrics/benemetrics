@@ -8,10 +8,13 @@
 const { healthResponse, startConsumers, stopConsumers } = await import("./consumer");
 const { jobs } = await import("./jobs");
 const { jobHandlers } = await import("./jobs/handlers");
+const { catalog } = await import("./models-dev");
 const health = Bun.serve({
   port: Number(process.env.HEALTH_PORT) || 8081,
   fetch: (request) => healthResponse(new URL(request.url).pathname),
 });
+await catalog.refresh();
+Bun.cron("0 * * * *", () => catalog.refresh()).unref();
 startConsumers();
 // The background jobs (backend/jobs). Safe on any number of processes: each
 // job goes to one worker.

@@ -5,7 +5,7 @@
  * payload, the headers and the endpoint are asserted without a network.
  */
 
-import { describe, it, expect, afterEach } from "bun:test";
+import { describe, it, expect, afterEach, mock } from "bun:test";
 import { sendMsTeams } from "../alert-channels/msteams";
 import { sendOpsgenie } from "../alert-channels/opsgenie";
 import { sendPagerDuty } from "../alert-channels/pagerduty";
@@ -69,29 +69,31 @@ describe("Alerting notifiers", () => {
     expect(payload.custom_details).toMatchObject({ metric: "error_count" });
   });
 
-  it("sends an Opsgenie alert", async () => {
-    const calls = captureFetch();
-    await sendOpsgenie(notification, { api_key: "og-key" });
+  it("sends an Opsgenie alert, responders as a list and honours the EU region", async () => {
+    {
+      const calls = captureFetch();
+      await sendOpsgenie(notification, { api_key: "og-key" });
 
-    expect(calls[0]!.url).toBe("https://api.opsgenie.com/v2/alerts");
-    const headers = calls[0]!.init.headers as Record<string, string>;
-    expect(headers.Authorization).toBe("GenieKey og-key");
-    const body = bodyOf(calls[0]!);
-    expect(body.message).toBe(notification.title);
-    expect(body.priority).toBe("P1");
-  });
+      expect(calls[0]!.url).toBe("https://api.opsgenie.com/v2/alerts");
+      const headers = calls[0]!.init.headers as Record<string, string>;
+      expect(headers.Authorization).toBe("GenieKey og-key");
+      const body = bodyOf(calls[0]!);
+      expect(body.message).toBe(notification.title);
+      expect(body.priority).toBe("P1");
+    }
+    {
+      mock.clearAllMocks();
+      const calls = captureFetch();
+      const responders = [{ name: "ops", type: "team" }];
+      await sendOpsgenie(notification, {
+        api_key: "og-key",
+        region: "eu",
+        responders,
+      });
 
-  it("sends Opsgenie responders as a list and honours the EU region", async () => {
-    const calls = captureFetch();
-    const responders = [{ name: "ops", type: "team" }];
-    await sendOpsgenie(notification, {
-      api_key: "og-key",
-      region: "eu",
-      responders,
-    });
-
-    expect(calls[0]!.url).toBe("https://api.eu.opsgenie.com/v2/alerts");
-    expect(bodyOf(calls[0]!).responders).toEqual(responders);
+      expect(calls[0]!.url).toBe("https://api.eu.opsgenie.com/v2/alerts");
+      expect(bodyOf(calls[0]!).responders).toEqual(responders);
+    }
   });
 
   it("sends a Microsoft Teams card", async () => {
@@ -134,27 +136,29 @@ describe("Alerting notifiers", () => {
     expect(body.state_message).toBe(notification.message);
   });
 
-  it("rejects a notifier without its credentials", async () => {
-    captureFetch();
-    await expect(sendPagerDuty(notification, {})).rejects.toThrow(
-      "pagerduty notifier requires config.routing_key",
-    );
-    await expect(sendOpsgenie(notification, {})).rejects.toThrow(
-      "opsgenie notifier requires config.api_key",
-    );
-    await expect(sendMsTeams(notification, {})).rejects.toThrow(
-      "msteams notifier requires config.webhookUrl",
-    );
-    await expect(sendVictorOps(notification, { api_key: "a" })).rejects.toThrow(
-      "victorops notifier requires config.routing_key",
-    );
-  });
-
-  it("reports a vendor failure", async () => {
-    globalThis.fetch = (async () =>
-      new Response("nope", { status: 500 })) as unknown as typeof fetch;
-    await expect(
-      sendPagerDuty(notification, { routing_key: "pd-key" }),
-    ).rejects.toThrow("pagerduty events API responded with status 500");
+  it("rejects a notifier without its credentials and reports a vendor failure", async () => {
+    {
+      captureFetch();
+      await expect(sendPagerDuty(notification, {})).rejects.toThrow(
+        "pagerduty notifier requires config.routing_key",
+      );
+      await expect(sendOpsgenie(notification, {})).rejects.toThrow(
+        "opsgenie notifier requires config.api_key",
+      );
+      await expect(sendMsTeams(notification, {})).rejects.toThrow(
+        "msteams notifier requires config.webhookUrl",
+      );
+      await expect(sendVictorOps(notification, { api_key: "a" })).rejects.toThrow(
+        "victorops notifier requires config.routing_key",
+      );
+    }
+    {
+      mock.clearAllMocks();
+      globalThis.fetch = (async () =>
+        new Response("nope", { status: 500 })) as unknown as typeof fetch;
+      await expect(
+        sendPagerDuty(notification, { routing_key: "pd-key" }),
+      ).rejects.toThrow("pagerduty events API responded with status 500");
+    }
   });
 });

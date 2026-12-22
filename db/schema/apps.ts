@@ -14,7 +14,7 @@ import {
 import { sql, type SQL } from "drizzle-orm/sql";
 import { eq } from "drizzle-orm";
 import { isoTimestamp } from "./timestamps";
-import type { LogConfig, Platform } from "shared/apps";
+import type { AiConfig, LogConfig, Platform } from "shared/apps";
 import { projects } from "./project";
 
 export const apps = pgTable(
@@ -47,7 +47,7 @@ export const apps = pgTable(
     unique().on(t.id, t.platform),
     check(
       "apps_platform",
-      sql`${t.platform} in ('frontend', 'backend', 'mobile', 'service')`,
+      sql`${t.platform} in ('frontend', 'backend', 'mobile', 'service', 'ai')`,
     ),
     check(
       "apps_allowed_origins_frontend",
@@ -73,6 +73,22 @@ export const appServices = pgTable(
       foreignColumns: [apps.id, apps.platform],
     }).onDelete("cascade"),
     check("app_services_platform", sql`${t.platform} = 'service'`),
+  ],
+);
+
+export const appAi = pgTable(
+  "app_ai",
+  {
+    appId: uuid("app_id").primaryKey(),
+    platform: text("platform").notNull().default("ai"),
+    aiConfig: jsonb("ai_config").$type<AiConfig>(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.appId, t.platform],
+      foreignColumns: [apps.id, apps.platform],
+    }).onDelete("cascade"),
+    check("app_ai_platform", sql`${t.platform} = 'ai'`),
   ],
 );
 

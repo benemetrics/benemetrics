@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it, spyOn, mock } from "bun:test";
 import { connectionDAO } from "db/dao/connections";
 import { projectTrackerLinkDAO } from "db/dao/project-tracker-links";
 import { scopeDAO } from "db/dao/permissions/scope";
@@ -17,49 +17,51 @@ function member(writable: boolean) {
 }
 
 describe("project tracker link routes", () => {
-  it("reads the link, or answers 404 with an empty body", async () => {
-    member(false);
-    const get = spyOn(projectTrackerLinkDAO, "get").mockResolvedValueOnce(link);
+  it("reads, writes and unlinks the link: 404 with an empty body when none, trimmed on write, 404 when no tracker is connected, 400 for empty fields, 200 on unlink whether or not there was one", async () => {
+    {
+      member(false);
+      const get = spyOn(projectTrackerLinkDAO, "get").mockResolvedValueOnce(link);
 
-    const found = await call("GET", linkPath);
-    expect(found.status).toBe(200);
-    expect(await found.json()).toEqual(link);
-    expect(get).toHaveBeenCalledWith(projectId);
+      const found = await call("GET", linkPath);
+      expect(found.status).toBe(200);
+      expect(await found.json()).toEqual(link);
+      expect(get).toHaveBeenCalledWith(projectId);
 
-    get.mockResolvedValueOnce(undefined);
-    const missing = await call("GET", linkPath);
-    expect(missing.status).toBe(404);
-    expect(await missing.text()).toBe("");
-  });
-
-  it("writes the link trimmed, 404 when no tracker is connected, 400 for empty fields", async () => {
-    member(true);
-    const put = spyOn(projectTrackerLinkDAO, "put").mockResolvedValueOnce(link);
-
-    const saved = await call("PUT", linkPath, { externalId: " 10000\n", externalKey: " OPS ", issueTypeId: " 10004 " });
-    expect(saved.status).toBe(200);
-    expect(await saved.json()).toEqual(link);
-    expect(put).toHaveBeenCalledWith(projectId, link);
-
-    await call("PUT", linkPath, { externalId: "t1", externalKey: "ENG" });
-    expect(put).toHaveBeenLastCalledWith(projectId, { externalId: "t1", externalKey: "ENG" });
-
-    put.mockResolvedValueOnce(undefined);
-    expect((await call("PUT", linkPath, link)).status).toBe(404);
-    for (const body of [{ externalId: " ", externalKey: "OPS" }, { externalId: "1", externalKey: "" }, { externalId: "1" }])
-      expect((await call("PUT", linkPath, body)).status).toBe(400);
-  });
-
-  it("unlinks with 200 and no body, whether or not there was a link", async () => {
-    member(true);
-    const remove = spyOn(projectTrackerLinkDAO, "delete").mockResolvedValue(undefined);
-
-    for (let i = 0; i < 2; i++) {
-      const response = await call("DELETE", linkPath);
-      expect(response.status).toBe(200);
-      expect(await response.text()).toBe("");
+      get.mockResolvedValueOnce(undefined);
+      const missing = await call("GET", linkPath);
+      expect(missing.status).toBe(404);
+      expect(await missing.text()).toBe("");
     }
-    expect(remove).toHaveBeenCalledWith(projectId);
+    {
+      mock.clearAllMocks();
+      member(true);
+      const put = spyOn(projectTrackerLinkDAO, "put").mockResolvedValueOnce(link);
+
+      const saved = await call("PUT", linkPath, { externalId: " 10000\n", externalKey: " OPS ", issueTypeId: " 10004 " });
+      expect(saved.status).toBe(200);
+      expect(await saved.json()).toEqual(link);
+      expect(put).toHaveBeenCalledWith(projectId, link);
+
+      await call("PUT", linkPath, { externalId: "t1", externalKey: "ENG" });
+      expect(put).toHaveBeenLastCalledWith(projectId, { externalId: "t1", externalKey: "ENG" });
+
+      put.mockResolvedValueOnce(undefined);
+      expect((await call("PUT", linkPath, link)).status).toBe(404);
+      for (const body of [{ externalId: " ", externalKey: "OPS" }, { externalId: "1", externalKey: "" }, { externalId: "1" }])
+        expect((await call("PUT", linkPath, body)).status).toBe(400);
+    }
+    {
+      mock.clearAllMocks();
+      member(true);
+      const remove = spyOn(projectTrackerLinkDAO, "delete").mockResolvedValue(undefined);
+
+      for (let i = 0; i < 2; i++) {
+        const response = await call("DELETE", linkPath);
+        expect(response.status).toBe(200);
+        expect(await response.text()).toBe("");
+      }
+      expect(remove).toHaveBeenCalledWith(projectId);
+    }
   });
 
   it("lets only writers change the link, and only members of the project see it", async () => {
@@ -80,43 +82,45 @@ describe("project tracker link routes", () => {
 });
 
 describe("tracker options route", () => {
-  it("lists the Jira projects with the stored credential", async () => {
-    member(true);
-    spyOn(connectionDAO, "trackerSecret").mockResolvedValue({
-      type: "jira",
-      siteUrl: "https://acme.atlassian.net",
-      email: "ops@acme.com",
-      apiToken: "jira-token",
-    });
-    const list = spyOn(jiraClient, "listJiraProjects").mockResolvedValue([{ id: "10000", key: "OPS", name: "Ops" }]);
-    spyOn(jiraClient, "findJiraBugTypeId").mockResolvedValue("10004");
+  it("lists the Jira projects and the Linear teams with the stored credential, and answers 404 with an empty body when no tracker is connected", async () => {
+    {
+      member(true);
+      spyOn(connectionDAO, "trackerSecret").mockResolvedValue({
+        type: "jira",
+        siteUrl: "https://acme.atlassian.net",
+        email: "ops@acme.com",
+        apiToken: "jira-token",
+      });
+      const list = spyOn(jiraClient, "listJiraProjects").mockResolvedValue([{ id: "10000", key: "OPS", name: "Ops" }]);
+      spyOn(jiraClient, "findJiraBugTypeId").mockResolvedValue("10004");
 
-    const response = await call("GET", optionsPath);
+      const response = await call("GET", optionsPath);
 
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual([{ id: "10000", key: "OPS", name: "Ops", issueTypeId: "10004" }]);
-    expect(list).toHaveBeenCalledWith({ siteUrl: "https://acme.atlassian.net", email: "ops@acme.com", apiToken: "jira-token" });
-  });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual([{ id: "10000", key: "OPS", name: "Ops", issueTypeId: "10004" }]);
+      expect(list).toHaveBeenCalledWith({ siteUrl: "https://acme.atlassian.net", email: "ops@acme.com", apiToken: "jira-token" });
+    }
+    {
+      mock.clearAllMocks();
+      member(true);
+      spyOn(connectionDAO, "trackerSecret").mockResolvedValue({ type: "linear", apiKey: "lin_api_x" });
+      const list = spyOn(linearClient, "listLinearTeams").mockResolvedValue([{ id: "t1", key: "ENG", name: "Engineering" }]);
 
-  it("lists the Linear teams with the stored key", async () => {
-    member(true);
-    spyOn(connectionDAO, "trackerSecret").mockResolvedValue({ type: "linear", apiKey: "lin_api_x" });
-    const list = spyOn(linearClient, "listLinearTeams").mockResolvedValue([{ id: "t1", key: "ENG", name: "Engineering" }]);
+      const response = await call("GET", optionsPath);
 
-    const response = await call("GET", optionsPath);
+      expect(await response.json()).toEqual([{ id: "t1", key: "ENG", name: "Engineering" }]);
+      expect(list).toHaveBeenCalledWith("lin_api_x");
+    }
+    {
+      mock.clearAllMocks();
+      member(true);
+      spyOn(connectionDAO, "trackerSecret").mockResolvedValue(undefined);
 
-    expect(await response.json()).toEqual([{ id: "t1", key: "ENG", name: "Engineering" }]);
-    expect(list).toHaveBeenCalledWith("lin_api_x");
-  });
+      const response = await call("GET", optionsPath);
 
-  it("answers 404 with an empty body when no tracker is connected", async () => {
-    member(true);
-    spyOn(connectionDAO, "trackerSecret").mockResolvedValue(undefined);
-
-    const response = await call("GET", optionsPath);
-
-    expect(response.status).toBe(404);
-    expect(await response.text()).toBe("");
+      expect(response.status).toBe(404);
+      expect(await response.text()).toBe("");
+    }
   });
 
   it("refuses a reader before reading any credential", async () => {

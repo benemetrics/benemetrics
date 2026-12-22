@@ -19,10 +19,10 @@ Benemetrics can report its own errors to one of its apps: see [self-tracking.md]
 | `service`   | A service app's own state (below); `null` for the other platforms.                     |
 
 The platform decides what the UI shows: `service` apps get **Log setup** and
-**Metrics setup** tabs; the others get **Releases**. Admins of every platform
+**Metrics setup** tabs; `ai` apps get **Traces**; the others, `ai` included, get **Releases**. Admins of every platform
 also get an **API** tab for the API key (non-admins never see it or request the
-key), an **AI** tab and a **Settings** tab. Settings holds the repository URL
-and branch and, on an SDK app, the source map token (create or rotate it; the
+key) and a **Settings** tab. Settings holds the repository URL
+and branch, the app's AI suggestion settings and, on an SDK app, the source map token (create or rotate it; the
 value is shown once). The app header loads neither. An SDK app's header has two
 tabs on its ingest line: its "Sentry DSN" or its OpenTelemetry URLs (traces and
 metrics, `/api/1/otlp/v1/<signal>?sentry_key=<key>`). A service app's header
@@ -66,6 +66,13 @@ source maps from it. A check pins its platform to the SDK platforms, so a
 service app never has one and takes no source maps; rotating a service
 app's token is a 400.
 
+AI apps (`ai`) have `app_ai`, which holds `aiConfig`: the prompt content
+mode and the redaction patterns (see
+[LLM observability](llm-observability.md)). The row is created by the first
+`PUT /api/apps/:appId/ai-config`, which only an admin can call (403 otherwise); its foreign key carries the platform and a
+check pins it to `ai`. Without a row the app stores no prompt content. Calls are priced by the
+built-in list, never per app. An AI app takes no source maps, so rotating its token is a 400.
+
 ### API key
 
 Any app can have one **API key**, which lets a script read that app's metrics,
@@ -86,10 +93,13 @@ backend enforces the same rule.
 
 ## AI suggestions
 
-Admins with write access to the project see an **AI** tab on the app. It holds
-the app's daily suggestion limit, optional automatic generation threshold and
-the switch that sends source code to the AI. The repository used to link code is
-on the app itself, in the **Settings** tab.
+Admins with write access to the project see an **AI** card in the app's
+**Settings** tab, below the repository. Its **Suggestions** part holds the
+app's daily suggestion limit, optional automatic generation threshold and the
+switch that sends source code to the AI; an AI app's card also holds its
+**Prompt content** (the content mode and the redactions). The whole card has
+one **Save**: it writes the suggestions, and for an AI app the prompt content
+too. The repository used to link code is in the same tab.
 The model connection is global, in **Settings → Integrations**. See
 [AI fix suggestions](issue-ai-suggestion.md).
 
@@ -111,11 +121,12 @@ evaluation:
 | ------------------------------ | ------------------------------------------------------------------------------ |
 | `POST /api/:id/envelope/`      | Sentry SDK envelopes: events, transactions, spans, sessions, replays, feedback |
 | `POST /api/:id/store/`         | A single legacy Sentry event (must be a JSON object)                           |
-| `POST /api/:id/otlp/v1/traces` | OTLP/JSON traces, stored as transactions                                       |
+| `POST /api/:id/otlp/v1/traces` | OTLP traces over HTTP, JSON or protobuf (`Content-Type: application/x-protobuf`), stored as transactions; a span that failed (status error, or an `exception` event) also raises an issue, on every platform; the resource's `service.version` and `deployment.environment` become the release and environment |
 | `POST /api/:id/otlp/v1/metrics` | OTLP/JSON metrics (see Performance metrics)                                   |
 | `POST /api/:id/otlp/v1/logs`   | OTLP/JSON logs, service apps only: one log event per record, no log setup needed |
 | `POST /api/:id/logs`           | Newline-separated log lines, run through the app's log setup                   |
 | `POST /api/:id/metrics`        | Prometheus text exposition, service apps only (see Performance metrics)        |
+| `POST /api/:id/llm/scores`     | A score for a model call, for AI apps only ([LLM observability](llm-observability.md#scores)) |
 
 A browser may call the routes a key authenticates (the ingest endpoints above,
 `POST /api/benemetrics/flags/track` and the OFREP routes under `/ofrep/v1/`,
@@ -159,6 +170,25 @@ Defaults for the size limits are listed below. Each can be overridden with an
   The Vector config the Log setup page generates batches within these
   (100 lines, 1,000,000 bytes): a rejected batch is dropped, not retried.
 - OTLP body: 4 MiB, 1000 spans, 1000 metric samples, 100 log records.
+
+### OTLP over gRPC
+
+`TraceService/Export` is also served over gRPC, on its own cleartext HTTP/2
+listener (`OTLP_GRPC_PORT`, default 4317; `0` turns it off). TLS is the
+ingress's job, as for the HTTP port. gRPC has no query string, so the DSN key
+travels as call metadata: `x-glitchlog-key`, or `x-sentry-auth` with
+`sentry_key=<key>`. A trace is stored exactly as the HTTP route stores it (the
+same `ingestOtlpTraces`, so the same limits), and the response is the empty
+`ExportTraceServiceResponse`. Failures use the gRPC statuses the HTTP route
+answers with 400, 401, 413 and 503: `INVALID_ARGUMENT` (3),
+`UNAUTHENTICATED` (16), `RESOURCE_EXHAUSTED` (8) and `UNAVAILABLE` (14);
+anything else is `INTERNAL` (13). Any other method (logs, metrics services) is
+`UNIMPLEMENTED` (12). Only unary calls with one message are read; there is no
+streaming.
+
+The listener is a Bun `node:http2` server. It was checked against curl and a
+Bun client, which both read the trailers carrying `grpc-status`; it has not been
+checked against the OpenTelemetry SDK exporters' own gRPC libraries.
 
 Every SDK `event` item becomes an issue occurrence whatever its level, as in
 Sentry, grouped by fingerprint into an issue. Fingerprints are capped at 500

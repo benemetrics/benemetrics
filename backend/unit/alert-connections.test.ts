@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it, spyOn, mock } from "bun:test";
 import { alertConnectionDAO, type AlertConnectionRow } from "db/dao/alerts/connections";
 import { call, signIn } from "./helpers";
 
@@ -29,24 +29,26 @@ describe("alert connection routes", () => {
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
   });
 
-  it("creates a connection from its config and secrets", async () => {
-    signIn({ groups: ["admin"] });
-    const create = spyOn(alertConnectionDAO, "create").mockResolvedValue(row);
+  it("creates a connection from its config and secrets, defaulting both to empty and accepting a Slack webhook alone", async () => {
+    {
+      signIn({ groups: ["admin"] });
+      const create = spyOn(alertConnectionDAO, "create").mockResolvedValue(row);
 
-    const response = await call("POST", base, email);
+      const response = await call("POST", base, email);
 
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual(row);
-    expect(create).toHaveBeenCalledWith(email);
-  });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(row);
+      expect(create).toHaveBeenCalledWith(email);
+    }
+    {
+      mock.clearAllMocks();
+      signIn({ groups: ["admin"] });
+      const create = spyOn(alertConnectionDAO, "create").mockResolvedValue(row);
 
-  it("defaults config and secrets to empty, and accepts a Slack webhook alone", async () => {
-    signIn({ groups: ["admin"] });
-    const create = spyOn(alertConnectionDAO, "create").mockResolvedValue(row);
+      await call("POST", base, { name: "Slack", type: "slack", secrets: { webhookUrl: "https://h" } });
 
-    await call("POST", base, { name: "Slack", type: "slack", secrets: { webhookUrl: "https://h" } });
-
-    expect(create).toHaveBeenCalledWith({ name: "Slack", type: "slack", config: {}, secrets: { webhookUrl: "https://h" } });
+      expect(create).toHaveBeenCalledWith({ name: "Slack", type: "slack", config: {}, secrets: { webhookUrl: "https://h" } });
+    }
   });
 
   it("rejects unknown keys and a connection missing a required one (400)", async () => {
@@ -76,26 +78,28 @@ describe("alert connection routes", () => {
     expect(update).toHaveBeenCalledWith(id, "email", { name: "Ops", secrets: { password: "" } });
   });
 
-  it("answers 404 for an unknown connection or type, 400 for a bad id", async () => {
-    signIn({ groups: ["admin"] });
-    spyOn(alertConnectionDAO, "update").mockResolvedValue(undefined);
+  it("answers 404 for an unknown connection or type, 400 for a bad id, and refuses to clear a required secret or an unknown key on patch (400)", async () => {
+    {
+      signIn({ groups: ["admin"] });
+      spyOn(alertConnectionDAO, "update").mockResolvedValue(undefined);
 
-    expect((await call("PATCH", `${base}/${id}`, { type: "email", name: "x" })).status).toBe(404);
-    expect((await call("PATCH", `${base}/nope`, { type: "email", name: "x" })).status).toBe(400);
-  });
+      expect((await call("PATCH", `${base}/${id}`, { type: "email", name: "x" })).status).toBe(404);
+      expect((await call("PATCH", `${base}/nope`, { type: "email", name: "x" })).status).toBe(400);
+    }
+    {
+      mock.clearAllMocks();
+      signIn({ groups: ["admin"] });
+      const update = spyOn(alertConnectionDAO, "update").mockResolvedValue(row);
 
-  it("refuses to clear a required secret, and an unknown key, on patch (400)", async () => {
-    signIn({ groups: ["admin"] });
-    const update = spyOn(alertConnectionDAO, "update").mockResolvedValue(row);
-
-    for (const body of [
-      { type: "victorops", secrets: { api_key: "" } },
-      { type: "slack", secrets: { token: "" } },
-      { type: "email", config: { host: "" } },
-      { type: "email", config: { foo: "x" } },
-    ])
-      expect((await call("PATCH", `${base}/${id}`, body)).status).toBe(400);
-    expect(update).not.toHaveBeenCalled();
+      for (const body of [
+        { type: "victorops", secrets: { api_key: "" } },
+        { type: "slack", secrets: { token: "" } },
+        { type: "email", config: { host: "" } },
+        { type: "email", config: { foo: "x" } },
+      ])
+        expect((await call("PATCH", `${base}/${id}`, body)).status).toBe(400);
+      expect(update).not.toHaveBeenCalled();
+    }
   });
 
   it("deletes with 200, and answers 409 while channels use the connection", async () => {
@@ -112,25 +116,28 @@ describe("alert connection routes", () => {
     expect((await call("DELETE", `${base}/${id}`)).status).toBe(500);
   });
 
-  it("lists connections with their config for admins", async () => {
-    signIn({ groups: ["admin"] });
-    spyOn(alertConnectionDAO, "list").mockResolvedValue([row]);
+  it("lists connections with their config for admins, and gives any signed-in user the id, name and type of each, nothing else", async () => {
+    {
+      signIn({ groups: ["admin"] });
+      spyOn(alertConnectionDAO, "list").mockResolvedValue([row]);
 
-    expect(await (await call("GET", base)).json()).toEqual([row]);
+      expect(await (await call("GET", base)).json()).toEqual([row]);
+    }
+    {
+      mock.clearAllMocks();
+      signIn({ groups: ["writers"] });
+      const options = spyOn(alertConnectionDAO, "options").mockResolvedValue([{ id, name: "SMTP", type: "email" }]);
+
+      const response = await call("GET", "/api/alert-connections?limit=200");
+      const text = await response.text();
+
+      expect(response.status).toBe(200);
+      expect(JSON.parse(text)).toEqual([{ id, name: "SMTP", type: "email" }]);
+      expect(text).not.toContain("host");
+      expect(options).toHaveBeenCalledWith({ limit: 200 });
+    }
   });
 });
 
 describe("GET /api/alert-connections", () => {
-  it("gives any signed-in user the id, name and type of each connection, nothing else", async () => {
-    signIn({ groups: ["writers"] });
-    const options = spyOn(alertConnectionDAO, "options").mockResolvedValue([{ id, name: "SMTP", type: "email" }]);
-
-    const response = await call("GET", "/api/alert-connections?limit=200");
-    const text = await response.text();
-
-    expect(response.status).toBe(200);
-    expect(JSON.parse(text)).toEqual([{ id, name: "SMTP", type: "email" }]);
-    expect(text).not.toContain("host");
-    expect(options).toHaveBeenCalledWith({ limit: 200 });
-  });
 });

@@ -143,12 +143,10 @@ export default function ApiPage() {
         <p className="mt-3 max-w-2xl text-xs leading-relaxed text-muted-foreground">
           Every route is a GET under <code>{base}</code> and answers JSON. Timestamps are ISO 8601.
         </p>
-        <div className="mt-4 space-y-6">
+        <div className="mt-4 space-y-4">
           {endpoints.map(({ route, summary, params, query = "", response }) => (
-            <section key={route} aria-labelledby={`read-${route}`} className="min-w-0">
-              <h3 id={`read-${route}`} className="font-mono text-sm">
-                GET {route}
-              </h3>
+            <details key={route} className="min-w-0">
+              <summary className="cursor-pointer font-mono text-sm">GET {route}</summary>
               <p className="mt-2 max-w-2xl text-xs leading-relaxed text-muted-foreground">
                 {summary}
               </p>
@@ -173,7 +171,7 @@ export default function ApiPage() {
               >
                 {response}
               </pre>
-            </section>
+            </details>
           ))}
         </div>
       </section>

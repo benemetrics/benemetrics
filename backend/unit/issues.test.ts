@@ -4,7 +4,7 @@
  * event projection with the issue state in Postgres.
  */
 import type { IssueStatus } from "shared/issues";
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it, spyOn, mock } from "bun:test";
 import { db } from "db";
 import { issueDAO } from "db/dao/issues";
 import { issueSuggestionDAO } from "db/dao/ai/suggestions";
@@ -141,92 +141,96 @@ describe("applyIngestedEvent", () => {
     ]);
   });
 
-  it("fires the regression rules only for an issue this batch reopened", async () => {
-    const { listEnabled, notified } = track([rule]);
-    spyOn(issueDAO, "insert").mockImplementation(async ({ fingerprint }) => ({
-      id: `id-${fingerprint}`,
-      created: false,
-      regressed: fingerprint === "a",
-    }));
+  it("fires the regression rules only for an issue this batch reopened, and nothing for a repeat, an app deleted meanwhile or an empty batch", async () => {
+    {
+      const { listEnabled, notified } = track([rule]);
+      spyOn(issueDAO, "insert").mockImplementation(async ({ fingerprint }) => ({
+        id: `id-${fingerprint}`,
+        created: false,
+        regressed: fingerprint === "a",
+      }));
 
 
-    await applyIngestedEvent(
-      appId,
-      [digest("a"), digest("b")],
-      receivedAt,
-      projectId,
-    );
+      await applyIngestedEvent(
+        appId,
+        [digest("a"), digest("b")],
+        receivedAt,
+        projectId,
+      );
 
-    expect(listEnabled.mock.calls.map(([, trigger]) => trigger)).toEqual([
-      "regression",
-    ]);
-    expect(
-      notified().map(({ notification }) => [
-        notification.trigger,
-        notification.issue.title,
-      ]),
-    ).toEqual([["regression", "a"]]);
+      expect(listEnabled.mock.calls.map(([, trigger]) => trigger)).toEqual([
+        "regression",
+      ]);
+      expect(
+        notified().map(({ notification }) => [
+          notification.trigger,
+          notification.issue.title,
+        ]),
+      ).toEqual([["regression", "a"]]);
+    }
+    {
+      mock.clearAllMocks();
+      const { listEnabled, notified, live } = track([rule]);
+      spyOn(issueDAO, "insert").mockImplementation(async ({ fingerprint }) =>
+        fingerprint === "gone" ? undefined : { id: "id", created: false, regressed: false },
+      );
+
+      await applyIngestedEvent(
+        appId,
+        [digest("repeat"), digest("gone")],
+        receivedAt,
+        projectId,
+      );
+      await applyIngestedEvent(appId, [], receivedAt, projectId);
+
+      expect(listEnabled).not.toHaveBeenCalled();
+      expect(notified()).toEqual([]);
+      expect(live()).toMatchObject([{ newIssues: [], regressions: [] }]);
+    }
   });
 
-  it("fires nothing for a repeat or an app deleted meanwhile, nor for an empty batch", async () => {
-    const { listEnabled, notified, live } = track([rule]);
-    spyOn(issueDAO, "insert").mockImplementation(async ({ fingerprint }) =>
-      fingerprint === "gone" ? undefined : { id: "id", created: false, regressed: false },
-    );
+  it("sends a rule to its own channels, an all-channels rule to every project channel, skips it when the project has none, and drops a failed live publish", async () => {
+    {
+      const { recordTriggered, notified } = track([
+        rule,
+        { id: "all", name: "All", channels: [] },
+      ]);
+      spyOn(issueDAO, "insert").mockResolvedValue({ id: "id", created: true, regressed: false });
 
-    await applyIngestedEvent(
-      appId,
-      [digest("repeat"), digest("gone")],
-      receivedAt,
-      projectId,
-    );
-    await applyIngestedEvent(appId, [], receivedAt, projectId);
+      await applyIngestedEvent(appId, [digest("a")], receivedAt, projectId);
 
-    expect(listEnabled).not.toHaveBeenCalled();
-    expect(notified()).toEqual([]);
-    expect(live()).toMatchObject([{ newIssues: [], regressions: [] }]);
-  });
+      expect(notified().map(({ channel }) => channel.id)).toEqual([
+        channelId,
+        channelId,
+        "other",
+      ]);
+      expect(recordTriggered.mock.calls.map(([id]) => id)).toEqual([
+        ruleId,
+        "all",
+      ]);
+    }
+    {
+      mock.clearAllMocks();
+      const { recordTriggered, notified } = track([
+        { id: "all", name: "All", channels: [] },
+      ]);
+      spyOn(alertChannelDAO, "listIdentities").mockResolvedValue([]);
+      spyOn(console, "error").mockImplementation(() => {});
+      spyOn(issueDAO, "insert").mockResolvedValue({ id: "id", created: true, regressed: false });
 
-  it("sends a rule to its own channels, and an all-channels rule to every project channel", async () => {
-    const { recordTriggered, notified } = track([
-      rule,
-      { id: "all", name: "All", channels: [] },
-    ]);
-    spyOn(issueDAO, "insert").mockResolvedValue({ id: "id", created: true, regressed: false });
+      await applyIngestedEvent(appId, [digest("a")], receivedAt, projectId);
 
-    await applyIngestedEvent(appId, [digest("a")], receivedAt, projectId);
+      expect(notified()).toEqual([]);
+      expect(recordTriggered).not.toHaveBeenCalled();
+    }
+    {
+      mock.clearAllMocks();
+      track([]);
+      spyOn(issueDAO, "insert").mockResolvedValue({ id: "id", created: true, regressed: false });
+      spyOn(natsStream, "publish").mockRejectedValue(new Error("down"));
 
-    expect(notified().map(({ channel }) => channel.id)).toEqual([
-      channelId,
-      channelId,
-      "other",
-    ]);
-    expect(recordTriggered.mock.calls.map(([id]) => id)).toEqual([
-      ruleId,
-      "all",
-    ]);
-  });
-
-  it("skips an all-channels rule when the project has no channel", async () => {
-    const { recordTriggered, notified } = track([
-      { id: "all", name: "All", channels: [] },
-    ]);
-    spyOn(alertChannelDAO, "listIdentities").mockResolvedValue([]);
-    spyOn(console, "error").mockImplementation(() => {});
-    spyOn(issueDAO, "insert").mockResolvedValue({ id: "id", created: true, regressed: false });
-
-    await applyIngestedEvent(appId, [digest("a")], receivedAt, projectId);
-
-    expect(notified()).toEqual([]);
-    expect(recordTriggered).not.toHaveBeenCalled();
-  });
-
-  it("drops a failed live publish", async () => {
-    track([]);
-    spyOn(issueDAO, "insert").mockResolvedValue({ id: "id", created: true, regressed: false });
-    spyOn(natsStream, "publish").mockRejectedValue(new Error("down"));
-
-    await applyIngestedEvent(appId, [digest("a")], receivedAt, projectId);
+      await applyIngestedEvent(appId, [digest("a")], receivedAt, projectId);
+    }
   });
 });
 
@@ -306,89 +310,93 @@ describe("listIssues", () => {
     });
   });
 
-  it("serves at least one issue for a limit below 1", async () => {
-    for (const limit of [0, -5]) {
-      scan([[row("a"), row("b")]]);
-      expect((await listIssues(appId, { limit })).data).toHaveLength(1);
+  it("serves at least one issue for a limit below 1, and pages from the decoded cursor encoding the sort's value", async () => {
+    {
+      for (const limit of [0, -5]) {
+        scan([[row("a"), row("b")]]);
+        expect((await listIssues(appId, { limit })).data).toHaveLength(1);
+      }
+    }
+    {
+      mock.clearAllMocks();
+      const list = scan([[row("a", 7), row("b", 3)]]);
+
+      const page = await listIssues(appId, {
+        sort: "frequent",
+        limit: 1,
+        cursor: encode({ value: "9", fingerprint: "z" }),
+      });
+
+      expect(list.mock.calls[0]![0]).toMatchObject({
+        sort: "frequent",
+        cursor: { value: "9", fingerprint: "z" },
+        limit: 100,
+      });
+      expect(decode(page.meta.nextCursor)).toEqual({
+        value: "7",
+        fingerprint: "a",
+      });
     }
   });
 
-  it("pages from the decoded cursor and encodes the sort's value", async () => {
-    const list = scan([[row("a", 7), row("b", 3)]]);
+  it("pre-filters a status to its fingerprints, scans every issue and filters each row at 200 matches, and scans at most five full batches for a short page", async () => {
+    {
+      const list = scan([[row("a")]]);
+      const matching = spyOn(
+        issueDAO,
+        "findFingerprintsByStatus",
+      ).mockResolvedValue(["a"]);
 
-    const page = await listIssues(appId, {
-      sort: "frequent",
-      limit: 1,
-      cursor: encode({ value: "9", fingerprint: "z" }),
-    });
+      await listIssues(appId, {
+        statuses: ["unresolved"],
+        excludedStatuses: ["ignored"],
+      });
+      expect(matching).toHaveBeenCalledWith(appId, {
+        included: ["unresolved"],
+        excluded: ["ignored"],
+      });
+      expect(list.mock.calls[0]![0]).toMatchObject({ fingerprints: ["a"] });
 
-    expect(list.mock.calls[0]![0]).toMatchObject({
-      sort: "frequent",
-      cursor: { value: "9", fingerprint: "z" },
-      limit: 100,
-    });
-    expect(decode(page.meta.nextCursor)).toEqual({
-      value: "7",
-      fingerprint: "a",
-    });
-  });
+      list.mockClear();
+      matching.mockResolvedValue([]);
+      expect(await listIssues(appId, { statuses: ["ignored"] })).toEqual({
+        data: [],
+        meta: { sort: "new" },
+      });
+      expect(list).not.toHaveBeenCalled();
+    }
+    {
+      mock.clearAllMocks();
+      const list = scan([[row("a"), row("b")]]);
+      spyOn(issueDAO, "findFingerprintsByStatus").mockResolvedValue(
+        Array.from({ length: 200 }, (_, i) => `f${i}`),
+      );
+      spyOn(issueDAO, "findByIdentity").mockResolvedValue([
+        issue("a", "resolved"),
+        issue("b"),
+      ]);
 
-  it("pre-filters a status to its fingerprints, and answers no match without a scan", async () => {
-    const list = scan([[row("a")]]);
-    const matching = spyOn(
-      issueDAO,
-      "findFingerprintsByStatus",
-    ).mockResolvedValue(["a"]);
+      const page = await listIssues(appId, { statuses: ["unresolved"] });
 
-    await listIssues(appId, {
-      statuses: ["unresolved"],
-      excludedStatuses: ["ignored"],
-    });
-    expect(matching).toHaveBeenCalledWith(appId, {
-      included: ["unresolved"],
-      excluded: ["ignored"],
-    });
-    expect(list.mock.calls[0]![0]).toMatchObject({ fingerprints: ["a"] });
+      expect(list.mock.calls[0]![0]).toMatchObject({ fingerprints: undefined });
+      expect(page.data.map(({ fingerprint }) => fingerprint)).toEqual(["b"]);
+    }
+    {
+      mock.clearAllMocks();
+      const full = (batch: number) =>
+        Array.from({ length: 100 }, (_, i) => row(`${batch}-${i}`));
+      const list = scan([1, 2, 3, 4, 5, 6].map(full), []);
 
-    list.mockClear();
-    matching.mockResolvedValue([]);
-    expect(await listIssues(appId, { statuses: ["ignored"] })).toEqual({
-      data: [],
-      meta: { sort: "new" },
-    });
-    expect(list).not.toHaveBeenCalled();
-  });
+      const page = await listIssues(appId, {});
 
-  it("at 200 status matches, which may be cut short,, scans every issue and filters each row", async () => {
-    const list = scan([[row("a"), row("b")]]);
-    spyOn(issueDAO, "findFingerprintsByStatus").mockResolvedValue(
-      Array.from({ length: 200 }, (_, i) => `f${i}`),
-    );
-    spyOn(issueDAO, "findByIdentity").mockResolvedValue([
-      issue("a", "resolved"),
-      issue("b"),
-    ]);
-
-    const page = await listIssues(appId, { statuses: ["unresolved"] });
-
-    expect(list.mock.calls[0]![0]).toMatchObject({ fingerprints: undefined });
-    expect(page.data.map(({ fingerprint }) => fingerprint)).toEqual(["b"]);
-  });
-
-  it("scans at most five full batches for a short page, then hands back a cursor", async () => {
-    const full = (batch: number) =>
-      Array.from({ length: 100 }, (_, i) => row(`${batch}-${i}`));
-    const list = scan([1, 2, 3, 4, 5, 6].map(full), []);
-
-    const page = await listIssues(appId, {});
-
-    expect(list).toHaveBeenCalledTimes(5);
-    expect(page.data).toEqual([]);
-    expect(decode(page.meta.nextCursor).fingerprint).toBe("5-99");
-    // The second batch starts after the first one's last row.
-    expect(list.mock.calls[1]![0]).toMatchObject({
-      cursor: { fingerprint: "1-99" },
-    });
+      expect(list).toHaveBeenCalledTimes(5);
+      expect(page.data).toEqual([]);
+      expect(decode(page.meta.nextCursor).fingerprint).toBe("5-99");
+      // The second batch starts after the first one's last row.
+      expect(list.mock.calls[1]![0]).toMatchObject({
+        cursor: { fingerprint: "1-99" },
+      });
+    }
   });
 });
 
@@ -425,41 +433,43 @@ describe("issue routes", () => {
   const reach = () =>
     spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable: true });
 
-  it("rejects an unauthenticated request (401) and an app out of scope (404)", async () => {
-    expect((await call("GET", issuesPath)).status).toBe(401);
-    signIn();
-    spyOn(scopeDAO, "app").mockResolvedValue(undefined);
-    expect((await call("GET", issuesPath)).status).toBe(404);
-  });
-
-  it("rejects an unknown filter, a bad date, an unknown sort and an unknown status (400)", async () => {
-    signIn();
-    reach();
-    for (const query of [
-      "bogus=true",
-      "after=not-a-date",
-      "sort=priority",
-      "statuses=archived",
-      "excludedStatuses=unresolved&excludedStatuses=archived",
-    ])
-      expect((await call("GET", `${issuesPath}?${query}`)).status).toBe(400);
-    expect(
-      (await call("PATCH", `${issuesPath}/${issueId}`, { status: "closed" }))
-        .status,
-    ).toBe(400);
-  });
-
-  it("404s an unknown issue, and its events", async () => {
-    signIn();
-    reach();
-    spyOn(issueDAO, "findById").mockResolvedValue(undefined);
-    expect((await call("GET", `${issuesPath}/${issueId}`)).status).toBe(404);
-    expect((await call("GET", `${issuesPath}/${issueId}/events`)).status).toBe(
-      404,
-    );
-    expect(
-      (await call("GET", `${issuesPath}/${issueId}/histogram`)).status,
-    ).toBe(404);
+  it("rejects an unauthenticated request (401), an app out of scope (404), an unknown filter, date, sort or status (400), and 404s an unknown issue and its events", async () => {
+    {
+      expect((await call("GET", issuesPath)).status).toBe(401);
+      signIn();
+      spyOn(scopeDAO, "app").mockResolvedValue(undefined);
+      expect((await call("GET", issuesPath)).status).toBe(404);
+    }
+    {
+      mock.clearAllMocks();
+      signIn();
+      reach();
+      for (const query of [
+        "bogus=true",
+        "after=not-a-date",
+        "sort=priority",
+        "statuses=archived",
+        "excludedStatuses=unresolved&excludedStatuses=archived",
+      ])
+        expect((await call("GET", `${issuesPath}?${query}`)).status).toBe(400);
+      expect(
+        (await call("PATCH", `${issuesPath}/${issueId}`, { status: "closed" }))
+          .status,
+      ).toBe(400);
+    }
+    {
+      mock.clearAllMocks();
+      signIn();
+      reach();
+      spyOn(issueDAO, "findById").mockResolvedValue(undefined);
+      expect((await call("GET", `${issuesPath}/${issueId}`)).status).toBe(404);
+      expect((await call("GET", `${issuesPath}/${issueId}/events`)).status).toBe(
+        404,
+      );
+      expect(
+        (await call("GET", `${issuesPath}/${issueId}/histogram`)).status,
+      ).toBe(404);
+    }
   });
 
   it("names the issue an event belongs to, and 404s an event with none", async () => {
@@ -477,111 +487,115 @@ describe("issue routes", () => {
     expect((await call("GET", path)).status).toBe(404);
   });
 
-  it("serves an issue's hourly counts from its fingerprint", async () => {
-    signIn();
-    reach();
-    spyOn(issueDAO, "findById").mockResolvedValue(issue("a"));
-    const histogram = spyOn(issueEventsDAO, "histogram").mockResolvedValue([
-      { bucket: "2026-12-15 10:00:00", count: 3 },
-    ]);
+  it("serves an issue's hourly counts, the top values of a tag and its events from its fingerprint, and 404s the tags of an unknown issue without reading ClickHouse", async () => {
+    {
+      signIn();
+      reach();
+      spyOn(issueDAO, "findById").mockResolvedValue(issue("a"));
+      const histogram = spyOn(issueEventsDAO, "histogram").mockResolvedValue([
+        { bucket: "2026-12-15 10:00:00", count: 3 },
+      ]);
 
-    const response = await call("GET", `${issuesPath}/${issueId}/histogram`);
+      const response = await call("GET", `${issuesPath}/${issueId}/histogram`);
 
-    expect(await response.json()).toEqual({
-      data: [{ bucket: "2026-12-15 10:00:00", count: 3 }],
-    });
-    expect(histogram).toHaveBeenCalledWith({ appId, fingerprint: "a" });
-  });
-
-  it("serves the top values of an issue's tag from its fingerprint", async () => {
-    signIn();
-    reach();
-    spyOn(issueDAO, "findById").mockResolvedValue(issue("a"));
-    const breakdown = spyOn(issueEventsDAO, "tagBreakdown").mockResolvedValue([
-      { value: "Chrome 131", events: 2, users: 2 },
-    ]);
-
-    const response = await call(
-      "GET",
-      `${issuesPath}/${issueId}/tags/browser?limit=3`,
-    );
-
-    expect(await response.json()).toEqual({
-      data: [{ value: "Chrome 131", events: 2, users: 2 }],
-    });
-    expect(breakdown).toHaveBeenCalledWith({
-      appId,
-      fingerprint: "a",
-      key: "browser",
-      limit: 3,
-    });
-  });
-
-  it("404s the tags of an unknown issue, without reading ClickHouse", async () => {
-    signIn();
-    reach();
-    spyOn(issueDAO, "findById").mockResolvedValue(undefined);
-    const breakdown = spyOn(issueEventsDAO, "tagBreakdown");
-
-    expect(
-      (await call("GET", `${issuesPath}/${issueId}/tags/browser`)).status,
-    ).toBe(404);
-    expect(breakdown).not.toHaveBeenCalled();
-  });
-
-  it("serves an issue's events from its fingerprint", async () => {
-    signIn();
-    reach();
-    spyOn(issueDAO, "findById").mockResolvedValue(issue("a"));
-    const timeline = spyOn(issueEventsDAO, "timeline").mockResolvedValue([]);
-
-    const response = await call(
-      "GET",
-      `${issuesPath}/${issueId}/events?cursor=e1`,
-    );
-
-    expect(await response.json()).toEqual({ data: [] });
-    expect(timeline).toHaveBeenCalledWith({
-      appId,
-      fingerprint: "a",
-      cursor: "e1",
-      limit: 20,
-    });
-  });
-
-  it("sets the status in the app, stamping resolvedAt only on resolve, and 404s another app's issue", async () => {
-    signIn();
-    reach();
-    const update = spyOn(issueDAO, "update").mockImplementation(
-      async (id, _app, data) => ({ ...issue("a"), id, ...data }),
-    );
-    const patch = (status: string) =>
-      call("PATCH", `${issuesPath}/${issueId}`, { status });
-
-    const resolved = (await (await patch("resolved")).json()) as {
-      resolvedAt: string;
-    };
-    expect(Date.parse(resolved.resolvedAt)).not.toBeNaN();
-    for (const status of ["ignored", "unresolved"])
-      expect(await (await patch(status)).json()).toMatchObject({
-        status,
-        resolvedAt: null,
+      expect(await response.json()).toEqual({
+        data: [{ bucket: "2026-12-15 10:00:00", count: 3 }],
       });
-    expect(update.mock.calls[0]!.slice(0, 2)).toEqual([issueId, appId]);
+      expect(histogram).toHaveBeenCalledWith({ appId, fingerprint: "a" });
+    }
+    {
+      mock.clearAllMocks();
+      signIn();
+      reach();
+      spyOn(issueDAO, "findById").mockResolvedValue(issue("a"));
+      const breakdown = spyOn(issueEventsDAO, "tagBreakdown").mockResolvedValue([
+        { value: "Chrome 131", events: 2, users: 2 },
+      ]);
 
-    update.mockResolvedValue(undefined);
-    expect((await patch("resolved")).status).toBe(404);
+      const response = await call(
+        "GET",
+        `${issuesPath}/${issueId}/tags/browser?limit=3`,
+      );
+
+      expect(await response.json()).toEqual({
+        data: [{ value: "Chrome 131", events: 2, users: 2 }],
+      });
+      expect(breakdown).toHaveBeenCalledWith({
+        appId,
+        fingerprint: "a",
+        key: "browser",
+        limit: 3,
+      });
+    }
+    {
+      mock.clearAllMocks();
+      signIn();
+      reach();
+      spyOn(issueDAO, "findById").mockResolvedValue(undefined);
+      const breakdown = spyOn(issueEventsDAO, "tagBreakdown");
+
+      expect(
+        (await call("GET", `${issuesPath}/${issueId}/tags/browser`)).status,
+      ).toBe(404);
+      expect(breakdown).not.toHaveBeenCalled();
+    }
+    {
+      mock.clearAllMocks();
+      signIn();
+      reach();
+      spyOn(issueDAO, "findById").mockResolvedValue(issue("a"));
+      const timeline = spyOn(issueEventsDAO, "timeline").mockResolvedValue([]);
+
+      const response = await call(
+        "GET",
+        `${issuesPath}/${issueId}/events?cursor=e1`,
+      );
+
+      expect(await response.json()).toEqual({ data: [] });
+      expect(timeline).toHaveBeenCalledWith({
+        appId,
+        fingerprint: "a",
+        cursor: "e1",
+        limit: 20,
+      });
+    }
   });
 
-  it("counts the app's issues by status", async () => {
-    signIn();
-    reach();
-    const counts = { unresolved: 1, resolved: 2, ignored: 3 };
-    spyOn(issueDAO, "countByStatus").mockResolvedValue(counts);
+  it("sets the status in the app, stamping resolvedAt only on resolve, 404s another app's issue, and counts the app's issues by status", async () => {
+    {
+      signIn();
+      reach();
+      const update = spyOn(issueDAO, "update").mockImplementation(
+        async (id, _app, data) => ({ ...issue("a"), id, ...data }),
+      );
+      const patch = (status: string) =>
+        call("PATCH", `${issuesPath}/${issueId}`, { status });
 
-    expect(await (await call("GET", `${issuesPath}/counts`)).json()).toEqual(
-      counts,
-    );
+      const resolved = (await (await patch("resolved")).json()) as {
+        resolvedAt: string;
+      };
+      expect(Date.parse(resolved.resolvedAt)).not.toBeNaN();
+      for (const status of ["ignored", "unresolved"])
+        expect(await (await patch(status)).json()).toMatchObject({
+          status,
+          resolvedAt: null,
+        });
+      expect(update.mock.calls[0]!.slice(0, 2)).toEqual([issueId, appId]);
+
+      update.mockResolvedValue(undefined);
+      expect((await patch("resolved")).status).toBe(404);
+    }
+    {
+      mock.clearAllMocks();
+      signIn();
+      reach();
+      const counts = { unresolved: 1, resolved: 2, ignored: 3 };
+      spyOn(issueDAO, "countByStatus").mockResolvedValue(counts);
+
+      expect(await (await call("GET", `${issuesPath}/counts`)).json()).toEqual(
+        counts,
+      );
+    }
   });
 });
 
@@ -592,21 +606,23 @@ describe("issue suggestion routes", () => {
     spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable });
   }
 
-  it("reads a pending suggestion with read access", async () => {
-    reach(false);
-    const row = { text: null, model: null, refs: null, commit: null, error: null, failed: false, createdAt: receivedAt };
-    const find = spyOn(issueSuggestionDAO, "find").mockResolvedValue(row);
-    const response = await call("GET", path);
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual(row);
-    expect(find).toHaveBeenCalledWith(issueId, appId);
-  });
-
-  it("answers 404 when no suggestion exists and validates the issue ID", async () => {
-    reach();
-    spyOn(issueSuggestionDAO, "find").mockResolvedValue(undefined);
-    expect((await call("GET", path)).status).toBe(404);
-    expect((await call("GET", path.replace(issueId, "bad"))).status).toBe(400);
+  it("reads a pending suggestion with read access, and answers 404 when none exists, validating the issue ID", async () => {
+    {
+      reach(false);
+      const row = { text: null, model: null, refs: null, commit: null, error: null, failed: false, createdAt: receivedAt, generationId: "g" };
+      const find = spyOn(issueSuggestionDAO, "find").mockResolvedValue(row);
+      const response = await call("GET", path);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(row);
+      expect(find).toHaveBeenCalledWith(issueId, appId);
+    }
+    {
+      mock.clearAllMocks();
+      reach();
+      spyOn(issueSuggestionDAO, "find").mockResolvedValue(undefined);
+      expect((await call("GET", path)).status).toBe(404);
+      expect((await call("GET", path.replace(issueId, "bad"))).status).toBe(400);
+    }
   });
 
   it("streams a suggestion's pieces through its live subject, for readers of the app only", async () => {

@@ -15,6 +15,7 @@ export const keys = {
   releases: (projectId: string, appId: string) => `releases:${projectId}:${appId}`,
   scopes: "scopes",
   alerts: { sweeperLock: "alerts:sweeper:lock" },
+  llm: { rollupLock: "llm:rollup:lock" },
 };
 
 /** The root's current version: values are read and filled under it. */

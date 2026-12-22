@@ -20,4 +20,5 @@ export const BREAKDOWNS: Record<Platform, { key: string; title: string; column: 
     { key: "runtime", title: "Top runtimes", column: "Runtime" },
   ],
   service: [],
+  ai: [],
 };

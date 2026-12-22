@@ -5,6 +5,7 @@ export const appTabs = [
   { to: "/projects/$projectId/apps/$appId/releases", label: "Releases", sdk: true },
   { to: "/projects/$projectId/apps/$appId/events", label: "Events" },
   { to: "/projects/$projectId/apps/$appId/performance", label: "Performance" },
+  { to: "/projects/$projectId/apps/$appId/traces", label: "Traces", ai: true },
   { to: "/projects/$projectId/apps/$appId/alerts", label: "Alerts" },
   { to: "/projects/$projectId/apps/$appId/log-setup", label: "Log setup", service: true },
   {
@@ -13,19 +14,20 @@ export const appTabs = [
     service: true,
   },
   { to: "/projects/$projectId/apps/$appId/api", label: "API", admin: true },
-  { to: "/projects/$projectId/apps/$appId/ai", label: "AI", admin: true },
   { to: "/projects/$projectId/apps/$appId/settings", label: "Settings", admin: true },
 ] as const;
 
 export const visibleAppTabs = ({ platform }: { platform: Platform }, isAdmin: boolean) =>
   appTabs.filter((t) =>
-    "admin" in t
-      ? isAdmin
-      : "service" in t
-        ? platform === "service"
-        : "sdk" in t
-          ? platform !== "service"
-          : true,
+    "ai" in t
+      ? platform === "ai"
+      : "admin" in t
+        ? isAdmin
+        : "service" in t
+          ? platform === "service"
+          : "sdk" in t
+            ? platform !== "service"
+            : true,
   );
 
 export const dsnLabel = ({ platform }: { platform: Platform }) =>

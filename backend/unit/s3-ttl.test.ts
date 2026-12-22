@@ -1,6 +1,6 @@
 // The bucket lifecycle setBucketTtl writes: the source map upload chunks
 // expire after a day, the replays with the events TTL.
-import { describe, it, expect, spyOn } from "bun:test";
+import { describe, it, expect, spyOn, mock } from "bun:test";
 import {
   PutBucketLifecycleConfigurationCommand,
   S3Client,
@@ -24,33 +24,35 @@ const sent = () => {
 };
 
 describe("setBucketTtl", () => {
-  it("maps each unit to lifecycle days, for the replays only", async () => {
-    const rules = sent();
-    for (const [unit, days] of [
-      ["day", 2],
-      ["week", 14],
-      ["month", 60],
-      ["year", 730],
-    ] as const)
-      expect(await setBucketTtl(2, unit)).toEqual({
+  it("maps each unit to lifecycle days for the replays only, keeping only the chunk rule for a zero amount", async () => {
+    {
+      const rules = sent();
+      for (const [unit, days] of [
+        ["day", 2],
+        ["week", 14],
+        ["month", 60],
+        ["year", 730],
+      ] as const)
+        expect(await setBucketTtl(2, unit)).toEqual({
+          bucket,
+          ttlDays: days,
+          error: null,
+        });
+      expect(rules().at(-1)).toEqual([
+        { prefix: "sourcemaps/chunks/", days: 1 },
+        { prefix: "replays/", days: 730 },
+      ]);
+    }
+    {
+      mock.clearAllMocks();
+      const rules = sent();
+      expect(await setBucketTtl(0, "day")).toEqual({
         bucket,
-        ttlDays: days,
+        ttlDays: null,
         error: null,
       });
-    expect(rules().at(-1)).toEqual([
-      { prefix: "sourcemaps/chunks/", days: 1 },
-      { prefix: "replays/", days: 730 },
-    ]);
-  });
-
-  it("keeps only the chunk rule for a zero amount", async () => {
-    const rules = sent();
-    expect(await setBucketTtl(0, "day")).toEqual({
-      bucket,
-      ttlDays: null,
-      error: null,
-    });
-    expect(rules()).toEqual([[{ prefix: "sourcemaps/chunks/", days: 1 }]]);
+      expect(rules()).toEqual([[{ prefix: "sourcemaps/chunks/", days: 1 }]]);
+    }
   });
 
   it("explains a refused lifecycle, and reports any other failure", async () => {
@@ -74,33 +76,35 @@ describe("setBucketTtlWhenReady", () => {
     { name: "NoSuchBucket" },
   );
 
-  it("tries again until the bucket exists", async () => {
-    const send = spyOn(S3Client.prototype, "send")
-      .mockRejectedValueOnce(missing as never)
-      .mockRejectedValueOnce(missing as never)
-      .mockResolvedValue({} as never);
-    expect(
-      await setBucketTtlWhenReady(async () => ({ amount: 1, unit: "day" }), {
-        delayMs: 1,
-      }),
-    ).toEqual({
-      bucket,
-      ttlDays: 1,
-      error: null,
-    });
-    expect(send).toHaveBeenCalledTimes(3);
-  });
-
-  it("gives up after its attempts and reports the last failure", async () => {
-    const send = spyOn(S3Client.prototype, "send").mockRejectedValue(
-      missing as never,
-    );
-    const result = await setBucketTtlWhenReady(
-      async () => ({ amount: 1, unit: "day" }),
-      { attempts: 4, delayMs: 1 },
-    );
-    expect(result.error).toBe("The specified bucket does not exist");
-    expect(send).toHaveBeenCalledTimes(4);
+  it("tries again until the bucket exists and gives up after its attempts, reporting the last failure", async () => {
+    {
+      const send = spyOn(S3Client.prototype, "send")
+        .mockRejectedValueOnce(missing as never)
+        .mockRejectedValueOnce(missing as never)
+        .mockResolvedValue({} as never);
+      expect(
+        await setBucketTtlWhenReady(async () => ({ amount: 1, unit: "day" }), {
+          delayMs: 1,
+        }),
+      ).toEqual({
+        bucket,
+        ttlDays: 1,
+        error: null,
+      });
+      expect(send).toHaveBeenCalledTimes(3);
+    }
+    {
+      mock.clearAllMocks();
+      const send = spyOn(S3Client.prototype, "send").mockRejectedValue(
+        missing as never,
+      );
+      const result = await setBucketTtlWhenReady(
+        async () => ({ amount: 1, unit: "day" }),
+        { attempts: 4, delayMs: 1 },
+      );
+      expect(result.error).toBe("The specified bucket does not exist");
+      expect(send).toHaveBeenCalledTimes(4);
+    }
   });
 
   it("applies the retention as it is when the bucket appears, not as it was at boot", async () => {

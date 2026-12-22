@@ -125,10 +125,9 @@ describe("issueSuggestionDAO.find", () => {
     const issue = await issueOf(app.id);
     expect(await issueSuggestionDAO.find(issue.id, app.id)).toBeUndefined();
     await claim(issue.id, app.id);
-    expect(await issueSuggestionDAO.find(issue.id, app.id)).toMatchObject({
-      text: null,
-      model: null,
-    });
+    const found = await issueSuggestionDAO.find(issue.id, app.id);
+    expect(found).toMatchObject({ text: null, model: null });
+    expect((await suggestJobs(issue.id))[0]!.id).toBe(found!.generationId);
     expect(await issueSuggestionDAO.find(issue.id, other.id)).toBeUndefined();
   });
 });
@@ -140,7 +139,7 @@ describe("issueSuggestionDAO.claim", () => {
     expect(await claim(issue.id, app.id)).toBe(202);
     const queued = await suggestJobs(issue.id);
     expect(queued).toHaveLength(1);
-    expect(queued[0]!.payload as unknown).toEqual({ appId: app.id, issueId: issue.id });
+    expect(queued[0]!.payload as unknown).toEqual({ appId: app.id, issueId: issue.id, requestedBy: "writer" });
   });
 
   it("claims nothing for an unknown issue or another app's issue", async () => {

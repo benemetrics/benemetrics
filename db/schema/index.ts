@@ -1,5 +1,5 @@
 export { projects, activeProjects } from "./project";
-export { apps, activeApps, appSdks, appServices } from "./apps";
+export { apps, activeApps, appAi, appSdks, appServices } from "./apps";
 export { appQueryKeys } from "./app-query-keys";
 export { issues, issueRegressions, issuePublicFields } from "./issues";
 export {

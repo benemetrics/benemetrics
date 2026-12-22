@@ -47,6 +47,8 @@ export default function IssuePage() {
   const askedPayload = asked.data && mainPayload(asked.data.envelopeItems);
   const shown = framesFromEventPayload(askedPayload ?? null) ?? frames;
   if (shown) view.frames = shown;
+  const traceId = ((askedPayload ?? event)?.["contexts"] as { trace?: { trace_id?: unknown } } | undefined)?.trace
+    ?.trace_id;
   const occurred = occurrencesToEvents(view.id, occurrences);
   const picked = asked.data && { ...toEventView(asked.data), issueId: view.id };
   const events = picked
@@ -66,13 +68,24 @@ export default function IssuePage() {
   return (
     <div className="space-y-3">
       <title>{`${issue.title} — benemetrics`}</title>
-      <Link
-        to="/projects/$projectId/apps/$appId"
-        params={{ projectId: params.projectId, appId: params.appId }}
-        className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground hover:text-foreground"
-      >
-        ← Back to issues
-      </Link>
+      <div className="flex items-center justify-between font-mono text-xs text-muted-foreground">
+        <Link
+          to="/projects/$projectId/apps/$appId"
+          params={{ projectId: params.projectId, appId: params.appId }}
+          className="inline-flex items-center gap-1 hover:text-foreground"
+        >
+          ← Back to issues
+        </Link>
+        {app.platform === "ai" && typeof traceId === "string" && (
+          <Link
+            to="/projects/$projectId/apps/$appId/traces/$traceId"
+            params={{ projectId: params.projectId, appId: params.appId, traceId }}
+            className="underline hover:text-foreground"
+          >
+            View LLM trace
+          </Link>
+        )}
+      </div>
       <div className="panel min-w-0 w-full p-5">
         <IssueDetail
           appId={params.appId}

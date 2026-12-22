@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { describe, expect, it, spyOn, mock } from "bun:test";
 import { appQueryKeyDAO } from "db/dao/app-query-keys";
 import { appDAO } from "db/dao/apps";
 import { issueSuggestionDAO } from "db/dao/ai/suggestions";
@@ -50,65 +50,67 @@ describe("an app's query key reads its metrics", () => {
     expect(totals).toHaveBeenCalledWith(projectId, appId);
   });
 
-  it("reaches no other app", async () => {
-    keyed();
-    const stats = spyOn(metricsDAO, "stats").mockResolvedValue(undefined);
+  it("reaches no other app, nothing but those reads, no AI suggestion or AI settings and no project, and an unknown key is 401", async () => {
+    {
+      keyed();
+      const stats = spyOn(metricsDAO, "stats").mockResolvedValue(undefined);
 
-    expect((await get("metrics/stats?metric=duration", otherAppId)).status).toBe(404);
-    expect(stats).not.toHaveBeenCalled();
-  });
+      expect((await get("metrics/stats?metric=duration", otherAppId)).status).toBe(404);
+      expect(stats).not.toHaveBeenCalled();
+    }
+    {
+      mock.clearAllMocks();
+      keyed();
+      const find = spyOn(appDAO, "findById");
+      const rotate = spyOn(appDAO, "rotatePublicKey");
 
-  it("reaches nothing but those reads", async () => {
-    keyed();
-    const find = spyOn(appDAO, "findById");
-    const rotate = spyOn(appDAO, "rotatePublicKey");
+      for (const path of ["", "rules", "events", "issues", "metric-cards"])
+        expect((await get(path)).status).toBe(403);
+      expect(
+        (await call("POST", `/api/apps/${appId}/rotate-key`, undefined, { authorization })).status,
+      ).toBe(403);
+      expect(
+        (await call("PATCH", `/api/apps/${appId}`, { name: "x" }, { authorization })).status,
+      ).toBe(403);
+      expect([find, rotate].map((spy) => spy.mock.calls.length)).toEqual([0, 0]);
+    }
+    {
+      mock.clearAllMocks();
+      keyed();
+      const claim = spyOn(issueSuggestionDAO, "claim");
+      const find = spyOn(issueSuggestionDAO, "find");
+      const settings = spyOn(appAiSettingsDAO, "set");
+      const issueId = "0190f5a0-0000-7000-8000-0000000000e1";
+      const headers = { authorization };
 
-    for (const path of ["", "rules", "events", "issues", "metric-cards"])
-      expect((await get(path)).status).toBe(403);
-    expect(
-      (await call("POST", `/api/apps/${appId}/rotate-key`, undefined, { authorization })).status,
-    ).toBe(403);
-    expect(
-      (await call("PATCH", `/api/apps/${appId}`, { name: "x" }, { authorization })).status,
-    ).toBe(403);
-    expect([find, rotate].map((spy) => spy.mock.calls.length)).toEqual([0, 0]);
-  });
+      expect(
+        (await call("POST", `/api/apps/${appId}/issues/${issueId}/suggestion`, undefined, headers)).status,
+      ).toBe(403);
+      expect((await get(`issues/${issueId}/suggestion`)).status).toBe(403);
+      expect((await get("ai-settings")).status).toBe(403);
+      expect(
+        (await call("PUT", `/api/apps/${appId}/ai-settings`, { dailyLimit: 1, autoMinRate: null, sendSource: true }, headers)).status,
+      ).toBe(403);
+      expect([claim, find, settings].map((spy) => spy.mock.calls.length)).toEqual([0, 0, 0]);
+    }
+    {
+      mock.clearAllMocks();
+      keyed();
 
-  it("asks for no AI suggestion and reads or changes no AI settings", async () => {
-    keyed();
-    const claim = spyOn(issueSuggestionDAO, "claim");
-    const find = spyOn(issueSuggestionDAO, "find");
-    const settings = spyOn(appAiSettingsDAO, "set");
-    const issueId = "0190f5a0-0000-7000-8000-0000000000e1";
-    const headers = { authorization };
+      expect((await call("GET", "/api/projects", undefined, { authorization })).status).toBe(403);
+      expect((await call("GET", `/api/projects/${projectId}`, undefined, { authorization })).status).toBe(404);
+    }
+    {
+      mock.clearAllMocks();
+      const authenticate = keyed();
+      const bearerUser = spyOn(auth, "bearerUser");
+      spyOn(metricsDAO, "stats").mockResolvedValue(undefined);
 
-    expect(
-      (await call("POST", `/api/apps/${appId}/issues/${issueId}/suggestion`, undefined, headers)).status,
-    ).toBe(403);
-    expect((await get(`issues/${issueId}/suggestion`)).status).toBe(403);
-    expect((await get("ai-settings")).status).toBe(403);
-    expect(
-      (await call("PUT", `/api/apps/${appId}/ai-settings`, { dailyLimit: 1, autoMinRate: null, sendSource: true }, headers)).status,
-    ).toBe(403);
-    expect([claim, find, settings].map((spy) => spy.mock.calls.length)).toEqual([0, 0, 0]);
-  });
+      expect((await get("metrics/stats?metric=duration")).status).toBe(200);
+      expect(bearerUser).not.toHaveBeenCalled();
 
-  it("reaches no project", async () => {
-    keyed();
-
-    expect((await call("GET", "/api/projects", undefined, { authorization })).status).toBe(403);
-    expect((await call("GET", `/api/projects/${projectId}`, undefined, { authorization })).status).toBe(404);
-  });
-
-  it("an unknown key is 401, and a key needs no sign-in", async () => {
-    const authenticate = keyed();
-    const bearerUser = spyOn(auth, "bearerUser");
-    spyOn(metricsDAO, "stats").mockResolvedValue(undefined);
-
-    expect((await get("metrics/stats?metric=duration")).status).toBe(200);
-    expect(bearerUser).not.toHaveBeenCalled();
-
-    authenticate.mockResolvedValue(undefined);
-    expect((await get("metrics/stats?metric=duration")).status).toBe(401);
+      authenticate.mockResolvedValue(undefined);
+      expect((await get("metrics/stats?metric=duration")).status).toBe(401);
+    }
   });
 });

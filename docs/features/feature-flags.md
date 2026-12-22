@@ -141,6 +141,15 @@ variant-name edit, a save with no measurement changes, and a pause or resume
 keep the version. Existing measurements stay under the empty version
 until the flag's next measurement-affecting edit.
 
+## LLM results
+
+For a project with an AI app, the selected flag also shows how each arm did on
+model calls: cost and tokens per trace, error rate, p95 latency and scores,
+with the change against the baseline. It reads the app's LLM calls, not the
+exposures above, so it needs the app's exporter to send the flag (see
+[LLM observability](llm-observability.md#flag-arms)). It is not tested for
+significance and does not affect promotion.
+
 ## To think about
 
 - **What counts as an exposure.** A bulk evaluate logs an exposure for

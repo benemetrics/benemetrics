@@ -237,6 +237,16 @@ For a managed Valkey, set `dependencies.valkey.enabled=false` and either
 default `url`, holds the URL, which may carry the password). They cannot be
 combined.
 
+## OTLP gRPC port
+
+The API also listens for OTLP/gRPC traces on `backend.grpcPort` (default 4317,
+`OTLP_GRPC_PORT` in the container; `0` turns it off). The backend Service
+exposes it as `grpc`. It is cleartext HTTP/2: expose it through an ingress
+controller or load balancer that terminates TLS and speaks gRPC to the backend
+(for ingress-nginx, `nginx.ingress.kubernetes.io/backend-protocol: "GRPC"` on a
+separate Ingress). The compose file publishes it on 4317. See
+[Apps](apps.md#otlp-over-grpc) for the protocol.
+
 ## Network policies
 
 `networkPolicy.enabled` (the default) restricts each bundled store to the pods
@@ -380,5 +390,5 @@ On upgrade, enable AI after all consumers support the `issue.suggest` job.
 An older consumer can claim the job and spend its retry attempts before a
 current consumer can run it.
 
-The daily limit and rate threshold are set per app, in the app's **AI** tab. See
+The daily limit and rate threshold are set per app, in the app's **Settings** tab. See
 [AI fix suggestions](issue-ai-suggestion.md).

@@ -21,6 +21,12 @@ interface OtlpInstrumentationScope {
   version?: string;
 }
 
+interface OtlpSpanEvent {
+  name?: string;
+  timeUnixNano?: string | number;
+  attributes?: OtlpKeyValue[];
+}
+
 interface OtlpSpan {
   traceId?: string;
   spanId?: string;
@@ -30,6 +36,7 @@ interface OtlpSpan {
   startTimeUnixNano?: string | number;
   endTimeUnixNano?: string | number;
   attributes?: OtlpKeyValue[];
+  events?: OtlpSpanEvent[];
   status?: { code?: number; message?: string };
 }
 
@@ -99,6 +106,7 @@ export type {
   OtlpResource,
   OtlpInstrumentationScope,
   OtlpSpan,
+  OtlpSpanEvent,
   OtlpScopeSpans,
   OtlpResourceSpans,
   OtlpExportTraceServiceRequest,

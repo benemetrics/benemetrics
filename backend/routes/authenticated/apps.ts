@@ -1,6 +1,6 @@
 import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
-import { appDAO, appServiceDAO } from "db/dao/apps";
+import { appAiDAO, appDAO, appServiceDAO } from "db/dao/apps";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import {
   NO_THRESHOLD,
@@ -22,12 +22,13 @@ import {
   cursorQuery,
   idCursorQuery,
 } from "../../domain/route-schemas";
-import { allowedOriginsSchema, logConfigSchema } from "shared/apps";
+import { aiConfigSchema, allowedOriginsSchema, logConfigSchema } from "shared/apps";
 import { live, TOPICS } from "../../nats";
 import type { Authenticated } from ".";
 import { issueRoutes } from "./issues";
 import { metricsRoutes } from "./metrics";
 import { metricCardRoutes } from "./metric-cards";
+import { llmRoutes } from "./llm";
 import { aiSettingsRoutes } from "./ai-settings";
 
 const URL_TTL_SECONDS = 900;
@@ -115,6 +116,7 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
   })
   .use(issueRoutes)
   .use(metricCardRoutes)
+  .use(llmRoutes)
   .use(aiSettingsRoutes)
   .get(
     "/",
@@ -209,6 +211,20 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
       return saved;
     },
     { body: logConfigSchema },
+  )
+  .put(
+    "/ai-config",
+    async ({ access, app, body: aiConfig }) => {
+      if (!access.isAdmin) return status(403, { error: "Admin access required" });
+      for (const pattern of aiConfig.redactions) {
+        const problem = checkLogRegex(pattern);
+        if (problem) return status(400, { error: problem });
+      }
+      const { publicKey, ...saved } = await appAiDAO.set(app.id, { aiConfig });
+      await forget(keys.apps.byPublicKey(publicKey));
+      return saved;
+    },
+    { body: aiConfigSchema },
   )
   .get(
     "/events",

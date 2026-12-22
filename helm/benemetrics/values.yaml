@@ -30,10 +30,13 @@ oidc:
 # Benemetrics reporting its own errors and traces to one of its apps (see
 # docs/features/self-tracking.md). `dsn` is the DSN of a backend app, for the
 # API and the consumer; `frontendDsn` the DSN of a frontend app, rendered into
-# the pages the API serves. Empty: nothing is sent.
+# the pages the API serves; `aiDsn` the DSN of an ai app, for the consumer, which
+# sends a trace of every AI fix suggestion call, and the API, which links to it (see docs/features/llm-observability.md).
+# Empty: nothing is sent.
 selfTracking:
   dsn: ""
   frontendDsn: ""
+  aiDsn: ""
 
 # Seals the credentials of the issue trackers and the alert connections
 # (AES-256-GCM): 32 random bytes, base64 encoded (`openssl rand -base64 32`).
@@ -50,6 +53,8 @@ encryption:
 backend:
   replicaCount: 2
   port: 31337
+  # OTLP/gRPC trace intake, on its own HTTP/2 port; 0 turns it off.
+  grpcPort: 4317
 
   resources:
     requests:

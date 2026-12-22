@@ -36,7 +36,14 @@ export function startAiStub() {
         user: body.messages.find((message) => message.role === "user")?.content ?? "",
       });
       const chunks = [ANSWER.slice(0, 40), ANSWER.slice(40)];
-      const sse = [...chunks.map((content) => ({ choices: [{ delta: { content } }] }))]
+      const sse = [
+        ...chunks.map((content) => ({ choices: [{ delta: { content } }] })),
+        { choices: [{ delta: {}, finish_reason: "stop" }] },
+        {
+          choices: [],
+          usage: { prompt_tokens: 100, completion_tokens: 20, completion_tokens_details: { reasoning_tokens: 5 } },
+        },
+      ]
         .map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`)
         .join("");
       return new Response(`${sse}data: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });

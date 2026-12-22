@@ -38,9 +38,11 @@ x-app-environment: &app-environment
   OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-groups}
   OIDC_ALLOW_INSECURE_HTTP: ${OIDC_ALLOW_INSECURE_HTTP:-false}
   # Benemetrics reporting its own errors and traces to one of its apps: the
-  # DSN of a backend app, and the DSN of a frontend app. Empty: nothing sent.
+  # DSN of a backend app, the DSN of a frontend app, and the DSN of an ai app
+  # that receives a trace of every AI fix suggestion call. Empty: nothing sent.
   SENTRY_DSN: ${SENTRY_DSN:-}
   SENTRY_DSN_FRONTEND: ${SENTRY_DSN_FRONTEND:-}
+  SENTRY_DSN_AI: ${SENTRY_DSN_AI:-}
   SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:-}
 
 services:
@@ -238,8 +240,10 @@ services:
     environment:
       <<: *app-environment
       PORT: "31337"
+      OTLP_GRPC_PORT: "4317"
     ports:
       - "31337:31337"
+      - "4317:4317"
     deploy:
       resources:
         limits:

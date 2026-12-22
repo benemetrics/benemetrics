@@ -12,6 +12,7 @@ import { jiraNewIssueUrl } from "@/lib/jira-link";
 import { BREAKDOWNS } from "@/lib/tracker-breakdowns";
 import { useIssueTagBreakdown, useIssueTicket, useTracker } from "@/hooks/use-issues";
 import { useProjectTrackerLink } from "@/hooks/use-projects";
+import { useCurrentUser } from "@/lib/oidc";
 import type { Platform } from "shared/origin";
 import { cn } from "@/lib/utils";
 
@@ -47,6 +48,7 @@ export function IssueDetail({
   }, [issue.id, selectedEventId]);
   const selected = events.find((e) => e.id === selectedId) ?? events[0];
   const { projectId } = useParams();
+  const user = useCurrentUser();
   const { tracker, loading: trackerLoading } = useTracker();
   const { ticket, failed: ticketFailed, loading: ticketLoading } = useIssueTicket(appId, issue.id, !!tracker);
   const { link, loading: linkLoading } = useProjectTrackerLink(projectId, !!tracker);
@@ -178,7 +180,7 @@ export function IssueDetail({
       )}
 
       <StackTrace key={issue.id} type={issue.type} message={issue.message} frames={issue.frames} />
-      {appId && <AiSuggestion appId={appId} issueId={issue.id} canWrite={canWrite} repo={repo} />}
+      {appId && <AiSuggestion appId={appId} issueId={issue.id} canWrite={canWrite} isAdmin={user.isAdmin} repo={repo} />}
 
       <div className="flex flex-wrap gap-1">
         {selected && (

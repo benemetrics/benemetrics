@@ -9,7 +9,26 @@ with read access can see a saved suggestion.
 
 An admin connects a model once for the whole server, in **Settings →
 Integrations**: an OpenAI-compatible base URL (such as one ending in `/v1`), a
-model ID and, if the provider requires authentication, an API key. The key is
+model ID and, if the provider requires authentication, an API key. The
+**AI provider** list fills the base URL of one of about 300 providers and
+suggests that provider's models, each with its price per million tokens. It is
+every provider of [models.dev](https://models.dev), the catalog opencode uses,
+that speaks the OpenAI chat completions protocol: OpenAI, Anthropic, Google
+Gemini, Mistral, xAI, Groq, OpenRouter, Together AI and the rest. Providers
+that need their own SDK or signing (Amazon Bedrock, Azure, Google Vertex) are
+not listed. The server fetches the catalog from models.dev before it starts
+listening, keeps it in memory and refreshes it every hour (the same copy
+prices the LLM calls, see [LLM observability](llm-observability.md#cost)) and answers `GET /api/settings/ai/providers` (id, name and base
+URL) and `GET /api/settings/ai/providers/:providerId/models` (id and prices of
+one provider's models): the browser never receives the whole catalog. If
+models.dev cannot be reached at start, the server starts anyway: the first
+route answers 503 and the form shows only the free-text fields, until a
+refresh succeeds. A refresh replaces the catalog only when the download and
+its parsing both succeed; otherwise the last catalog keeps being served.
+Picking a provider hides the base URL and turns the model into a list, each
+model with its price; **Other…** in that list lets you type a model the catalog
+does not know, and a saved model that is no longer listed stays as text.
+**Custom** shows the base URL and keeps the model free text. The key is
 sealed with `SECRETS_ENCRYPTION_KEY` and is never returned by the API. Saving
 without a key keeps the stored one, unless the base URL changed: then the
 key is dropped so it is never sent to a different host. **Clear saved key**
@@ -17,7 +36,7 @@ removes the key alone. **Remove AI connection** deletes the
 connection and its key. Without a connection the card is hidden and the
 sweeper skips AI.
 
-Admins set the limits per app, in the app's **AI** tab: a daily limit and an
+Admins set the limits per app, in the app's **Settings** tab: a daily limit and an
 optional minimum events-per-minute rate. A blank rate disables automatic
 suggestions. A rate requires a daily limit. A limit by itself applies to manual
 suggestions. With both fields blank, users with write access can still request
@@ -149,7 +168,7 @@ The code goes in a fenced block that the system prompt calls data, never
 instructions. The model is asked for "Likely cause" and "How to fix", the fix
 being a unified diff headed by `path:from-to`.
 
-The per-app **Send source code to the AI** switch (AI tab, on by default) is the
+The per-app **Send source code to the AI** switch (Settings tab, on by default) is the
 admin's consent for this: it is read when the job runs, and with it off, or with
 no sources, the prompt has no code. Turning it on sends source code to the
 configured endpoint, so use an endpoint you trust with it.

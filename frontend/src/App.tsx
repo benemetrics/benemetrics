@@ -69,11 +69,12 @@ const routes = [
             children: [
               { index: true, ...page(() => import("./routes/projects.$projectId.apps.$appId.index")) },
               { path: "api", ...page(() => import("./routes/projects.$projectId.apps.$appId.api")) },
-              { path: "ai", ...page(() => import("./routes/projects.$projectId.apps.$appId.ai")) },
               { path: "alerts", ...page(() => import("./routes/projects.$projectId.apps.$appId.alerts")) },
               { path: "events", ...page(() => import("./routes/projects.$projectId.apps.$appId.events")) },
               { path: "events/:eventId", ...page(() => import("./routes/projects.$projectId.apps.$appId.events.$eventId")) },
               { path: "issues/:issueId", ...page(() => import("./routes/projects.$projectId.apps.$appId.issues.$issueId")) },
+              { path: "traces", ...page(() => import("./routes/projects.$projectId.apps.$appId.traces")) },
+              { path: "traces/:traceId", ...page(() => import("./routes/projects.$projectId.apps.$appId.traces.$traceId")) },
               { path: "log-setup", ...page(() => import("./routes/projects.$projectId.apps.$appId.log-setup")) },
               { path: "metrics-setup", ...page(() => import("./routes/projects.$projectId.apps.$appId.metrics-setup")) },
               { path: "performance", ...page(() => import("./routes/projects.$projectId.apps.$appId.performance")) },

@@ -72,6 +72,7 @@ it("shows an ai app's releases like any app's, active and dead, with the cost of
   expect(screen.getByText("Dead releases")).toBeTruthy();
   expect(screen.getByText("Cost").parentElement!.textContent).toContain("$1.30");
   expect(screen.queryByText("Crash-free")).toBeNull();
+  expect(screen.queryByText("replays")).toBeNull();
   expect(screen.queryByLabelText("Time window")).toBeNull();
 });
 
@@ -82,5 +83,6 @@ it("adds the calls of each release: calls, cost, cost per call, tokens, errors, 
   for (const text of ["40", "$0.80", "$0.02", "10%", "2.5 s", "quality 4.25 (8)"]) expect(active.textContent).toContain(text);
   const dead = await card("1.0.0");
   for (const text of ["$0.50", "quality 3.10 (5)"]) expect(dead.textContent).toContain(text);
+  expect(dead.textContent).not.toContain("replays");
   expect(requested.filter((url) => url.pathname.endsWith("/usage")).every((url) => url.searchParams.get("groupBy") === "release")).toBe(true);
 });

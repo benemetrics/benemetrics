@@ -84,6 +84,7 @@ export function EventReleases({
                 release={release}
                 share={totalEvents === undefined ? undefined : release.eventCount / (totalEvents || 1)}
                 params={params}
+                replays={app.platform !== "ai"}
                 details={details?.(release.version)}
               />
             ))}
@@ -105,7 +106,7 @@ export function EventReleases({
         ) : (
           <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {dead.map((release) => (
-              <DeadCard key={release.version} release={release} params={params} details={details?.(release.version)} />
+              <DeadCard key={release.version} release={release} params={params} replays={app.platform !== "ai"} details={details?.(release.version)} />
             ))}
           </div>
         )}
@@ -147,11 +148,13 @@ function ActiveRow({
   release,
   share,
   params,
+  replays,
   details,
 }: {
   release: ReleaseSummary;
   share: number | undefined;
   params: { projectId: string; appId: string };
+  replays: boolean;
   details: ReactNode;
 }) {
   return (
@@ -197,7 +200,7 @@ function ActiveRow({
         <Metric label="new issues" value={release.newIssueCount} />
         <Metric label="regressed" value={release.regressedIssueCount} />
         <Metric label="affected users" value={compact(release.userCount)} />
-        <Metric label="replays" value={release.replayCount} />
+        {replays && <Metric label="replays" value={release.replayCount} />}
         {release.sessionCount > 0 && (
           <Metric
             label="crash-free"
@@ -223,10 +226,12 @@ function ActiveRow({
 function DeadCard({
   release,
   params,
+  replays,
   details,
 }: {
   release: ReleaseSummary;
   params: { projectId: string; appId: string };
+  replays: boolean;
   details: ReactNode;
 }) {
   return (
@@ -241,7 +246,7 @@ function DeadCard({
       </div>
       <div className="min-w-0 font-mono text-[11px] text-muted-foreground">
         quiet for {Math.round(hoursSinceReal(release.lastSeen) / 24)}d ·{" "}
-        {release.issueCount} issues · {release.replayCount} replays
+        {release.issueCount} issues{replays && ` · ${release.replayCount} replays`}
         {release.sessionCount > 0 &&
           ` · ${crashFree(release.sessionCount, release.crashedSessionCount)} crash-free`}
         <div>

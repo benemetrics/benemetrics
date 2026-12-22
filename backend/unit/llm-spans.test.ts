@@ -516,6 +516,46 @@ describe("withoutLlmContent", () => {
   });
 });
 
+describe("withoutLlmContent, for any instrumentation", () => {
+  it("keeps only the known non-content attributes, so prompts under other names never become tags", () => {
+    const [kept] = withoutLlmContent({
+      resourceSpans: [
+        {
+          scopeSpans: [
+            {
+              spans: [
+                span({
+                  attributes: [
+                    str("gen_ai.operation.name", "chat"),
+                    int("gen_ai.usage.input_tokens", 5),
+                    str("benemetrics.feature", "support"),
+                    str("user.id", "u1"),
+                    str("error.type", "Timeout"),
+                    str("input.value", "secret"),
+                    str("output.value", "secret"),
+                    str("llm.input_messages.0.message.content", "secret"),
+                    str("traceloop.entity.input", "secret"),
+                    str("langfuse.observation.input", "secret"),
+                    str("gen_ai.tool.definitions", "secret"),
+                    str("http.url", "https://x/?q=secret"),
+                  ],
+                }),
+              ],
+            },
+          ],
+        },
+      ],
+    }).resourceSpans[0]!.scopeSpans[0]!.spans;
+    expect((kept!.attributes ?? []).map(({ key }) => key)).toEqual([
+      "gen_ai.operation.name",
+      "gen_ai.usage.input_tokens",
+      "benemetrics.feature",
+      "user.id",
+      "error.type",
+    ]);
+  });
+});
+
 describe("failureEvents", () => {
   const events = (spans: OtlpSpan[], resource: OtlpKeyValue[] = []) =>
     failureEvents({

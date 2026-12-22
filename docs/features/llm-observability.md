@@ -66,12 +66,16 @@ arguments and the result. A failed call's status message follows the same mode,
 because providers often echo the prompt in it; the `error.type` attribute is
 always kept. Redaction runs at ingest, before anything is stored.
 
-The prompt attributes (`gen_ai.input.messages`, `gen_ai.output.messages`,
-`gen_ai.system_instructions`, tool arguments and results, and the older
-`gen_ai.prompt` / `gen_ai.completion`) are also removed from the spans an AI
-app turns into transactions, so they never reach the events table whatever the
-mode. Token counts are stored as whole, non-negative numbers; anything else
-counts as 0.
+The spans an AI app turns into transactions keep only the attributes known not to
+carry content, whatever the mode: `gen_ai.*` except the prompt ones
+(`gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.system_instructions`,
+tool arguments, results and definitions, and the older `gen_ai.prompt` /
+`gen_ai.completion`), `benemetrics.*`, `feature_flag.*`, `exception.*`,
+`sentry.measurement.*`, `user.id`, `enduser.id`, `session.id` and `error.type`.
+Any other span attribute (`input.value`, `llm.input_messages.*`, `http.url`, …)
+is dropped, because an instrumentation can put a prompt under any name; the
+resource's attributes (`service.*`, `deployment.*`) stay. Token counts are stored
+as whole, non-negative numbers; anything else counts as 0.
 
 ## Cost
 

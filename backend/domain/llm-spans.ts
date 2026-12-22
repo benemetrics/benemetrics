@@ -36,10 +36,10 @@ const count = (value: unknown) =>
     ? Math.floor(value)
     : 0;
 
-const isContent = ({ key }: OtlpKeyValue) =>
-  /^gen_ai\.(input\.messages|output\.messages|system_instructions|tool\.call\.(arguments|result)|(prompt|completion)(\..*)?)$/.test(
-    key ?? "",
-  );
+const isKept = ({ key = "" }: OtlpKeyValue) =>
+  ["user.id", "enduser.id", "session.id", "error.type"].includes(key) ||
+  (/^(gen_ai|benemetrics|feature_flag|exception|sentry\.measurement)\./.test(key) &&
+    !/^gen_ai\.(input\.messages|output\.messages|system_instructions|tool\.(call\.(arguments|result)|definitions)|(prompt|completion)(\..*)?)$/.test(key));
 
 export const withoutLlmContent = (request: OtlpExportTraceServiceRequest) => ({
   resourceSpans: (request.resourceSpans ?? []).map((resourceSpans) => ({
@@ -48,14 +48,10 @@ export const withoutLlmContent = (request: OtlpExportTraceServiceRequest) => ({
       ...scope,
       spans: (scope.spans ?? []).map((span) => ({
         ...span,
-        attributes: (span.attributes ?? []).filter(
-          (attribute) => !isContent(attribute),
-        ),
+        attributes: (span.attributes ?? []).filter(isKept),
         events: (span.events ?? []).map((event) => ({
           ...event,
-          attributes: (event.attributes ?? []).filter(
-            (attribute) => !isContent(attribute),
-          ),
+          attributes: (event.attributes ?? []).filter(isKept),
         })),
       })),
     })),

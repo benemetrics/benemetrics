@@ -8,7 +8,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { useCurrentUser } from "@/lib/oidc";
 import { appDsn, appOtlpUrl } from "@/lib/api";
 import { call, client } from "@/lib/client";
-import { appTabs, dsnLabel, sendsSessions, visibleAppTabs } from "@/lib/app-tabs";
+import { appTabs, dsnLabel, visibleAppTabs } from "@/lib/app-tabs";
 import {
   useAppDetail,
   type AppOutlet,
@@ -59,9 +59,10 @@ export default function AppLayout() {
   const [editing, setEditing] = useState(false);
   const [purge, setPurge] = useState(false);
   const [otlpAppId, setOtlpAppId] = useState<string | null>(null);
+  // Service apps send no sessions.
   const { data: sessions } = useCrashFree(
     params.appId,
-    detail?.app.id === params.appId && sendsSessions(detail.app.platform),
+    detail?.app.id === params.appId && detail.app.platform !== "service",
   );
 
   if (notFound) return <NotFoundPage />;

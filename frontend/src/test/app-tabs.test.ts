@@ -6,9 +6,8 @@ const labels = (app: { platform: Platform }, admin = false) =>
   visibleAppTabs(app, admin).map((t) => t.label);
 
 describe("App tab bar by platform", () => {
-  it("hides releases for service and ai apps, which send no sessions", () => {
-    for (const platform of ["service", "ai"] as const)
-      expect(labels({ platform })).not.toContain("Releases");
+  it("hides releases for service apps", () => {
+    expect(labels({ platform: "service" })).not.toContain("Releases");
   });
 
   it("shows releases for SDK apps", () => {
@@ -25,9 +24,9 @@ describe("App tab bar by platform", () => {
     expect(labels({ platform: "backend" })).not.toContain("Metrics setup");
   });
 
-  it("shows the LLM tabs only for ai apps", () => {
+  it("shows the LLM tabs only for ai apps, which keep releases", () => {
     expect(labels({ platform: "ai" })).toEqual(
-      expect.arrayContaining(["Performance", "LLM review", "Issues"]),
+      expect.arrayContaining(["Performance", "LLM review", "Releases", "Issues"]),
     );
     expect(labels({ platform: "ai" })).not.toContain("LLM");
     expect(labels({ platform: "ai" })).not.toContain("LLM inbox");

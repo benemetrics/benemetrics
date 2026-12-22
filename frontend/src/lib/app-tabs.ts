@@ -18,8 +18,6 @@ export const appTabs = [
   { to: "/projects/$projectId/apps/$appId/settings", label: "Settings", admin: true },
 ] as const;
 
-export const sendsSessions = (platform: Platform) => platform !== "service" && platform !== "ai";
-
 export const visibleAppTabs = ({ platform }: { platform: Platform }, isAdmin: boolean) =>
   appTabs.filter((t) =>
     "ai" in t
@@ -29,7 +27,7 @@ export const visibleAppTabs = ({ platform }: { platform: Platform }, isAdmin: bo
         : "service" in t
           ? platform === "service"
           : "sdk" in t
-            ? sendsSessions(platform)
+            ? platform !== "service"
             : true,
   );
 

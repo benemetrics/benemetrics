@@ -4,7 +4,7 @@ A release is a version string an SDK attaches to what it sends (`release` on
 an event or transaction, `attrs.release` on a session). There is no release
 table and nothing to create: a version appears on the **Releases** tab once
 the app has sent an event or a session carrying it, and leaves it when
-retention has expired all of them. Service and AI apps send no sessions and have no Releases tab (an AI app's calls carry their release, which its usage table groups by). An
+retention has expired all of them. Service apps have no Releases tab. An
 accepted envelope with multiple event or transaction items stores each as its
 own event so each item's release is retained; non-event items stay with the
 first event.

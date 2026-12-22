@@ -17,6 +17,7 @@ import {
   assertFound,
   idCursorQuery,
   projectDescription,
+  stringArray,
 } from "../../domain/route-schemas";
 import { appPlatform } from "shared/apps";
 
@@ -171,9 +172,7 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
       ).filter((card) => card !== null),
     {
       query: arktype({
-        appIds: arktype("string.uuid | string.uuid[]")
-          .pipe((ids) => (Array.isArray(ids) ? ids : [ids]))
-          .to("string[] <= 200"),
+        appIds: stringArray.to("string.uuid[] <= 200"),
       }),
     },
   )

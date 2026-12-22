@@ -17,7 +17,7 @@ import {
   resolveSegments,
 } from "../../domain/flag-validation";
 import { computeResults, computeWinners } from "../../domain/flag-stats";
-import { assertFound, idCursorQuery } from "../../domain/route-schemas";
+import { assertFound, idCursorQuery, stringArray } from "../../domain/route-schemas";
 import {
   evaluateFlag,
   flagConfig,
@@ -181,9 +181,7 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
       computeWinners(await featureFlagDAO.findByIds(query.ids, project.id)),
     {
       query: arktype({
-        ids: arktype("string.uuid | string.uuid[]")
-          .pipe((ids) => (Array.isArray(ids) ? ids : [ids]))
-          .to("string.uuid[] <= 50"),
+        ids: stringArray.to("string.uuid[] <= 50"),
       }),
     },
   )
@@ -289,10 +287,9 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
         const rawKey = (body as { key?: unknown } | undefined)?.key;
         if (rawKey !== undefined && typeof rawKey !== "string")
           throw status(400, { error: "Promote key must be a string" });
-        // Stats come from ClickHouse, so they are read before taking the
-        // row lock. The UI passes the winner it displays; omitted means the
-        // backend recommendation. Either way the key must be a significant
-        // arm, so the banner and the action agree.
+        // The UI passes the winner it displays; omitted means the backend
+        // recommendation. Either way the key must be a significant arm, so
+        // the banner and the action agree.
         const results = await computeResults(flag);
         const winnerKey = rawKey ?? results.recommendation.winner;
         const noWinner = status(400, {

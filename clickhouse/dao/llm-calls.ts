@@ -220,7 +220,7 @@ export const llmCallsDAO = {
       release: "release",
       environment: "environment",
       hour: `formatDateTime(toStartOfHour(${time}), '%Y-%m-%dT%H:00:00Z', 'UTC')`,
-      day: `toString(toDate(${time}))`,
+      day: `toString(toDate(${time}, 'UTC'))`,
     }[options.groupBy];
     const filters = where([
       raw(`projectId = {projectId:String}`, { projectId: options.projectId }),
@@ -388,7 +388,7 @@ export const llmCallsDAO = {
       model: "model",
       feature: "feature",
       release: "release",
-      day: "toString(toDate(startedAt))",
+      day: "toString(toDate(startedAt, 'UTC'))",
     }[options.groupBy];
     const filters = where([
       raw(`projectId = {projectId:String}`, { projectId: options.projectId }),

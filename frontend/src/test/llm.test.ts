@@ -42,6 +42,17 @@ describe("callTree", () => {
     ]);
   });
 
+  it("keeps spans whose parents form a cycle, rooted at the earliest of them", () => {
+    const rows = [
+      span("p", "q", "2026-12-17T10:00:01.000Z"),
+      span("q", "p", "2026-12-17T10:00:00.000Z"),
+    ];
+    expect(callTree(rows).map(({ row, depth }) => [row.spanId, depth])).toEqual([
+      ["q", 0],
+      ["p", 1],
+    ]);
+  });
+
   it("treats a span whose parent is not in the trace as a root", () => {
     const rows = [
       span("x", "gone", "2026-12-17T10:00:00.000Z"),
@@ -51,14 +62,6 @@ describe("callTree", () => {
       ["x", 0],
       ["y", 1],
     ]);
-  });
-
-  it("does not loop on spans that name each other as parents", () => {
-    const rows = [
-      span("p", "q", "2026-12-17T10:00:00.000Z"),
-      span("q", "p", "2026-12-17T10:00:01.000Z"),
-    ];
-    expect(callTree(rows)).toEqual([]);
   });
 });
 

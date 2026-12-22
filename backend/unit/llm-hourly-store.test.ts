@@ -160,7 +160,7 @@ describe("LLM usage reads", () => {
   it("reads the rollup for a window of days", async () => {
     const sql = await sqlOf({});
     expect(sql).toContain("benemetrics_llm_hourly` FINAL");
-    expect(await sqlOf({ groupBy: "day" })).toContain("toDate(hour)");
+    expect(await sqlOf({ groupBy: "day" })).toContain("toDate(hour, 'UTC')");
   });
 
   it("reads the calls for a short window, a user, or per user, which the rollup does not hold", async () => {

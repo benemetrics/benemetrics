@@ -17,14 +17,25 @@ export function callTree<T extends Span>(rows: T[]) {
   const byStart = (a: T, b: T) => a.startedAt.localeCompare(b.startedAt);
   const children = (parent: string) =>
     rows.filter((row) => row.parentSpanId === parent).sort(byStart);
-  const walk = (row: T, depth: number): { row: T; depth: number }[] => [
-    { row, depth },
-    ...children(row.spanId).flatMap((child) => walk(child, depth + 1)),
-  ];
-  return rows
+  const seen = new Set<string>();
+  const walk = (row: T, depth: number): { row: T; depth: number }[] => {
+    seen.add(row.spanId);
+    return [
+      { row, depth },
+      ...children(row.spanId)
+        .filter((child) => !seen.has(child.spanId))
+        .flatMap((child) => walk(child, depth + 1)),
+    ];
+  };
+  const roots = rows
     .filter((row) => !ids.has(row.parentSpanId))
     .sort(byStart)
     .flatMap((root) => walk(root, 0));
+  const looped = rows
+    .filter((row) => !seen.has(row.spanId))
+    .sort(byStart)
+    .flatMap((row) => (seen.has(row.spanId) ? [] : walk(row, 0)));
+  return [...roots, ...looped];
 }
 
 export function exporterEnv(

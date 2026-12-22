@@ -120,6 +120,11 @@ export default function LlmTracePage() {
         />
         <Stat label="User" value={<span className="break-all font-mono text-base">{user ?? "—"}</span>} />
       </div>
+      {trace.data.length === 200 && (
+        <p className="text-xs text-muted-foreground">
+          Showing the first 200 spans of this trace; the duration, tokens and cost cover only these.
+        </p>
+      )}
       <div className="space-y-2">
         {callTree(trace.data).map(({ row, depth }) => (
           <Step

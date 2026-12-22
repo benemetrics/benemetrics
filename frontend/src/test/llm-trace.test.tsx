@@ -8,6 +8,7 @@ const { default: TracePage } = await import("@/routes/projects.$projectId.apps.$
 const { setSessionTokens } = await import("@/lib/api");
 
 let scores: unknown[] = [];
+let spans = 2;
 const step = (spanId: string, kind: string) => ({
   traceId: "t1", spanId, parentSpanId: "", kind, name: `${kind} step`, model: "gpt-4o", provider: "openai",
   inputTokens: 100, outputTokens: 20, cachedTokens: 0, reasoningTokens: 0, costUsd: 0.01, latencyMs: 900, status: "ok",
@@ -23,13 +24,14 @@ globalThis.fetch = (async (input: Request | string, init?: RequestInit) => {
     posted.push(JSON.parse(String(init.body)));
     return new Response(null, { status: 200 });
   }
-  return Response.json({ data: [step("s1", "generation"), step("s2", "tool")] });
+  return Response.json({ data: Array.from({ length: spans }, (_, i) => step(`s${i + 1}`, i % 2 ? "tool" : "generation")) });
 }) as unknown as typeof fetch;
 
 afterEach(() => {
   cleanup();
   posted.length = 0;
   scores = [];
+  spans = 2;
 });
 
 const human = (value: number, comment = "") => [
@@ -61,6 +63,16 @@ it("opens the details of a call, with a section to rate it on each model call an
   expect(screen.getByRole("link", { name: "← Traces" }).getAttribute("href")).toBe("/projects/p/apps/a1/traces");
   fireEvent.click(screen.getByLabelText("Bad answer"));
   await waitFor(() => expect(posted).toEqual([{ traceId: "t1", spanId: "s1", name: "review", value: false }]));
+});
+
+it("says when a trace has more spans than the 200 it shows, and not otherwise", async () => {
+  show(true);
+  await screen.findByText("Rate this call");
+  expect(screen.queryByText(/first 200 spans/)).toBeNull();
+  cleanup();
+  spans = 200;
+  show(true);
+  expect(await screen.findByText(/Showing the first 200 spans of this trace/)).toBeTruthy();
 });
 
 it("shows no rating section to people who cannot write", async () => {

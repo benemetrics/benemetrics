@@ -1,3 +1,5 @@
+export const llmWindows = { "1h": 3_600_000, "24h": 86_400_000, "7d": 604_800_000, "30d": 2_592_000_000 } as const;
+
 export const formatCost = (usd: number | null) =>
   usd === null ? "—" : `$${usd.toFixed(usd < 0.01 ? 4 : 2)}`;
 

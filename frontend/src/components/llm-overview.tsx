@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { compact } from "@/lib/data";
-import { costBuckets, formatCost, formatMs } from "@/lib/llm";
+import { costBuckets, formatCost, formatMs, llmWindows as windows } from "@/lib/llm";
 import { timeAgoReal } from "@/lib/time";
 import { Btn, Pill, Skeleton, Stat } from "@/components/ui-kit";
 import { ExporterSnippet, ScoreSnippet } from "@/components/llm-connect";
@@ -17,8 +17,6 @@ import {
   type LlmGroup,
   type ScoreGroup,
 } from "@/hooks/use-llm";
-
-const windows = { "1h": 3_600_000, "24h": 86_400_000, "7d": 604_800_000, "30d": 2_592_000_000 } as const;
 
 const groups = {
   model: "model",

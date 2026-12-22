@@ -6,10 +6,16 @@ import { hoursSinceReal, timeAgoReal } from "@/lib/time";
 import { Pill, Stat } from "@/components/ui-kit";
 import { Link, useParams } from "@/components/app-link";
 import { NotFoundPage } from "@/components/not-found";
+import { LlmReleases } from "@/components/llm-releases";
 import { useReleases, useReleaseTotals, type ReleaseSummary } from "@/hooks/use-releases";
 import type { AppOutlet } from "@/hooks/use-apps";
 
 export default function ReleasesPage() {
+  const { app } = useOutletContext<AppOutlet>();
+  return app.platform === "ai" ? <LlmReleases /> : <EventReleases />;
+}
+
+function EventReleases() {
   const params = useParams();
   const { data: releases, notFound, error, loading, nextCursor, loadMore, loadingMore, moreError } = useReleases(params.appId);
   const totals = useReleaseTotals(params.appId);

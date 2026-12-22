@@ -249,6 +249,13 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
   list), the most expensive calls, the calls list and the score trends. Latency and error totals are not
   repeated there. Where there are no calls or no scores yet, it shows the
   exporter snippet and the score request.
+- **Releases** (an AI app's own page, not the SDK apps' list of releases from
+  events and sessions, see [Releases](releases.md)): one row per release of the
+  window's calls (24 hours, 7 days by default, or 30), compared on calls, cost,
+  cost per call, tokens, error rate, p95 latency and the mean of each score,
+  with a link to the release's issues. It reads `GET /llm/usage` and
+  `GET /llm/scores/usage` grouped by `release`, in the order of the most calls
+  first, at most 20 releases; calls without a release are one row shown as `—`.
 - **LLM trace**: the steps of one trace as a tree with tokens, cost, latency,
   flags and errors, and the content when it is stored.
 - **LLM review**: the human labelling queue.

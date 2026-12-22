@@ -68,7 +68,12 @@ beforeAll(async () => {
     {
       method: "POST",
       body: JSON.stringify({
-        resourceSpans: [{ resource: { attributes: [] }, scopeSpans: [{ spans }] }],
+        resourceSpans: [
+          {
+            resource: { attributes: [{ key: "service.version", value: { stringValue: "9.9.9" } }] },
+            scopeSpans: [{ spans }],
+          },
+        ],
       }),
     },
   );
@@ -114,6 +119,13 @@ describe("LLM pages UI", () => {
     expect(body).toContain(MODEL);
     expect(body).toContain("No priced calls in this window.");
   }, 60000);
+
+  it("compares the releases of the calls", async () => {
+    await view.navigate(`${appUrl}/releases`);
+    const body = await waitForTextInUI(view, "9.9.9");
+    expect(body).toMatch(/9\.9\.9\s+30/);
+    expect(body).not.toMatch(/crash-free/i);
+  }, 30000);
 
   it("queues the calls for review", async () => {
     await view.navigate(`${appUrl}/llm-review`);

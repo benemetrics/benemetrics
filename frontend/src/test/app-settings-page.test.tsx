@@ -79,3 +79,12 @@ it("saves the content mode and the redactions of an ai app", async () => {
     redactions: [],
   });
 });
+
+it("holds the app's AI suggestion settings, whatever the platform", async () => {
+  for (const platform of ["frontend", "service", "ai"]) {
+    open(platform);
+    expect(await screen.findByText("AI suggestions")).toBeTruthy();
+    expect(await screen.findByLabelText("Repository URL")).toBeTruthy();
+    cleanup();
+  }
+});

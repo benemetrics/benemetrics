@@ -21,8 +21,8 @@ Benemetrics can report its own errors to one of its apps: see [self-tracking.md]
 The platform decides what the UI shows: `service` apps get **Log setup** and
 **Metrics setup** tabs; `ai` apps get **Traces**; the others, `ai` included, get **Releases**. Admins of every platform
 also get an **API** tab for the API key (non-admins never see it or request the
-key), an **AI** tab and a **Settings** tab. Settings holds the repository URL
-and branch and, on an SDK app, the source map token (create or rotate it; the
+key) and a **Settings** tab. Settings holds the repository URL
+and branch, the app's AI suggestion settings and, on an SDK app, the source map token (create or rotate it; the
 value is shown once). The app header loads neither. An SDK app's header has two
 tabs on its ingest line: its "Sentry DSN" or its OpenTelemetry URLs (traces and
 metrics, `/api/1/otlp/v1/<signal>?sentry_key=<key>`). A service app's header
@@ -93,10 +93,11 @@ backend enforces the same rule.
 
 ## AI suggestions
 
-Admins with write access to the project see an **AI** tab on the app. It holds
-the app's daily suggestion limit, optional automatic generation threshold and
-the switch that sends source code to the AI. The repository used to link code is
-on the app itself, in the **Settings** tab.
+Admins with write access to the project see an **AI suggestions** card in the
+app's **Settings** tab, below the repository. It holds the app's daily
+suggestion limit, optional automatic generation threshold and the switch that
+sends source code to the AI; the repository used to link code is in the same
+tab.
 The model connection is global, in **Settings → Integrations**. See
 [AI fix suggestions](issue-ai-suggestion.md).
 

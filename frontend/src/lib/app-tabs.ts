@@ -14,7 +14,6 @@ export const appTabs = [
     service: true,
   },
   { to: "/projects/$projectId/apps/$appId/api", label: "API", admin: true },
-  { to: "/projects/$projectId/apps/$appId/ai", label: "AI", admin: true },
   { to: "/projects/$projectId/apps/$appId/settings", label: "Settings", admin: true },
 ] as const;
 

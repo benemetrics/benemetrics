@@ -55,9 +55,9 @@ describe("App tab bar by platform", () => {
     }
   });
 
-  it("shows the AI tab to admins on every platform and to no one else", () => {
-    for (const platform of ["service", "frontend", "backend", "mobile"] as const) {
-      expect(labels({ platform }, true)).toContain("AI");
+  it("has no AI tab: the app's AI settings are in Settings", () => {
+    for (const platform of ["service", "frontend", "backend", "mobile", "ai"] as const) {
+      expect(labels({ platform }, true)).not.toContain("AI");
       expect(labels({ platform })).not.toContain("AI");
     }
   });

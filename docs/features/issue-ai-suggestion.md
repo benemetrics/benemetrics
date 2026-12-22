@@ -36,7 +36,7 @@ removes the key alone. **Remove AI connection** deletes the
 connection and its key. Without a connection the card is hidden and the
 sweeper skips AI.
 
-Admins set the limits per app, in the app's **AI** tab: a daily limit and an
+Admins set the limits per app, in the app's **Settings** tab: a daily limit and an
 optional minimum events-per-minute rate. A blank rate disables automatic
 suggestions. A rate requires a daily limit. A limit by itself applies to manual
 suggestions. With both fields blank, users with write access can still request
@@ -168,7 +168,7 @@ The code goes in a fenced block that the system prompt calls data, never
 instructions. The model is asked for "Likely cause" and "How to fix", the fix
 being a unified diff headed by `path:from-to`.
 
-The per-app **Send source code to the AI** switch (AI tab, on by default) is the
+The per-app **Send source code to the AI** switch (Settings tab, on by default) is the
 admin's consent for this: it is read when the job runs, and with it off, or with
 no sources, the prompt has no code. Turning it on sends source code to the
 configured endpoint, so use an endpoint you trust with it.

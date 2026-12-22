@@ -30,7 +30,7 @@ function sdkApp(
     logConfig: null,
     aiConfig,
   });
-  spyOn(catalog, "prices").mockResolvedValue((provider, model) =>
+  spyOn(catalog, "prices").mockReturnValue((provider, model) =>
     provider === "openai" && model === "gpt-4o"
       ? { inputPerMTok: 2.5, outputPerMTok: 10 }
       : undefined,

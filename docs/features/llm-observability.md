@@ -78,8 +78,9 @@ counts as 0.
 Cost is computed at ingest, in USD per million tokens, from the price of the
 model in [models.dev](https://models.dev), the open price database that
 opencode also uses: about 10,000 models of 300 providers. The server fetches
-the database from models.dev once a day and keeps the prices in memory, the
-same copy that serves the AI connection's provider and model lists (see
+the database from models.dev before it starts listening, refreshes it every
+hour and keeps the prices in memory (a refresh replaces them only when the
+download and its parsing both succeed; a request never fetches), the same copy that serves the AI connection's provider and model lists (see
 [AI fix suggestions](issue-ai-suggestion.md#configuration)). A call is priced
 by its provider (`gen_ai.provider.name`, falling back to `gen_ai.system`) and
 its model. The provider is the models.dev id (`openrouter`, `togetherai`,
@@ -94,8 +95,8 @@ rate: long-context tiers are not modelled. Cached input tokens (counted in
 the input tokens, never more than them) are priced at the model's cache-read
 rate when models.dev lists one, and at the input rate when it does not. There is no per-app price. A call
 to a provider or model models.dev does not list (it lists current models
-only), without tokens, or made while models.dev cannot be reached and nothing
-is cached yet, has a `null` cost, which the pages show as `—` and which counts
+only), without tokens, or made while no download has ever succeeded (models.dev was unreachable at
+start and since), has a `null` cost, which the pages show as `—` and which counts
 as nothing in totals. The cost is stored with the call: a later price change
 does not reprice it.
 

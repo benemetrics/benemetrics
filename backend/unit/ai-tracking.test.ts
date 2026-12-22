@@ -41,7 +41,7 @@ describe("completion tracking", () => {
   beforeEach(() => {
     process.env.SENTRY_DSN_AI = "http://abc@bm.test:8080/7";
     spyOn(catalog, "providerOfHost").mockImplementation(
-      async (host) =>
+      (host) =>
         ({
           "api.openai.com": "openai",
           "generativelanguage.googleapis.com": "gcp.gemini",

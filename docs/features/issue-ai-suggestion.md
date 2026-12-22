@@ -16,13 +16,15 @@ every provider of [models.dev](https://models.dev), the catalog opencode uses,
 that speaks the OpenAI chat completions protocol: OpenAI, Anthropic, Google
 Gemini, Mistral, xAI, Groq, OpenRouter, Together AI and the rest. Providers
 that need their own SDK or signing (Amazon Bedrock, Azure, Google Vertex) are
-not listed. The server fetches the catalog from models.dev, keeps it in memory
-for 24 hours (the same copy prices the LLM calls, see
-[LLM observability](llm-observability.md#cost)) and answers `GET /api/settings/ai/providers` (id, name and base
+not listed. The server fetches the catalog from models.dev before it starts
+listening, keeps it in memory and refreshes it every hour (the same copy
+prices the LLM calls, see [LLM observability](llm-observability.md#cost)) and answers `GET /api/settings/ai/providers` (id, name and base
 URL) and `GET /api/settings/ai/providers/:providerId/models` (id and prices of
 one provider's models): the browser never receives the whole catalog. If
-models.dev cannot be reached, the first route answers 503 and the form shows
-only the free-text fields; a failed refresh keeps serving the last catalog.
+models.dev cannot be reached at start, the server starts anyway: the first
+route answers 503 and the form shows only the free-text fields, until a
+refresh succeeds. A refresh replaces the catalog only when the download and
+its parsing both succeed; otherwise the last catalog keeps being served.
 Picking a provider hides the base URL and turns the model into a list, each
 model with its price; **Other…** in that list lets you type a model the catalog
 does not know, and a saved model that is no longer listed stays as text.

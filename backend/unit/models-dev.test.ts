@@ -49,10 +49,16 @@ const serve = (body: unknown = raw) =>
 
 afterEach(() => spyOn(globalThis, "fetch").mockRestore());
 
+const loaded = async (body: unknown = raw) => {
+  serve(body);
+  const catalog = modelsDev();
+  await catalog.refresh();
+  return catalog;
+};
+
 describe("models.dev catalog", () => {
   it("lists only the providers that speak chat completions, with their base URL, by name", async () => {
-    serve();
-    expect(await modelsDev().providers()).toEqual([
+    expect((await loaded()).providers()).toEqual([
       { id: "fireworks", name: "Fireworks AI", baseUrl: "https://api.fireworks.ai/inference/v1/" },
       { id: "openai", name: "OpenAI", baseUrl: "https://api.openai.com/v1" },
       { id: "openrouter", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1" },
@@ -60,73 +66,71 @@ describe("models.dev catalog", () => {
   });
 
   it("answers the text models of one provider with their price, and null for a model with none", async () => {
-    serve();
-    const catalog = modelsDev();
-    expect(await catalog.models("openai")).toEqual([
+    const catalog = await loaded();
+    expect(catalog.models("openai")).toEqual([
       { id: "gpt-4o", inputPerMTok: 2.5, outputPerMTok: 10 },
     ]);
-    expect(await catalog.models("openrouter")).toEqual([
+    expect(catalog.models("openrouter")).toEqual([
       { id: "free", inputPerMTok: null, outputPerMTok: null },
       { id: "openai/gpt-4o", inputPerMTok: 2.5, outputPerMTok: 10 },
     ]);
   });
 
   it("is undefined for a provider it does not list", async () => {
-    serve();
-    expect(await modelsDev().models("bedrock")).toBeUndefined();
-    expect(await modelsDev().models("nope")).toBeUndefined();
+    const catalog = await loaded();
+    expect(catalog.models("bedrock")).toBeUndefined();
+    expect(catalog.models("nope")).toBeUndefined();
   });
 
-  it("fetches once and answers from memory until the cache is stale", async () => {
+  it("never fetches when asked: it answers from memory, and is undefined until a refresh succeeds", async () => {
     const fetched = serve();
-    const catalog = modelsDev(60_000);
-    await catalog.providers();
-    await catalog.models("openai");
-    await catalog.providers();
-    expect(fetched).toHaveBeenCalledTimes(1);
-    await modelsDev(0).providers();
-    await modelsDev(0).providers();
-    expect(fetched).toHaveBeenCalledTimes(3);
+    const catalog = modelsDev();
+    expect(catalog.providers()).toBeUndefined();
+    expect(catalog.models("openai")).toBeUndefined();
+    expect(catalog.prices()("openai", "gpt-4o")).toBeUndefined();
+    expect(catalog.providerOfHost("api.openai.com")).toBe("api.openai.com");
+    expect(fetched).not.toHaveBeenCalled();
+    await catalog.refresh();
+    await catalog.refresh();
+    expect(fetched).toHaveBeenCalledTimes(2);
+    expect(catalog.providers()).toHaveLength(3);
   });
 
-  it("keeps answering the last catalog when a refresh fails, and is undefined before any success", async () => {
-    const offline = spyOn(globalThis, "fetch").mockImplementation((async () => {
-      throw new Error("offline");
-    }) as never);
+  it("replaces the catalog only with one that was fetched and parsed, and keeps the last one otherwise", async () => {
     const error = spyOn(console, "error").mockImplementation(() => undefined);
-    const catalog = modelsDev(0, 0);
-    expect(await catalog.providers()).toBeUndefined();
-    offline.mockRestore();
-    serve();
-    expect(await catalog.providers()).toHaveLength(3);
-    spyOn(globalThis, "fetch").mockImplementation(
-      (async () => new Response("", { status: 500 })) as never,
-    );
-    expect(await catalog.providers()).toHaveLength(3);
-    error.mockRestore();
-  });
+    const catalog = await loaded();
+    const failures = [
+      async () => {
+        throw new Error("offline");
+      },
+      async () => new Response("", { status: 500 }),
+      async () => new Response("{not json", { status: 200 }),
+      async () => Response.json(null),
+      async () => Response.json({ openai: null }),
+    ];
+    for (const failure of failures) {
+      spyOn(globalThis, "fetch").mockRestore();
+      spyOn(globalThis, "fetch").mockImplementation(failure as never);
+      await catalog.refresh();
+      expect(catalog.providers()).toHaveLength(3);
+      expect(catalog.prices()("openai", "gpt-4o")).toBeDefined();
+    }
+    expect(error).toHaveBeenCalledTimes(failures.length);
 
-  it("does not call models.dev again right after a failure", async () => {
-    const down = spyOn(globalThis, "fetch").mockImplementation((async () => {
-      throw new Error("offline");
-    }) as never);
-    const error = spyOn(console, "error").mockImplementation(() => undefined);
-    const catalog = modelsDev(0, 60_000);
-    await catalog.providers();
-    await catalog.models("openai");
-    await catalog.providers();
-    expect(down).toHaveBeenCalledTimes(1);
+    spyOn(globalThis, "fetch").mockRestore();
+    serve({ openai: { name: "OpenAI", npm: "@ai-sdk/openai", models: {} } });
+    await catalog.refresh();
+    expect(catalog.providers()).toEqual([{ id: "openai", name: "OpenAI", baseUrl: "https://api.openai.com/v1" }]);
     error.mockRestore();
   });
 
   it("skips a provider that lists no models instead of losing the whole catalog", async () => {
-    serve({
+    const catalog = await loaded({
       ...raw,
       bare: { name: "Bare", npm: "@ai-sdk/openai-compatible", api: "https://bare.test/v1" },
     });
-    const catalog = modelsDev();
-    expect((await catalog.providers())?.map(({ id }) => id)).toContain("bare");
-    expect(await catalog.models("bare")).toEqual([]);
+    expect(catalog.providers()?.map(({ id }) => id)).toContain("bare");
+    expect(catalog.models("bare")).toEqual([]);
   });
 
   describe("prices", () => {
@@ -169,10 +173,7 @@ describe("models.dev catalog", () => {
         models: { "claude-sonnet-4-6@default": model(3, 15) },
       },
     };
-    const priceOf = async () => {
-      serve(priced);
-      return modelsDev().prices();
-    };
+    const priceOf = async () => (await loaded(priced)).prices();
 
     it("prices a model by its provider and its exact name, per million tokens, a dated or latest variant by the longest listed name, and keeps each provider's own price, whichever name it goes by", async () => {
       const price = await priceOf();
@@ -198,17 +199,18 @@ describe("models.dev catalog", () => {
     });
 
     it("carries the cache-read price of a model that lists one", async () => {
-      serve({
-        openai: {
-          name: "OpenAI",
-          npm: "@ai-sdk/openai",
-          models: {
-            "gpt-4o": { cost: { input: 2.5, output: 10, cache_read: 1.25 }, modalities: text },
-            "gpt-4o-mini": model(0.15, 0.6),
+      const price = (
+        await loaded({
+          openai: {
+            name: "OpenAI",
+            npm: "@ai-sdk/openai",
+            models: {
+              "gpt-4o": { cost: { input: 2.5, output: 10, cache_read: 1.25 }, modalities: text },
+              "gpt-4o-mini": model(0.15, 0.6),
+            },
           },
-        },
-      });
-      const price = await modelsDev().prices();
+        })
+      ).prices();
       expect(price("openai", "gpt-4o")).toEqual({
         inputPerMTok: 2.5,
         outputPerMTok: 10,
@@ -222,22 +224,15 @@ describe("models.dev catalog", () => {
       expect(price("my-gateway", "gpt-4o")).toBeUndefined();
       expect(price("openai", "no-such-model")).toBeUndefined();
       expect(price("", "gpt-4o")).toBeUndefined();
-      spyOn(globalThis, "fetch").mockRestore();
-      spyOn(globalThis, "fetch").mockImplementation((async () => {
-        throw new Error("offline");
-      }) as never);
-      const error = spyOn(console, "error").mockImplementation(() => undefined);
-      expect((await modelsDev().prices())("openai", "gpt-4o")).toBeUndefined();
-      error.mockRestore();
+      expect(modelsDev().prices()("openai", "gpt-4o")).toBeUndefined();
     });
 
     it("names a provider from the host of its endpoint, else by the host itself", async () => {
-      serve(priced);
-      const catalog = modelsDev();
-      expect(await catalog.providerOfHost("api.openai.com")).toBe("openai");
-      expect(await catalog.providerOfHost("generativelanguage.googleapis.com")).toBe("gcp.gemini");
-      expect(await catalog.providerOfHost("openrouter.ai")).toBe("openrouter");
-      expect(await catalog.providerOfHost("ai.test")).toBe("ai.test");
+      const catalog = await loaded(priced);
+      expect(catalog.providerOfHost("api.openai.com")).toBe("openai");
+      expect(catalog.providerOfHost("generativelanguage.googleapis.com")).toBe("gcp.gemini");
+      expect(catalog.providerOfHost("openrouter.ai")).toBe("openrouter");
+      expect(catalog.providerOfHost("ai.test")).toBe("ai.test");
     });
   });
 });

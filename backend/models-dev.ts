@@ -121,31 +121,26 @@ const parse = (raw: ModelsDev) => {
   };
 };
 
-export const modelsDev = (ttlMs = 24 * 3_600_000, retryMs = 60_000) => {
-  let loaded: { at: number; catalog: ReturnType<typeof parse> } | undefined;
-  let failedAt = 0;
+export const modelsDev = () => {
+  let loaded: ReturnType<typeof parse> | undefined;
 
-  const current = async () => {
-    if ((!loaded || Date.now() - loaded.at >= ttlMs) && Date.now() - failedAt >= retryMs)
+  return {
+    refresh: async () => {
       try {
         const response = await fetch("https://models.dev/api.json", {
           signal: AbortSignal.timeout(10_000),
         });
         if (!response.ok) throw new Error(`models.dev answered ${response.status}`);
-        loaded = { at: Date.now(), catalog: parse((await response.json()) as ModelsDev) };
+        loaded = parse((await response.json()) as ModelsDev);
       } catch (error) {
-        failedAt = Date.now();
         console.error("[models.dev]", error);
       }
-    return loaded?.catalog;
-  };
-
-  return {
-    providers: async () => (await current())?.providers,
-    models: async (providerId: string) => (await current())?.models.get(providerId),
-    providerOfHost: async (host: string) => (await current())?.hosts.get(host) ?? host,
-    prices: async () => {
-      const prices = (await current())?.prices;
+    },
+    providers: () => loaded?.providers,
+    models: (providerId: string) => loaded?.models.get(providerId),
+    providerOfHost: (host: string) => loaded?.hosts.get(host) ?? host,
+    prices: () => {
+      const prices = loaded?.prices;
       return (provider: string, model: string) => {
         const name = provider.toLowerCase();
         const models = prices?.get(

@@ -105,8 +105,8 @@ describe("AI tracking route", () => {
     const openai = { id: "openai", name: "OpenAI", baseUrl: "https://api.openai.com/v1" };
 
     it("lists the providers and the priced models of one provider, for an admin only", async () => {
-      const providers = spyOn(catalog, "providers").mockResolvedValue([openai]);
-      const models = spyOn(catalog, "models").mockResolvedValue([
+      const providers = spyOn(catalog, "providers").mockReturnValue([openai]);
+      const models = spyOn(catalog, "models").mockReturnValue([
         { id: "gpt-4o", inputPerMTok: 2.5, outputPerMTok: 10 },
       ]);
       signIn({ groups: [] });
@@ -122,8 +122,8 @@ describe("AI tracking route", () => {
     });
 
     it("answers 503 while the catalog cannot be loaded, and 404 for an unknown provider", async () => {
-      const providers = spyOn(catalog, "providers").mockResolvedValue(undefined);
-      const models = spyOn(catalog, "models").mockResolvedValue(undefined);
+      const providers = spyOn(catalog, "providers").mockReturnValue(undefined);
+      const models = spyOn(catalog, "models").mockReturnValue(undefined);
       admin();
       expect((await call("GET", `${path}/providers`)).status).toBe(503);
       expect((await call("GET", `${path}/providers/nope/models`)).status).toBe(404);

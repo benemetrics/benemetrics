@@ -62,7 +62,7 @@ async function send(call: TrackedCompletion) {
   });
   const attributes = [
     attribute("gen_ai.operation.name", "chat"),
-    attribute("gen_ai.provider.name", host ? await catalog.providerOfHost(host) : ""),
+    attribute("gen_ai.provider.name", host ? catalog.providerOfHost(host) : ""),
     attribute("gen_ai.request.model", call.model),
     attribute("benemetrics.feature", "issue-suggestion"),
     ...(call.trace

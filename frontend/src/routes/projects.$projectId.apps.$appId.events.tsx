@@ -9,6 +9,7 @@ import { useOutletContext } from "react-router-dom";
 import { Link, useParams } from "@/components/app-link";
 import type { AppOutlet } from "@/hooks/use-apps";
 import { NotFoundPage } from "@/components/not-found";
+import { LlmCalls } from "@/components/llm-calls";
 import { useAppEvents } from "@/hooks/use-events";
 import { useLive } from "@/hooks/use-live";
 import { eventPayloads, toEventView, type EventView, type StoredEventRecord } from "@/lib/event-view";
@@ -20,6 +21,18 @@ interface OpenReplay {
 }
 
 export default function EventsPage() {
+  const { app } = useOutletContext<AppOutlet>();
+  return app.platform === "ai" ? (
+    <div className="space-y-8">
+      <LlmCalls />
+      <AppEvents />
+    </div>
+  ) : (
+    <AppEvents />
+  );
+}
+
+function AppEvents() {
   const params = useParams();
   const { app } = useOutletContext<AppOutlet>();
   const [level, setLevel] = useState<Level | "all">("all");

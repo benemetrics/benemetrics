@@ -120,6 +120,15 @@ describe("LLM pages UI", () => {
     expect(body).toContain("No priced calls in this window.");
   }, 60000);
 
+  it("lists the calls on the Events tab, narrowed by the address", async () => {
+    await view.navigate(`${appUrl}/events?window=7d`);
+    const body = await waitForTextInUI(view, MODEL);
+    expect(body).toMatch(/chat e2e-ui-model/);
+    await view.navigate(`${appUrl}/events?window=7d&status=error`);
+    await waitForTextInUI(view, "No calls.");
+    expect((await bodyText(view)).split("No calls.")[0]).not.toContain(`chat ${MODEL}`);
+  }, 30000);
+
   it("compares the releases of the calls", async () => {
     await view.navigate(`${appUrl}/releases`);
     const body = await waitForTextInUI(view, "9.9.9");

@@ -1,0 +1,89 @@
+import { afterEach, expect, it } from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+
+GlobalRegistrator.register({ url: "http://localhost/" });
+const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
+const { createMemoryRouter, Outlet, RouterProvider } = await import("react-router-dom");
+const { default: EventsPage } = await import("@/routes/projects.$projectId.apps.$appId.events");
+const { setSessionTokens } = await import("@/lib/api");
+
+const call = (spanId: string, name: string) => ({
+  traceId: `t-${spanId}`, spanId, parentSpanId: "", kind: "generation", name, model: "gpt-4o", provider: "openai",
+  inputTokens: 1000, outputTokens: 200, cachedTokens: 0, reasoningTokens: 0, costUsd: 0.5, latencyMs: 1500,
+  status: "ok", errorType: "", userId: "", sessionId: "", release: "2.0.0", environment: "", feature: "",
+  source: "", finishReason: "", flags: {}, startedAt: new Date().toISOString(), scores: [],
+});
+const requested: URL[] = [];
+globalThis.fetch = (async (input: Request | string) => {
+  const url = new URL(typeof input === "string" ? input : input.url, "http://localhost");
+  requested.push(url);
+  if (url.pathname.endsWith("/llm/calls"))
+    return url.searchParams.get("cursor")
+      ? Response.json({ data: [call("s3", "chat third")], nextCursor: null })
+      : Response.json({ data: [call("s1", "chat first"), call("s2", "chat second")], nextCursor: "next" });
+  return Response.json({ data: [], nextCursor: null });
+}) as unknown as typeof fetch;
+
+afterEach(() => {
+  cleanup();
+  requested.length = 0;
+});
+
+const callRequests = () => requested.filter(({ pathname }) => pathname.endsWith("/llm/calls"));
+
+function show(platform: string, search = "") {
+  setSessionTokens({ idToken: `h.${btoa(JSON.stringify({ groups: [] }))}.s` });
+  render(
+    <RouterProvider
+      router={createMemoryRouter(
+        [
+          {
+            path: "/projects/:projectId/apps/:appId",
+            element: <Outlet context={{ app: { id: "a1", name: "agent", platform }, canWrite: true, crashFree: null }} />,
+            children: [{ path: "events", element: <EventsPage /> }],
+          },
+        ],
+        { initialEntries: [`/projects/p/apps/a1/events${search}`] },
+      )}
+    />,
+  );
+}
+
+it("lists an ai app's calls on its Events tab, each linking to its trace, and pages through them", async () => {
+  show("ai");
+  const row = await screen.findByText("chat first");
+  expect(row.closest("a")?.getAttribute("href")).toBe("/projects/p/apps/a1/llm/t-s1");
+  expect(await screen.findByText("No matching events.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+  expect(await screen.findByText("chat third")).toBeTruthy();
+  expect(callRequests().at(-1)!.searchParams.get("cursor")).toBe("next");
+  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+});
+
+it("reads the last 24 hours, narrowed by the filters of the address, which can be removed or changed", async () => {
+  show("ai", "?model=gpt-4o&release=2.0.0");
+  await screen.findByText("chat first");
+  const first = callRequests()[0]!.searchParams;
+  expect(first.get("model")).toBe("gpt-4o");
+  expect(first.get("release")).toBe("2.0.0");
+  expect(Date.now() - Date.parse(first.get("from")!)).toBeGreaterThan(86_000_000);
+  expect(Date.now() - Date.parse(first.get("from")!)).toBeLessThan(87_000_000);
+
+  fireEvent.click(screen.getByRole("button", { name: /model: gpt-4o/ }));
+  await waitFor(() => expect(callRequests().at(-1)!.searchParams.has("model")).toBe(false));
+  expect(callRequests().at(-1)!.searchParams.get("release")).toBe("2.0.0");
+
+  fireEvent.change(screen.getByLabelText("Call status"), { target: { value: "error" } });
+  await waitFor(() => expect(callRequests().at(-1)!.searchParams.get("status")).toBe("error"));
+
+  fireEvent.change(screen.getByLabelText("Call time window"), { target: { value: "7d" } });
+  await waitFor(() =>
+    expect(Date.now() - Date.parse(callRequests().at(-1)!.searchParams.get("from")!)).toBeGreaterThan(600_000_000),
+  );
+});
+
+it("shows no calls on the Events tab of the other platforms", async () => {
+  show("backend");
+  await screen.findByText("No matching events.");
+  expect(callRequests()).toHaveLength(0);
+});

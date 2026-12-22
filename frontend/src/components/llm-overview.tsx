@@ -2,17 +2,15 @@ import { useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { compact } from "@/lib/data";
 import { costBuckets, formatCost, formatMs, llmWindows as windows } from "@/lib/llm";
-import { timeAgoReal } from "@/lib/time";
-import { Btn, Pill, Skeleton, Stat } from "@/components/ui-kit";
+import { Pill, Skeleton, Stat } from "@/components/ui-kit";
+import { CallRow } from "@/components/llm-call-row";
 import { ExporterSnippet, ScoreSnippet } from "@/components/llm-connect";
-import { ScorePills } from "@/components/llm-scores";
 import { Link, useParams } from "@/components/app-link";
 import type { AppOutlet } from "@/hooks/use-apps";
 import {
   useLlmCalls,
   useLlmUsage,
   useScoreTrends,
-  type LlmCall,
   type LlmFilters,
   type LlmGroup,
   type ScoreGroup,
@@ -29,29 +27,8 @@ const groups = {
 
 const select = "rounded-md border bg-background px-2 py-1.5 text-sm";
 
-function CallRow({ call }: { call: LlmCall }) {
-  const params = useParams();
-  return (
-    <Link
-      to="/projects/$projectId/apps/$appId/llm/$traceId"
-      params={{ ...params, traceId: call.traceId }}
-      className="panel flex flex-wrap items-center gap-x-4 gap-y-1 p-3 text-sm hover:border-primary/40"
-    >
-      <Pill tone={call.status === "error" ? "destructive" : "muted"}>{call.kind}</Pill>
-      <span className="min-w-0 break-all font-mono">{call.name}</span>
-      <span className="text-muted-foreground">{call.model}</span>
-      <ScorePills scores={call.scores} />
-      <span className="ml-auto flex items-center gap-4 text-xs text-muted-foreground">
-        <span>{compact(call.inputTokens + call.outputTokens)} tok</span>
-        <span>{formatCost(call.costUsd)}</span>
-        <span>{formatMs(call.latencyMs)}</span>
-        <span>{timeAgoReal(call.startedAt)}</span>
-      </span>
-    </Link>
-  );
-}
-
 export function LlmOverview() {
+  const params = useParams();
   const { app } = useOutletContext<AppOutlet>();
   const [window, setWindow] = useState<keyof typeof windows>("24h");
   const [from, setFrom] = useState(() => new Date(Date.now() - windows["24h"]).toISOString());
@@ -61,7 +38,6 @@ export function LlmOverview() {
 
   const totals = useLlmUsage(app.id, filters, "none");
   const usage = useLlmUsage(app.id, { from }, groupBy);
-  const calls = useLlmCalls(app.id, filters);
   const costly = useLlmCalls(app.id, { ...filters, sort: "cost", limit: 5 });
   const [trendBy, setTrendBy] = useState<Exclude<ScoreGroup, "none">>("release");
   const trends = useScoreTrends(app.id, from, trendBy);
@@ -91,11 +67,21 @@ export function LlmOverview() {
           ))}
         </select>
         {pick && (
-          <button type="button" onClick={() => setPick(null)}>
-            <Pill tone="primary">
-              {pick.group}: {pick.value} ✕
-            </Pill>
-          </button>
+          <>
+            <button type="button" onClick={() => setPick(null)}>
+              <Pill tone="primary">
+                {pick.group}: {pick.value} ✕
+              </Pill>
+            </button>
+            <Link
+              to="/projects/$projectId/apps/$appId/events"
+              params={params}
+              search={{ [groups[pick.group]]: pick.value, window }}
+              className="font-mono text-xs text-muted-foreground underline hover:text-foreground"
+            >
+              View calls
+            </Link>
+          </>
         )}
       </div>
 
@@ -282,35 +268,6 @@ export function LlmOverview() {
                 ))}
               </tbody>
             </table>
-          </div>
-        )}
-      </section>
-
-      <section className="min-w-0 space-y-3">
-        <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Calls</h2>
-        {calls.error ? (
-          <p role="alert" className="panel p-4 text-sm text-destructive">
-            {calls.error}
-          </p>
-        ) : calls.loading || !calls.data ? (
-          <p className="panel p-6 text-sm text-muted-foreground">Loading calls…</p>
-        ) : calls.data.length === 0 ? (
-          <p className="panel p-6 text-center font-mono text-sm text-muted-foreground">No calls.</p>
-        ) : (
-          <div className="space-y-2">
-            {calls.data.map((call) => (
-              <CallRow key={`${call.traceId}-${call.spanId}`} call={call} />
-            ))}
-            {calls.moreError && (
-              <p role="alert" className="text-sm text-destructive">
-                {calls.moreError}
-              </p>
-            )}
-            {calls.hasMore && (
-              <Btn onClick={calls.loadMore} disabled={calls.loadingMore}>
-                {calls.loadingMore ? "Loading…" : "Load more"}
-              </Btn>
-            )}
           </div>
         )}
       </section>

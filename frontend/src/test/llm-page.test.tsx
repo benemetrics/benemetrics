@@ -108,3 +108,38 @@ it("lists the costliest calls of the window under the chart, each linking to its
   expect(screen.getByText("$4.50")).toBeTruthy();
   expect(sorts).toContain("cost");
 });
+
+it("moves the calls to the Events tab: a picked usage row links to them, and the page lists none itself", async () => {
+  const served = globalThis.fetch;
+  globalThis.fetch = (async (input: Request | string) => {
+    const url = new URL(typeof input === "string" ? input : input.url, "http://localhost");
+    return url.pathname.endsWith("/usage") && url.searchParams.get("groupBy") === "model"
+      ? Response.json({
+          data: [{ key: "gpt-4o", calls: 3, inputTokens: 10, outputTokens: 5, cachedTokens: 0, reasoningTokens: 0, costUsd: 0.12, errors: 0, p50: 1, p95: 2 }],
+        })
+      : served(input);
+  }) as unknown as typeof fetch;
+  const app = { id: "a1", name: "agent", platform: "ai", publicKey: "pk_test" };
+  render(
+    <RouterProvider
+      router={createMemoryRouter(
+        [
+          {
+            path: "/projects/:projectId/apps/:appId",
+            element: <Outlet context={{ app, updateApp: () => undefined, canWrite: true, crashFree: null }} />,
+            children: [{ index: true, element: <LlmOverview /> }],
+          },
+        ],
+        { initialEntries: ["/projects/p/apps/a1"] },
+      )}
+    />,
+  );
+  await screen.findByText("Most expensive calls");
+  expect(screen.queryByRole("heading", { name: "Calls" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "View calls" })).toBeNull();
+  const modelRow = await screen.findByRole("button", { name: "gpt-4o" });
+  fireEvent.click(modelRow);
+  const link = await screen.findByRole("link", { name: "View calls" });
+  expect(link.getAttribute("href")).toBe("/projects/p/apps/a1/events?model=gpt-4o&window=24h");
+  globalThis.fetch = served;
+});

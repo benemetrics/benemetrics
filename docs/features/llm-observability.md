@@ -246,10 +246,17 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
 - **Performance** (an AI app has no separate LLM tab): the usual transaction
   metrics and latency, then the LLM part: calls, cost and tokens for the
   window, a chart of the cost per hour (windows up to 7 days) or per day (30
-  days), with an empty bar where nothing was called, a usage table grouped by one dimension (clicking a row filters the
-  list), the most expensive calls, the calls list and the score trends. Latency and error totals are not
-  repeated there. Where there are no calls or no scores yet, it shows the
-  exporter snippet and the score request.
+  days), with an empty bar where nothing was called, a usage table grouped by
+  one dimension (clicking a row filters the page's figures and offers a "View
+  calls" link to the Events tab), the most expensive calls and the score
+  trends. Latency and error totals are not repeated there. Where there are no
+  calls or no scores yet, it shows the exporter snippet and the score request.
+- **Events** (an AI app's, above its events): the calls, newest first, 24 hours
+  by default (or 1 hour, 7 or 30 days), each linking to its trace, with a
+  status filter and a "Load more" button. The window and the filters (`model`,
+  `userId`, `feature`, `source`, `release`, `environment`, `status`) are in the
+  address, so a filtered list can be linked; each filter set shows as a pill
+  that removes it.
 - **Releases** (an AI app's own page, not the SDK apps' list of releases from
   events and sessions, see [Releases](releases.md)): one row per release of the
   window's calls (24 hours, 7 days by default, or 30), compared on calls, cost,

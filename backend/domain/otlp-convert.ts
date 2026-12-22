@@ -15,16 +15,10 @@ function randomHex(length: number): string {
   return crypto.randomUUID().replace(/-/g, "").slice(0, length);
 }
 
-export function nanoToSeconds(nano: string | number | undefined): number | undefined {
-  if (nano === undefined || nano === null) return undefined;
-  const str = String(nano);
-  if (!/^\d+$/.test(str)) {
-    const parsed = Number(nano);
-    return Number.isFinite(parsed) ? parsed / 1e9 : undefined;
-  }
-  if (str.length <= 9) return Number(str) / 1e9;
-  return Number(`${str.slice(0, str.length - 9)}.${str.slice(str.length - 9)}`);
-}
+export const nanoToSeconds = (nano: string | number | undefined) => {
+  const seconds = Number(nano) / 1e9;
+  return Number.isFinite(seconds) ? seconds : undefined;
+};
 
 export function unwrapValue(value: OtlpAnyValue | undefined): unknown {
   if (!value) return undefined;

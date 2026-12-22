@@ -17,7 +17,7 @@ import { natsStream } from "../nats";
 const connection = { baseUrl: "https://ai.test/v1", model: "m", apiKey: null };
 import * as cache from "../cache";
 import * as objectStore from "../object-store";
-import * as ingest from "../domain/ingest";
+import * as replayStorage from "../domain/replays";
 import { jobHandlers } from "../jobs/handlers";
 
 const projectId = "0190f5a0-0000-7000-8000-000000000001";
@@ -153,7 +153,7 @@ describe("purge job", () => {
   it("purges a whole project and a deleted app's data", async () => {
     {
       const purge = spyOn(retentionDAO, "purgeProject").mockResolvedValue();
-      const replays = spyOn(ingest, "purgeReplays").mockResolvedValue();
+      const replays = spyOn(replayStorage, "purgeReplays").mockResolvedValue();
 
       await jobHandlers["app.purge"]({ projectId }, claim());
 
@@ -163,7 +163,7 @@ describe("purge job", () => {
     {
       mock.clearAllMocks();
       const purge = spyOn(retentionDAO, "purgeApp").mockResolvedValue();
-      const replays = spyOn(ingest, "purgeReplays").mockResolvedValue();
+      const replays = spyOn(replayStorage, "purgeReplays").mockResolvedValue();
 
       await jobHandlers["app.purge"]({ projectId, appId }, claim());
 

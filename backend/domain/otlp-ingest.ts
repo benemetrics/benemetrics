@@ -13,6 +13,22 @@ import {
   withoutLlmContent,
 } from "./llm-spans";
 import { convertOtlpToEnvelopes } from "./otlp-convert";
+import { decodeTraceRequest } from "../protocol/otlp-proto";
+
+const tooManySpans = () =>
+  status(413, {
+    error: `OTLP request carries more than ${ingestLimits().maxOtlpSpans} spans`,
+  });
+
+export function decodeOtlpTraces(bytes: Uint8Array) {
+  try {
+    return decodeTraceRequest(bytes, ingestLimits().maxOtlpSpans);
+  } catch (error) {
+    throw error instanceof RangeError && error.message === "Too many spans"
+      ? tooManySpans()
+      : status(400, { error: "Invalid OTLP traces payload" });
+  }
+}
 
 export async function ingestOtlpTraces(
   app: {
@@ -25,15 +41,13 @@ export async function ingestOtlpTraces(
 ) {
   const list = <T>(value: T[] | undefined) =>
     (Array.isArray(value) ? value : []).filter(Boolean);
-  const maxSpans = ingestLimits().maxOtlpSpans;
   if (
     list(request.resourceSpans)
       .flatMap((resource) => list(resource.scopeSpans))
-      .reduce((total, scope) => total + list(scope.spans).length, 0) > maxSpans
+      .reduce((total, scope) => total + list(scope.spans).length, 0) >
+    ingestLimits().maxOtlpSpans
   )
-    throw status(413, {
-      error: `OTLP request carries more than ${maxSpans} spans`,
-    });
+    throw tooManySpans();
   const resourceSpans = list(request.resourceSpans).map((resource) => ({
     ...resource,
     resource: {

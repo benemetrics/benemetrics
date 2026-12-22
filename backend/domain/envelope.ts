@@ -142,6 +142,15 @@ export function extractEventId(parsed: {
   return crypto.randomUUID();
 }
 
+export const stringTags = (tags: unknown): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(
+      tags && typeof tags === "object" && !Array.isArray(tags) ? tags : {},
+    )
+      .filter(([, value]) => ["string", "number", "boolean"].includes(typeof value))
+      .map(([key, value]) => [key, String(value)]),
+  );
+
 export function validRelease(value: unknown): string | null {
   return typeof value === "string" &&
     value.length > 0 &&

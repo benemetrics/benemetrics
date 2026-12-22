@@ -8,7 +8,8 @@ import { api } from "../api";
 import type { BenemetricsEventMessage } from "../protocol/events";
 import * as objectStoreModule from "../object-store";
 import * as sourceMaps from "../source-maps";
-import { ingest as ingestEnvelope, replayObjectPrefix } from "../domain/ingest";
+import { ingest as ingestEnvelope } from "../domain/ingest";
+import { replayObjectPrefix } from "../domain/replays";
 import { NatsPayloadTooLargeError, NatsPublishError } from "../nats-bucket";
 import { len, fixed64, keyValue, stringValue } from "./otlp-wire";
 

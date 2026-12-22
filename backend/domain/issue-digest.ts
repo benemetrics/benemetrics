@@ -1,5 +1,5 @@
 import type { ItemHeader } from "../protocol/item-header";
-import { validRelease } from "./envelope";
+import { stringTags, validRelease } from "./envelope";
 
 interface ExceptionFrame {
   filename?: string;
@@ -24,20 +24,12 @@ export interface IssueDigest {
 
 // The newest in_app frame with a filename, else the newest frame with a
 // filename, else the last frame (SDKs send frames oldest-first).
-function crashFrame(
-  frames: ExceptionFrame[] | undefined,
-): ExceptionFrame | undefined {
-  if (!Array.isArray(frames) || frames.length === 0) return undefined;
-  for (let index = frames.length - 1; index >= 0; index -= 1) {
-    const frame = frames[index];
-    if (frame?.in_app === true && frame.filename) return frame;
-  }
-  for (let index = frames.length - 1; index >= 0; index -= 1) {
-    const frame = frames[index];
-    if (frame?.filename) return frame;
-  }
-  return frames[frames.length - 1];
-}
+const crashFrame = (frames: ExceptionFrame[] | undefined) =>
+  Array.isArray(frames)
+    ? (frames.findLast((frame) => frame?.in_app === true && frame.filename) ??
+      frames.findLast((frame) => frame?.filename) ??
+      frames.at(-1))
+    : undefined;
 
 interface ExceptionValue {
   type?: string;
@@ -94,7 +86,6 @@ export function issueDigest(payload: Record<string, unknown>): IssueDigest {
     { id?: unknown; email?: unknown; username?: unknown } | undefined;
   const replayId = (payload.contexts as { replay?: { replay_id?: unknown } })
     ?.replay?.replay_id;
-  const tags = payload.tags;
   const nonEmpty = (value: unknown): value is string =>
     typeof value === "string" && value.length > 0;
   return {
@@ -120,16 +111,7 @@ export function issueDigest(payload: Record<string, unknown>): IssueDigest {
     environment: nonEmpty(payload.environment) ? payload.environment : null,
     user: [user?.id, user?.email, user?.username].find(nonEmpty) ?? null,
     replayId: nonEmpty(replayId) ? replayId : null,
-    tags:
-      tags && typeof tags === "object" && !Array.isArray(tags)
-        ? Object.fromEntries(
-            Object.entries(tags as Record<string, unknown>)
-              .filter(([, value]) =>
-                ["string", "number", "boolean"].includes(typeof value),
-              )
-              .map(([key, value]) => [key, String(value)]),
-          )
-        : {},
+    tags: stringTags(payload.tags),
   };
 }
 

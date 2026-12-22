@@ -7,10 +7,9 @@ import {
 } from "../../ingest-limits";
 import { authorizedApp } from "../../auth";
 import { ingest, sdkItems } from "../../domain/ingest";
-import { ingestOtlpTraces } from "../../domain/otlp-ingest";
+import { decodeOtlpTraces, ingestOtlpTraces } from "../../domain/otlp-ingest";
 import { convertOtlpLogs } from "../../domain/otlp-logs";
 import { convertOtlpMetrics } from "../../domain/otlp-metrics";
-import { decodeTraceRequest } from "../../protocol/otlp-proto";
 import type {
   OtlpExportLogsServiceRequest,
   OtlpExportMetricsServiceRequest,
@@ -40,6 +39,24 @@ const envelopeOf = (eventId: string, payload: unknown): ParsedEnvelope => ({
 const eventIdOf = (id: unknown) =>
   usableEventId(id) ? id : crypto.randomUUID();
 
+const ingestLogs = async (
+  app: { projectId: string; id: string },
+  records: Record<string, unknown>[],
+) => ({
+  ids: (
+    await Promise.all(
+      records.map((record) => {
+        const eventId = eventIdOf(record.event_id);
+        return ingest(
+          app,
+          envelopeOf(eventId, { ...record, event_id: eventId }),
+          "log",
+        );
+      }),
+    )
+  ).map(({ id }) => id),
+});
+
 export const ingestionRoutes = new Elysia()
   .resolve(authorizedApp)
   .post(
@@ -57,20 +74,15 @@ export const ingestionRoutes = new Elysia()
       assertItemCount(lines.length, "Logs");
       if (lines.length === 0) return status(400, { error: "Empty log batch" });
       const now = new Date().toISOString();
-      const stored = lines.flatMap((line) => {
+      const records = lines.flatMap((line) => {
         const mapped = mapRecord(line, logConfig, now);
-        if (mapped.status === "fail") return [];
-        const record = mapped.record as Record<string, unknown>;
-        const eventId = eventIdOf(record.event_id);
-        return ingest(
-          app,
-          envelopeOf(eventId, { ...record, event_id: eventId }),
-          "log",
-        );
+        return mapped.status === "fail"
+          ? []
+          : [mapped.record as Record<string, unknown>];
       });
-      if (stored.length === 0)
+      if (records.length === 0)
         return status(400, { error: "No log message found" });
-      return { ids: (await Promise.all(stored)).map(({ id }) => id) };
+      return ingestLogs(app, records);
     },
     { parse: "none" },
   )
@@ -129,27 +141,17 @@ export const ingestionRoutes = new Elysia()
           ?.startsWith("application/x-protobuf")
       ) {
         const gzip = request.headers.get("content-encoding") === "gzip";
-        const decoded = await Promise.try(async () =>
-          decodeTraceRequest(
-            await readBytesCapped(
-              (gzip
-                ? request.body?.pipeThrough(new DecompressionStream("gzip"))
-                : request.body) ?? null,
-              limit,
-            ),
-            ingestLimits().maxOtlpSpans,
-          ),
+        const bytes = await readBytesCapped(
+          (gzip
+            ? request.body?.pipeThrough(new DecompressionStream("gzip"))
+            : request.body) ?? null,
+          limit,
         ).catch((error) => {
-          if (error instanceof ElysiaCustomStatusResponse) throw error;
-          if (error instanceof RangeError && error.message === "Too many spans")
-            throw status(413, {
-              error: `OTLP request carries more than ${ingestLimits().maxOtlpSpans} spans`,
-            });
-          return null;
+          throw error instanceof ElysiaCustomStatusResponse
+            ? error
+            : status(400, { error: "Invalid OTLP traces payload" });
         });
-        if (!decoded)
-          return status(400, { error: "Invalid OTLP traces payload" });
-        return ingestOtlpTraces(app, decoded);
+        return ingestOtlpTraces(app, decodeOtlpTraces(bytes));
       }
       const parsed = (await Promise.try(
         JSON.parse,
@@ -226,15 +228,7 @@ export const ingestionRoutes = new Elysia()
         return status(400, { error: "Invalid OTLP logs payload" });
       const records = convertOtlpLogs(parsed, new Date().toISOString());
       assertItemCount(records.length, "Logs");
-      const stored = records.map((record) => {
-        const eventId = crypto.randomUUID();
-        return ingest(
-          app,
-          envelopeOf(eventId, { ...record, event_id: eventId }),
-          "log",
-        );
-      });
-      return { ids: (await Promise.all(stored)).map(({ id }) => id) };
+      return ingestLogs(app, records);
     },
     { parse: "none" },
   );

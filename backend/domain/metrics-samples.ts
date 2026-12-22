@@ -1,4 +1,4 @@
-import { validRelease, type ParsedItem } from "./envelope";
+import { stringTags, validRelease, type ParsedItem } from "./envelope";
 import type { MetricSample } from "clickhouse";
 import { metrics, TOPICS } from "../nats";
 
@@ -63,12 +63,11 @@ function toRecord(payload: unknown): Record<string, unknown> {
 }
 
 function toFiniteNumber(value: unknown): number | null {
-  if (typeof value === "number") return Number.isFinite(value) ? value : null;
-  if (typeof value === "string" && value.trim() !== "") {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  return null;
+  const parsed =
+    typeof value === "number" || (typeof value === "string" && value.trim() !== "")
+      ? Number(value)
+      : NaN;
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 export function extractMetricSamples(input: {
@@ -150,16 +149,7 @@ export function extractMetricSamples(input: {
     const status = record.status ?? trace.status;
     const dimension =
       typeof record.transaction === "string" ? record.transaction : "";
-    const tags: Record<string, string> =
-      record.tags && typeof record.tags === "object"
-        ? Object.fromEntries(
-            Object.entries(record.tags as Record<string, unknown>)
-              .filter(([, value]) =>
-                ["string", "number", "boolean"].includes(typeof value),
-              )
-              .map(([key, value]) => [key, String(value)]),
-          )
-        : {};
+    const tags = stringTags(record.tags);
 
     add("event_count", 1, dimension, tags);
     let hasDurationSentinel = false;

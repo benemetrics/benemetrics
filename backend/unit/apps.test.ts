@@ -5,7 +5,7 @@ import * as cache from "../cache";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import { api } from "../api";
 import * as objectStoreModule from "../object-store";
-import { replayObjectPrefix } from "../domain/ingest";
+import { replayObjectPrefix } from "../domain/replays";
 import { call, signIn } from "./helpers";
 
 const appId = "0190f5a0-0000-7000-8000-00000000000a";

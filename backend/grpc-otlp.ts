@@ -3,8 +3,7 @@ import { gunzipSync } from "node:zlib";
 import { ElysiaCustomStatusResponse } from "elysia";
 import { authorizedApp } from "./auth";
 import { ingestLimits } from "./ingest-limits";
-import { ingestOtlpTraces } from "./domain/otlp-ingest";
-import { decodeTraceRequest } from "./protocol/otlp-proto";
+import { decodeOtlpTraces, ingestOtlpTraces } from "./domain/otlp-ingest";
 import { NatsPayloadTooLargeError, NatsPublishError } from "./nats-bucket";
 import { observability } from "./observability";
 
@@ -84,19 +83,12 @@ async function exportTraces(
       ) as Record<string, string>,
     }),
   });
-  const { maxOtlpBytes, maxOtlpSpans } = ingestLimits();
+  const { maxOtlpBytes } = ingestLimits();
   const body = await readBody(stream, maxOtlpBytes);
-  const message = messageOf(body, headers["grpc-encoding"], maxOtlpBytes);
-  const request = (() => {
-    try {
-      return decodeTraceRequest(message, maxOtlpSpans);
-    } catch (error) {
-      throw error instanceof RangeError && error.message === "Too many spans"
-        ? new GrpcError(8, `OTLP request carries more than ${maxOtlpSpans} spans`)
-        : new GrpcError(3, "Invalid OTLP traces payload");
-    }
-  })();
-  await ingestOtlpTraces(app, request);
+  await ingestOtlpTraces(
+    app,
+    decodeOtlpTraces(messageOf(body, headers["grpc-encoding"], maxOtlpBytes)),
+  );
 }
 
 export function startGrpcServer(port: number) {

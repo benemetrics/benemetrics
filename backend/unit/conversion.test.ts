@@ -8,9 +8,7 @@ import { convertOtlpToEnvelopes } from "../domain/otlp-convert";
 import {
   extractEventId,
   extractRelease,
-  normalizeTransactionPayload,
   parseEnvelope,
-  parseStoredEnvelope,
 } from "../domain/envelope";
 import type { ItemHeader } from "../protocol/item-header";
 
@@ -298,49 +296,6 @@ describe("envelope parsing branches", () => {
           )!,
         ),
       ).toBe("span-1");
-      expect(
-        parseStoredEnvelope({ envelopeHeader: "bad", envelopeItems: "x" }),
-      ).toBeNull();
     }
-  });
-
-  it("normalizes measurements from trace data", () => {
-    const payload = {
-      contexts: {
-        trace: {
-          trace_id: "t",
-          status: "ok",
-          data: {
-            "sentry.measurement.lcp": 4,
-            ignored: 1,
-            "sentry.measurement.bad": "no",
-          },
-        },
-      },
-      measurements: {
-        fcp: "2.5",
-        ignored: "x",
-        object: { value: 3 },
-      },
-    };
-    const normalized = normalizeTransactionPayload(payload) as Record<
-      string,
-      unknown
-    >;
-    expect(normalized.trace_id).toBe("t");
-    expect(normalized.status).toBe("ok");
-    expect(normalized.measurements).toEqual({
-      fcp: { value: 2.5 },
-      object: { value: 3 },
-    });
-
-    // trace.data is the fallback when the payload has no measurements.
-    const derived = normalizeTransactionPayload({
-      contexts: {
-        trace: { data: { "sentry.measurement.lcp": 4, other: 1 } },
-      },
-    }) as Record<string, unknown>;
-    expect(derived.measurements).toEqual({ lcp: { value: 4 } });
-    expect(normalizeTransactionPayload(null)).toBeNull();
   });
 });

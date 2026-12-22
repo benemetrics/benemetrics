@@ -22,7 +22,7 @@ Every sample is one row: `metric`, `value`, `dimension`, `tags`, plus the
 | LLM generation call (`ai`)   | `llm_cost` (USD, only when priced), `llm_tokens`, `llm_latency` (ms)  | the model             |
 
 `backend/domain/metrics-samples.ts` derives the event and session samples at
-ingest (`dispatchIngestedEvent`); OTLP spans and v2 span items are converted to
+ingest (`ingest`, from the items it stores); OTLP spans and v2 span items are converted to
 transactions first, so they get the same samples. `failure_rate` counts every
 status except `ok`, `cancelled` and `unknown` as a failure, as Sentry does.
 

@@ -1,8 +1,4 @@
-import {
-  normalizeTransactionPayload,
-  validRelease,
-  type ParsedItem,
-} from "./envelope";
+import { validRelease, type ParsedItem } from "./envelope";
 import type { MetricSample } from "clickhouse";
 import { metrics, TOPICS } from "../nats";
 
@@ -149,7 +145,9 @@ export function extractMetricSamples(input: {
     if (item.header.type !== "event" && item.header.type !== "transaction") {
       continue;
     }
-    const record = toRecord(normalizeTransactionPayload(item.payload));
+    const record = toRecord(item.payload);
+    const trace = toRecord(toRecord(record.contexts).trace);
+    const status = record.status ?? trace.status;
     const dimension =
       typeof record.transaction === "string" ? record.transaction : "";
     const tags: Record<string, string> =
@@ -184,8 +182,8 @@ export function extractMetricSamples(input: {
         // counts every status except ok, cancelled and unknown as a failure.
         add(
           "failure_rate",
-          typeof record.status !== "string" ||
-            ["ok", "cancelled", "unknown"].includes(record.status)
+          typeof status !== "string" ||
+            ["ok", "cancelled", "unknown"].includes(status)
             ? 0
             : 1,
           dimension,
@@ -194,7 +192,14 @@ export function extractMetricSamples(input: {
       }
     }
 
-    const measurements = record.measurements;
+    const measurements =
+      record.measurements ??
+      trace.measurements ??
+      Object.fromEntries(
+        Object.entries(toRecord(trace.data))
+          .filter(([key]) => key.startsWith("sentry.measurement."))
+          .map(([key, value]) => [key.replace("sentry.measurement.", ""), value]),
+      );
     if (!measurements || typeof measurements !== "object") continue;
     for (const [name, entry] of Object.entries(
       measurements as Record<string, unknown>,

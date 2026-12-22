@@ -1,12 +1,12 @@
 import { events, metrics, TOPICS } from "../nats";
 import { createHash } from "node:crypto";
+import type { MetricSample } from "clickhouse";
 import { extractMetricSamples } from "./metrics-samples";
 import type { BenemetricsEventMessage } from "../protocol/events";
 import type { ItemHeader } from "../protocol/item-header";
 import {
   extractEventId,
   extractRelease,
-  parseStoredEnvelope,
   usableEventId,
   type ParsedEnvelope,
   type ParsedItem,
@@ -110,28 +110,6 @@ export function convertSpanToTransaction(
         }),
     },
   };
-}
-
-export async function dispatchIngestedEvent(
-  app: { projectId: string; id: string },
-  message: BenemetricsEventMessage,
-): Promise<void> {
-  const samples = extractMetricSamples({
-    projectId: app.projectId,
-    appId: app.id,
-    eventId: message.id,
-    items: parseStoredEnvelope(message)?.items ?? [],
-    receivedAt: message.receivedAt,
-  });
-  await Promise.all([
-    events.push(`${TOPICS.EVENTS}.${app.projectId}.${app.id}`, message),
-    events.push(`${TOPICS.LIVE}.events.${app.id}`, {
-      id: message.id,
-      receivedAt: message.receivedAt,
-      envelopeItems: message.envelopeItems,
-    }),
-    ...(samples.length ? [metrics.push(TOPICS.METRICS, samples)] : []),
-  ]);
 }
 
 const UPLOAD_TIMEOUT_MS = 5000;
@@ -300,7 +278,7 @@ export async function ingest(
         ...later.map((item) => [item]),
       ]
     : [items];
-  const messages: BenemetricsEventMessage[] = [];
+  const outgoing: { message: BenemetricsEventMessage; samples: MetricSample[] }[] = [];
   for (const [index, original] of groups.entries()) {
     const itemId = (original[0]?.payload as Record<string, unknown> | null)?.event_id;
     const id = index === 0
@@ -319,7 +297,7 @@ export async function ingest(
         : { ...item, payload: { ...payload, event_id: id } };
     });
     const header = index === 0 ? parsed.header : { ...parsed.header, event_id: id };
-    messages.push({
+    const message: BenemetricsEventMessage = {
       id,
       projectId: app.projectId,
       appId: app.id,
@@ -333,8 +311,28 @@ export async function ingest(
       release: extractRelease({ items: group }) ?? "",
       receivedAt: new Date().toISOString(),
       type,
+    };
+    outgoing.push({
+      message,
+      samples: extractMetricSamples({
+        projectId: app.projectId,
+        appId: app.id,
+        eventId: id,
+        items: group,
+        receivedAt: message.receivedAt,
+      }),
     });
   }
-  await Promise.all(messages.map((message) => dispatchIngestedEvent(app, message)));
+  await Promise.all(
+    outgoing.flatMap(({ message, samples }) => [
+      events.push(`${TOPICS.EVENTS}.${app.projectId}.${app.id}`, message),
+      events.push(`${TOPICS.LIVE}.events.${app.id}`, {
+        id: message.id,
+        receivedAt: message.receivedAt,
+        envelopeItems: message.envelopeItems,
+      }),
+      ...(samples.length ? [metrics.push(TOPICS.METRICS, samples)] : []),
+    ]),
+  );
   return { id: eventId };
 }

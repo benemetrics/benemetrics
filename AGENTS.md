@@ -6,6 +6,7 @@
 - Always use Graphify to support decisions, especially when searching or exploring the codebase. Prefer querying the existing graph before broad grepping.
 - Keep code minimal and simple.
 - Always check the code you add and ask: if it can be written in one or two lines, why write ten?
+- Use TypeScript types and interfaces to remove runtime type checks. The compiler already does that, so do not duplicate it with `typeof`, `Array.isArray` or optional-chaining guards on values the types guarantee. Runtime checks belong only at the boundary, where untrusted input enters.
 - Do not add constants used only once; inline them.
 - Do not add wrapper functions that only call one other function; call the target directly from the start.
 - Avoid unnecessary complexity and speculative abstractions.

@@ -197,6 +197,35 @@ describe("extractMetricSamples", () => {
     );
   });
 
+  it("reads a transaction's measurements from its own, else the trace's, else the trace data's sentry.measurement keys", () => {
+    const names = (payload: unknown) =>
+      extractMetricSamples({
+        projectId: "p",
+        appId: "a",
+        eventId: "e",
+        receivedAt: "2026-01-01T00:00:00.000Z",
+        items: [item({ type: "transaction" }, payload)],
+      })
+        .filter(({ metric }) => metric !== "event_count")
+        .map(({ metric, value }) => [metric, value]);
+    const data = {
+      "sentry.measurement.lcp": 4,
+      "sentry.measurement.bad": "no",
+      other: 1,
+    };
+
+    expect(names({ contexts: { trace: { data } } })).toEqual([["lcp", 4]]);
+    expect(
+      names({ contexts: { trace: { data, measurements: { fcp: { value: 2 } } } } }),
+    ).toEqual([["fcp", 2]]);
+    expect(
+      names({
+        measurements: { cls: 0.5 },
+        contexts: { trace: { data, measurements: { fcp: { value: 2 } } } },
+      }),
+    ).toEqual([["cls", 0.5]]);
+  });
+
   it("records a 0/1 failure_rate sample per timed transaction, drops SDK measurements named like a derived counter, and counts sessions per release, one sample per metric and release", () => {
     {
       const transaction = (status: unknown) =>

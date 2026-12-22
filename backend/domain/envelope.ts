@@ -114,18 +114,6 @@ export function parseEnvelope(raw: string): ParsedEnvelope | null {
   }
 }
 
-export function parseStoredEnvelope(stored: {
-  envelopeHeader: string;
-  envelopeItems: string;
-}): ParsedEnvelope | null {
-  try {
-    const header = JSON.parse(stored.envelopeHeader || "{}") as EnvelopeHeader;
-    const items = JSON.parse(stored.envelopeItems);
-    if (Array.isArray(items)) return { header, items: items as ParsedItem[] };
-  } catch {}
-  return null;
-}
-
 const ID_FIELDS: Partial<Record<string, string>> = {
   event: "event_id",
   transaction: "event_id",
@@ -173,69 +161,4 @@ export function extractRelease(parsed: { items: ParsedItem[] }): string | null {
     if (release) return release;
   }
   return null;
-}
-
-function entryValue(entry: unknown): { value: number } | null {
-  if (typeof entry === "number") return { value: entry };
-  if (
-    typeof entry === "string" &&
-    entry.trim() !== "" &&
-    Number.isFinite(Number(entry))
-  ) {
-    return { value: Number(entry) };
-  }
-  if (entry && typeof entry === "object" && "value" in entry)
-    return entry as { value: number };
-  return null;
-}
-
-function normalizedMeasurements(
-  measurements: unknown,
-): Record<string, { value: number }> | null {
-  if (!measurements || typeof measurements !== "object") return null;
-  const normalized: Record<string, { value: number }> = {};
-  for (const [key, entry] of Object.entries(
-    measurements as Record<string, unknown>,
-  )) {
-    const value = entryValue(entry);
-    if (value !== null) normalized[key] = value;
-  }
-  return Object.keys(normalized).length > 0 ? normalized : null;
-}
-
-export function normalizeTransactionPayload(payload: unknown): unknown {
-  if (!payload || typeof payload !== "object") return payload;
-  const p = { ...(payload as Record<string, any>) };
-  const trace = p.contexts?.trace;
-  if (trace && typeof trace === "object") {
-    if ("trace_id" in trace && !("trace_id" in p)) p.trace_id = trace.trace_id;
-    if ("status" in trace && !("status" in p)) p.status = trace.status;
-    if (
-      "measurements" in trace &&
-      trace.measurements !== undefined &&
-      !("measurements" in p)
-    ) {
-      p.measurements = trace.measurements;
-    }
-    if (trace.data && typeof trace.data === "object") {
-      const derived = normalizedMeasurements(
-        Object.fromEntries(
-          Object.entries(trace.data as Record<string, unknown>)
-            .filter(
-              ([key, value]) =>
-                key.startsWith("sentry.measurement.") &&
-                typeof value === "number",
-            )
-            .map(([key, value]) => [
-              key.replace("sentry.measurement.", ""),
-              value,
-            ]),
-        ),
-      );
-      if (derived && !("measurements" in p)) p.measurements = derived;
-    }
-  }
-  const normalized = normalizedMeasurements(p.measurements);
-  if (normalized) p.measurements = normalized;
-  return p;
 }

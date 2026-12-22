@@ -106,17 +106,22 @@ export const llmCallsDAO = {
       options.score === undefined
         ? undefined
         : options.maxScore === undefined
-          ? raw(`arrayExists(x -> x.1 = {score:String}, scores)`, {
-              score: options.score,
-            })
+          ? raw(
+              `(traceId, spanId) IN (SELECT traceId, spanId FROM ${llmScores.qualifiedName} FINAL
+                WHERE projectId = {projectId:String} AND appId = {appId:String} AND name = {score:String})`,
+              { score: options.score },
+            )
           : raw(
-              `arrayExists(x -> x.1 = {score:String} AND ifNull(x.3 <= {maxScore:Float64}, 0), scores)`,
+              `(traceId, spanId) IN (SELECT traceId, spanId FROM ${llmScores.qualifiedName} FINAL
+                WHERE projectId = {projectId:String} AND appId = {appId:String} AND name = {score:String}
+                  AND ifNull(value <= {maxScore:Float64}, 0))`,
               { score: options.score, maxScore: options.maxScore },
             ),
       options.reviewed === undefined
         ? undefined
         : raw(
-            `${options.reviewed ? "" : "NOT "}has(arrayMap(x -> x.2, scores), 'human')`,
+            `(traceId, spanId) ${options.reviewed ? "" : "NOT "}IN (SELECT traceId, spanId FROM ${llmScores.qualifiedName} FINAL
+              WHERE projectId = {projectId:String} AND appId = {appId:String} AND source = 'human')`,
           ),
     ];
     const filters = where([...conditions, ...scorePredicates]);
@@ -124,15 +129,6 @@ export const llmCallsDAO = {
       options.sort === "cost"
         ? "costUsd DESC, spanId DESC"
         : "startedAt DESC, spanId DESC";
-    const scoredTraces = scorePredicates.some(Boolean)
-      ? `SELECT traceId FROM ${llmCalls.qualifiedName}
-                     WHERE projectId = {projectId:String} AND appId = {appId:String}
-                       AND startedAt >= parseDateTime64BestEffort({from:String}, 3)
-                       ${options.to ? "AND startedAt <= parseDateTime64BestEffort({to:String}, 3)" : ""}`
-      : `SELECT traceId FROM ${llmCalls.qualifiedName} FINAL
-                     ${where(conditions).sql}
-                    ORDER BY ${order}
-                    LIMIT {limit:UInt32}`;
     const rows = await chQuery<
       Omit<
         LlmCallListRow,
@@ -146,22 +142,27 @@ export const llmCallsDAO = {
       }
     >(
       raw(
-        `SELECT traceId, spanId, parentSpanId, kind, name, model, provider,
-                inputTokens, outputTokens, cachedTokens, reasoningTokens, costUsd, latencyMs,
-                status, errorType, userId, sessionId, release, environment,
-                feature, source, finishReason, flags, startedAt, scores
-           FROM ${llmCalls.qualifiedName} FINAL
+        `WITH page AS (
+           SELECT traceId, spanId, parentSpanId, kind, name, model, provider,
+                  inputTokens, outputTokens, cachedTokens, reasoningTokens, costUsd, latencyMs,
+                  status, errorType, userId, sessionId, release, environment,
+                  feature, source, finishReason, flags, startedAt
+             FROM ${llmCalls.qualifiedName} FINAL
+             ${filters.sql}
+            ORDER BY ${order}
+            LIMIT {limit:UInt32}
+         )
+         SELECT page.*, scores
+           FROM page
            LEFT JOIN (
              SELECT traceId AS scoredTrace, spanId AS scoredSpan,
                     groupArray(tuple(name, source, value, label, comment)) AS scores
                FROM ${llmScores.qualifiedName} FINAL
               WHERE projectId = {projectId:String} AND appId = {appId:String}
-                  AND traceId IN (${scoredTraces})
+                AND traceId IN (SELECT traceId FROM page)
               GROUP BY traceId, spanId
            ) AS scored ON traceId = scoredTrace AND spanId = scoredSpan
-           ${filters.sql}
-          ORDER BY ${order}
-          LIMIT {limit:UInt32}`,
+          ORDER BY ${order}`,
         mergeParams([filters.params, { limit: limit + 1 }]),
       ),
     );

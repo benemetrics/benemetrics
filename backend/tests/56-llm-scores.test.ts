@@ -54,6 +54,15 @@ describe("LLM scores", () => {
     expect(await spans("score=quality&maxScore=3")).toEqual([two.spanId]);
     expect(await spans("reviewed=true")).toEqual([one.spanId, two.spanId].sort());
     expect(await spans("reviewed=false")).toEqual([three.spanId]);
+    expect(await spans("score=quality")).toEqual([one.spanId, two.spanId].sort());
+    expect(await spans("score=quality&maxScore=3&reviewed=true")).toEqual([two.spanId]);
+    expect(await spans("score=quality&reviewed=false")).toEqual([]);
+    expect(await spans("score=other")).toEqual([]);
+    const reviewed = await readApp<{ data: { spanId: string; scores: { name: string; value: number }[] }[] }>(
+      app,
+      `/llm/calls?from=${from}&score=quality&maxScore=3`,
+    );
+    expect(reviewed.data).toMatchObject([{ spanId: two.spanId, scores: [{ name: "quality", value: 2 }] }]);
 
     const arms = await readApp<{ data: { arm: string; calls: number; traces: number }[] }>(
       app,

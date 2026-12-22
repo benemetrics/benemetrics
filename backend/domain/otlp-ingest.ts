@@ -66,7 +66,7 @@ export async function ingestOtlpTraces(
     failures = failureEvents(request);
   } catch (error) {
     if (error instanceof RangeError)
-      throw status(400, { error: "OTLP payload is nested too deeply" });
+      throw status(400, { error: "The payload is nested too deeply" });
     throw error;
   }
   const context = { projectId: app.projectId, appId: app.id, receivedAt };

@@ -546,6 +546,18 @@ describe("OTLP metrics and logs that are not OTLP/JSON", () => {
   });
 });
 
+describe("OTLP/JSON special float values", () => {
+  it("accepts NaN and Infinity sent as strings", async () => {
+    sdkApp();
+    const metric = (point: string) =>
+      `{"resourceMetrics":[{"scopeMetrics":[{"metrics":[{"name":"m","gauge":{"dataPoints":[${point}]}},{"name":"h","histogram":{"dataPoints":[{"sum":"Infinity","count":"1"}]}}]}]}]}`;
+    expect((await ingest("otlp/v1/metrics", metric('{"asDouble":"NaN"}'))).status).toBe(200);
+    const logs =
+      '{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"body":{"doubleValue":"Infinity"}}]}]}]}';
+    expect((await ingest("otlp/v1/logs", logs)).status).toBe(200);
+  });
+});
+
 describe("OTLP traces nested deeper than the converters can read", () => {
   it("answers 400, not 500, for every platform", async () => {
     const depth = 80_000;

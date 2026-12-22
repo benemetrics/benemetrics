@@ -20,7 +20,7 @@ export function unwrapValue(value: OtlpAnyValue | undefined): unknown {
   if (!value) return undefined;
   if ("stringValue" in value) return value.stringValue;
   if ("intValue" in value) return Number(value.intValue);
-  if ("doubleValue" in value) return value.doubleValue;
+  if ("doubleValue" in value) return Number(value.doubleValue);
   if ("boolValue" in value) return value.boolValue;
   if ("arrayValue" in value)
     return (value.arrayValue?.values ?? []).map(unwrapValue);

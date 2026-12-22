@@ -1,10 +1,6 @@
 import { status } from "elysia";
 import { type } from "arktype";
 
-/**
- * The value as received, or why it does not match the schema. The schema's own
- * output is a copy without the keys it does not declare, so it is not stored.
- */
 export const valid = <T>(schema: (data: unknown) => unknown, value: unknown) => {
   try {
     const checked = schema(value);

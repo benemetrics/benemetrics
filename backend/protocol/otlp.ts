@@ -1,14 +1,10 @@
 import { scope } from "arktype";
 
-// OTLP/JSON payloads, checked once where a JSON body enters (the protobuf and
-// gRPC decoders build the same shapes). The schemas declare the fields
-// ingestion reads; other keys are ignored.
-
 const otlp = scope({
   anyValue: {
     "stringValue?": "string",
     "intValue?": "string | number",
-    "doubleValue?": "number",
+    "doubleValue?": "number | string",
     "boolValue?": "boolean",
     "arrayValue?": { "values?": "anyValue[]" },
     "kvlistValue?": { "values?": "keyValue[]" },
@@ -36,9 +32,9 @@ const otlp = scope({
   dataPoint: {
     "attributes?": "keyValue[]",
     "asInt?": "string | number",
-    "asDouble?": "number",
+    "asDouble?": "number | string",
     "count?": "string | number",
-    "sum?": "number",
+    "sum?": "number | string",
   },
   aggregation: {
     "dataPoints?": "dataPoint[]",

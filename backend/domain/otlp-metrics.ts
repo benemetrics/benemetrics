@@ -61,7 +61,7 @@ export function convertOtlpMetrics(
       return "delta";
     for (const point of (metric.gauge ?? metric.sum)?.dataPoints ?? [])
       samples.push(
-        ...sampleOf(name, point.asDouble ?? Number(point.asInt), point, instance),
+        ...sampleOf(name, Number(point.asDouble ?? point.asInt), point, instance),
       );
     for (const point of histogram?.dataPoints ?? [])
       samples.push(

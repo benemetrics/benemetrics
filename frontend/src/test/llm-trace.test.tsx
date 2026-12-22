@@ -9,6 +9,7 @@ const { setSessionTokens } = await import("@/lib/api");
 
 let scores: unknown[] = [];
 let spans = 2;
+let sameId = false;
 const step = (spanId: string, kind: string) => ({
   traceId: "t1", spanId, parentSpanId: "", kind, name: `${kind} step`, model: "gpt-4o", provider: "openai",
   inputTokens: 100, outputTokens: 20, cachedTokens: 0, reasoningTokens: 0, costUsd: 0.01, latencyMs: 900, status: "ok",
@@ -29,7 +30,7 @@ globalThis.fetch = (async (input: Request | string, init?: RequestInit) => {
     scoreRequests.push(url);
     return Response.json({ data: scores.map((score) => ({ traceId: "t1", spanId: "s1", ...(score as object) })), nextCursor: null });
   }
-  return Response.json({ data: Array.from({ length: spans }, (_, i) => step(`s${i + 1}`, i % 2 ? "tool" : "generation")) });
+  return Response.json({ data: Array.from({ length: spans }, (_, i) => ({ ...step(sameId ? "s1" : `s${i + 1}`, sameId || i % 2 === 0 ? "generation" : "tool"), startedAt: new Date(Date.now() + i * 1000).toISOString() })) });
 }) as unknown as typeof fetch;
 
 afterEach(() => {
@@ -38,6 +39,7 @@ afterEach(() => {
   scoreRequests.length = 0;
   scores = [];
   spans = 2;
+  sameId = false;
 });
 
 const human = (value: number, comment = "") => [
@@ -79,6 +81,20 @@ it("says when a trace has more spans than the 200 it shows, and not otherwise", 
   spans = 200;
   show(true);
   expect(await screen.findByText(/Showing the first 200 spans of this trace/)).toBeTruthy();
+});
+
+it("lists two stored rows with the same span id without a duplicate key", async () => {
+  sameId = true;
+  const errors: unknown[] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => void errors.push(args);
+  try {
+    show(true);
+    await waitFor(() => expect(screen.getAllByText("generation step")).toHaveLength(2));
+    expect(errors.filter((args) => String(args).includes("same key"))).toEqual([]);
+  } finally {
+    console.error = original;
+  }
 });
 
 it("reads the scores of the trace from their own route, by trace id", async () => {

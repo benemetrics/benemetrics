@@ -131,7 +131,7 @@ export default function LlmTracePage() {
       <div className="space-y-2">
         {callTree(trace.data).map(({ row, depth }) => (
           <Step
-            key={row.spanId}
+            key={`${row.spanId}-${row.startedAt}`}
             appId={app.id}
             canWrite={canWrite}
             call={row}

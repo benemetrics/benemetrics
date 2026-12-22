@@ -84,7 +84,7 @@ describe("AI fix suggestions in the LLM pages", () => {
     expect(call!.userId).not.toBe("sweeper");
 
     const usage = (await (
-      await admin(`/api/apps/${aiApp.id}/llm/usage?from=2020-01-01T00:00:00.000Z&groupBy=source&source=E2E%20App`)
+      await admin(`/api/apps/${aiApp.id}/llm/usage?from=${new Date(Date.now() - 3_600_000).toISOString()}&groupBy=source&source=E2E%20App`)
     ).json()) as { data: { key: string; calls: number; reasoningTokens: number }[] };
     expect(usage.data).toMatchObject([{ key: "E2E App", calls: 1, reasoningTokens: 5 }]);
 
@@ -93,7 +93,7 @@ describe("AI fix suggestions in the LLM pages", () => {
       ["day", /^\d{4}-\d{2}-\d{2}$/],
     ] as const) {
       const series = (await (
-        await admin(`/api/apps/${aiApp.id}/llm/usage?from=2020-01-01T00:00:00.000Z&groupBy=${groupBy}`)
+        await admin(`/api/apps/${aiApp.id}/llm/usage?from=${new Date(Date.now() - 3_600_000).toISOString()}&groupBy=${groupBy}`)
       ).json()) as { data: { key: string; calls: number }[] };
       expect(series.data).toHaveLength(1);
       expect(series.data[0]!.key).toMatch(shape);

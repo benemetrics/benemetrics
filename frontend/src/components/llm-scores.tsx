@@ -77,7 +77,7 @@ export function Thumbs({
 export function Messages({ label, value }: { label: string; value: string }) {
   const messages = parseMessages(value);
   return (
-    <details className="mt-2">
+    <details open className="mt-2">
       <summary className="cursor-pointer text-xs text-muted-foreground">{label}</summary>
       {messages ? (
         <div className="mt-1 max-h-96 space-y-2 overflow-auto">

@@ -11,7 +11,9 @@ const step = (spanId: string, kind: string) => ({
   traceId: "t1", spanId, parentSpanId: "", kind, name: `${kind} step`, model: "gpt-4o", provider: "openai",
   inputTokens: 100, outputTokens: 20, cachedTokens: 0, reasoningTokens: 0, costUsd: 0.01, latencyMs: 900, status: "ok",
   errorType: "", userId: "u1", sessionId: "", release: "", environment: "", feature: "", source: "",
-  finishReason: "stop", flags: {}, startedAt: new Date().toISOString(), scores: [], input: "", output: "",
+  finishReason: "stop", flags: {}, startedAt: new Date().toISOString(), scores: [],
+  input: kind === "generation" ? JSON.stringify([{ role: "user", content: "hello there" }]) : "",
+  output: kind === "generation" ? "general reply" : "",
 });
 const posted: unknown[] = [];
 globalThis.fetch = (async (input: Request | string, init?: RequestInit) => {
@@ -60,4 +62,10 @@ it("shows no rating section to people who cannot write", async () => {
   show(false);
   await screen.findByText("generation step");
   expect(screen.queryByText("Rate this call")).toBeNull();
+});
+
+it("shows the input and the output of a call without a click", async () => {
+  show(true);
+  expect((await screen.findByText("hello there")).closest("details")?.open).toBe(true);
+  expect(screen.getByText("general reply").closest("details")?.open).toBe(true);
 });

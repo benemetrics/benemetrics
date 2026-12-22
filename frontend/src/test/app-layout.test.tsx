@@ -184,6 +184,7 @@ it("shows the app's crash-free sessions beneath its name, SDK apps only", async 
   signIn(["dev"]);
   routes["GET /api/apps/a1/crash-free"] = { sessionCount: 4, crashedSessionCount: 1 };
   routes["GET /api/apps/s1"] = { ...app("s1"), platform: "service" };
+  routes["GET /api/apps/i1"] = { ...app("i1"), platform: "ai" };
   requested.length = 0;
   const router = createMemoryRouter(
     [{ path: "/projects/:projectId/apps/:appId", element: <AppLayout /> }],
@@ -191,6 +192,11 @@ it("shows the app's crash-free sessions beneath its name, SDK apps only", async 
   );
   render(<RouterProvider router={router} />);
   expect(await screen.findByText("crash-free 75%")).toBeTruthy();
+
+  await act(() => router.navigate("/projects/p/apps/i1"));
+  await screen.findByRole("heading", { name: "app i1" });
+  expect(screen.queryByText(/crash-free/)).toBeNull();
+  expect(requested).not.toContain("/api/apps/i1/crash-free");
 
   // A service app sends no sessions: no pill, and no request for one.
   await act(() => router.navigate("/projects/p/apps/s1"));

@@ -63,6 +63,20 @@ const older = {
     },
   ]),
 };
+const failedSpan = {
+  id: "e8",
+  receivedAt: new Date().toISOString(),
+  envelopeItems: JSON.stringify([
+    {
+      header: { type: "event" },
+      payload: {
+        level: "error",
+        exception: { values: [{ type: "RateLimitError", value: "chat gpt-4o failed" }] },
+        contexts: { trace: { trace_id: "t".repeat(32), span_id: "s".repeat(16) } },
+      },
+    },
+  ]),
+};
 let ticketAnswer: (() => Response) | undefined;
 let ticketAsks = 0;
 let trackerAnswer: (() => Response) | undefined;
@@ -82,6 +96,7 @@ globalThis.fetch = (async (path: string) => {
     return ticketAnswer?.() ?? new Response("", { status: 404 });
   }
   if (/\/events\/e9$/.test(path)) return Response.json(older);
+  if (/\/events\/e8$/.test(path)) return Response.json(failedSpan);
   if (/\/issues\/i1\/histogram/.test(path))
     return Response.json({ data: Array.from({ length: 24 }, () => ({ bucket: "", count: 1 })) });
   if (/\/issues\/i1\/events/.test(path)) return Response.json({ data: [occurrence("e1", "ada")] });
@@ -123,6 +138,22 @@ it("selects the event it is opened from, even when it is not among the recent on
   expect((await screen.findByText(/^user:/)).textContent).toContain("grace@example.com");
   expect(screen.getByText("olderCall")).toBeTruthy();
   expect(screen.getByText("event e9")).toBeTruthy();
+});
+
+it("links an ai app's issue to the LLM trace of its event, and no other app's", async () => {
+  show("?event=e8", true, "ai");
+  const link = await screen.findByRole("link", { name: "View LLM trace" });
+  expect(link.getAttribute("href")).toBe(`/projects/p/apps/a1/llm/${"t".repeat(32)}`);
+  cleanup();
+
+  show("?event=e8");
+  await screen.findByText("event e8");
+  expect(screen.queryByRole("link", { name: "View LLM trace" })).toBeNull();
+  cleanup();
+
+  show("?event=e9", true, "ai");
+  await screen.findByText("event e9");
+  expect(screen.queryByRole("link", { name: "View LLM trace" })).toBeNull();
 });
 
 it("links to a prefilled Linear form", async () => {

@@ -44,7 +44,9 @@ span of the trace). The issue is titled `<error.type>: <span name> failed`
 and is grouped by span name and that type; its event carries the trace and span
 ids, the model and provider when the span has them, the release and the
 environment. The event id comes from the span, so a retried export stores it
-once.
+once. On an AI app the issue page links the trace of the event it shows
+(the latest one, or the one it was opened from) to its
+[trace page](#the-pages), a "View LLM trace" link above the issue.
 
 Benemetrics sends its own AI fix suggestion calls to an AI app this way, when
 `SENTRY_DSN_AI` is set ([Self-tracking](self-tracking.md#ai-calls)); it is the
@@ -255,7 +257,6 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
 
 ## Not built yet
 
-- The link from an error event to the LLM trace it happened in.
 - LLM-as-judge evals and re-running a stored call against another model:
   both need provider credentials managed by an admin.
 - A significance test for the arms' cost, latency and scores, and a promote

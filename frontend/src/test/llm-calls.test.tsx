@@ -54,6 +54,8 @@ it("lists an ai app's calls on its Events tab, each linking to its trace, and pa
   const row = await screen.findByText("chat first");
   expect(row.closest("a")?.getAttribute("href")).toBe("/projects/p/apps/a1/llm/t-s1");
   expect(await screen.findByText("No matching events.")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Traces" })).toBeTruthy();
+  expect(screen.getByText(/one event per trace/i)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Load more" }));
   expect(await screen.findByText("chat third")).toBeTruthy();
   expect(callRequests().at(-1)!.searchParams.get("cursor")).toBe("next");
@@ -86,4 +88,5 @@ it("shows no calls on the Events tab of the other platforms", async () => {
   show("backend");
   await screen.findByText("No matching events.");
   expect(callRequests()).toHaveLength(0);
+  expect(screen.queryByRole("heading", { name: "Traces" })).toBeNull();
 });

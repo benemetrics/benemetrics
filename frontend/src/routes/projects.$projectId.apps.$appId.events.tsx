@@ -25,7 +25,16 @@ export default function EventsPage() {
   return app.platform === "ai" ? (
     <div className="space-y-8">
       <LlmCalls />
-      <AppEvents />
+      <section className="space-y-3">
+        <div>
+          <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Traces</h2>
+          <p className="text-xs text-muted-foreground">
+            One event per trace, with its spans, and the events SDKs send; the calls above are the model, tool and
+            agent steps inside them.
+          </p>
+        </div>
+        <AppEvents />
+      </section>
     </div>
   ) : (
     <AppEvents />

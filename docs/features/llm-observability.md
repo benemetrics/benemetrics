@@ -257,6 +257,8 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
   `userId`, `feature`, `source`, `release`, `environment`, `status`) are in the
   address, so a filtered list can be linked; each filter set shows as a pill
   that removes it.
+  Below them, under "Traces", the app's events: one per trace (the root span's
+  transaction, holding the trace's other spans) and the events SDKs send.
 - **Releases** (an AI app's own page, not the SDK apps' list of releases from
   events and sessions, see [Releases](releases.md)): one row per release of the
   window's calls (24 hours, 7 days by default, or 30), compared on calls, cost,

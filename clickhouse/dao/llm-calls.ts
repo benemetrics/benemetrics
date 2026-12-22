@@ -398,6 +398,10 @@ export const llmCallsDAO = {
       options.flag === undefined
         ? undefined
         : raw(`kind = 'generation' AND mapContains(flags, {flag:String})`, { flag: options.flag }),
+      raw(
+        `(traceId, spanId) IN (SELECT traceId, spanId FROM ${llmScores.qualifiedName}
+          WHERE projectId = {projectId:String} AND appId = {appId:String})`,
+      ),
     ]);
     const rows = await chQuery<{
       key: string;
@@ -418,12 +422,6 @@ export const llmCallsDAO = {
                         name AS scoreName, value AS scoreValue
                    FROM ${llmScores.qualifiedName} FINAL
                   WHERE projectId = {projectId:String} AND appId = {appId:String}
-                    AND traceId IN (
-                      SELECT traceId FROM ${llmCalls.qualifiedName}
-                       WHERE projectId = {projectId:String} AND appId = {appId:String}
-                         AND startedAt >= parseDateTime64BestEffort({from:String}, 3)
-                         ${options.to ? "AND startedAt <= parseDateTime64BestEffort({to:String}, 3)" : ""}
-                    )
                ) AS scored
                INNER JOIN (
                  SELECT traceId, spanId, model, feature, release, flags, startedAt

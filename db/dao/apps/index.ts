@@ -15,7 +15,7 @@ import {
 import { activeProjects } from "db/schema/project";
 import { issues } from "db/schema/issues";
 import { metricCards } from "db/schema/metric-cards";
-import type { AiConfig, Platform } from "shared/apps";
+import type { AiConfig, LogConfig, Platform } from "shared/apps";
 import {
   defaultMetricCards,
   type CardFormat,
@@ -336,29 +336,36 @@ export const appAiDAO = {
       db.select({ id: apps.id, publicKey: sql<string>`${hexKey(apps.publicKey)}`.as("public_key") })
         .from(apps).where(and(eq(apps.id, appId), eq(apps.active, true))).for("update"),
     );
-    return db.with(app)
-      .insert(appAi)
-      .values({ appId: sql`${db.select({ id: app.id }).from(app)}`, ...data })
-      .onConflictDoUpdate({ target: appAi.appId, set: data })
-      .returning({ aiConfig: appAi.aiConfig, publicKey: sql<string>`${db.select({ publicKey: app.publicKey }).from(app)}` })
+    const saved = db.$with("saved").as(
+      db.insert(appAi)
+        .select(db.select({ appId: app.id, aiConfig: sql<AiConfig>`${sql.param(data.aiConfig, appAi.aiConfig)}`.as("ai_config") }).from(app))
+        .onConflictDoUpdate({ target: appAi.appId, set: data })
+        .returning({ aiConfig: appAi.aiConfig }),
+    );
+    return db.with(app, saved)
+      .select({ aiConfig: saved.aiConfig, publicKey: app.publicKey })
+      .from(saved)
+      .crossJoin(app)
       .then(([row]) => requiredRow(row));
   },
 };
 
 export const appServiceDAO = {
-  set: (
-    appId: string,
-    data: Omit<typeof appServices.$inferInsert, "appId" | "platform">,
-  ) => {
+  set: (appId: string, data: { logConfig: LogConfig }) => {
     const app = db.$with("app").as(
       db.select({ id: apps.id, publicKey: sql<string>`${hexKey(apps.publicKey)}`.as("public_key") })
         .from(apps).where(and(eq(apps.id, appId), eq(apps.active, true))).for("update"),
     );
-    return db.with(app)
-      .insert(appServices)
-      .values({ appId: sql`${db.select({ id: app.id }).from(app)}`, ...data })
-      .onConflictDoUpdate({ target: appServices.appId, set: data })
-      .returning({ ...appServiceFields, publicKey: sql<string>`${db.select({ publicKey: app.publicKey }).from(app)}` })
+    const saved = db.$with("saved").as(
+      db.insert(appServices)
+        .select(db.select({ appId: app.id, logConfig: sql<LogConfig>`${sql.param(data.logConfig, appServices.logConfig)}`.as("log_config") }).from(app))
+        .onConflictDoUpdate({ target: appServices.appId, set: data })
+        .returning({ logConfig: appServices.logConfig }),
+    );
+    return db.with(app, saved)
+      .select({ logConfig: saved.logConfig, publicKey: app.publicKey })
+      .from(saved)
+      .crossJoin(app)
       .then(([row]) => requiredRow(row));
   },
 };

@@ -114,7 +114,7 @@ export function parseEnvelope(raw: string): ParsedEnvelope | null {
   }
 }
 
-const ID_FIELDS: Partial<Record<string, string>> = {
+const ID_FIELDS = {
   event: "event_id",
   transaction: "event_id",
   span: "span_id",
@@ -124,21 +124,21 @@ const ID_FIELDS: Partial<Record<string, string>> = {
 export const usableEventId = (id: unknown): id is string =>
   typeof id === "string" && id.length > 0 && id.length <= 64;
 
-export function extractEventId(parsed: {
+export function extractEventId({
+  header,
+  items,
+}: {
   header: EnvelopeHeader;
   items: ParsedItem[];
 }): string {
-  const headerId = parsed.header.event_id;
-  if (usableEventId(headerId)) return headerId;
-  for (const type of ["event", "transaction", "span", "check_in"]) {
-    for (const item of parsed.items) {
-      if (item.header.type !== type) continue;
-      const id = (item.payload as Record<string, unknown> | null)?.[
-        ID_FIELDS[type]!
-      ];
+  if (usableEventId(header.event_id)) return header.event_id;
+  for (const [type, field] of Object.entries(ID_FIELDS))
+    for (const item of items) {
+      const id =
+        item.header.type === type &&
+        (item.payload as Record<string, unknown> | null)?.[field];
       if (usableEventId(id)) return id;
     }
-  }
   return crypto.randomUUID();
 }
 
@@ -160,14 +160,13 @@ export function validRelease(value: unknown): string | null {
     : null;
 }
 
-export function extractRelease(parsed: { items: ParsedItem[] }): string | null {
-  for (const item of parsed.items) {
-    if (item.header.type !== "event" && item.header.type !== "transaction")
-      continue;
-    const release = validRelease(
-      (item.payload as Record<string, unknown> | null)?.release,
-    );
-    if (release) return release;
-  }
-  return null;
-}
+export const isEvent = ({ header }: ParsedItem) =>
+  header.type === "event" || header.type === "transaction";
+
+export const extractRelease = ({ items }: { items: ParsedItem[] }) =>
+  items
+    .filter(isEvent)
+    .map(({ payload }) =>
+      validRelease((payload as Record<string, unknown> | null)?.release),
+    )
+    .find(Boolean) ?? null;

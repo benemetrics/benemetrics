@@ -12,22 +12,19 @@ import { mapsFromBundle, storeSourceMaps } from "../../source-maps";
 import {
   ingestLimits,
   readBytesCapped,
-  readIngestBody,
+  readIngestJson,
 } from "../../ingest-limits";
 
 const CHUNK_BYTES = 8 * 2 ** 20;
 const REQUEST_BYTES = 4 * CHUNK_BYTES;
 
-async function readJson(request: Request): Promise<unknown> {
-  return Promise.try(
-    JSON.parse,
-    await readIngestBody(request, {
-      maxBytes: ingestLimits().maxCliBytes,
-      growsWhenLarge: false,
-    }),
-  ).catch(() => {
-    throw status(400, { error: "Request body is not valid JSON" });
+async function readJson(request: Request) {
+  const body = await readIngestJson(request, {
+    maxBytes: ingestLimits().maxCliBytes,
   });
+  if (body === null)
+    throw status(400, { error: "Request body is not valid JSON" });
+  return body;
 }
 
 // The assemble response; `error` makes the CLI fail with `detail`.

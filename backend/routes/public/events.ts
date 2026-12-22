@@ -1,8 +1,9 @@
 import { Elysia, ElysiaCustomStatusResponse, status } from "elysia";
 import {
   assertItemCount,
-  readBytesCapped,
   readIngestBody,
+  readIngestBytes,
+  readIngestJson,
   ingestLimits,
 } from "../../ingest-limits";
 import { authorizedApp } from "../../auth";
@@ -25,7 +26,7 @@ import { type } from "arktype";
 import { scoreBody, scoreRow } from "../../domain/llm-scores";
 import { metrics } from "../../nats";
 import { TOPICS } from "../../topics";
-import { pushSamples } from "../../domain/metrics-samples";
+import { maxSamples, pushSamples } from "../../domain/metrics-samples";
 import { parsePrometheusText } from "../../domain/prometheus";
 
 /** One event as an envelope of its own. */
@@ -67,7 +68,7 @@ export const ingestionRoutes = new Elysia()
         return status(400, {
           error: "Logs need a service app with a saved log setup",
         });
-      const lines = (await readIngestBody(request, { growsWhenLarge: false }))
+      const lines = (await readIngestBody(request))
         .split("\n")
         .map((line) => line.trim())
         .filter(Boolean);
@@ -92,13 +93,11 @@ export const ingestionRoutes = new Elysia()
       if (app.platform !== "service")
         return status(400, { error: "Metrics need a service app" });
       const samples = parsePrometheusText(
-        (await readIngestBody(request, { growsWhenLarge: false })).split("\n"),
-        1001,
+        (await readIngestBody(request)).split("\n"),
+        maxSamples + 1,
       );
       if (samples.length === 0)
         return status(400, { error: "No metric samples found" });
-      if (samples.length > 1000)
-        return status(413, { error: "At most 1000 metric samples per push" });
       await pushSamples(app, samples);
     },
     { parse: "none" },
@@ -106,7 +105,7 @@ export const ingestionRoutes = new Elysia()
   .post(
     "/:projectId/envelope/",
     async ({ app, request }) => {
-      const parsed = parseEnvelope(await readIngestBody(request));
+      const parsed = parseEnvelope(await readIngestBody(request, { growsWhenLarge: true }));
       if (!parsed) return status(400, { error: "Invalid envelope format" });
       assertItemCount(
         parsed.items.length,
@@ -122,8 +121,7 @@ export const ingestionRoutes = new Elysia()
   .post(
     "/:projectId/store/",
     async ({ app, request }) => {
-      const rawBody = await readIngestBody(request);
-      const event = await Promise.try(JSON.parse, rawBody).catch(() => null);
+      const event = (await readIngestJson(request, { growsWhenLarge: true })) as Record<string, unknown> | null;
       if (!event || typeof event !== "object" || Array.isArray(event))
         return status(400, { error: "The event must be a JSON object" });
       const envelope = envelopeOf(eventIdOf(event.event_id), event);
@@ -140,26 +138,18 @@ export const ingestionRoutes = new Elysia()
           .get("content-type")
           ?.startsWith("application/x-protobuf")
       ) {
-        const gzip = request.headers.get("content-encoding") === "gzip";
-        const bytes = await readBytesCapped(
-          (gzip
-            ? request.body?.pipeThrough(new DecompressionStream("gzip"))
-            : request.body) ?? null,
-          limit,
-        ).catch((error) => {
-          throw error instanceof ElysiaCustomStatusResponse
-            ? error
-            : status(400, { error: "Invalid OTLP traces payload" });
-        });
+        const bytes = await readIngestBytes(request, { maxBytes: limit }).catch(
+          (error) => {
+            throw error instanceof ElysiaCustomStatusResponse
+              ? error
+              : status(400, { error: "Invalid OTLP traces payload" });
+          },
+        );
         return ingestOtlpTraces(app, decodeOtlpTraces(bytes));
       }
-      const parsed = (await Promise.try(
-        JSON.parse,
-        await readIngestBody(request, {
-          maxBytes: limit,
-          growsWhenLarge: false,
-        }),
-      ).catch(() => null)) as OtlpExportTraceServiceRequest | null;
+      const parsed = (await readIngestJson(request, {
+        maxBytes: limit,
+      })) as OtlpExportTraceServiceRequest | null;
       if (!Array.isArray(parsed?.resourceSpans))
         return status(400, { error: "Invalid OTLP traces payload" });
       return ingestOtlpTraces(app, parsed);
@@ -172,10 +162,7 @@ export const ingestionRoutes = new Elysia()
       if (app.platform !== "ai")
         return status(400, { error: "Scores need an AI app" });
       const body = scoreBody(
-        await Promise.try(
-          JSON.parse,
-          await readIngestBody(request, { growsWhenLarge: false }),
-        ).catch(() => null),
+        await readIngestJson(request),
       );
       if (body instanceof type.errors)
         return status(400, { error: body.summary });
@@ -192,22 +179,16 @@ export const ingestionRoutes = new Elysia()
   .post(
     "/:projectId/otlp/v1/metrics",
     async ({ app, request }) => {
-      const parsed = (await Promise.try(
-        JSON.parse,
-        await readIngestBody(request, {
-          maxBytes: ingestLimits().maxOtlpBytes,
-          growsWhenLarge: false,
-        }),
-      ).catch(() => null)) as OtlpExportMetricsServiceRequest | null;
+      const parsed = (await readIngestJson(request, {
+        maxBytes: ingestLimits().maxOtlpBytes,
+      })) as OtlpExportMetricsServiceRequest | null;
       if (!Array.isArray(parsed?.resourceMetrics))
         return status(400, { error: "Invalid OTLP metrics payload" });
-      const samples = convertOtlpMetrics(parsed, 1001);
+      const samples = convertOtlpMetrics(parsed, maxSamples + 1);
       if (samples === "delta")
         return status(400, {
           error: "Delta temporality is not supported; export cumulative",
         });
-      if (samples.length > 1000)
-        return status(413, { error: "At most 1000 metric samples per request" });
       await pushSamples(app, samples);
     },
     { parse: "none" },
@@ -217,13 +198,9 @@ export const ingestionRoutes = new Elysia()
     async ({ app, request }) => {
       if (app.platform !== "service")
         return status(400, { error: "Logs need a service app" });
-      const parsed = (await Promise.try(
-        JSON.parse,
-        await readIngestBody(request, {
-          maxBytes: ingestLimits().maxOtlpBytes,
-          growsWhenLarge: false,
-        }),
-      ).catch(() => null)) as OtlpExportLogsServiceRequest | null;
+      const parsed = (await readIngestJson(request, {
+        maxBytes: ingestLimits().maxOtlpBytes,
+      })) as OtlpExportLogsServiceRequest | null;
       if (!Array.isArray(parsed?.resourceLogs))
         return status(400, { error: "Invalid OTLP logs payload" });
       const records = convertOtlpLogs(parsed, new Date().toISOString());

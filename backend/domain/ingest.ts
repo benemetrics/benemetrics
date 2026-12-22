@@ -7,6 +7,7 @@ import type { ItemHeader } from "../protocol/item-header";
 import {
   extractEventId,
   extractRelease,
+  isEvent,
   usableEventId,
   type ParsedEnvelope,
   type ParsedItem,
@@ -145,9 +146,6 @@ export async function sdkItems(
     }),
   };
 }
-
-const isEvent = ({ header }: ParsedItem) =>
-  header.type === "event" || header.type === "transaction";
 
 export async function ingest(
   app: { projectId: string; id: string },

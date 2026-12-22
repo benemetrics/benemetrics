@@ -6,11 +6,6 @@ import type {
 } from "../protocol/otlp";
 import { usableEventId, type ParsedEnvelope } from "./envelope";
 
-interface FlattenedSpan {
-  span: OtlpSpan;
-  tags: Record<string, string>;
-}
-
 function randomHex(length: number): string {
   return crypto.randomUUID().replace(/-/g, "").slice(0, length);
 }
@@ -126,29 +121,18 @@ function buildTransaction(
 export function convertOtlpToEnvelopes(
   request: Required<OtlpExportTraceServiceRequest>,
 ): ParsedEnvelope[] {
-  const flattened: FlattenedSpan[] = [];
-  for (const resourceSpans of request.resourceSpans) {
+  const flattened = request.resourceSpans.flatMap((resourceSpans) => {
     const tags = toTags(resourceSpans?.resource?.attributes);
-    for (const scopeSpans of resourceSpans?.scopeSpans ?? []) {
-      for (const span of scopeSpans?.spans ?? []) {
-        flattened.push({ span, tags });
-      }
-    }
-  }
-  if (flattened.length === 0) return [];
-
-  const byTrace = new Map<string, FlattenedSpan[]>();
-  for (const item of flattened) {
-    const traceId = item.span.traceId || randomHex(32);
-    const group = byTrace.get(traceId);
-    if (group) group.push(item);
-    else byTrace.set(traceId, [item]);
-  }
+    return (resourceSpans?.scopeSpans ?? []).flatMap((scopeSpans) =>
+      (scopeSpans?.spans ?? []).map((span) => ({ span, tags })),
+    );
+  });
 
   const envelopes: ParsedEnvelope[] = [];
-  for (const items of byTrace.values()) {
-    const first = items[0];
-    if (!first) continue;
+  for (const items of Map.groupBy(
+    flattened,
+    ({ span }) => span.traceId || randomHex(32),
+  ).values()) {
     const spanIds = new Set(
       items
         .map((item) => item.span.spanId)
@@ -158,7 +142,7 @@ export function convertOtlpToEnvelopes(
       items.find(
         (item) =>
           !item.span.parentSpanId || !spanIds.has(item.span.parentSpanId),
-      ) ?? first;
+      ) ?? items[0]!;
 
     const transaction = buildTransaction(segment.span, segment.tags);
     transaction.spans = items

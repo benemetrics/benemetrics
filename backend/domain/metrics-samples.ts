@@ -1,4 +1,5 @@
 import { stringTags, validRelease, type ParsedItem } from "./envelope";
+import { status } from "elysia";
 import type { MetricSample } from "clickhouse";
 import { metrics, TOPICS } from "../nats";
 
@@ -34,10 +35,15 @@ export interface ParsedSample {
   tags: Record<string, string>;
 }
 
+/** What a push may carry; the parsers read one more to tell it is over. */
+export const maxSamples = 1000;
+
 export async function pushSamples(
   target: { projectId: string; id: string },
   samples: ParsedSample[],
 ): Promise<void> {
+  if (samples.length > maxSamples)
+    throw status(413, { error: `At most ${maxSamples} metric samples per request` });
   if (samples.length === 0) return;
   const receivedAt = new Date().toISOString();
   const eventId = crypto.randomUUID();

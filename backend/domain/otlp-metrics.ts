@@ -5,7 +5,7 @@ import type {
   OtlpMetric,
 } from "../protocol/otlp";
 import { toTags } from "./otlp-convert";
-import { labelSet, reservedMetrics, type ParsedSample } from "./metrics-samples";
+import { labelSet, maxSamples, reservedMetrics, type ParsedSample } from "./metrics-samples";
 
 const isDelta = (temporality: number | string | undefined) =>
   temporality === 1 || temporality === "AGGREGATION_TEMPORALITY_DELTA";
@@ -36,7 +36,7 @@ function sampleOf(
  */
 export function convertOtlpMetrics(
   request: OtlpExportMetricsServiceRequest,
-  limit = 1000,
+  limit = maxSamples,
 ): ParsedSample[] | "delta" {
   const samples: ParsedSample[] = [];
   const metrics = (request.resourceMetrics ?? []).flatMap((resource) => {

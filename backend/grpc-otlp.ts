@@ -2,7 +2,7 @@ import http2 from "node:http2";
 import { gunzipSync } from "node:zlib";
 import { ElysiaCustomStatusResponse } from "elysia";
 import { authorizedApp } from "./auth";
-import { ingestLimits } from "./ingest-limits";
+import { ingestLimits, readBytesCapped } from "./ingest-limits";
 import { decodeOtlpTraces, ingestOtlpTraces } from "./domain/otlp-ingest";
 import { NatsPayloadTooLargeError, NatsPublishError } from "./nats-bucket";
 import { observability } from "./observability";
@@ -36,24 +36,6 @@ function failure(error: unknown): GrpcError {
   return new GrpcError(13, "Internal error");
 }
 
-function readBody(stream: http2.ServerHttp2Stream, maxBytes: number) {
-  return new Promise<Buffer>((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    stream.on("data", (chunk: Buffer) => {
-      total += chunk.length;
-      if (total > maxBytes)
-        reject(
-          new GrpcError(8, `Request body exceeds the ${maxBytes} byte limit`),
-        );
-      else chunks.push(chunk);
-    });
-    stream.on("end", () => resolve(Buffer.concat(chunks)));
-    stream.on("error", reject);
-    stream.on("close", () => reject(new GrpcError(1, "Request cancelled")));
-  });
-}
-
 function messageOf(body: Buffer, encoding: unknown, maxBytes: number) {
   if (body.length < 5 || body.length !== 5 + body.readUInt32BE(1))
     throw new GrpcError(3, "Expected one length-prefixed message");
@@ -84,7 +66,10 @@ async function exportTraces(
     }),
   });
   const { maxOtlpBytes } = ingestLimits();
-  const body = await readBody(stream, maxOtlpBytes);
+  const body = await readBytesCapped(
+    stream.iterator({ destroyOnReturn: false }),
+    maxOtlpBytes,
+  );
   await ingestOtlpTraces(
     app,
     decodeOtlpTraces(messageOf(body, headers["grpc-encoding"], maxOtlpBytes)),

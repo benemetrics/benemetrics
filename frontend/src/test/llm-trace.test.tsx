@@ -64,8 +64,10 @@ it("shows no rating section to people who cannot write", async () => {
   expect(screen.queryByText("Rate this call")).toBeNull();
 });
 
-it("shows the input and the output of a call without a click", async () => {
+it("shows the input and the output of a call, labelled, and nothing to expand", async () => {
   show(true);
-  expect((await screen.findByText("hello there")).closest("details")?.open).toBe(true);
-  expect(screen.getByText("general reply").closest("details")?.open).toBe(true);
+  const input = (await screen.findByText("hello there")).closest("section")!;
+  expect(input.textContent).toContain("Input");
+  expect(screen.getByText("general reply").closest("section")!.textContent).toContain("Output");
+  expect(document.querySelector("details, summary")).toBeNull();
 });

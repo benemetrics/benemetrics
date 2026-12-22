@@ -77,8 +77,8 @@ export function Thumbs({
 export function Messages({ label, value }: { label: string; value: string }) {
   const messages = parseMessages(value);
   return (
-    <details open className="mt-2">
-      <summary className="cursor-pointer text-xs text-muted-foreground">{label}</summary>
+    <section className="mt-2">
+      <h4 className="text-xs text-muted-foreground">{label}</h4>
       {messages ? (
         <div className="mt-1 max-h-96 space-y-2 overflow-auto">
           {messages.map((message, index) => (
@@ -93,6 +93,6 @@ export function Messages({ label, value }: { label: string; value: string }) {
           {value}
         </pre>
       )}
-    </details>
+    </section>
   );
 }

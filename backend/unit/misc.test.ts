@@ -4,7 +4,7 @@
  * parsing, channel redaction, the egress guard, the log regex gate and
  * ClickHouse parameter composition.
  */
-import { describe, it, expect, spyOn } from "bun:test";
+import { describe, it, expect, spyOn, mock } from "bun:test";
 import {
   assertTargetingRules,
   assertValue,
@@ -24,84 +24,86 @@ import { parsePrometheusText } from "../domain/prometheus";
 import { mergeParams, raw, where } from "clickhouse/params";
 
 describe("flag validation", () => {
-  it("checks variant uniqueness and weight totals", () => {
-    expect(() =>
-      assertVariants(
-        [
-          { key: "a", weight: 50, value: 1 },
-          { key: "b", weight: 50, value: 1 },
-        ],
-        "number",
-      ),
-    ).not.toThrow();
-    expect(() =>
-      assertVariants([{ key: "a", weight: 40, value: 1 }], "number"),
-    ).not.toThrow();
-    expectHttpError(
-      () =>
+  it("validates flags: variant uniqueness and weight totals, the declared value type, and targeting attributes and array operators", () => {
+    {
+      expect(() =>
         assertVariants(
           [
             { key: "a", weight: 50, value: 1 },
-            { key: "a", weight: 50, value: 1 },
+            { key: "b", weight: 50, value: 1 },
           ],
           "number",
         ),
-      400,
-      "unique",
-    );
-    expectHttpError(
-      () =>
-        assertVariants(
-          [
-            { key: "a", weight: 60, value: 1 },
-            { key: "b", weight: 60, value: 1 },
-          ],
-          "number",
-        ),
-      400,
-      "exceed 100",
-    );
-  });
-
-  it("enforces the declared flag value type", () => {
-    expectHttpError(() => assertValue("boolean", "true"), 400, "boolean");
-    expectHttpError(() => assertValue("number", Infinity), 400, "finite");
-    expectHttpError(() => assertValue("string", 1), 400, "string");
-    expectHttpError(() => assertValue("json", "{"), 400, "valid JSON");
-    expectHttpError(
-      () => assertValue("json", 1),
-      400,
-      "requires a JSON string value",
-    );
-    expect(() => assertValue("json", '{"a":1}')).not.toThrow();
-    expect(() => assertValue("unknown", 1)).not.toThrow();
-  });
-
-  it("validates targeting attributes and array operators", () => {
-    expectHttpError(
-      () =>
-        assertTargetingRules([
-          { attribute: "plan", operator: "equals", value: "pro" },
-        ]),
-      400,
-      'must start with "user." or "context."',
-    );
-    expectHttpError(
-      () =>
-        assertTargetingRules([
-          { attribute: "user.plan", operator: "in", value: "pro" },
-        ]),
-      400,
-      "requires an array",
-    );
-    expectHttpError(
-      () =>
-        assertTargetingRules([
-          { attribute: "user.plan", operator: "equals", value: ["pro"] },
-        ]),
-      400,
-      "requires a scalar",
-    );
+      ).not.toThrow();
+      expect(() =>
+        assertVariants([{ key: "a", weight: 40, value: 1 }], "number"),
+      ).not.toThrow();
+      expectHttpError(
+        () =>
+          assertVariants(
+            [
+              { key: "a", weight: 50, value: 1 },
+              { key: "a", weight: 50, value: 1 },
+            ],
+            "number",
+          ),
+        400,
+        "unique",
+      );
+      expectHttpError(
+        () =>
+          assertVariants(
+            [
+              { key: "a", weight: 60, value: 1 },
+              { key: "b", weight: 60, value: 1 },
+            ],
+            "number",
+          ),
+        400,
+        "exceed 100",
+      );
+    }
+    {
+      mock.clearAllMocks();
+      expectHttpError(() => assertValue("boolean", "true"), 400, "boolean");
+      expectHttpError(() => assertValue("number", Infinity), 400, "finite");
+      expectHttpError(() => assertValue("string", 1), 400, "string");
+      expectHttpError(() => assertValue("json", "{"), 400, "valid JSON");
+      expectHttpError(
+        () => assertValue("json", 1),
+        400,
+        "requires a JSON string value",
+      );
+      expect(() => assertValue("json", '{"a":1}')).not.toThrow();
+      expect(() => assertValue("unknown", 1)).not.toThrow();
+    }
+    {
+      mock.clearAllMocks();
+      expectHttpError(
+        () =>
+          assertTargetingRules([
+            { attribute: "plan", operator: "equals", value: "pro" },
+          ]),
+        400,
+        'must start with "user." or "context."',
+      );
+      expectHttpError(
+        () =>
+          assertTargetingRules([
+            { attribute: "user.plan", operator: "in", value: "pro" },
+          ]),
+        400,
+        "requires an array",
+      );
+      expectHttpError(
+        () =>
+          assertTargetingRules([
+            { attribute: "user.plan", operator: "equals", value: ["pro"] },
+          ]),
+        400,
+        "requires a scalar",
+      );
+    }
   });
 });
 
@@ -195,107 +197,109 @@ describe("extractMetricSamples", () => {
     );
   });
 
-  it("records a 0/1 failure_rate sample per timed transaction", () => {
-    const transaction = (status: unknown) =>
-      item(
-        { type: "transaction" },
-        {
-          start_timestamp: 1,
-          timestamp: 2,
-          contexts: { trace: { status } },
-          measurements: { failure_rate: 5 },
-        },
-      );
-    const failures = extractMetricSamples({
-      projectId: "p",
-      appId: "a",
-      eventId: "e",
-      receivedAt: "2026-01-01T00:00:00.000Z",
-      items: [
-        transaction("ok"),
-        transaction("cancelled"),
-        transaction(undefined),
-        transaction("internal_error"),
-        item({ type: "transaction" }, { start_timestamp: "x", timestamp: 2 }),
-        item({ type: "event" }, { level: "error" }),
-      ],
-    })
-      .filter((sample) => sample.metric === "failure_rate")
-      .map((sample) => sample.value);
-    expect(failures).toEqual([0, 0, 0, 1]);
-  });
-
-  it("drops SDK measurements named like a derived counter", () => {
-    const samples = extractMetricSamples({
-      projectId: "p",
-      appId: "a",
-      eventId: "e",
-      receivedAt: "2026-01-01T00:00:00.000Z",
-      items: [
+  it("records a 0/1 failure_rate sample per timed transaction, drops SDK measurements named like a derived counter, and counts sessions per release, one sample per metric and release", () => {
+    {
+      const transaction = (status: unknown) =>
         item(
           { type: "transaction" },
-          { measurements: { error_count: 9, session_total: 9, lcp: 1 } },
-        ),
-      ],
-    });
-    expect(samples.map((sample) => sample.metric)).toEqual([
-      "event_count",
-      "lcp",
-    ]);
-  });
-
-  it("counts sessions per release: one sample per metric and release", () => {
-    const samples = extractMetricSamples({
-      projectId: "p",
-      appId: "a",
-      eventId: "e",
-      receivedAt: "2026-01-01T00:00:00.000Z",
-      items: [
-        item(
-          { type: "session" },
-          { init: true, status: "ok", attrs: { release: "1.0" } },
-        ),
-        item(
-          { type: "session" },
-          { init: true, status: "crashed", attrs: { release: "1.0" } },
-        ),
-        // A later update of an already-counted session: crash only.
-        item(
-          { type: "session" },
-          { status: "crashed", attrs: { release: "2.0" } },
-        ),
-        // Abnormal is not a crash; an ongoing update adds nothing.
-        item(
-          { type: "session" },
-          { init: true, status: "abnormal", attrs: { release: "2.0" } },
-        ),
-        item({ type: "session" }, { status: "ok", attrs: { release: "3.0" } }),
-        item(
-          { type: "sessions" },
           {
-            attrs: { release: "1.0" },
-            aggregates: [
-              { exited: 3, errored: "1", crashed: 2 },
-              { abnormal: 1, crashed: "bad" },
-              // Negative counts from a broken SDK are ignored.
-              { exited: -5, crashed: -1 },
-            ],
+            start_timestamp: 1,
+            timestamp: 2,
+            contexts: { trace: { status } },
+            measurements: { failure_rate: 5 },
           },
-        ),
-      ],
-    });
+        );
+      const failures = extractMetricSamples({
+        projectId: "p",
+        appId: "a",
+        eventId: "e",
+        receivedAt: "2026-01-01T00:00:00.000Z",
+        items: [
+          transaction("ok"),
+          transaction("cancelled"),
+          transaction(undefined),
+          transaction("internal_error"),
+          item({ type: "transaction" }, { start_timestamp: "x", timestamp: 2 }),
+          item({ type: "event" }, { level: "error" }),
+        ],
+      })
+        .filter((sample) => sample.metric === "failure_rate")
+        .map((sample) => sample.value);
+      expect(failures).toEqual([0, 0, 0, 1]);
+    }
+    {
+      mock.clearAllMocks();
+      const samples = extractMetricSamples({
+        projectId: "p",
+        appId: "a",
+        eventId: "e",
+        receivedAt: "2026-01-01T00:00:00.000Z",
+        items: [
+          item(
+            { type: "transaction" },
+            { measurements: { error_count: 9, session_total: 9, lcp: 1 } },
+          ),
+        ],
+      });
+      expect(samples.map((sample) => sample.metric)).toEqual([
+        "event_count",
+        "lcp",
+      ]);
+    }
+    {
+      mock.clearAllMocks();
+      const samples = extractMetricSamples({
+        projectId: "p",
+        appId: "a",
+        eventId: "e",
+        receivedAt: "2026-01-01T00:00:00.000Z",
+        items: [
+          item(
+            { type: "session" },
+            { init: true, status: "ok", attrs: { release: "1.0" } },
+          ),
+          item(
+            { type: "session" },
+            { init: true, status: "crashed", attrs: { release: "1.0" } },
+          ),
+          // A later update of an already-counted session: crash only.
+          item(
+            { type: "session" },
+            { status: "crashed", attrs: { release: "2.0" } },
+          ),
+          // Abnormal is not a crash; an ongoing update adds nothing.
+          item(
+            { type: "session" },
+            { init: true, status: "abnormal", attrs: { release: "2.0" } },
+          ),
+          item({ type: "session" }, { status: "ok", attrs: { release: "3.0" } }),
+          item(
+            { type: "sessions" },
+            {
+              attrs: { release: "1.0" },
+              aggregates: [
+                { exited: 3, errored: "1", crashed: 2 },
+                { abnormal: 1, crashed: "bad" },
+                // Negative counts from a broken SDK are ignored.
+                { exited: -5, crashed: -1 },
+              ],
+            },
+          ),
+        ],
+      });
 
-    const counts = samples.map(({ metric, dimension, value }) => [
-      metric,
-      dimension,
-      value,
-    ]);
-    expect(counts).toEqual([
-      ["session_total", "1.0", 9],
-      ["session_crashed", "1.0", 3],
-      ["session_total", "2.0", 1],
-      ["session_crashed", "2.0", 1],
-    ]);
+      const counts = samples.map(({ metric, dimension, value }) => [
+        metric,
+        dimension,
+        value,
+      ]);
+      expect(counts).toEqual([
+        ["session_total", "1.0", 9],
+        ["session_crashed", "1.0", 3],
+        ["session_total", "2.0", 1],
+        ["session_crashed", "2.0", 1],
+      ]);
+    }
   });
 });
 
@@ -504,36 +508,38 @@ describe("egress guard", () => {
 });
 
 describe("log regex gate", () => {
-  it("accepts safe patterns, and rejects invalid, overlong and lookaround ones, which the linear-time engine lacks", async () => {
-    expect(checkLogRegex("(?<msg>.*)")).toBeNull();
-    expect(checkLogRegex("^(?<ts>\\S+) (?<level>\\w+) (?<msg>.*)$")).toBeNull();
-    expect(checkLogRegex("(?<msg>")).not.toBeNull();
-    expect(checkLogRegex(`(?<m>${"a".repeat(300)})`)).toContain("exceeds");
-    expect(checkLogRegex("(?<msg>a(?=b))")).toContain("not supported");
-  });
-
-  it("runs catastrophic-backtracking patterns in linear time", async () => {
-    for (const pattern of ["(?<m>(b+)+)$", "(?<m>(x+x+)+)y"]) {
-      expect(checkLogRegex(pattern)).toBeNull();
-      const started = performance.now();
-      expect(
-        parseInput(`${"b".repeat(50_000)}!`, "regex", pattern),
-      ).toHaveProperty("error");
-      expect(performance.now() - started).toBeLessThan(500);
+  it("gates log regexes: safe patterns, invalid, overlong and lookaround ones refused, catastrophic backtracking in linear time, and named groups parsed skipping unmatched optional ones", async () => {
+    {
+      expect(checkLogRegex("(?<msg>.*)")).toBeNull();
+      expect(checkLogRegex("^(?<ts>\\S+) (?<level>\\w+) (?<msg>.*)$")).toBeNull();
+      expect(checkLogRegex("(?<msg>")).not.toBeNull();
+      expect(checkLogRegex(`(?<m>${"a".repeat(300)})`)).toContain("exceeds");
+      expect(checkLogRegex("(?<msg>a(?=b))")).toContain("not supported");
     }
-  });
-
-  it("parses named groups and skips unmatched optional ones", async () => {
-    expect(
-      parseInput(
-        "GET 200",
-        "regex",
-        "(?<method>\\w+) (?<code>\\d+)(?<x> extra)?",
-      ),
-    ).toEqual({ fields: { method: "GET", code: "200" } });
-    expect(parseInput("x", "regex", "x")).toEqual({
-      error: "Invalid pattern: add named groups like (?<msg>.*)",
-    });
+    {
+      mock.clearAllMocks();
+      for (const pattern of ["(?<m>(b+)+)$", "(?<m>(x+x+)+)y"]) {
+        expect(checkLogRegex(pattern)).toBeNull();
+        const started = performance.now();
+        expect(
+          parseInput(`${"b".repeat(50_000)}!`, "regex", pattern),
+        ).toHaveProperty("error");
+        expect(performance.now() - started).toBeLessThan(500);
+      }
+    }
+    {
+      mock.clearAllMocks();
+      expect(
+        parseInput(
+          "GET 200",
+          "regex",
+          "(?<method>\\w+) (?<code>\\d+)(?<x> extra)?",
+        ),
+      ).toEqual({ fields: { method: "GET", code: "200" } });
+      expect(parseInput("x", "regex", "x")).toEqual({
+        error: "Invalid pattern: add named groups like (?<msg>.*)",
+      });
+    }
   });
 });
 

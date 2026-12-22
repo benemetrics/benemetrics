@@ -4,7 +4,7 @@
  * filters as the SQL does (debug IDs, or the release's maps with a given
  * basename), so the basenames symbolication asks for are checked too.
  */
-import { beforeEach, describe, it, expect, spyOn } from "bun:test";
+import { beforeEach, describe, it, expect, spyOn, mock } from "bun:test";
 import {
   sourceMapForStorage,
   loadSources,
@@ -115,57 +115,59 @@ async function makeArtifact(
 const uniq = () => crypto.randomUUID().slice(0, 8);
 
 describe("sourceMapForStorage", () => {
-  it("rejects anything but a version 3 map with sources and mappings", () => {
-    for (const text of [
-      "not json",
-      "null",
-      JSON.stringify({ version: 2 }),
-      JSON.stringify({ version: 3, sources: [] }),
-      JSON.stringify({ version: 3, mappings: "AAAA" }),
-      // Indexed maps the parser cannot read: they would throw at ingest.
-      JSON.stringify({
-        version: 3,
-        sections: [{ offset: { line: 0, column: 0 }, url: "x.map" }],
-      }),
-      JSON.stringify({ version: 3, sections: [null] }),
-      JSON.stringify({
-        version: 3,
-        sections: [{ map: { version: 3, sources: [], mappings: "" } }],
-      }),
-    ]) {
-      expect(sourceMapForStorage(text)).toBeUndefined();
+  it("stores a map for storage: rejects anything but a version 3 map with sources and mappings, drops the embedded sources and keeps the rest, and stores an indexed map without its sections' sources and resolves through it", async () => {
+    {
+      for (const text of [
+        "not json",
+        "null",
+        JSON.stringify({ version: 2 }),
+        JSON.stringify({ version: 3, sources: [] }),
+        JSON.stringify({ version: 3, mappings: "AAAA" }),
+        // Indexed maps the parser cannot read: they would throw at ingest.
+        JSON.stringify({
+          version: 3,
+          sections: [{ offset: { line: 0, column: 0 }, url: "x.map" }],
+        }),
+        JSON.stringify({ version: 3, sections: [null] }),
+        JSON.stringify({
+          version: 3,
+          sections: [{ map: { version: 3, sources: [], mappings: "" } }],
+        }),
+      ]) {
+        expect(sourceMapForStorage(text)).toBeUndefined();
+      }
     }
-  });
+    {
+      mock.clearAllMocks();
+      expect(sourceMapForStorage(mapJson())).toBe(
+        mapJson({ sourcesContent: undefined }),
+      );
+    }
+    {
+      mock.clearAllMocks();
+      const section = (sources: string[]) => ({
+        offset: { line: 0, column: 0 },
+        map: {
+          version: 3,
+          sources,
+          sourcesContent: ["secret"],
+          mappings: "AAAA",
+        },
+      });
+      const stored = sourceMapForStorage(
+        JSON.stringify({ version: 3, sections: [section(["src/app.ts"])] }),
+      );
+      expect(stored).not.toContain("secret");
 
-  it("drops the embedded sources and keeps the rest", () => {
-    expect(sourceMapForStorage(mapJson())).toBe(
-      mapJson({ sourcesContent: undefined }),
-    );
-  });
-
-  it("stores an indexed map without its sections' sources and resolves through it", async () => {
-    const section = (sources: string[]) => ({
-      offset: { line: 0, column: 0 },
-      map: {
-        version: 3,
-        sources,
-        sourcesContent: ["secret"],
-        mappings: "AAAA",
-      },
-    });
-    const stored = sourceMapForStorage(
-      JSON.stringify({ version: 3, sections: [section(["src/app.ts"])] }),
-    );
-    expect(stored).not.toContain("secret");
-
-    const { app, release } = await makeArtifact(`rel-${uniq()}`, null, stored);
-    const payload = eventWith([{ filename: "app.js", lineno: 1, colno: 1 }], {
-      release,
-    });
-    await symbolicateFrames(app.id, payload);
-    expect(payload.exception.values[0].stacktrace.frames[0].filename).toBe(
-      "src/app.ts",
-    );
+      const { app, release } = await makeArtifact(`rel-${uniq()}`, null, stored);
+      const payload = eventWith([{ filename: "app.js", lineno: 1, colno: 1 }], {
+        release,
+      });
+      await symbolicateFrames(app.id, payload);
+      expect(payload.exception.values[0].stacktrace.frames[0].filename).toBe(
+        "src/app.ts",
+      );
+    }
   });
 });
 
@@ -353,46 +355,82 @@ describe("symbolicateFrames sources_checksum", () => {
     expect(payload.exception.values[0].stacktrace.frames[0].sources_checksum).toBe(hash);
   });
 
-  it("removes a client-sent value from every frame, even with no release and no debug IDs", async () => {
-    const forged = { ...frame(), sources_checksum: "aaaa" };
-    for (const extra of [{}, { release: `rel-${uniq()}` }]) {
-      const payload = eventWith([forged, { ...forged, filename: "other.js" }], extra);
-      await symbolicateFrames(crypto.randomUUID(), payload);
-      for (const f of payload.exception.values[0].stacktrace.frames)
-        expect("sources_checksum" in f).toBe(false);
+  it("removes a client-sent sources_checksum from every frame, even with no release and no debug IDs, tolerates frames that are not an array, and leaves it unset when the matched row has no sources, replacing a forged value", async () => {
+    {
+      const forged = { ...frame(), sources_checksum: "aaaa" };
+      for (const extra of [{}, { release: `rel-${uniq()}` }]) {
+        const payload = eventWith([forged, { ...forged, filename: "other.js" }], extra);
+        await symbolicateFrames(crypto.randomUUID(), payload);
+        for (const f of payload.exception.values[0].stacktrace.frames)
+          expect("sources_checksum" in f).toBe(false);
+      }
     }
-  });
-
-  it("tolerates a value whose frames are not an array and still cleans the others", async () => {
-    const forged = { ...frame(), sources_checksum: "aaaa" };
-    const payload = eventWith([forged]);
-    payload.exception.values.unshift({ stacktrace: { frames: {} } }, { stacktrace: { frames: "x" } }, null);
-    await symbolicateFrames(crypto.randomUUID(), payload);
-    expect("sources_checksum" in payload.exception.values[3].stacktrace.frames[0]).toBe(false);
-  });
-
-  it("leaves it unset when the matched row has no sources, and replaces a forged value", async () => {
-    const { app, release } = await makeArtifact(`rel-${uniq()}`);
-    const payload = eventWith([{ ...frame(), sources_checksum: "forged" }], { release });
-    await symbolicateFrames(app.id, payload);
-    const result = payload.exception.values[0].stacktrace.frames[0];
-    expect(result.filename).toBe("src/app.ts");
-    expect("sources_checksum" in result).toBe(false);
+    {
+      mock.clearAllMocks();
+      const forged = { ...frame(), sources_checksum: "aaaa" };
+      const payload = eventWith([forged]);
+      payload.exception.values.unshift({ stacktrace: { frames: {} } }, { stacktrace: { frames: "x" } }, null);
+      await symbolicateFrames(crypto.randomUUID(), payload);
+      expect("sources_checksum" in payload.exception.values[3].stacktrace.frames[0]).toBe(false);
+    }
+    {
+      mock.clearAllMocks();
+      const { app, release } = await makeArtifact(`rel-${uniq()}`);
+      const payload = eventWith([{ ...frame(), sources_checksum: "forged" }], { release });
+      await symbolicateFrames(app.id, payload);
+      const result = payload.exception.values[0].stacktrace.frames[0];
+      expect(result.filename).toBe("src/app.ts");
+      expect("sources_checksum" in result).toBe(false);
+    }
   });
 });
 
 describe("symbolicateFrames", () => {
-  it("is a no-op without a release, exception or maps", async () => {
-    const frame = { filename: "app.js", lineno: 1, colno: 1 };
-    const appId = crypto.randomUUID();
-    for (const payload of [
-      eventWith([{ ...frame }]),
-      eventWith([{ ...frame }], { release: "missing-release" }),
-      { release: "missing-release", exception: "not an object" },
-    ]) {
-      const before = JSON.stringify(payload);
-      await symbolicateFrames(appId, payload);
-      expect(JSON.stringify(payload)).toBe(before);
+  it("is a no-op without a release, exception or maps, skips unmapped segments, segments past the sources and null frames, still rewriting the rest", async () => {
+    {
+      const frame = { filename: "app.js", lineno: 1, colno: 1 };
+      const appId = crypto.randomUUID();
+      for (const payload of [
+        eventWith([{ ...frame }]),
+        eventWith([{ ...frame }], { release: "missing-release" }),
+        { release: "missing-release", exception: "not an object" },
+      ]) {
+        const before = JSON.stringify(payload);
+        await symbolicateFrames(appId, payload);
+        expect(JSON.stringify(payload)).toBe(before);
+      }
+    }
+    {
+      mock.clearAllMocks();
+      for (const map of [
+        // A generated-only segment carries no original position.
+        mapJson({ mappings: "A" }),
+        // A source index outside the sources array.
+        mapJson({ sources: [], sourcesContent: [] }),
+      ]) {
+        const { app, release } = await makeArtifact(`rel-${uniq()}`, null, map);
+        const payload = eventWith([{ filename: "app.js", lineno: 1, colno: 1 }], {
+          release,
+        });
+        await symbolicateFrames(app.id, payload);
+        expect(payload.exception.values[0].stacktrace.frames[0].filename).toBe(
+          "app.js",
+        );
+      }
+    }
+    {
+      mock.clearAllMocks();
+      const { app, release } = await makeArtifact(`rel-${uniq()}`);
+      const payload = eventWith(
+        [null, { filename: "app.js", lineno: 1, colno: 1 }] as never,
+        {
+          release,
+        },
+      );
+      await symbolicateFrames(app.id, payload);
+      expect(payload.exception.values[0].stacktrace.frames[1].filename).toBe(
+        "src/app.ts",
+      );
     }
   });
 
@@ -444,38 +482,6 @@ describe("symbolicateFrames", () => {
     expect(frames.slice(1)).toEqual(untouched);
   });
 
-  it("skips unmapped segments and segments past the sources", async () => {
-    for (const map of [
-      // A generated-only segment carries no original position.
-      mapJson({ mappings: "A" }),
-      // A source index outside the sources array.
-      mapJson({ sources: [], sourcesContent: [] }),
-    ]) {
-      const { app, release } = await makeArtifact(`rel-${uniq()}`, null, map);
-      const payload = eventWith([{ filename: "app.js", lineno: 1, colno: 1 }], {
-        release,
-      });
-      await symbolicateFrames(app.id, payload);
-      expect(payload.exception.values[0].stacktrace.frames[0].filename).toBe(
-        "app.js",
-      );
-    }
-  });
-
-  it("skips null frames and still rewrites the rest", async () => {
-    const { app, release } = await makeArtifact(`rel-${uniq()}`);
-    const payload = eventWith(
-      [null, { filename: "app.js", lineno: 1, colno: 1 }] as never,
-      {
-        release,
-      },
-    );
-    await symbolicateFrames(app.id, payload);
-    expect(payload.exception.values[0].stacktrace.frames[1].filename).toBe(
-      "src/app.ts",
-    );
-  });
-
   it("serves a re-uploaded map instead of the cached parse", async () => {
     const { app, release } = await makeArtifact(`rel-${uniq()}`);
     const resolve = async () => {
@@ -499,122 +505,124 @@ describe("symbolicateFrames", () => {
     expect(await resolve()).toBe("src/renamed.ts");
   });
 
-  it("matches `~/path` on any host and never guesses between shared names", async () => {
-    const release = `rel-${uniq()}`;
-    const { app } = await makeArtifact(
-      release,
-      null,
-      mapJson({ sources: ["src/a.ts"] }),
-    );
-    for (const [filename, source] of [
-      ["~/a/app.js.map", "src/a.ts"],
-      ["~/b/app.js.map", "src/b.ts"],
-    ] as const) {
+  it("matches `~/path` on any host without guessing between shared names, prefers an exact dist match never applying another dist, and matches a file by its debug ID without or over a release", async () => {
+    {
+      const release = `rel-${uniq()}`;
+      const { app } = await makeArtifact(
+        release,
+        null,
+        mapJson({ sources: ["src/a.ts"] }),
+      );
+      for (const [filename, source] of [
+        ["~/a/app.js.map", "src/a.ts"],
+        ["~/b/app.js.map", "src/b.ts"],
+      ] as const) {
+        await storeSourceMaps(app.id, [
+          {
+            release,
+            dist: null,
+            filename,
+            debugId: null,
+            body: mapJson({ sources: [source] }),
+          },
+        ]);
+      }
+      const resolve = async (filename: string) => {
+        const payload = eventWith([{ filename, lineno: 1, colno: 1 }], {
+          release,
+        });
+        await symbolicateFrames(app.id, payload);
+        return payload.exception.values[0].stacktrace.frames[0].filename;
+      };
+      // `~/` ignores the scheme, host and query string.
+      expect(await resolve("https://cdn.example.com/b/app.js?v=3")).toBe(
+        "src/b.ts",
+      );
+      expect(await resolve("app:///a/app.js")).toBe("src/a.ts");
+      // Three maps share the basename `app.js`: no guess.
+      expect(await resolve("https://cdn.example.com/c/app.js")).toBe(
+        "https://cdn.example.com/c/app.js",
+      );
+    }
+    {
+      mock.clearAllMocks();
+      const release = `rel-${uniq()}`;
+      const { app } = await makeArtifact(
+        release,
+        "web",
+        mapJson({ sources: ["src/web.ts"] }),
+      );
       await storeSourceMaps(app.id, [
         {
           release,
           dist: null,
-          filename,
+          filename: "app.js.map",
           debugId: null,
-          body: mapJson({ sources: [source] }),
+          body: mapJson({ sources: ["src/any.ts"] }),
         },
       ]);
+      const resolve = async (dist?: string) => {
+        const payload = eventWith([{ filename: "app.js", lineno: 1, colno: 1 }], {
+          release,
+          ...(dist ? { dist } : {}),
+        });
+        await symbolicateFrames(app.id, payload);
+        return payload.exception.values[0].stacktrace.frames[0].filename;
+      };
+      expect(await resolve("web")).toBe("src/web.ts");
+      // Another dist falls back to the dist-less map, never to "web".
+      expect(await resolve("ios")).toBe("src/any.ts");
+      expect(await resolve()).toBe("src/any.ts");
     }
-    const resolve = async (filename: string) => {
-      const payload = eventWith([{ filename, lineno: 1, colno: 1 }], {
+    {
+      mock.clearAllMocks();
+      const release = `rel-${uniq()}`;
+      const { app } = await makeArtifact(
         release,
-      });
-      await symbolicateFrames(app.id, payload);
-      return payload.exception.values[0].stacktrace.frames[0].filename;
-    };
-    // `~/` ignores the scheme, host and query string.
-    expect(await resolve("https://cdn.example.com/b/app.js?v=3")).toBe(
-      "src/b.ts",
-    );
-    expect(await resolve("app:///a/app.js")).toBe("src/a.ts");
-    // Three maps share the basename `app.js`: no guess.
-    expect(await resolve("https://cdn.example.com/c/app.js")).toBe(
-      "https://cdn.example.com/c/app.js",
-    );
-  });
-
-  it("prefers an exact dist match and never applies another dist", async () => {
-    const release = `rel-${uniq()}`;
-    const { app } = await makeArtifact(
-      release,
-      "web",
-      mapJson({ sources: ["src/web.ts"] }),
-    );
-    await storeSourceMaps(app.id, [
-      {
-        release,
-        dist: null,
-        filename: "app.js.map",
-        debugId: null,
-        body: mapJson({ sources: ["src/any.ts"] }),
-      },
-    ]);
-    const resolve = async (dist?: string) => {
-      const payload = eventWith([{ filename: "app.js", lineno: 1, colno: 1 }], {
-        release,
-        ...(dist ? { dist } : {}),
-      });
-      await symbolicateFrames(app.id, payload);
-      return payload.exception.values[0].stacktrace.frames[0].filename;
-    };
-    expect(await resolve("web")).toBe("src/web.ts");
-    // Another dist falls back to the dist-less map, never to "web".
-    expect(await resolve("ios")).toBe("src/any.ts");
-    expect(await resolve()).toBe("src/any.ts");
-  });
-
-  it("matches a file by its debug ID, without or over a release", async () => {
-    const release = `rel-${uniq()}`;
-    const { app } = await makeArtifact(
-      release,
-      null,
-      mapJson({ sources: ["src/by-name.ts"] }),
-    );
-    const debugId = crypto.randomUUID();
-    await storeSourceMaps(app.id, [
-      {
-        release: null,
-        dist: null,
-        filename: `~/${debugId}-0.js.map`,
-        debugId,
-        body: mapJson({ sources: ["src/by-id.ts"] }),
-      },
-    ]);
-    const resolve = async (
-      extra: Record<string, unknown>,
-      id: string = debugId,
-    ) => {
-      const payload = eventWith(
-        [{ filename: "https://cdn.example.com/app.js", lineno: 1, colno: 1 }],
-        {
-          ...extra,
-          debug_meta: {
-            images: [
-              {
-                type: "sourcemap",
-                code_file: "https://cdn.example.com/app.js",
-                debug_id: id,
-              },
-            ],
-          },
-        },
+        null,
+        mapJson({ sources: ["src/by-name.ts"] }),
       );
-      await symbolicateFrames(app.id, payload);
-      return payload.exception.values[0].stacktrace.frames[0].filename;
-    };
-    expect(await resolve({})).toBe("src/by-id.ts");
-    expect(await resolve({ release })).toBe("src/by-id.ts");
-    expect(await resolve({}, debugId.toUpperCase())).toBe("src/by-id.ts");
-    // An unknown or malformed debug ID falls back to the release.
-    expect(await resolve({ release }, crypto.randomUUID())).toBe(
-      "src/by-name.ts",
-    );
-    expect(await resolve({ release }, "not-a-uuid")).toBe("src/by-name.ts");
+      const debugId = crypto.randomUUID();
+      await storeSourceMaps(app.id, [
+        {
+          release: null,
+          dist: null,
+          filename: `~/${debugId}-0.js.map`,
+          debugId,
+          body: mapJson({ sources: ["src/by-id.ts"] }),
+        },
+      ]);
+      const resolve = async (
+        extra: Record<string, unknown>,
+        id: string = debugId,
+      ) => {
+        const payload = eventWith(
+          [{ filename: "https://cdn.example.com/app.js", lineno: 1, colno: 1 }],
+          {
+            ...extra,
+            debug_meta: {
+              images: [
+                {
+                  type: "sourcemap",
+                  code_file: "https://cdn.example.com/app.js",
+                  debug_id: id,
+                },
+              ],
+            },
+          },
+        );
+        await symbolicateFrames(app.id, payload);
+        return payload.exception.values[0].stacktrace.frames[0].filename;
+      };
+      expect(await resolve({})).toBe("src/by-id.ts");
+      expect(await resolve({ release })).toBe("src/by-id.ts");
+      expect(await resolve({}, debugId.toUpperCase())).toBe("src/by-id.ts");
+      // An unknown or malformed debug ID falls back to the release.
+      expect(await resolve({ release }, crypto.randomUUID())).toBe(
+        "src/by-name.ts",
+      );
+      expect(await resolve({ release }, "not-a-uuid")).toBe("src/by-name.ts");
+    }
   });
 });
 

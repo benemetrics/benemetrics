@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, spyOn, mock } from "bun:test";
 import { appDAO } from "db/dao/apps";
 import type { AiConfig, Platform } from "shared/apps";
 import { platforms } from "shared/origin";
@@ -81,145 +81,152 @@ describe("ingest input", () => {
     expect((await response).status).toBe(200);
   });
 
-  it("returns 503 when a batch publish fails", async () => {
-    const { pushed } = sdkApp();
-    pushed.mockImplementation(
-      (subject) =>
-        (subject.startsWith(TOPICS.EVENTS)
-          ? Promise.reject(new NatsPublishError(new Error("down")))
-          : Promise.resolve()) as never,
-    );
-    expect((await ingest("store/", '{"message":"test"}')).status).toBe(503);
-  });
-
-  it("publishes nothing when a later event of the envelope cannot be processed", async () => {
-    const { pushed, samples } = sdkApp();
-    const broken = {
-      get event_id(): string {
-        throw new Error("unreadable event");
-      },
-    };
-    await expect(
-      ingestEnvelope(
-        { projectId, id: appId },
-        {
-          header: { event_id: "a".repeat(32) },
-          items: [
-            { header: { type: "event" }, payload: { message: "first" } },
-            { header: { type: "event" }, payload: broken },
-          ],
-        } as never,
-        "envelope",
-      ),
-    ).rejects.toThrow("unreadable event");
-    expect(pushed).not.toHaveBeenCalled();
-    expect(samples).not.toHaveBeenCalled();
-  });
-
-  it("returns 413 when a telemetry row exceeds the broker limit", async () => {
-    const { pushed } = sdkApp();
-    pushed.mockImplementation(
-      () => Promise.reject(new NatsPayloadTooLargeError()) as never,
-    );
-    expect((await ingest("store/", '{"message":"test"}')).status).toBe(413);
-  });
-  it("keeps generated IDs stable for later events on envelope retries", async () => {
-    const { pushed } = sdkApp();
-    const body = (id: string) =>
-      [
-        JSON.stringify({ event_id: id }),
-        '{"type":"event"}',
-        '{"event_id":"first"}',
-        '{"type":"event"}',
-        "{}",
-        '{"type":"transaction"}',
-        "{}",
-        '{"type":"event"}',
-        '{"event_id":"explicit"}',
-      ].join("\n");
-    for (const id of ["envelope-a", "envelope-a", "envelope-b"])
-      expect((await ingest("envelope/", body(id))).status).toBe(200);
-    const ids = stored(pushed).map((message) => message.id);
-    expect(ids.slice(0, 4)).toEqual(ids.slice(4, 8));
-    expect(new Set(ids.slice(0, 4)).size).toBe(4);
-    expect(ids[3]).toBe("explicit");
-    expect(ids[1]).not.toBe(ids[9]);
-  });
-  it("refuses a store body that is not a JSON object, and an envelope that is empty or malformed (400)", async () => {
-    const { pushed } = sdkApp();
-    for (const body of ["null", "[1]", "5", '"x"', "not json"])
-      expect((await ingest("store/", body)).status).toBe(400);
-    for (const body of [
-      "",
-      "not json\n{}",
-      'null\n{"type":"event"}\n{}\n',
-      '[1]\n{"type":"event"}\n{}\n',
-    ])
-      expect((await ingest("envelope/", body)).status).toBe(400);
-    expect(pushed).not.toHaveBeenCalled();
-  });
-
-  it("refuses a request without a known DSN key (401)", async () => {
-    spyOn(appDAO, "findByPublicKey").mockResolvedValue(undefined);
-    for (const [path, key] of [
-      ["store/", ""],
-      ["store/", `sentry_key=${"f".repeat(32)}`],
-      ["otlp/v1/traces", ""],
-    ] as const)
-      expect((await ingest(path, "{}", key)).status).toBe(401);
-  });
-
-  it("picks the app by the public key alone, whatever the path segment", async () => {
-    const { pushed } = sdkApp();
-    for (const segment of [projectId, crypto.randomUUID(), "1"])
-      expect(
-        (
-          await api.handle(
-            new Request(
-              `http://unit/api/${segment}/store/?sentry_key=${publicKey}`,
-              { method: "POST", body: '{"message":"x"}' },
-            ),
-          )
-        ).status,
-      ).toBe(200);
-    expect(stored(pushed)).toHaveLength(3);
-  });
-
-  it("stores span items whose payload is null or holds null spans", async () => {
-    sdkApp();
-    for (const payload of ["null", '{"version":2,"items":[null]}'])
-      expect(
-        (
-          await ingest(
-            "envelope/",
-            `{"event_id":"a"}\n{"type":"span"}\n${payload}\n`,
-          )
-        ).status,
-      ).toBe(200);
-  });
-
-  it("replaces an event_id longer than 64 characters or not a string, and answers a retry with the same id", async () => {
-    const { pushed } = sdkApp();
-    for (const id of [`"${"a".repeat(65)}"`, "5"]) {
-      const response = await ingest(
-        "envelope/",
-        `{"event_id":${id}}\n{"type":"event"}\n{}\n`,
+  it("returns 503 when a batch publish fails, publishes nothing when a later event of the envelope cannot be processed, returns 413 when a telemetry row exceeds the broker limit, and keeps generated IDs stable on envelope retries", async () => {
+    {
+      const { pushed } = sdkApp();
+      pushed.mockImplementation(
+        (subject) =>
+          (subject.startsWith(TOPICS.EVENTS)
+            ? Promise.reject(new NatsPublishError(new Error("down")))
+            : Promise.resolve()) as never,
       );
-      expect(response.status).toBe(200);
-      const { id: kept } = (await response.json()) as { id: string };
-      expect(kept).toMatch(/^[0-9a-f-]{36}$/);
-      expect(stored(pushed).at(-1)?.id).toBe(kept);
+      expect((await ingest("store/", '{"message":"test"}')).status).toBe(503);
     }
-    const id = crypto.randomUUID();
-    for (let attempt = 0; attempt < 2; attempt++)
-      expect(
-        await (
-          await ingest(
-            "envelope/",
-            `{"event_id":"${id}"}\n{"type":"event"}\n{}`,
-          )
-        ).json(),
-      ).toEqual({ id });
+    {
+      mock.clearAllMocks();
+      const { pushed, samples } = sdkApp();
+      const broken = {
+        get event_id(): string {
+          throw new Error("unreadable event");
+        },
+      };
+      await expect(
+        ingestEnvelope(
+          { projectId, id: appId },
+          {
+            header: { event_id: "a".repeat(32) },
+            items: [
+              { header: { type: "event" }, payload: { message: "first" } },
+              { header: { type: "event" }, payload: broken },
+            ],
+          } as never,
+          "envelope",
+        ),
+      ).rejects.toThrow("unreadable event");
+      expect(pushed).not.toHaveBeenCalled();
+      expect(samples).not.toHaveBeenCalled();
+    }
+    {
+      mock.clearAllMocks();
+      const { pushed } = sdkApp();
+      pushed.mockImplementation(
+        () => Promise.reject(new NatsPayloadTooLargeError()) as never,
+      );
+      expect((await ingest("store/", '{"message":"test"}')).status).toBe(413);
+    }
+    {
+      mock.clearAllMocks();
+      const { pushed } = sdkApp();
+      const body = (id: string) =>
+        [
+          JSON.stringify({ event_id: id }),
+          '{"type":"event"}',
+          '{"event_id":"first"}',
+          '{"type":"event"}',
+          "{}",
+          '{"type":"transaction"}',
+          "{}",
+          '{"type":"event"}',
+          '{"event_id":"explicit"}',
+        ].join("\n");
+      for (const id of ["envelope-a", "envelope-a", "envelope-b"])
+        expect((await ingest("envelope/", body(id))).status).toBe(200);
+      const ids = stored(pushed).map((message) => message.id);
+      expect(ids.slice(0, 4)).toEqual(ids.slice(4, 8));
+      expect(new Set(ids.slice(0, 4)).size).toBe(4);
+      expect(ids[3]).toBe("explicit");
+      expect(ids[1]).not.toBe(ids[9]);
+    }
+  });
+  it("refuses a store body that is not a JSON object, an envelope that is empty or malformed (400) and a request without a known DSN key (401), and picks the app by the public key alone, whatever the path segment", async () => {
+    {
+      const { pushed } = sdkApp();
+      for (const body of ["null", "[1]", "5", '"x"', "not json"])
+        expect((await ingest("store/", body)).status).toBe(400);
+      for (const body of [
+        "",
+        "not json\n{}",
+        'null\n{"type":"event"}\n{}\n',
+        '[1]\n{"type":"event"}\n{}\n',
+      ])
+        expect((await ingest("envelope/", body)).status).toBe(400);
+      expect(pushed).not.toHaveBeenCalled();
+    }
+    {
+      mock.clearAllMocks();
+      spyOn(appDAO, "findByPublicKey").mockResolvedValue(undefined);
+      for (const [path, key] of [
+        ["store/", ""],
+        ["store/", `sentry_key=${"f".repeat(32)}`],
+        ["otlp/v1/traces", ""],
+      ] as const)
+        expect((await ingest(path, "{}", key)).status).toBe(401);
+    }
+    {
+      mock.clearAllMocks();
+      const { pushed } = sdkApp();
+      for (const segment of [projectId, crypto.randomUUID(), "1"])
+        expect(
+          (
+            await api.handle(
+              new Request(
+                `http://unit/api/${segment}/store/?sentry_key=${publicKey}`,
+                { method: "POST", body: '{"message":"x"}' },
+              ),
+            )
+          ).status,
+        ).toBe(200);
+      expect(stored(pushed)).toHaveLength(3);
+    }
+  });
+
+  it("stores span items whose payload is null or holds null spans, and replaces an event_id longer than 64 characters or not a string, answering a retry with the same id", async () => {
+    {
+      sdkApp();
+      for (const payload of ["null", '{"version":2,"items":[null]}'])
+        expect(
+          (
+            await ingest(
+              "envelope/",
+              `{"event_id":"a"}\n{"type":"span"}\n${payload}\n`,
+            )
+          ).status,
+        ).toBe(200);
+    }
+    {
+      mock.clearAllMocks();
+      const { pushed } = sdkApp();
+      for (const id of [`"${"a".repeat(65)}"`, "5"]) {
+        const response = await ingest(
+          "envelope/",
+          `{"event_id":${id}}\n{"type":"event"}\n{}\n`,
+        );
+        expect(response.status).toBe(200);
+        const { id: kept } = (await response.json()) as { id: string };
+        expect(kept).toMatch(/^[0-9a-f-]{36}$/);
+        expect(stored(pushed).at(-1)?.id).toBe(kept);
+      }
+      const id = crypto.randomUUID();
+      for (let attempt = 0; attempt < 2; attempt++)
+        expect(
+          await (
+            await ingest(
+              "envelope/",
+              `{"event_id":"${id}"}\n{"type":"event"}\n{}`,
+            )
+          ).json(),
+        ).toEqual({ id });
+    }
   });
 });
 
@@ -265,40 +272,42 @@ describe("ingest caps", () => {
       ...Array.from({ length: count }, () => `{"type":"${type}"}\n{}`),
     ].join("\n");
 
-  it("caps the envelope items, and replay envelopes at the replay cap (413)", async () => {
-    sdkApp();
-    process.env.INGEST_MAX_ENVELOPE_ITEMS = "2";
-    process.env.INGEST_MAX_REPLAY_ITEMS = "3";
+  it("caps the envelope items, replay envelopes at the replay cap, and the OTLP spans across traces and within one (413)", async () => {
+    {
+      sdkApp();
+      process.env.INGEST_MAX_ENVELOPE_ITEMS = "2";
+      process.env.INGEST_MAX_REPLAY_ITEMS = "3";
 
-    for (const [type, count, status] of [
-      ["event", 2, 200],
-      ["event", 3, 413],
-      ["replay_recording", 3, 200],
-      ["replay_recording", 4, 413],
-    ] as const)
-      expect((await ingest("envelope/", envelope(type, count))).status).toBe(
-        status,
-      );
-  });
-
-  it("caps the OTLP spans across traces and within one (413)", async () => {
-    const { pushed } = sdkApp();
-    process.env.INGEST_MAX_OTLP_SPANS = "1";
-    for (const traces of [
-      ["a", "b"],
-      ["a", "a"],
-    ]) {
-      const spans = traces.map((traceId, i) => ({ traceId, spanId: `s${i}` }));
-      expect(
-        (
-          await ingest(
-            "otlp/v1/traces",
-            JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans }] }] }),
-          )
-        ).status,
-      ).toBe(413);
+      for (const [type, count, status] of [
+        ["event", 2, 200],
+        ["event", 3, 413],
+        ["replay_recording", 3, 200],
+        ["replay_recording", 4, 413],
+      ] as const)
+        expect((await ingest("envelope/", envelope(type, count))).status).toBe(
+          status,
+        );
     }
-    expect(pushed).not.toHaveBeenCalled();
+    {
+      mock.clearAllMocks();
+      const { pushed } = sdkApp();
+      process.env.INGEST_MAX_OTLP_SPANS = "1";
+      for (const traces of [
+        ["a", "b"],
+        ["a", "a"],
+      ]) {
+        const spans = traces.map((traceId, i) => ({ traceId, spanId: `s${i}` }));
+        expect(
+          (
+            await ingest(
+              "otlp/v1/traces",
+              JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans }] }] }),
+            )
+          ).status,
+        ).toBe(413);
+      }
+      expect(pushed).not.toHaveBeenCalled();
+    }
   });
 });
 
@@ -601,32 +610,34 @@ describe("OTLP traces to an ai app", () => {
     ]);
   });
 
-  it("stores calls before any setup is saved, with no content and the built-in price", async () => {
-    const { samples } = sdkApp("ai");
-    await ingest("otlp/v1/traces", body);
-    const [, rows] = samples.mock.calls.find(
-      ([subject]) => subject === TOPICS.LLM_CALLS,
-    )!;
-    expect(rows).toMatchObject([{ costUsd: 0.0045, input: "" }]);
-    const metricRows = samples.mock.calls
-      .filter(([subject]) => subject === TOPICS.METRICS)
-      .flatMap(([, batch]) => batch as { metric: string }[]);
-    expect(metricRows.some((row) => row.metric === "llm_cost")).toBe(true);
-  });
-
-  it("keeps prompt content out of the stored events", async () => {
-    const { pushed } = sdkApp("ai", { ...aiConfig, contentMode: "full" });
-    await ingest("otlp/v1/traces", body);
-    expect(JSON.stringify(stored(pushed))).not.toContain("hello");
-    expect(stored(pushed)).not.toHaveLength(0);
-  });
-
-  it("stores no calls for an app of another platform", async () => {
-    const { samples } = sdkApp("backend");
-    expect((await ingest("otlp/v1/traces", body)).status).toBe(200);
-    expect(
-      samples.mock.calls.some(([subject]) => subject === TOPICS.LLM_CALLS),
-    ).toBe(false);
+  it("stores calls before any setup is saved with no content and the built-in price, keeps prompt content out of the stored events, and stores no calls for an app of another platform", async () => {
+    {
+      const { samples } = sdkApp("ai");
+      await ingest("otlp/v1/traces", body);
+      const [, rows] = samples.mock.calls.find(
+        ([subject]) => subject === TOPICS.LLM_CALLS,
+      )!;
+      expect(rows).toMatchObject([{ costUsd: 0.0045, input: "" }]);
+      const metricRows = samples.mock.calls
+        .filter(([subject]) => subject === TOPICS.METRICS)
+        .flatMap(([, batch]) => batch as { metric: string }[]);
+      expect(metricRows.some((row) => row.metric === "llm_cost")).toBe(true);
+    }
+    {
+      mock.clearAllMocks();
+      const { pushed } = sdkApp("ai", { ...aiConfig, contentMode: "full" });
+      await ingest("otlp/v1/traces", body);
+      expect(JSON.stringify(stored(pushed))).not.toContain("hello");
+      expect(stored(pushed)).not.toHaveLength(0);
+    }
+    {
+      mock.clearAllMocks();
+      const { samples } = sdkApp("backend");
+      expect((await ingest("otlp/v1/traces", body)).status).toBe(200);
+      expect(
+        samples.mock.calls.some(([subject]) => subject === TOPICS.LLM_CALLS),
+      ).toBe(false);
+    }
   });
 });
 
@@ -639,37 +650,39 @@ describe("LLM scores", () => {
     comment: "helpful",
   };
 
-  it("stores a score an SDK sends for a call of an ai app", async () => {
-    const { samples } = sdkApp("ai");
-    expect((await ingest("llm/scores", JSON.stringify(score))).status).toBe(200);
-    const [subject, rows] = samples.mock.calls.find(
-      ([subject]) => subject === TOPICS.LLM_SCORES,
-    )!;
-    expect(subject).toBe(TOPICS.LLM_SCORES);
-    expect(rows).toMatchObject([
-      { projectId, appId, ...score, value: 1, source: "user", label: "true" },
-    ]);
-  });
+  it("stores a score an SDK sends for a call of an ai app, takes the source the SDK names but never a human one, and refuses a malformed score or an app that is not ai (400) and an unknown key (401)", async () => {
+    {
+      const { samples } = sdkApp("ai");
+      expect((await ingest("llm/scores", JSON.stringify(score))).status).toBe(200);
+      const [subject, rows] = samples.mock.calls.find(
+        ([subject]) => subject === TOPICS.LLM_SCORES,
+      )!;
+      expect(subject).toBe(TOPICS.LLM_SCORES);
+      expect(rows).toMatchObject([
+        { projectId, appId, ...score, value: 1, source: "user", label: "true" },
+      ]);
+    }
+    {
+      mock.clearAllMocks();
+      const { samples } = sdkApp("ai");
+      await ingest("llm/scores", JSON.stringify({ ...score, source: "judge" }));
+      expect(samples.mock.calls[0]![1]).toMatchObject([{ source: "judge" }]);
+      expect(
+        (await ingest("llm/scores", JSON.stringify({ ...score, source: "human" }))).status,
+      ).toBe(400);
+    }
+    {
+      mock.clearAllMocks();
+      const { samples } = sdkApp("ai");
+      for (const body of ["nope", "{}", JSON.stringify({ ...score, name: "" })])
+        expect((await ingest("llm/scores", body)).status).toBe(400);
+      expect(samples).not.toHaveBeenCalled();
 
-  it("takes the source the SDK names, but never a human one", async () => {
-    const { samples } = sdkApp("ai");
-    await ingest("llm/scores", JSON.stringify({ ...score, source: "judge" }));
-    expect(samples.mock.calls[0]![1]).toMatchObject([{ source: "judge" }]);
-    expect(
-      (await ingest("llm/scores", JSON.stringify({ ...score, source: "human" }))).status,
-    ).toBe(400);
-  });
-
-  it("refuses a malformed score (400), an app that is not ai (400) and an unknown key (401)", async () => {
-    const { samples } = sdkApp("ai");
-    for (const body of ["nope", "{}", JSON.stringify({ ...score, name: "" })])
-      expect((await ingest("llm/scores", body)).status).toBe(400);
-    expect(samples).not.toHaveBeenCalled();
-
-    sdkApp("backend");
-    expect((await ingest("llm/scores", JSON.stringify(score))).status).toBe(400);
-    spyOn(appDAO, "findByPublicKey").mockResolvedValue(undefined);
-    expect((await ingest("llm/scores", JSON.stringify(score))).status).toBe(401);
+      sdkApp("backend");
+      expect((await ingest("llm/scores", JSON.stringify(score))).status).toBe(400);
+      spyOn(appDAO, "findByPublicKey").mockResolvedValue(undefined);
+      expect((await ingest("llm/scores", JSON.stringify(score))).status).toBe(401);
+    }
   });
 });
 
@@ -702,39 +715,41 @@ describe("OTLP traces over protobuf", () => {
       }),
     );
 
-  it("stores a protobuf body like the JSON one", async () => {
-    const { pushed } = sdkApp();
-    const response = await post(body);
-    expect(await response.json()).toEqual({ ids: [spanId] });
-    expect(JSON.parse(stored(pushed)[0]!.envelopeItems)).toMatchObject([
-      {
-        header: { type: "transaction" },
-        payload: { transaction: "chat", trace_id: traceId },
-      },
-    ]);
-  });
-
-  it("reads a gzipped protobuf body", async () => {
-    sdkApp();
-    const response = await post(Bun.gzipSync(body), {
-      "content-encoding": "gzip",
-    });
-    expect(await response.json()).toEqual({ ids: [spanId] });
-  });
-
-  it("rejects a gzip body that does not inflate (400)", async () => {
-    sdkApp();
-    const response = await post(body, { "content-encoding": "gzip" });
-    expect(response.status).toBe(400);
-  });
-
-  it("rejects a protobuf body that does not decode (400) and one over the cap (413)", async () => {
-    const { pushed } = sdkApp();
-    expect((await post(body.subarray(0, 12))).status).toBe(400);
-    process.env.INGEST_MAX_OTLP_BYTES = "10";
-    expect((await post(body)).status).toBe(413);
-    delete process.env.INGEST_MAX_OTLP_BYTES;
-    expect(pushed).not.toHaveBeenCalled();
+  it("stores a protobuf body like the JSON one, reads a gzipped one, rejects a gzip body that does not inflate or a protobuf body that does not decode (400) and one over the cap (413)", async () => {
+    {
+      const { pushed } = sdkApp();
+      const response = await post(body);
+      expect(await response.json()).toEqual({ ids: [spanId] });
+      expect(JSON.parse(stored(pushed)[0]!.envelopeItems)).toMatchObject([
+        {
+          header: { type: "transaction" },
+          payload: { transaction: "chat", trace_id: traceId },
+        },
+      ]);
+    }
+    {
+      mock.clearAllMocks();
+      sdkApp();
+      const response = await post(Bun.gzipSync(body), {
+        "content-encoding": "gzip",
+      });
+      expect(await response.json()).toEqual({ ids: [spanId] });
+    }
+    {
+      mock.clearAllMocks();
+      sdkApp();
+      const response = await post(body, { "content-encoding": "gzip" });
+      expect(response.status).toBe(400);
+    }
+    {
+      mock.clearAllMocks();
+      const { pushed } = sdkApp();
+      expect((await post(body.subarray(0, 12))).status).toBe(400);
+      process.env.INGEST_MAX_OTLP_BYTES = "10";
+      expect((await post(body)).status).toBe(413);
+      delete process.env.INGEST_MAX_OTLP_BYTES;
+      expect(pushed).not.toHaveBeenCalled();
+    }
   });
 });
 
@@ -794,21 +809,23 @@ describe("OTLP logs", () => {
     expect(events[2]!.message).toBe('{"k":"v"}');
   });
 
-  it("refuses an app that is not a service (400), a payload that is not OTLP/JSON (400) and more than 100 records (413)", async () => {
-    const { pushed } = sdkApp("backend");
-    expect((await ingest("otlp/v1/logs", body([record({})]))).status).toBe(400);
-    sdkApp();
-    for (const payload of ['{"foo":"bar"}', "0a120a08011200"])
-      expect((await ingest("otlp/v1/logs", payload)).status).toBe(400);
-    expect(
-      (await ingest("otlp/v1/logs", body(Array.from({ length: 101 }, () => record({}))))).status,
-    ).toBe(413);
-    expect(pushed).not.toHaveBeenCalled();
-  });
-
-  it("accepts an empty export", async () => {
-    sdkApp();
-    expect(await (await ingest("otlp/v1/logs", '{"resourceLogs":[]}')).json()).toEqual({ ids: [] });
+  it("refuses an app that is not a service (400), a payload that is not OTLP/JSON (400) and more than 100 records (413), and accepts an empty export", async () => {
+    {
+      const { pushed } = sdkApp("backend");
+      expect((await ingest("otlp/v1/logs", body([record({})]))).status).toBe(400);
+      sdkApp();
+      for (const payload of ['{"foo":"bar"}', "0a120a08011200"])
+        expect((await ingest("otlp/v1/logs", payload)).status).toBe(400);
+      expect(
+        (await ingest("otlp/v1/logs", body(Array.from({ length: 101 }, () => record({}))))).status,
+      ).toBe(413);
+      expect(pushed).not.toHaveBeenCalled();
+    }
+    {
+      mock.clearAllMocks();
+      sdkApp();
+      expect(await (await ingest("otlp/v1/logs", '{"resourceLogs":[]}')).json()).toEqual({ ids: [] });
+    }
   });
 });
 
@@ -852,93 +869,97 @@ describe("replay offload", () => {
     return { writes, store, items };
   }
 
-  it("writes a recording under its replay id and segment start, keeping only its key", async () => {
-    const { writes, items } = offload();
-    const id = crypto.randomUUID();
-    const replayEvent = { replay_id: "r1", segment_id: 3 };
+  it("writes a recording under its replay id and segment start keeping only its key, or by the error's replay context, else by the stored event's id", async () => {
+    {
+      const { writes, items } = offload();
+      const id = crypto.randomUUID();
+      const replayEvent = { replay_id: "r1", segment_id: 3 };
 
-    await ingest(
-      "envelope/",
-      envelope({ event_id: id }, [
-        ["replay_event", replayEvent],
-        ["replay_recording", recording()],
-      ]),
-    );
+      await ingest(
+        "envelope/",
+        envelope({ event_id: id }, [
+          ["replay_event", replayEvent],
+          ["replay_recording", recording()],
+        ]),
+      );
 
-    const key = keyOf("r1", id, 1);
-    expect([...writes]).toEqual([[key, JSON.stringify(recording())]]);
-    expect(items().map(({ payload }) => payload)).toEqual([
-      replayEvent,
-      { key },
-    ]);
+      const key = keyOf("r1", id, 1);
+      expect([...writes]).toEqual([[key, JSON.stringify(recording())]]);
+      expect(items().map(({ payload }) => payload)).toEqual([
+        replayEvent,
+        { key },
+      ]);
+    }
+    {
+      mock.clearAllMocks();
+      const { writes } = offload();
+      const id = crypto.randomUUID();
+
+      await ingest(
+        "envelope/",
+        envelope({ event_id: id }, [
+          ["event", { contexts: { replay: { replay_id: "r2" } } }],
+          ["replay_recording", recording()],
+        ]),
+      );
+      await ingest(
+        "envelope/",
+        envelope({ event_id: id }, [["replay_recording", recording()]]),
+      );
+      // No header id: the segment is named after the id the event is stored under.
+      const response = await ingest(
+        "envelope/",
+        envelope({}, [
+          ["replay_event", { replay_id: "r3" }],
+          ["replay_recording", recording()],
+        ]),
+      );
+      const { id: storedId } = (await response.json()) as { id: string };
+
+      expect([...writes.keys()]).toEqual([
+        keyOf("r2", id, 1),
+        keyOf(id, id, 0),
+        keyOf("r3", storedId, 1),
+      ]);
+    }
   });
 
-  it("keys a recording by the error's replay context, else by the stored event's id", async () => {
-    const { writes } = offload();
-    const id = crypto.randomUUID();
+  it("keeps a recording inline when the object store write fails, and drops a service app's replay items keeping the rest", async () => {
+    {
+      spyOn(console, "error").mockImplementation(() => {});
+      const { items } = offload(() => Promise.reject(new Error("down")));
 
-    await ingest(
-      "envelope/",
-      envelope({ event_id: id }, [
-        ["event", { contexts: { replay: { replay_id: "r2" } } }],
-        ["replay_recording", recording()],
-      ]),
-    );
-    await ingest(
-      "envelope/",
-      envelope({ event_id: id }, [["replay_recording", recording()]]),
-    );
-    // No header id: the segment is named after the id the event is stored under.
-    const response = await ingest(
-      "envelope/",
-      envelope({}, [
-        ["replay_event", { replay_id: "r3" }],
-        ["replay_recording", recording()],
-      ]),
-    );
-    const { id: storedId } = (await response.json()) as { id: string };
+      const response = await ingest(
+        "envelope/",
+        envelope({ event_id: crypto.randomUUID() }, [
+          ["replay_recording", recording()],
+        ]),
+      );
 
-    expect([...writes.keys()]).toEqual([
-      keyOf("r2", id, 1),
-      keyOf(id, id, 0),
-      keyOf("r3", storedId, 1),
-    ]);
-  });
+      expect(response.status).toBe(200);
+      expect(items()[0]!.payload).toEqual(recording());
+    }
+    {
+      mock.clearAllMocks();
+      const { pushed } = sdkApp();
+      const store = spyOn(objectStoreModule, "objectStore");
 
-  it("keeps a recording inline when the object store write fails", async () => {
-    spyOn(console, "error").mockImplementation(() => {});
-    const { items } = offload(() => Promise.reject(new Error("down")));
+      await ingest(
+        "envelope/",
+        envelope({ event_id: crypto.randomUUID() }, [
+          ["event", { message: "kept" }],
+          ["replay_event", { replay_id: "r" }],
+          ["replay_recording", recording()],
+        ]),
+      );
 
-    const response = await ingest(
-      "envelope/",
-      envelope({ event_id: crypto.randomUUID() }, [
-        ["replay_recording", recording()],
-      ]),
-    );
-
-    expect(response.status).toBe(200);
-    expect(items()[0]!.payload).toEqual(recording());
-  });
-
-  it("drops a service app's replay items and keeps the rest", async () => {
-    const { pushed } = sdkApp();
-    const store = spyOn(objectStoreModule, "objectStore");
-
-    await ingest(
-      "envelope/",
-      envelope({ event_id: crypto.randomUUID() }, [
-        ["event", { message: "kept" }],
-        ["replay_event", { replay_id: "r" }],
-        ["replay_recording", recording()],
-      ]),
-    );
-
-    expect(
-      JSON.parse(stored(pushed)[0]!.envelopeItems).map(
-        (item: { header: { type: string } }) => item.header.type,
-      ),
-    ).toEqual(["event"]);
-    expect(store).not.toHaveBeenCalled();
+      expect(
+        JSON.parse(stored(pushed)[0]!.envelopeItems).map(
+          (item: { header: { type: string } }) => item.header.type,
+        ),
+      ).toEqual(["event"]);
+      expect(store).not.toHaveBeenCalled();
+    }
   });
 });
 
@@ -970,26 +991,28 @@ describe("pushed Prometheus metrics", () => {
     expect(pushed.every((sample) => sample.appId === appId && sample.projectId === projectId)).toBe(true);
   });
 
-  it("refuses an app that is not a service (400) and a body without samples (400)", async () => {
-    const { samples } = sdkApp("backend");
-    expect((await ingest("metrics", body)).status).toBe(400);
-    sdkApp();
-    expect((await ingest("metrics", "# only a comment\nduration 3")).status).toBe(400);
-    expect(samples).not.toHaveBeenCalled();
-  });
-
-  it("takes 1000 series and refuses more rather than dropping them silently (413)", async () => {
-    const { samples } = sdkApp();
-    const series = (count: number) =>
-      Array.from({ length: count }, (_, i) => `m{i="${i}"} 1`).join("\n");
-    expect((await ingest("metrics", series(1000))).status).toBe(200);
-    expect((await ingest("metrics", series(1001))).status).toBe(413);
-    expect(samples).toHaveBeenCalledTimes(1);
-  });
-
-  it("refuses a request without a known key (401)", async () => {
-    spyOn(appDAO, "findByPublicKey").mockResolvedValue(undefined);
-    expect((await ingest("metrics", body, "sentry_key=nope")).status).toBe(401);
+  it("refuses an app that is not a service (400) and a body without samples (400), takes 1000 series and refuses more rather than dropping them silently (413), and a request without a known key (401)", async () => {
+    {
+      const { samples } = sdkApp("backend");
+      expect((await ingest("metrics", body)).status).toBe(400);
+      sdkApp();
+      expect((await ingest("metrics", "# only a comment\nduration 3")).status).toBe(400);
+      expect(samples).not.toHaveBeenCalled();
+    }
+    {
+      mock.clearAllMocks();
+      const { samples } = sdkApp();
+      const series = (count: number) =>
+        Array.from({ length: count }, (_, i) => `m{i="${i}"} 1`).join("\n");
+      expect((await ingest("metrics", series(1000))).status).toBe(200);
+      expect((await ingest("metrics", series(1001))).status).toBe(413);
+      expect(samples).toHaveBeenCalledTimes(1);
+    }
+    {
+      mock.clearAllMocks();
+      spyOn(appDAO, "findByPublicKey").mockResolvedValue(undefined);
+      expect((await ingest("metrics", body, "sentry_key=nope")).status).toBe(401);
+    }
   });
 });
 

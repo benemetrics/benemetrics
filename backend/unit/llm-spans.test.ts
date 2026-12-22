@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, mock } from "bun:test";
 import type { AiConfig } from "shared/apps";
 import type { OtlpKeyValue, OtlpSpan } from "../protocol/otlp";
 import {
@@ -59,66 +59,68 @@ const map = (
   );
 
 describe("mapLlmCalls", () => {
-  it("reads the reasoning tokens, the finish reason and the source of a call", () => {
-    const [row] = map(
-      [
-        span({
-          attributes: [
-            str("gen_ai.operation.name", "chat"),
-            int("gen_ai.usage.reasoning.output_tokens", 150),
-            {
-              key: "gen_ai.response.finish_reasons",
-              value: {
-                arrayValue: { values: [{ stringValue: "length" }, { stringValue: "stop" }] },
+  it("reads the reasoning tokens, the finish reason and the source of a call, the source from service.name, and counts only whole, non-negative tokens", () => {
+    {
+      const [row] = map(
+        [
+          span({
+            attributes: [
+              str("gen_ai.operation.name", "chat"),
+              int("gen_ai.usage.reasoning.output_tokens", 150),
+              {
+                key: "gen_ai.response.finish_reasons",
+                value: {
+                  arrayValue: { values: [{ stringValue: "length" }, { stringValue: "stop" }] },
+                },
               },
-            },
-            str("benemetrics.source", "checkout"),
-          ],
-        }),
-      ],
-      {},
-      [str("service.name", "ignored")],
-    );
-    expect(row).toMatchObject({
-      reasoningTokens: 150,
-      finishReason: "length",
-      source: "checkout",
-    });
-  });
-
-  it("takes the source from service.name, and a single finish reason as given", () => {
-    const [row] = map(
-      [
+              str("benemetrics.source", "checkout"),
+            ],
+          }),
+        ],
+        {},
+        [str("service.name", "ignored")],
+      );
+      expect(row).toMatchObject({
+        reasoningTokens: 150,
+        finishReason: "length",
+        source: "checkout",
+      });
+    }
+    {
+      mock.clearAllMocks();
+      const [row] = map(
+        [
+          span({
+            attributes: [
+              str("gen_ai.operation.name", "chat"),
+              str("gen_ai.response.finish_reasons", "stop"),
+            ],
+          }),
+        ],
+        {},
+        [str("service.name", "billing")],
+      );
+      expect(row).toMatchObject({ source: "billing", finishReason: "stop", reasoningTokens: 0 });
+    }
+    {
+      mock.clearAllMocks();
+      const [row] = map([
         span({
           attributes: [
             str("gen_ai.operation.name", "chat"),
-            str("gen_ai.response.finish_reasons", "stop"),
+            int("gen_ai.usage.input_tokens", -5),
+            { key: "gen_ai.usage.output_tokens", value: { doubleValue: 1.5 } },
+            {
+              key: "gen_ai.usage.cache_read.input_tokens",
+              value: { doubleValue: NaN },
+            },
           ],
         }),
-      ],
-      {},
-      [str("service.name", "billing")],
-    );
-    expect(row).toMatchObject({ source: "billing", finishReason: "stop", reasoningTokens: 0 });
-  });
-
-  it("counts only whole, non-negative tokens", () => {
-    const [row] = map([
-      span({
-        attributes: [
-          str("gen_ai.operation.name", "chat"),
-          int("gen_ai.usage.input_tokens", -5),
-          { key: "gen_ai.usage.output_tokens", value: { doubleValue: 1.5 } },
-          {
-            key: "gen_ai.usage.cache_read.input_tokens",
-            value: { doubleValue: NaN },
-          },
-        ],
-      }),
-    ]);
-    expect([row!.inputTokens, row!.outputTokens, row!.cachedTokens]).toEqual([
-      0, 1, 0,
-    ]);
+      ]);
+      expect([row!.inputTokens, row!.outputTokens, row!.cachedTokens]).toEqual([
+        0, 1, 0,
+      ]);
+    }
   });
 
   it("keeps a failure message under the content mode", () => {
@@ -137,65 +139,67 @@ describe("mapLlmCalls", () => {
     );
   });
 
-  it("maps a chat span onto a generation row", () => {
-    const [row] = map([span()], {}, [
-      str("service.version", "1.4.0"),
-      str("deployment.environment.name", "production"),
-    ]);
-    expect(row).toEqual({
-      traceId: "a".repeat(32),
-      spanId: "b".repeat(16),
-      parentSpanId: "",
-      kind: "generation",
-      name: "chat gpt-4o",
-      model: "gpt-4o-2024-08-06",
-      provider: "openai",
-      inputTokens: 1000,
-      outputTokens: 200,
-      cachedTokens: 400,
-      reasoningTokens: 0,
-      costUsd: 0.0045,
-      latencyMs: 1500,
-      status: "ok",
-      errorType: "",
-      userId: "",
-      sessionId: "",
-      release: "1.4.0",
-      environment: "production",
-      feature: "",
-      source: "",
-      finishReason: "",
-      flags: {},
-      input: "",
-      output: "",
-      startedAt: "2023-11-14T22:13:20.000Z",
-    });
-  });
-
-  it("skips spans that are not model, tool or agent calls", () => {
-    expect(map([span({ attributes: [str("http.method", "GET")] })])).toEqual(
-      [],
-    );
-  });
-
-  it("reads the older names for provider and token counts", () => {
-    const [row] = map([
-      span({
-        attributes: [
-          str("gen_ai.request.model", "gpt-4"),
-          str("gen_ai.system", "openai"),
-          int("gen_ai.usage.prompt_tokens", 7),
-          int("gen_ai.usage.completion_tokens", 3),
-        ],
-      }),
-    ]);
-    expect(row).toMatchObject({
-      kind: "generation",
-      provider: "openai",
-      model: "gpt-4",
-      inputTokens: 7,
-      outputTokens: 3,
-    });
+  it("maps a chat span onto a generation row, skips spans that are not model, tool or agent calls, and reads the older names for provider and token counts", () => {
+    {
+      const [row] = map([span()], {}, [
+        str("service.version", "1.4.0"),
+        str("deployment.environment.name", "production"),
+      ]);
+      expect(row).toEqual({
+        traceId: "a".repeat(32),
+        spanId: "b".repeat(16),
+        parentSpanId: "",
+        kind: "generation",
+        name: "chat gpt-4o",
+        model: "gpt-4o-2024-08-06",
+        provider: "openai",
+        inputTokens: 1000,
+        outputTokens: 200,
+        cachedTokens: 400,
+        reasoningTokens: 0,
+        costUsd: 0.0045,
+        latencyMs: 1500,
+        status: "ok",
+        errorType: "",
+        userId: "",
+        sessionId: "",
+        release: "1.4.0",
+        environment: "production",
+        feature: "",
+        source: "",
+        finishReason: "",
+        flags: {},
+        input: "",
+        output: "",
+        startedAt: "2023-11-14T22:13:20.000Z",
+      });
+    }
+    {
+      mock.clearAllMocks();
+      expect(map([span({ attributes: [str("http.method", "GET")] })])).toEqual(
+        [],
+      );
+    }
+    {
+      mock.clearAllMocks();
+      const [row] = map([
+        span({
+          attributes: [
+            str("gen_ai.request.model", "gpt-4"),
+            str("gen_ai.system", "openai"),
+            int("gen_ai.usage.prompt_tokens", 7),
+            int("gen_ai.usage.completion_tokens", 3),
+          ],
+        }),
+      ]);
+      expect(row).toMatchObject({
+        kind: "generation",
+        provider: "openai",
+        model: "gpt-4",
+        inputTokens: 7,
+        outputTokens: 3,
+      });
+    }
   });
 
   it("takes user, session and feature from the span, tool and agent kinds from the operation", () => {
@@ -292,51 +296,53 @@ describe("mapLlmCalls", () => {
       ],
     });
 
-    it("stores none while the app keeps content off", () => {
-      expect(map([withContent])[0]).toMatchObject({ input: "", output: "" });
-    });
-
-    it("stores it as sent in full mode, structured values as JSON", () => {
-      expect(map([withContent], { contentMode: "full" })[0]).toMatchObject({
-        input: "card 4111111111111111 please",
-        output: '[{"role":"assistant"}]',
-      });
-    });
-
-    it("applies the redactions before anything is stored", () => {
-      expect(
-        map([withContent], {
-          contentMode: "redacted",
-          redactions: ["\\d{16}"],
-        })[0]!.input,
-      ).toBe("card [redacted] please");
-    });
-
-    it("truncates what it keeps", () => {
-      const big = span({
-        attributes: [
-          str("gen_ai.request.model", "m"),
-          str("gen_ai.input.messages", "x".repeat(40_000)),
-        ],
-      });
-      expect(map([big], { contentMode: "full" })[0]!.input).toHaveLength(32768);
-    });
-
-    it("keeps a tool's arguments and result as its input and output", () => {
-      const [row] = map(
-        [
-          span({
-            attributes: [
-              str("gen_ai.operation.name", "execute_tool"),
-              str("gen_ai.tool.name", "search"),
-              str("gen_ai.tool.call.arguments", '{"q":"a"}'),
-              str("gen_ai.tool.call.result", "found"),
-            ],
-          }),
-        ],
-        { contentMode: "full" },
-      );
-      expect(row).toMatchObject({ input: '{"q":"a"}', output: "found" });
+    it("stores no content while the app keeps it off, as sent in full mode with structured values as JSON, redacted before anything is stored, truncated, and keeps a tool's arguments and result as its input and output", () => {
+      {
+        expect(map([withContent])[0]).toMatchObject({ input: "", output: "" });
+      }
+      {
+        mock.clearAllMocks();
+        expect(map([withContent], { contentMode: "full" })[0]).toMatchObject({
+          input: "card 4111111111111111 please",
+          output: '[{"role":"assistant"}]',
+        });
+      }
+      {
+        mock.clearAllMocks();
+        expect(
+          map([withContent], {
+            contentMode: "redacted",
+            redactions: ["\\d{16}"],
+          })[0]!.input,
+        ).toBe("card [redacted] please");
+      }
+      {
+        mock.clearAllMocks();
+        const big = span({
+          attributes: [
+            str("gen_ai.request.model", "m"),
+            str("gen_ai.input.messages", "x".repeat(40_000)),
+          ],
+        });
+        expect(map([big], { contentMode: "full" })[0]!.input).toHaveLength(32768);
+      }
+      {
+        mock.clearAllMocks();
+        const [row] = map(
+          [
+            span({
+              attributes: [
+                str("gen_ai.operation.name", "execute_tool"),
+                str("gen_ai.tool.name", "search"),
+                str("gen_ai.tool.call.arguments", '{"q":"a"}'),
+                str("gen_ai.tool.call.result", "found"),
+              ],
+            }),
+          ],
+          { contentMode: "full" },
+        );
+        expect(row).toMatchObject({ input: '{"q":"a"}', output: "found" });
+      }
     });
   });
 

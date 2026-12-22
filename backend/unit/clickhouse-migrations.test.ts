@@ -3,7 +3,7 @@
  * metadata + probe logic; a fake MigrationDb is enough to exercise both
  * branches without a live ClickHouse.
  */
-import { describe, it, expect } from "bun:test";
+import { describe, it, expect, mock } from "bun:test";
 import { readdirSync } from "node:fs";
 import { CLICKHOUSE_MIGRATIONS } from "clickhouse/migrations";
 import {
@@ -46,79 +46,81 @@ function fakeDb(...responses: unknown[][]): MigrationDb {
 }
 
 describe("ClickHouse table metadata", () => {
-  it("quotes identifiers and strings", () => {
-    expect(quoteIdentifier("a`b")).toBe("`a``b`");
-    expect(sqlString("a\\b'c")).toBe("'a\\\\b\\'c'");
-    expect(ttlExpression(2, "week")).toBe(
-      "toDateTime(receivedAt) + toIntervalWeek(2)",
-    );
-  });
+  it("quotes identifiers and strings, builds a MergeTree CREATE statement with TTL, partition and settings, and a NATS table and a materialized view", () => {
+    {
+      expect(quoteIdentifier("a`b")).toBe("`a``b`");
+      expect(sqlString("a\\b'c")).toBe("'a\\\\b\\'c'");
+      expect(ttlExpression(2, "week")).toBe(
+        "toDateTime(receivedAt) + toIntervalWeek(2)",
+      );
+    }
+    {
+      mock.clearAllMocks();
+      const table = chTable(
+        "events",
+        {
+          id: chString("id"),
+          receivedAt: chDateTime64("receivedAt"),
+          ratio: chFloat64("ratio"),
+          note: chString("note", { insert: false, default: "'x'" }),
+          upper: chString("upper", { materialized: "upper(note)" }),
+        },
+        {
+          engine: "MergeTree",
+          orderBy: ["id"],
+          partitionBy: "cityHash64(`id`) % 4",
+          indexes: ["INDEX id_bloom `id` TYPE bloom_filter GRANULARITY 1"],
+          ttl: true,
+          settings: "index_granularity = 8192",
+        },
+      );
 
-  it("builds a MergeTree CREATE statement with TTL, partition and settings", () => {
-    const table = chTable(
-      "events",
-      {
-        id: chString("id"),
-        receivedAt: chDateTime64("receivedAt"),
-        ratio: chFloat64("ratio"),
-        note: chString("note", { insert: false, default: "'x'" }),
-        upper: chString("upper", { materialized: "upper(note)" }),
-      },
-      {
-        engine: "MergeTree",
-        orderBy: ["id"],
-        partitionBy: "cityHash64(`id`) % 4",
-        indexes: ["INDEX id_bloom `id` TYPE bloom_filter GRANULARITY 1"],
-        ttl: true,
-        settings: "index_granularity = 8192",
-      },
-    );
+      expect(table.qualifiedName).toBe("`default`.`events`");
+      expect(table.selectList).toContain("`receivedAt`");
+      expect(table.payloadSelectList).not.toContain("`receivedAt`");
+      expect(table.insertColumnList).not.toContain("`note`");
+      // A materialized column is computed by the store: never written.
+      expect(table.payloadSelectList).not.toContain("`upper`");
+      expect(table.insertColumnList).not.toContain("`upper`");
+      expect(table.selectList).toContain("`upper`");
 
-    expect(table.qualifiedName).toBe("`default`.`events`");
-    expect(table.selectList).toContain("`receivedAt`");
-    expect(table.payloadSelectList).not.toContain("`receivedAt`");
-    expect(table.insertColumnList).not.toContain("`note`");
-    // A materialized column is computed by the store: never written.
-    expect(table.payloadSelectList).not.toContain("`upper`");
-    expect(table.insertColumnList).not.toContain("`upper`");
-    expect(table.selectList).toContain("`upper`");
+      const sql = table.createTableSql({ ttlExpression: "TTL_EXPR" });
+      expect(sql).toContain("ENGINE = MergeTree");
+      expect(sql).toContain("PARTITION BY cityHash64(`id`) % 4");
+      expect(sql).toContain("INDEX id_bloom `id` TYPE bloom_filter GRANULARITY 1");
+      expect(sql).toContain("TTL TTL_EXPR");
+      expect(sql).toContain("SETTINGS index_granularity = 8192");
+      expect(sql).toContain("`note` String DEFAULT 'x'");
+      expect(sql).toContain("`upper` String MATERIALIZED upper(note)");
 
-    const sql = table.createTableSql({ ttlExpression: "TTL_EXPR" });
-    expect(sql).toContain("ENGINE = MergeTree");
-    expect(sql).toContain("PARTITION BY cityHash64(`id`) % 4");
-    expect(sql).toContain("INDEX id_bloom `id` TYPE bloom_filter GRANULARITY 1");
-    expect(sql).toContain("TTL TTL_EXPR");
-    expect(sql).toContain("SETTINGS index_granularity = 8192");
-    expect(sql).toContain("`note` String DEFAULT 'x'");
-    expect(sql).toContain("`upper` String MATERIALIZED upper(note)");
+      expect(table.createTableSql()).not.toContain("TTL ");
+    }
+    {
+      mock.clearAllMocks();
+      const nats = chNatsTable(
+        "nats_events",
+        { id: chString("id") },
+        { consumer: "consumer", subject: "events.>" },
+      );
+      const natsSql = nats.createTableSql({
+        url: "nats://x",
+        user: "u",
+        password: "p",
+        stream: "s",
+      });
+      expect(natsSql).toContain("ENGINE = NATS");
+      expect(natsSql).toContain("nats_username = 'u'");
+      expect(natsSql).toContain("nats_subjects = 'events.>'");
 
-    expect(table.createTableSql()).not.toContain("TTL ");
-  });
-
-  it("builds a NATS table and a materialized view", () => {
-    const nats = chNatsTable(
-      "nats_events",
-      { id: chString("id") },
-      { consumer: "consumer", subject: "events.>" },
-    );
-    const natsSql = nats.createTableSql({
-      url: "nats://x",
-      user: "u",
-      password: "p",
-      stream: "s",
-    });
-    expect(natsSql).toContain("ENGINE = NATS");
-    expect(natsSql).toContain("nats_username = 'u'");
-    expect(natsSql).toContain("nats_subjects = 'events.>'");
-
-    const view = chMaterializedView(
-      "mv",
-      { qualifiedName: "`default`.`events`" },
-      " SELECT 1 ",
-    );
-    expect(view.dropSql).toBe("DROP TABLE IF EXISTS `default`.`mv`");
-    expect(view.createSql).toContain("TO `default`.`events` AS");
-    expect(view.createSql.endsWith("SELECT 1")).toBe(true);
+      const view = chMaterializedView(
+        "mv",
+        { qualifiedName: "`default`.`events`" },
+        " SELECT 1 ",
+      );
+      expect(view.dropSql).toBe("DROP TABLE IF EXISTS `default`.`mv`");
+      expect(view.createSql).toContain("TO `default`.`events` AS");
+      expect(view.createSql.endsWith("SELECT 1")).toBe(true);
+    }
   });
 });
 
@@ -202,61 +204,63 @@ describe("ClickHouse migrations", () => {
     expect(missing.filter((sql) => sql.startsWith("DROP"))).toHaveLength(4);
   });
 
-  it("recreates the events materialized view when its marker is stale", async () => {
-    const current = await eventsMvMigration.statements(
-      fakeDb([{ create_table_query: RECEIVED_AT_PARSE }]),
-    );
-    expect(current).toHaveLength(1);
-    const stale = await eventsMvMigration.statements(
-      fakeDb([{ create_table_query: "old view" }]),
-    );
-    expect(stale).toHaveLength(2);
-    const absent = await eventsMvMigration.statements(fakeDb([]));
-    expect(absent).toHaveLength(1);
-  });
-
-  it("drops the retired issue index", async () => {
-    const statements = await dropIssueEventsMigration.statements(fakeDb([]));
-    expect(statements).toHaveLength(2);
-    expect(
-      statements.every(
-        (sql) =>
-          sql.startsWith("DROP TABLE IF EXISTS") &&
-          sql.includes("benemetrics_issue_events"),
-      ),
-    ).toBe(true);
-  });
-
-  it("adds metrics tags and recreates the view when needed", async () => {
-    const have = await metricsTagsMigration.statements(
-      fakeDb([{ name: "tags" }], [{ create_table_query: "tags" }]),
-    );
-    expect(have).toHaveLength(1);
-    const missing = await metricsTagsMigration.statements(
-      fakeDb([], [{ create_table_query: "old" }]),
-    );
-    expect(missing.some((sql) => sql.includes("ADD COLUMN tags"))).toBe(true);
-    expect(missing.some((sql) => sql.startsWith("DROP"))).toBe(true);
-  });
-
-  it("seeds the events TTL only when no interval exists", async () => {
-    expect(
-      await eventsTtlMigration.statements(
-        fakeDb([{ create_table_query: "... toIntervalDay(1) ..." }]),
-      ),
-    ).toEqual([]);
-    const seeded = await eventsTtlMigration.statements(fakeDb([]));
-    expect(seeded).toHaveLength(2);
-    expect(seeded.every((sql) => sql.includes("MODIFY TTL"))).toBe(true);
-  });
-
-  it("creates the issue index with the events retention, if any", async () => {
-    const [withTtl] = await issueEventsMigration.statements(
-      fakeDb([{ create_table_query: "... TTL toIntervalWeek(2) ..." }]),
-    );
-    expect(withTtl).toContain(`TTL ${ttlExpression(2, "week")}`);
-    const [withoutTtl] = await issueEventsMigration.statements(fakeDb([]));
-    expect(withoutTtl).not.toContain("TTL ");
+  it("recreates the events materialized view when its marker is stale, drops the retired issue index, adds metrics tags, seeds the events TTL only when none exists, and creates the issue index with the events retention", async () => {
+    {
+      const current = await eventsMvMigration.statements(
+        fakeDb([{ create_table_query: RECEIVED_AT_PARSE }]),
+      );
+      expect(current).toHaveLength(1);
+      const stale = await eventsMvMigration.statements(
+        fakeDb([{ create_table_query: "old view" }]),
+      );
+      expect(stale).toHaveLength(2);
+      const absent = await eventsMvMigration.statements(fakeDb([]));
+      expect(absent).toHaveLength(1);
+    }
+    {
+      mock.clearAllMocks();
+      const statements = await dropIssueEventsMigration.statements(fakeDb([]));
+      expect(statements).toHaveLength(2);
+      expect(
+        statements.every(
+          (sql) =>
+            sql.startsWith("DROP TABLE IF EXISTS") &&
+            sql.includes("benemetrics_issue_events"),
+        ),
+      ).toBe(true);
+    }
+    {
+      mock.clearAllMocks();
+      const have = await metricsTagsMigration.statements(
+        fakeDb([{ name: "tags" }], [{ create_table_query: "tags" }]),
+      );
+      expect(have).toHaveLength(1);
+      const missing = await metricsTagsMigration.statements(
+        fakeDb([], [{ create_table_query: "old" }]),
+      );
+      expect(missing.some((sql) => sql.includes("ADD COLUMN tags"))).toBe(true);
+      expect(missing.some((sql) => sql.startsWith("DROP"))).toBe(true);
+    }
+    {
+      mock.clearAllMocks();
+      expect(
+        await eventsTtlMigration.statements(
+          fakeDb([{ create_table_query: "... toIntervalDay(1) ..." }]),
+        ),
+      ).toEqual([]);
+      const seeded = await eventsTtlMigration.statements(fakeDb([]));
+      expect(seeded).toHaveLength(2);
+      expect(seeded.every((sql) => sql.includes("MODIFY TTL"))).toBe(true);
+    }
+    {
+      mock.clearAllMocks();
+      const [withTtl] = await issueEventsMigration.statements(
+        fakeDb([{ create_table_query: "... TTL toIntervalWeek(2) ..." }]),
+      );
+      expect(withTtl).toContain(`TTL ${ttlExpression(2, "week")}`);
+      const [withoutTtl] = await issueEventsMigration.statements(fakeDb([]));
+      expect(withoutTtl).not.toContain("TTL ");
+    }
   });
 
   it("adds the release column and recreates the engine table only when missing", async () => {
@@ -279,49 +283,51 @@ describe("ClickHouse migrations", () => {
     );
   });
 
-  it("finishes a flag store copy that an earlier attempt left half done", async () => {
-    // The first attempt renamed both stores and created the new ones, then
-    // failed before copying: each old store is left as `<store>_v1`.
-    const statements = await flagTablesMigration.statements(
-      fakeDb(
-        ...[flagExposures, flagMetrics].map((store) => [
-          { name: store.name, sorting_key: "projectId, flagId, userId" },
-          { name: `${store.name}_v1`, sorting_key: "recordedAt" },
-        ]),
-      ),
-    );
-    for (const store of [flagExposures, flagMetrics]) {
-      const old = `${store.name}_v1`;
-      expect(statements.some((sql) => sql.startsWith("RENAME"))).toBe(false);
-      expect(
-        statements.some(
-          (sql) => sql.startsWith("INSERT INTO") && sql.includes(`\`${old}\``),
+  it("finishes a flag store copy that an earlier attempt left half done, and renames and copies an old flag store, creating only a missing one", async () => {
+    {
+      // The first attempt renamed both stores and created the new ones, then
+      // failed before copying: each old store is left as `<store>_v1`.
+      const statements = await flagTablesMigration.statements(
+        fakeDb(
+          ...[flagExposures, flagMetrics].map((store) => [
+            { name: store.name, sorting_key: "projectId, flagId, userId" },
+            { name: `${store.name}_v1`, sorting_key: "recordedAt" },
+          ]),
         ),
-      ).toBe(true);
-      expect(
-        statements.some(
-          (sql) =>
-            sql ===
-            `DROP TABLE ${store.qualifiedName.replace(store.name, old)}`,
-        ),
-      ).toBe(true);
+      );
+      for (const store of [flagExposures, flagMetrics]) {
+        const old = `${store.name}_v1`;
+        expect(statements.some((sql) => sql.startsWith("RENAME"))).toBe(false);
+        expect(
+          statements.some(
+            (sql) => sql.startsWith("INSERT INTO") && sql.includes(`\`${old}\``),
+          ),
+        ).toBe(true);
+        expect(
+          statements.some(
+            (sql) =>
+              sql ===
+              `DROP TABLE ${store.qualifiedName.replace(store.name, old)}`,
+          ),
+        ).toBe(true);
+      }
     }
-  });
-
-  it("renames and copies an old flag store, and only creates a missing one", async () => {
-    const statements = await flagTablesMigration.statements(
-      fakeDb(
-        [{ name: flagExposures.name, sorting_key: "recordedAt, userId" }],
-        [],
-      ),
-    );
-    const about = (store: { name: string }) =>
-      statements.filter((sql) => sql.includes(`${store.name}_v1`));
-    expect(about(flagExposures).map((sql) => sql.split(" ")[0])).toEqual([
-      "RENAME",
-      "INSERT",
-      "DROP",
-    ]);
-    expect(about(flagMetrics)).toEqual([]);
+    {
+      mock.clearAllMocks();
+      const statements = await flagTablesMigration.statements(
+        fakeDb(
+          [{ name: flagExposures.name, sorting_key: "recordedAt, userId" }],
+          [],
+        ),
+      );
+      const about = (store: { name: string }) =>
+        statements.filter((sql) => sql.includes(`${store.name}_v1`));
+      expect(about(flagExposures).map((sql) => sql.split(" ")[0])).toEqual([
+        "RENAME",
+        "INSERT",
+        "DROP",
+      ]);
+      expect(about(flagMetrics)).toEqual([]);
+    }
   });
 });

@@ -5,7 +5,7 @@
  * upload, assemble, the body and inflation caps, and upload-token auth. The
  * real CLI runs against it in e2e/80.
  */
-import { beforeEach, describe, it, expect, spyOn } from "bun:test";
+import { beforeEach, describe, it, expect, spyOn, mock } from "bun:test";
 import { strToU8, zipSync } from "fflate";
 import { appSdkDAO } from "db/dao/apps";
 import { sourceMapDAO } from "db/dao/source-maps";
@@ -167,43 +167,46 @@ async function upload(
 }
 
 describe("releases", () => {
-  it("acknowledges `releases new` and `releases finalize` without storing them", async () => {
-    const json = { "content-type": "application/json" };
-    const created = await cli("POST", "/releases/", {
-      headers: json,
-      body: JSON.stringify({ version: "1.0", projects: ["p"] }),
-    });
-    expect(await created.json()).toMatchObject({
-      version: "1.0",
-      dateCreated: expect.any(String),
-    });
-    const finalized = await cli("PUT", "/releases/1.0/", {
-      headers: json,
-      body: JSON.stringify({ dateReleased: new Date().toISOString() }),
-    });
-    expect(await finalized.json()).toMatchObject({ version: "1.0" });
-  });
-
-  it("rejects a release without a version (400)", async () => {
-    for (const body of ["not json", "null", "{}", '{"version":""}'])
-      expect((await cli("POST", "/releases/", { body })).status).toBe(400);
+  it("acknowledges `releases new` and `releases finalize` without storing them, rejects a release without a version (400), and advertises sha1, gzip and its own path, in the forwarded scheme", async () => {
+    {
+      const json = { "content-type": "application/json" };
+      const created = await cli("POST", "/releases/", {
+        headers: json,
+        body: JSON.stringify({ version: "1.0", projects: ["p"] }),
+      });
+      expect(await created.json()).toMatchObject({
+        version: "1.0",
+        dateCreated: expect.any(String),
+      });
+      const finalized = await cli("PUT", "/releases/1.0/", {
+        headers: json,
+        body: JSON.stringify({ dateReleased: new Date().toISOString() }),
+      });
+      expect(await finalized.json()).toMatchObject({ version: "1.0" });
+    }
+    {
+      mock.clearAllMocks();
+      for (const body of ["not json", "null", "{}", '{"version":""}'])
+        expect((await cli("POST", "/releases/", { body })).status).toBe(400);
+    }
+    {
+      mock.clearAllMocks();
+      expect(await (await cli("GET", "/chunk-upload/")).json()).toMatchObject({
+        url: `${BASE}/chunk-upload/`,
+        hashAlgorithm: "sha1",
+        compression: ["gzip"],
+      });
+      const proxied = await cli("GET", "/chunk-upload/", {
+        headers: { "X-Forwarded-Proto": "https" },
+      });
+      expect(((await proxied.json()) as { url: string }).url).toBe(
+        `${BASE.replace(/^http:/, "https:")}/chunk-upload/`,
+      );
+    }
   });
 });
 
 describe("chunk-upload options", () => {
-  it("advertises sha1, gzip and its own path, in the forwarded scheme", async () => {
-    expect(await (await cli("GET", "/chunk-upload/")).json()).toMatchObject({
-      url: `${BASE}/chunk-upload/`,
-      hashAlgorithm: "sha1",
-      compression: ["gzip"],
-    });
-    const proxied = await cli("GET", "/chunk-upload/", {
-      headers: { "X-Forwarded-Proto": "https" },
-    });
-    expect(((await proxied.json()) as { url: string }).url).toBe(
-      `${BASE.replace(/^http:/, "https:")}/chunk-upload/`,
-    );
-  });
 });
 
 describe("assemble", () => {
@@ -274,205 +277,214 @@ describe("assemble", () => {
     expect(created).toMatchObject([{ filename: "::x.map" }]);
   });
 
-  it("stores a plugin build by debug ID without a release", async () => {
-    // Shaped like the bundle @sentry/esbuild-plugin 11 sends (captured).
-    const debugId = crypto.randomUUID();
-    const zip = zipSync({
-      [`_/_/${debugId}-0.js.map`]: strToU8(JSON.stringify(MAP)),
-      [`_/_/${debugId}-0.js`]: strToU8("a()"),
-      "manifest.json": strToU8(
-        JSON.stringify({
-          files: {
-            [`_/_/${debugId}-0.js`]: {
-              url: `~/${debugId}-0.js`,
-              type: "minified_source",
-              headers: {
-                "debug-id": debugId,
-                Sourcemap: `${debugId}-0.js.map`,
+  it("stores a plugin build by debug ID without a release, and accepts uncompressed chunks", async () => {
+    {
+      // Shaped like the bundle @sentry/esbuild-plugin 11 sends (captured).
+      const debugId = crypto.randomUUID();
+      const zip = zipSync({
+        [`_/_/${debugId}-0.js.map`]: strToU8(JSON.stringify(MAP)),
+        [`_/_/${debugId}-0.js`]: strToU8("a()"),
+        "manifest.json": strToU8(
+          JSON.stringify({
+            files: {
+              [`_/_/${debugId}-0.js`]: {
+                url: `~/${debugId}-0.js`,
+                type: "minified_source",
+                headers: {
+                  "debug-id": debugId,
+                  Sourcemap: `${debugId}-0.js.map`,
+                },
+              },
+              [`_/_/${debugId}-0.js.map`]: {
+                url: `~/${debugId}-0.js.map`,
+                type: "source_map",
+                headers: { "debug-id": debugId.toUpperCase() },
               },
             },
-            [`_/_/${debugId}-0.js.map`]: {
-              url: `~/${debugId}-0.js.map`,
-              type: "source_map",
-              headers: { "debug-id": debugId.toUpperCase() },
-            },
-          },
-        }),
-      ),
-    }) as Uint8Array<ArrayBuffer>;
-    expect((await upload(zip)).state).toBe("ok");
-    expect(created).toMatchObject([{ debugId, release: null }]);
-  });
-
-  it("accepts uncompressed chunks", async () => {
-    const zip = bundle();
-    expect((await uploadChunks([zip], { gzip: false })).status).toBe(200);
-    expect(
-      (
-        await assemble({
-          checksum: sha1(zip),
-          chunks: [sha1(zip)],
-          version: "1",
-        })
-      ).state,
-    ).toBe("ok");
-  });
-
-  it("answers an error for a bundle it cannot store, storing nothing", async () => {
-    const zip = bundle();
-    expect((await uploadChunks([zip])).status).toBe(200);
-    for (const [result, detail] of [
-      [await upload(bundle()), "release is required"],
-      [
-        await assemble({
-          checksum: "0".repeat(40),
-          chunks: [sha1(zip)],
-          version: "1",
-        }),
-        "Bundle checksum mismatch",
-      ],
-      [
-        await upload(
-          bundle({ "~/good.js.map": MAP, "~/bad.js.map": { version: 2 } }),
-          { version: "1" },
+          }),
         ),
-        "Invalid source map",
-      ],
-      [
-        await upload(strToU8("not a zip") as Uint8Array<ArrayBuffer>, {
-          version: "1",
-        }),
-        "Unreadable bundle",
-      ],
-      [
-        await assemble({
-          checksum: "0".repeat(40),
-          chunks: Array.from({ length: 5 }, (_, i) => String(i).repeat(40)),
-          version: "1",
-        }),
-        "Bundles are limited to",
-      ],
-    ] as const) {
-      expect(result.state).toBe("error");
-      expect(result.detail).toContain(detail);
-    }
-    expect(created).toEqual([]);
-  });
-
-  it("refuses a bundle holding a file over 10 MiB once inflated, storing nothing", async () => {
-    created.length = 0;
-    const result = await upload(
-      zipSync({
-        "manifest.json": strToU8(JSON.stringify({ files: {} })),
-        "big.js": new Uint8Array(11 * 2 ** 20),
-      }) as Uint8Array<ArrayBuffer>,
-      { version: "1" },
-    );
-    expect(result.state).toBe("error");
-    expect(result.detail).toContain("too large");
-    expect(created).toEqual([]);
-  });
-
-  it("stores nothing for a null manifest or manifest entry", async () => {
-    for (const manifest of [null, { files: { "a.js.map": null } }]) {
-      const zip = zipSync({
-        "manifest.json": strToU8(JSON.stringify(manifest)),
       }) as Uint8Array<ArrayBuffer>;
-      expect((await upload(zip, { version: "1" })).state).toBe("ok");
+      expect((await upload(zip)).state).toBe("ok");
+      expect(created).toMatchObject([{ debugId, release: null }]);
     }
-    expect(created).toEqual([]);
+    {
+      mock.clearAllMocks();
+      const zip = bundle();
+      expect((await uploadChunks([zip], { gzip: false })).status).toBe(200);
+      expect(
+        (
+          await assemble({
+            checksum: sha1(zip),
+            chunks: [sha1(zip)],
+            version: "1",
+          })
+        ).state,
+      ).toBe("ok");
+    }
   });
 
-  it("rejects a malformed body (400)", async () => {
-    for (const body of [
-      "not json",
-      JSON.stringify({ chunks: "x" }),
-      // A chunk name that is not a SHA-1 would name another key.
-      JSON.stringify({ checksum: "x", chunks: ["../../x"] }),
-    ])
+  it("answers an error for a bundle it cannot store, refuses one holding a file over 10 MiB once inflated, and stores nothing for a null manifest or manifest entry", async () => {
+    {
+      const zip = bundle();
+      expect((await uploadChunks([zip])).status).toBe(200);
+      for (const [result, detail] of [
+        [await upload(bundle()), "release is required"],
+        [
+          await assemble({
+            checksum: "0".repeat(40),
+            chunks: [sha1(zip)],
+            version: "1",
+          }),
+          "Bundle checksum mismatch",
+        ],
+        [
+          await upload(
+            bundle({ "~/good.js.map": MAP, "~/bad.js.map": { version: 2 } }),
+            { version: "1" },
+          ),
+          "Invalid source map",
+        ],
+        [
+          await upload(strToU8("not a zip") as Uint8Array<ArrayBuffer>, {
+            version: "1",
+          }),
+          "Unreadable bundle",
+        ],
+        [
+          await assemble({
+            checksum: "0".repeat(40),
+            chunks: Array.from({ length: 5 }, (_, i) => String(i).repeat(40)),
+            version: "1",
+          }),
+          "Bundles are limited to",
+        ],
+      ] as const) {
+        expect(result.state).toBe("error");
+        expect(result.detail).toContain(detail);
+      }
+      expect(created).toEqual([]);
+    }
+    {
+      mock.clearAllMocks();
+      created.length = 0;
+      const result = await upload(
+        zipSync({
+          "manifest.json": strToU8(JSON.stringify({ files: {} })),
+          "big.js": new Uint8Array(11 * 2 ** 20),
+        }) as Uint8Array<ArrayBuffer>,
+        { version: "1" },
+      );
+      expect(result.state).toBe("error");
+      expect(result.detail).toContain("too large");
+      expect(created).toEqual([]);
+    }
+    {
+      mock.clearAllMocks();
+      for (const manifest of [null, { files: { "a.js.map": null } }]) {
+        const zip = zipSync({
+          "manifest.json": strToU8(JSON.stringify(manifest)),
+        }) as Uint8Array<ArrayBuffer>;
+        expect((await upload(zip, { version: "1" })).state).toBe("ok");
+      }
+      expect(created).toEqual([]);
+    }
+  });
+
+  it("rejects a malformed body, a chunk whose name is not its checksum, a body not multipart and a part not gzip (400), and caps a chunk on its inflated size, the request body and a gzipped assemble body (413)", async () => {
+    {
+      for (const body of [
+        "not json",
+        JSON.stringify({ chunks: "x" }),
+        // A chunk name that is not a SHA-1 would name another key.
+        JSON.stringify({ checksum: "x", chunks: ["../../x"] }),
+      ])
+        expect(
+          (
+            await cli("POST", "/artifactbundle/assemble/", {
+              headers: { "content-type": "application/json" },
+              body,
+            })
+          ).status,
+        ).toBe(400);
+    }
+    {
+      mock.clearAllMocks();
+      const corrupt = new FormData();
+      corrupt.append("file_gzip", new Blob(["not gzip"]), "0".repeat(40));
+      for (const response of [
+        await uploadChunks([strToU8("chunk") as Uint8Array<ArrayBuffer>], {
+          name: "0".repeat(40),
+        }),
+        await cli("POST", "/chunk-upload/", {
+          headers: { "content-type": "multipart/form-data; boundary=x" },
+          body: "garbage",
+        }),
+        await cli("POST", "/chunk-upload/"),
+        await cli("POST", "/chunk-upload/", { body: corrupt }),
+      ])
+        expect(response.status).toBe(400);
+      expect(objects.size).toBe(0);
+    }
+    {
+      mock.clearAllMocks();
+      // A few KB compressed, 9 MB once inflated.
+      expect((await uploadChunks([new Uint8Array(9 * 1024 * 1024)])).status).toBe(
+        413,
+      );
+      expect(
+        (
+          await cli("POST", "/chunk-upload/", {
+            headers: { "content-type": "application/octet-stream" },
+            body: new Uint8Array(33 * 1024 * 1024),
+          })
+        ).status,
+      ).toBe(413);
       expect(
         (
           await cli("POST", "/artifactbundle/assemble/", {
-            headers: { "content-type": "application/json" },
-            body,
+            headers: {
+              "content-type": "application/json",
+              "content-encoding": "gzip",
+            },
+            body: Bun.gzipSync(
+              JSON.stringify({
+                checksum: "x".repeat(2 * 1024 * 1024),
+                chunks: [],
+              }),
+            ),
           })
         ).status,
-      ).toBe(400);
+      ).toBe(413);
+    }
   });
 });
 
 describe("chunk upload", () => {
-  it("rejects a chunk whose name is not its checksum, a body not multipart, and a part not gzip (400)", async () => {
-    const corrupt = new FormData();
-    corrupt.append("file_gzip", new Blob(["not gzip"]), "0".repeat(40));
-    for (const response of [
-      await uploadChunks([strToU8("chunk") as Uint8Array<ArrayBuffer>], {
-        name: "0".repeat(40),
-      }),
-      await cli("POST", "/chunk-upload/", {
-        headers: { "content-type": "multipart/form-data; boundary=x" },
-        body: "garbage",
-      }),
-      await cli("POST", "/chunk-upload/"),
-      await cli("POST", "/chunk-upload/", { body: corrupt }),
-    ])
-      expect(response.status).toBe(400);
-    expect(objects.size).toBe(0);
-  });
-
-  it("caps a chunk on its inflated size, the request body, and a gzipped assemble body (413)", async () => {
-    // A few KB compressed, 9 MB once inflated.
-    expect((await uploadChunks([new Uint8Array(9 * 1024 * 1024)])).status).toBe(
-      413,
-    );
-    expect(
-      (
-        await cli("POST", "/chunk-upload/", {
-          headers: { "content-type": "application/octet-stream" },
-          body: new Uint8Array(33 * 1024 * 1024),
-        })
-      ).status,
-    ).toBe(413);
-    expect(
-      (
-        await cli("POST", "/artifactbundle/assemble/", {
-          headers: {
-            "content-type": "application/json",
-            "content-encoding": "gzip",
-          },
-          body: Bun.gzipSync(
-            JSON.stringify({
-              checksum: "x".repeat(2 * 1024 * 1024),
-              chunks: [],
-            }),
-          ),
-        })
-      ).status,
-    ).toBe(413);
-  });
 });
 
 describe("upload-token authentication", () => {
-  it("accepts the Bearer (any case) and X-Upload-Token headers, recording the use", async () => {
-    for (const headers of <Record<string, string>[]>[
-      { Authorization: `bearer ${token}` },
-      { Authorization: "", "X-Upload-Token": token },
-    ])
-      expect((await cli("GET", "/chunk-upload/", { headers })).status).toBe(
-        200,
-      );
-    expect(touchLastUsed).toHaveBeenCalledWith(appId);
-  });
-
-  it("rejects missing and unknown tokens (401)", async () => {
-    for (const headers of <Record<string, string>[]>[
-      { Authorization: "" },
-      { Authorization: "Bearer not-a-token" },
-      { Authorization: "", "X-Upload-Token": "not-a-token" },
-    ])
-      expect((await cli("GET", "/chunk-upload/", { headers })).status).toBe(
-        401,
-      );
-    expect(touchLastUsed).not.toHaveBeenCalled();
+  it("accepts the Bearer (any case) and X-Upload-Token headers, recording the use, and rejects missing and unknown tokens (401)", async () => {
+    {
+      for (const headers of <Record<string, string>[]>[
+        { Authorization: `bearer ${token}` },
+        { Authorization: "", "X-Upload-Token": token },
+      ])
+        expect((await cli("GET", "/chunk-upload/", { headers })).status).toBe(
+          200,
+        );
+      expect(touchLastUsed).toHaveBeenCalledWith(appId);
+    }
+    {
+      mock.clearAllMocks();
+      for (const headers of <Record<string, string>[]>[
+        { Authorization: "" },
+        { Authorization: "Bearer not-a-token" },
+        { Authorization: "", "X-Upload-Token": "not-a-token" },
+      ])
+        expect((await cli("GET", "/chunk-upload/", { headers })).status).toBe(
+          401,
+        );
+      expect(touchLastUsed).not.toHaveBeenCalled();
+    }
   });
 });

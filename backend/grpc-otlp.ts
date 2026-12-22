@@ -84,21 +84,23 @@ async function exportTraces(
       ) as Record<string, string>,
     }),
   });
-  const { maxOtlpBytes } = ingestLimits();
+  const { maxOtlpBytes, maxOtlpSpans } = ingestLimits();
   const body = await readBody(stream, maxOtlpBytes);
   const message = messageOf(body, headers["grpc-encoding"], maxOtlpBytes);
   const request = (() => {
     try {
-      return decodeTraceRequest(message);
-    } catch {
-      throw new GrpcError(3, "Invalid OTLP traces payload");
+      return decodeTraceRequest(message, maxOtlpSpans);
+    } catch (error) {
+      throw error instanceof RangeError && error.message === "Too many spans"
+        ? new GrpcError(8, `OTLP request carries more than ${maxOtlpSpans} spans`)
+        : new GrpcError(3, "Invalid OTLP traces payload");
     }
   })();
   await ingestOtlpTraces(app, request);
 }
 
 export function startGrpcServer(port: number) {
-  const server = http2.createServer();
+  const server = http2.createServer({ settings: { maxConcurrentStreams: 32 } });
   server.on("sessionError", () => {});
   server.on("error", (error) =>
     console.error(`[Server] OTLP gRPC listener failed: ${error.message}`),
@@ -110,6 +112,7 @@ export function startGrpcServer(port: number) {
       headers: http2.IncomingHttpHeaders,
     ) => {
       stream.on("error", () => {});
+      stream.setTimeout(30_000, () => stream.close(http2.constants.NGHTTP2_CANCEL));
       if (
         headers[":path"] !==
           "/opentelemetry.proto.collector.trace.v1.TraceService/Export" ||

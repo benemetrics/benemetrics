@@ -510,6 +510,22 @@ describe("OTLP traces with fields that are not lists", () => {
   });
 });
 
+describe("OTLP traces nested deeper than the converters can read", () => {
+  it("answers 400, not 500, for every platform", async () => {
+    const depth = 80_000;
+    const body =
+      '{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"a","spanId":"b","attributes":[{"key":"k","value":' +
+      '{"arrayValue":{"values":['.repeat(depth) +
+      "{}" +
+      "]}}".repeat(depth) +
+      "}]}]}]}]}";
+    for (const platform of ["service", "ai"] as const) {
+      sdkApp(platform);
+      expect((await ingest("otlp/v1/traces", body)).status).toBe(400);
+    }
+  });
+});
+
 describe("OTLP traces to an ai app", () => {
   const traceId = "0af7651916cd43dd8448eb211c80319c";
   const body = JSON.stringify({
@@ -777,6 +793,14 @@ describe("OTLP traces over protobuf", () => {
       delete process.env.INGEST_MAX_OTLP_BYTES;
       expect(pushed).not.toHaveBeenCalled();
     }
+    {
+      const { pushed } = sdkApp();
+      process.env.INGEST_MAX_OTLP_SPANS = "1";
+      const emptySpans = len(1, len(2, Buffer.concat([len(2, Buffer.alloc(0)), len(2, Buffer.alloc(0))])));
+      expect((await post(emptySpans)).status).toBe(413);
+      delete process.env.INGEST_MAX_OTLP_SPANS;
+      expect(pushed).not.toHaveBeenCalled();
+    }
   });
 });
 
@@ -949,6 +973,25 @@ describe("replay offload", () => {
         keyOf("r3", storedId, 1),
       ]);
     }
+  });
+
+  it("drops an ai app's replay items too, keeping the rest", async () => {
+    const { pushed } = sdkApp("ai");
+    const store = spyOn(objectStoreModule, "objectStore");
+    await ingest(
+      "envelope/",
+      envelope({ event_id: crypto.randomUUID() }, [
+        ["event", { message: "kept" }],
+        ["replay_event", { replay_id: "r" }],
+        ["replay_recording", recording()],
+      ]),
+    );
+    expect(
+      JSON.parse(stored(pushed)[0]!.envelopeItems).map(
+        (item: { header: { type: string } }) => item.header.type,
+      ),
+    ).toEqual(["event"]);
+    expect(store).not.toHaveBeenCalled();
   });
 
   it("keeps a recording inline when the object store write fails, and drops a service app's replay items keeping the rest", async () => {

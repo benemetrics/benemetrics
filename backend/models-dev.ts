@@ -141,7 +141,10 @@ export const modelsDev = () => {
     providerOfHost: (host: string) => loaded?.hosts.get(host) ?? host,
     prices: () => {
       const prices = loaded?.prices;
+      const found = new Map<string, ModelPrice | undefined>();
       return (provider: string, model: string) => {
+        const memo = `${provider}\0${model}`;
+        if (found.has(memo)) return found.get(memo);
         const name = provider.toLowerCase();
         const models = prices?.get(
             ({
@@ -154,13 +157,15 @@ export const modelsDev = () => {
               "ibm.watsonx.ai": "watsonx",
             } as Record<string, string>)[name] ?? name,
           ) ?? [];
-        return models
+        const price = models
           .filter(
             ([known]) =>
               model === known ||
               (model.startsWith(`${known}-`) && /^(\d|latest$)/.test(model.slice(known.length + 1))),
           )
           .sort(([a], [b]) => b.length - a.length)[0]?.[1];
+        found.set(memo, price);
+        return price;
       };
     },
   };

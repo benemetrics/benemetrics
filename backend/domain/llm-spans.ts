@@ -31,9 +31,11 @@ const text = (value: unknown) =>
 const first = (attributes: Attributes, ...names: string[]) =>
   names.map((name) => attributes[name]).find((value) => value !== undefined);
 
+const short = (value: unknown) => text(value).slice(0, 200);
+
 const count = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) && value >= 0
-    ? Math.floor(value)
+    ? Math.min(Math.floor(value), 1e12)
     : 0;
 
 const isContent = (key: string) =>
@@ -86,6 +88,7 @@ export function llmMetricSamples(
           : [
               {
                 ...context,
+                receivedAt: call.startedAt,
                 eventId: call.spanId,
                 metric: metric as string,
                 value: value as number,
@@ -105,13 +108,16 @@ export function mapLlmCalls(
     model: string,
   ) => ModelPrice | undefined,
 ): LlmCall[] {
-  const redactions = config.redactions.flatMap((pattern) => {
-    try {
-      return [new RRegex(pattern)];
-    } catch {
-      return [];
-    }
-  });
+  const redactions =
+    config.contentMode === "redacted"
+      ? config.redactions.flatMap((pattern) => {
+          try {
+            return [new RRegex(pattern)];
+          } catch {
+            return [];
+          }
+        })
+      : [];
   try {
     const rows: LlmCall[] = [];
     for (const resourceSpans of request.resourceSpans ?? []) {
@@ -139,8 +145,12 @@ export function mapLlmCalls(
               "feature_flag.result.variant",
               "feature_flag.variant",
             );
-            if (typeof key === "string" && variant !== undefined)
-              flags[key] = text(variant);
+            if (
+              typeof key === "string" &&
+              variant !== undefined &&
+              (key in flags || Object.keys(flags).length < 20)
+            )
+              flags[key.slice(0, 200)] = short(variant);
           }
         return flags;
       };
@@ -162,7 +172,7 @@ export function mapLlmCalls(
                 : null;
         if (!kind) continue;
 
-        const model = text(
+        const model = short(
           first(attributes, "gen_ai.response.model", "gen_ai.request.model"),
         );
         const input = first(
@@ -175,7 +185,7 @@ export function mapLlmCalls(
           "gen_ai.usage.output_tokens",
           "gen_ai.usage.completion_tokens",
         );
-        const provider = text(
+        const provider = short(
           first(attributes, "gen_ai.provider.name", "gen_ai.system"),
         );
         const price = priceOf(provider, model);
@@ -185,7 +195,7 @@ export function mapLlmCalls(
         const billedCached = Math.min(cachedTokens, count(input));
         const content = (value: unknown) => {
           if (config.contentMode === "off") return "";
-          let out = text(value);
+          let out = text(value).slice(0, 32768);
           if (config.contentMode === "redacted")
             for (const redaction of redactions)
               out = redaction.replaceAll(out, "[redacted]");
@@ -202,8 +212,8 @@ export function mapLlmCalls(
           kind,
           name:
             kind === "tool"
-              ? text(attributes["gen_ai.tool.name"] ?? span.name)
-              : (span.name ?? ""),
+              ? short(attributes["gen_ai.tool.name"] ?? span.name)
+              : (span.name ?? "").slice(0, 200),
           model,
           provider,
           inputTokens: count(input),
@@ -223,23 +233,23 @@ export function mapLlmCalls(
           latencyMs: Math.round((ended - started) * 1000),
           status:
             ["unknown", "ok", "error"][span.status?.code ?? 0] ?? "unknown",
-          errorType: text(
+          errorType: short(
             attributes["error.type"] ??
               (failed ? content(span.status?.message) : ""),
           ),
-          userId: text(first(attributes, "user.id", "enduser.id")),
-          sessionId: text(
+          userId: short(first(attributes, "user.id", "enduser.id")),
+          sessionId: short(
             first(attributes, "gen_ai.conversation.id", "session.id"),
           ),
-          release: text(resource["service.version"]),
-          environment: text(
+          release: short(resource["service.version"]),
+          environment: short(
             first(
               resource,
               "deployment.environment.name",
               "deployment.environment",
             ),
           ),
-          feature: text(
+          feature: short(
             first(
               attributes,
               "benemetrics.feature",
@@ -247,8 +257,8 @@ export function mapLlmCalls(
               "gen_ai.agent.name",
             ),
           ),
-          source: text(first(attributes, "benemetrics.source") ?? resource["service.name"]),
-          finishReason: text(
+          source: short(first(attributes, "benemetrics.source") ?? resource["service.name"]),
+          finishReason: short(
             [attributes["gen_ai.response.finish_reasons"]].flat()[0],
           ),
           flags: flagsOf(span),
@@ -262,7 +272,11 @@ export function mapLlmCalls(
               ? attributes["gen_ai.tool.call.result"]
               : attributes["gen_ai.output.messages"],
           ),
-          startedAt: new Date(started * 1000).toISOString(),
+          startedAt: new Date(
+            Number.isFinite(new Date(started * 1000).getTime())
+              ? started * 1000
+              : Date.now(),
+          ).toISOString(),
         });
       }
     }
@@ -286,7 +300,7 @@ export function failureEvents(
         const raised = span.events?.find((event) => event.name === "exception");
         if (span.status?.code !== 2 && !raised) return [];
         const attributes = attributesOf(span.attributes);
-        const name = span.name || "unknown";
+        const name = (span.name || "unknown").slice(0, 200);
         const type =
           text(
             attributes["error.type"] ??

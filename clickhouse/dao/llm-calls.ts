@@ -99,7 +99,7 @@ export const llmCallsDAO = {
           ? undefined
           : raw(`${column} = {${column}:String}`, { [column]: value }),
       ),
-      options.sort === "cost" ? raw(`costUsd IS NOT NULL`) : undefined,
+      options.sort === "cost" ? raw(`kind = 'generation' AND costUsd IS NOT NULL`) : undefined,
       options.cursor && descKeyset("startedAt", "spanId", options.cursor),
     ];
     const scorePredicates = [

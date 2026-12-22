@@ -249,7 +249,7 @@ export async function sdkItems(
   app: { projectId: string; id: string; platform: string },
   parsed: ParsedEnvelope,
 ): Promise<ParsedEnvelope> {
-  if (app.platform === "service")
+  if (app.platform === "service" || app.platform === "ai")
     return {
       header: parsed.header,
       items: parsed.items.filter(

@@ -127,7 +127,7 @@ function span(buf: Uint8Array): OtlpSpan {
   return out;
 }
 
-function scopeSpans(buf: Uint8Array) {
+function scopeSpans(buf: Uint8Array, budget: { left: number }) {
   const out: NonNullable<
     NonNullable<
       OtlpExportTraceServiceRequest["resourceSpans"]
@@ -140,14 +140,19 @@ function scopeSpans(buf: Uint8Array) {
         if (n === 1) out.scope.name = text(item);
         else if (n === 2) out.scope.version = text(item);
       }
-    } else if (field === 2) out.spans!.push(span(bin(value)));
+    } else if (field === 2) {
+      if (--budget.left < 0) throw new RangeError("Too many spans");
+      out.spans!.push(span(bin(value)));
+    }
   }
   return out;
 }
 
 export function decodeTraceRequest(
   buf: Uint8Array,
+  maxSpans = Infinity,
 ): OtlpExportTraceServiceRequest {
+  const budget = { left: maxSpans };
   const resourceSpans: NonNullable<
     OtlpExportTraceServiceRequest["resourceSpans"]
   > = [];
@@ -156,7 +161,7 @@ export function decodeTraceRequest(
     const entry: (typeof resourceSpans)[number] = { scopeSpans: [] };
     for (const [n, item] of fields(bin(value))) {
       if (n === 1) entry.resource = { attributes: attributes(bin(item)) };
-      else if (n === 2) entry.scopeSpans!.push(scopeSpans(bin(item)));
+      else if (n === 2) entry.scopeSpans!.push(scopeSpans(bin(item), budget));
     }
     resourceSpans.push(entry);
   }

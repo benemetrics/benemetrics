@@ -49,6 +49,15 @@ const request = len(
 );
 
 describe("decodeTraceRequest", () => {
+  it("stops at the span count it is given, before building the rest", () => {
+    const emptySpans = len(
+      1,
+      len(2, Buffer.concat(Array.from({ length: 4 }, () => len(2, Buffer.alloc(0))))),
+    );
+    expect(decodeTraceRequest(emptySpans, 4).resourceSpans![0]!.scopeSpans![0]!.spans).toHaveLength(4);
+    expect(() => decodeTraceRequest(emptySpans, 3)).toThrow(RangeError);
+  });
+
   it("decodes a trace request into the OTLP/JSON shape", () => {
     expect(decodeTraceRequest(request)).toEqual({
       resourceSpans: [

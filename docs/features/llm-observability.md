@@ -13,10 +13,21 @@ protobuf, or OTLP over gRPC on `OTLP_GRPC_PORT` (4317). The key goes in
 `x-glitchlog-key`. While the app has no calls, the **Performance** tab prints the
 exporter environment variables for each of the three transports.
 
+A request carries at most `INGEST_MAX_OTLP_SPANS` spans (413 over, and the
+protobuf decoder stops counting there, so a body of empty spans cannot be made
+to allocate more); one nested too deeply to read is a 400. The gRPC listener
+serves 32 streams at a time per connection and cancels one that stalls for 30
+seconds. A span with no trace or span id is skipped, and one with no start time
+is placed at the time it arrives.
+
 Spans are recognised by the OpenTelemetry GenAI conventions (`gen_ai.*`),
 which are still in Development stability. Both the current and the older
 attribute names are read (`gen_ai.provider.name` / `gen_ai.system`,
 `gen_ai.usage.input_tokens` / `prompt_tokens`, and so on).
+
+Text fields other than the prompt are cut to 200 characters, a call keeps at
+most 20 flags, and a token count above a trillion is stored as a trillion, so one
+exporter cannot make the rows or the rollup grow without bound.
 
 | Row field      | Source                                                                          |
 | -------------- | ------------------------------------------------------------------------------- |

@@ -3,6 +3,7 @@ import type { AiConfig } from "shared/apps";
 import type { OtlpKeyValue, OtlpSpan } from "../protocol/otlp";
 import {
   failureEvents,
+  llmMetricSamples,
   mapLlmCalls,
   withoutLlmContent,
 } from "../domain/llm-spans";
@@ -324,6 +325,38 @@ describe("mapLlmCalls", () => {
     expect(backwards!.latencyMs).toBe(0);
   });
 
+  it("bounds what a hostile exporter controls: identity fields, flag count, token counts and an unrepresentable time", () => {
+    const long = "x".repeat(5000);
+    const flagEvents = Array.from({ length: 50 }, (_, i) => ({
+      name: "feature_flag.evaluation",
+      attributes: [str("feature_flag.key", `f${i}`), str("feature_flag.result.variant", "on")],
+    }));
+    const [call] = map(
+      [
+        span({
+          startTimeUnixNano: "99999999999999999999999",
+          events: flagEvents,
+          attributes: [
+            str("gen_ai.operation.name", "chat"),
+            str("gen_ai.provider.name", long),
+            str("gen_ai.request.model", long),
+            str("error.type", long),
+            str("user.id", long),
+            str("benemetrics.feature", long),
+            { key: "gen_ai.usage.input_tokens", value: { intValue: "99999999999999999999" } },
+          ],
+        }),
+      ],
+      {},
+      [str("service.version", long), str("deployment.environment", long), str("service.name", long)],
+    );
+    for (const field of ["model", "provider", "errorType", "userId", "feature", "release", "environment", "source"] as const)
+      expect(call![field].length).toBeLessThanOrEqual(200);
+    expect(Object.keys(call!.flags)).toHaveLength(20);
+    expect(call!.inputTokens).toBe(1e12);
+    expect(Date.parse(call!.startedAt)).toBeGreaterThan(Date.now() - 60_000);
+  });
+
   it("skips a span that has no trace or span id, which no call could be addressed by", () => {
     expect(map([span({ spanId: undefined }), span({ traceId: undefined }), span()])).toHaveLength(1);
   });
@@ -473,6 +506,15 @@ describe("mapLlmCalls", () => {
           .flags,
       ).toEqual({});
     });
+  });
+});
+
+describe("llmMetricSamples", () => {
+  it("stamps each sample with the start of its call, so a retried export keeps one sample", () => {
+    const [call] = map([span()]);
+    const samples = llmMetricSamples([call!], { projectId: "p", appId: "a", receivedAt: "2030-01-01T00:00:00.000Z" });
+    expect(samples.length).toBeGreaterThan(0);
+    for (const sample of samples) expect(sample.receivedAt).toBe(call!.startedAt);
   });
 });
 

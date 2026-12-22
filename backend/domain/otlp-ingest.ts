@@ -25,6 +25,15 @@ export async function ingestOtlpTraces(
 ) {
   const list = <T>(value: T[] | undefined) =>
     (Array.isArray(value) ? value : []).filter(Boolean);
+  const maxSpans = ingestLimits().maxOtlpSpans;
+  if (
+    list(request.resourceSpans)
+      .flatMap((resource) => list(resource.scopeSpans))
+      .reduce((total, scope) => total + list(scope.spans).length, 0) > maxSpans
+  )
+    throw status(413, {
+      error: `OTLP request carries more than ${maxSpans} spans`,
+    });
   const resourceSpans = list(request.resourceSpans).map((resource) => ({
     ...resource,
     resource: {
@@ -43,29 +52,29 @@ export async function ingestOtlpTraces(
       })),
     })),
   }));
-  const maxSpans = ingestLimits().maxOtlpSpans;
-  const spans = resourceSpans
-    .flatMap((resource) => resource.scopeSpans)
-    .flatMap((scope) => scope.spans);
-  if (spans.length > maxSpans)
-    throw status(413, {
-      error: `OTLP request carries more than ${maxSpans} spans`,
-    });
 
   const receivedAt = new Date().toISOString();
-  const envelopes = convertOtlpToEnvelopes(
-    app.platform === "ai"
-      ? withoutLlmContent({ resourceSpans }, app.aiConfig?.contentMode ?? "off")
-      : { resourceSpans },
-  );
-  const calls =
-    app.platform === "ai"
-      ? mapLlmCalls(
-          { resourceSpans },
-          app.aiConfig ?? { contentMode: "off", redactions: [] },
-          catalog.prices(),
-        )
-      : [];
+  let envelopes: ReturnType<typeof convertOtlpToEnvelopes>;
+  let calls: ReturnType<typeof mapLlmCalls> = [];
+  let failures: ReturnType<typeof failureEvents>;
+  try {
+    envelopes = convertOtlpToEnvelopes(
+      app.platform === "ai"
+        ? withoutLlmContent({ resourceSpans }, app.aiConfig?.contentMode ?? "off")
+        : { resourceSpans },
+    );
+    if (app.platform === "ai")
+      calls = mapLlmCalls(
+        { resourceSpans },
+        app.aiConfig ?? { contentMode: "off", redactions: [] },
+        catalog.prices(),
+      );
+    failures = failureEvents({ resourceSpans });
+  } catch (error) {
+    if (error instanceof RangeError)
+      throw status(400, { error: "OTLP payload is nested too deeply" });
+    throw error;
+  }
   const context = { projectId: app.projectId, appId: app.id, receivedAt };
   await Promise.all([
     ...(calls.length
@@ -77,7 +86,7 @@ export async function ingestOtlpTraces(
           metrics.push(TOPICS.METRICS, llmMetricSamples(calls, context)),
         ]
       : []),
-    ...failureEvents({ resourceSpans }).map(
+    ...failures.map(
       (event) =>
         ingest(
           app,

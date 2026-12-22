@@ -148,9 +148,14 @@ export const ingestionRoutes = new Elysia()
                 : request.body) ?? null,
               limit,
             ),
+            ingestLimits().maxOtlpSpans,
           ),
         ).catch((error) => {
           if (error instanceof ElysiaCustomStatusResponse) throw error;
+          if (error instanceof RangeError && error.message === "Too many spans")
+            throw status(413, {
+              error: `OTLP request carries more than ${ingestLimits().maxOtlpSpans} spans`,
+            });
           return null;
         });
         if (!decoded)

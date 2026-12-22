@@ -10,6 +10,7 @@ const { AiConnection } = await import("@/components/ai-connection");
 afterEach(cleanup);
 
 const appId = "0190f5a0-0000-7000-8000-00000000000a";
+const app = { id: appId, platform: "frontend" as const, aiConfig: null };
 const mockFetch = (handler: (path: string, init?: RequestInit) => Response) =>
   spyOn(globalThis as { fetch: (url: RequestInfo | URL, init?: RequestInit) => Promise<Response> }, "fetch")
     .mockImplementation(async (url, init) => handler(String(url).split("?")[0]!, init));
@@ -25,7 +26,7 @@ it("loads the app's values, validates the rate, and saves both values together",
     }
     return Response.json({ dailyLimit: 5, autoMinRate: 1.5, ...source });
   });
-  render(<AppAiSettings appId={appId} canWrite />);
+  render(<AppAiSettings app={app} canWrite onSaved={() => {}} />);
   const limit = await screen.findByLabelText<HTMLInputElement>("Suggestions per UTC day");
   const rate = screen.getByLabelText<HTMLInputElement>("Minimum events per minute");
   expect(limit.value).toBe("5");
@@ -49,7 +50,7 @@ it("loads the app's values, validates the rate, and saves both values together",
   fetch.mockRestore();
 });
 
-it("the AI tab has the send-source switch, checked by default, and saves it; the repository is not here", async () => {
+it("the AI card has the send-source switch, checked by default, and saves it; the repository is not here", async () => {
   const writes: unknown[] = [];
   const fetch = mockFetch((path, init) => {
     if (path === "/api/ai") return Response.json({ model: "model" });
@@ -60,7 +61,7 @@ it("the AI tab has the send-source switch, checked by default, and saves it; the
     }
     return Response.json({ dailyLimit: 5, autoMinRate: null, ...source });
   });
-  render(<AppAiSettings appId={appId} canWrite />);
+  render(<AppAiSettings app={app} canWrite onSaved={() => {}} />);
   const send = await screen.findByLabelText<HTMLInputElement>("Send source code to the AI");
   expect(send.checked).toBe(true);
   expect(screen.queryByLabelText("Repository URL")).toBeNull();
@@ -75,10 +76,55 @@ it("says AI is off until a connection is saved, and disables the inputs for a re
   const fetch = mockFetch((path) =>
     Response.json(path === "/api/ai" ? { model: null } : { dailyLimit: null, autoMinRate: null, ...source }),
   );
-  render(<AppAiSettings appId={appId} canWrite={false} />);
+  render(<AppAiSettings app={app} canWrite={false} onSaved={() => {}} />);
   expect(await screen.findByText(/AI is not configured/)).toBeTruthy();
   expect((await screen.findByLabelText("Suggestions per UTC day")).closest("fieldset")?.disabled).toBe(true);
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  fetch.mockRestore();
+});
+
+it("saves the suggestions and, for an ai app, the prompt content with one Save", async () => {
+  const writes: { path: string; body: unknown }[] = [];
+  const saved: unknown[] = [];
+  const fetch = mockFetch((path, init) => {
+    if (path === "/api/ai") return Response.json({ model: "model" });
+    if (init?.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      writes.push({ path, body });
+      return Response.json(path.endsWith("/ai-config") ? { aiConfig: body } : body);
+    }
+    return Response.json({ dailyLimit: 5, autoMinRate: null, ...source });
+  });
+  render(
+    <AppAiSettings
+      app={{ ...app, platform: "ai" as const, aiConfig: { contentMode: "off", redactions: [] } }}
+      canWrite
+      onSaved={(patch) => saved.push(patch)}
+    />,
+  );
+  fireEvent.click(await screen.findByLabelText(/Redacted/));
+  fireEvent.change(screen.getByLabelText(/Patterns to redact/), { target: { value: "sk-.*\n\n" } });
+  expect(screen.getAllByRole("button")).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Save LLM settings" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes).toContainEqual({ path: `/api/apps/${appId}/ai-settings`, body: { dailyLimit: 5, autoMinRate: null, ...source } });
+  expect(writes).toContainEqual({ path: `/api/apps/${appId}/ai-config`, body: { contentMode: "redacted", redactions: ["sk-.*"] } });
+  await waitFor(() => expect(saved).toEqual([{ aiConfig: { contentMode: "redacted", redactions: ["sk-.*"] } }]));
+  fetch.mockRestore();
+});
+
+it("does not save the prompt content of an invalid suggestions form", async () => {
+  const writes: string[] = [];
+  const fetch = mockFetch((path, init) => {
+    if (path === "/api/ai") return Response.json({ model: "model" });
+    if (init?.method === "PUT") writes.push(path);
+    return Response.json({ dailyLimit: null, autoMinRate: 2, ...source });
+  });
+  render(<AppAiSettings app={{ ...app, platform: "ai" as const, aiConfig: null }} canWrite onSaved={() => {}} />);
+  await screen.findByLabelText("Suggestions per UTC day");
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(writes).toEqual([]);
   fetch.mockRestore();
 });
 

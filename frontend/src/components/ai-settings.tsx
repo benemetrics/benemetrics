@@ -1,51 +1,45 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { validAiSettings, type AiSettings } from "shared/ai";
+import { LlmSettings } from "@/components/llm-settings";
 import { Btn, Skeleton } from "@/components/ui-kit";
+import type { AppDetail } from "@/hooks/use-apps";
 import { useAiModel } from "@/hooks/use-ai";
 import { useResource } from "@/hooks/use-resource";
 import { abortable, call, client } from "@/lib/client";
 
-export function AppAiSettings({ appId, canWrite, children }: { appId: string; canWrite: boolean; children?: ReactNode }) {
-  const model = useAiModel();
+type AiApp = Pick<AppDetail, "id" | "platform" | "aiConfig">;
+
+export function AppAiSettings({ app, canWrite, onSaved }: { app: AiApp; canWrite: boolean; onSaved: (patch: Partial<AppDetail>) => void }) {
+  const settings = useResource(
+    (signal) => call(client.api.apps({ appId: app.id })["ai-settings"].get(abortable(signal))),
+    [app.id],
+  );
   return (
     <section className="panel max-w-xl space-y-6 p-4 sm:p-5">
       <h2 className="font-semibold">AI</h2>
-      <div className="space-y-3">
-        <h3 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Suggestions</h3>
-        {model.data?.model === null && (
-          <p className="text-sm text-muted-foreground">
-            AI is not configured. An admin can connect a model in Settings → Integrations.
-          </p>
-        )}
-        <Settings appId={appId} canWrite={canWrite} />
-      </div>
-      {children}
+      {settings.error || settings.notFound ? (
+        <div className="space-y-2">
+          <p role="alert" className="text-sm text-destructive">Could not load AI settings.</p>
+          <Btn onClick={settings.reload}>Retry AI settings</Btn>
+        </div>
+      ) : settings.loading || !settings.data ? (
+        <Skeleton className="h-24 w-full" />
+      ) : (
+        <SettingsForm app={app} settings={settings.data} canWrite={canWrite} onSaved={onSaved} />
+      )}
     </section>
   );
 }
 
-function Settings({ appId, canWrite }: { appId: string; canWrite: boolean }) {
-  const settings = useResource(
-    (signal) => call(client.api.apps({ appId })["ai-settings"].get(abortable(signal))),
-    [appId],
-  );
-  if (settings.error || settings.notFound) {
-    return (
-      <div className="space-y-2">
-        <p role="alert" className="text-sm text-destructive">Could not load AI settings.</p>
-        <Btn onClick={settings.reload}>Retry AI settings</Btn>
-      </div>
-    );
-  }
-  if (settings.loading || !settings.data) return <Skeleton className="h-24 w-full" />;
-  return <SettingsForm appId={appId} settings={settings.data} canWrite={canWrite} />;
-}
-
-function SettingsForm({ appId, settings, canWrite }: { appId: string; settings: AiSettings; canWrite: boolean }) {
+function SettingsForm({ app, settings, canWrite, onSaved }: { app: AiApp; settings: AiSettings; canWrite: boolean; onSaved: (patch: Partial<AppDetail>) => void }) {
+  const model = useAiModel();
   const [limit, setLimit] = useState(String(settings.dailyLimit ?? ""));
   const [rate, setRate] = useState(String(settings.autoMinRate ?? ""));
   const [sendSource, setSendSource] = useState(settings.sendSource);
+  const saved = app.aiConfig ?? { contentMode: "off", redactions: [] };
+  const [mode, setMode] = useState(saved.contentMode);
+  const [redactions, setRedactions] = useState(saved.redactions.join("\n"));
   const [saving, setSaving] = useState(false);
 
   async function save(event: FormEvent) {
@@ -61,21 +55,38 @@ function SettingsForm({ appId, settings, canWrite }: { appId: string; settings: 
     }
     setSaving(true);
     try {
-      const updated = await call(client.api.apps({ appId })["ai-settings"].put(body));
+      const [updated, config] = await Promise.all([
+        call(client.api.apps({ appId: app.id })["ai-settings"].put(body)),
+        app.platform === "ai"
+          ? call(
+              client.api.apps({ appId: app.id })["ai-config"].put({
+                contentMode: mode,
+                redactions: redactions.split("\n").filter((line) => line.trim() !== ""),
+              }),
+            )
+          : undefined,
+      ]);
       setLimit(String(updated.dailyLimit ?? ""));
       setRate(String(updated.autoMinRate ?? ""));
       setSendSource(updated.sendSource);
+      if (config) onSaved(config);
       toast.success("AI settings saved");
-    } catch {
-      toast.error("Could not save AI settings");
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : "Could not save AI settings");
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <form onSubmit={save} className="space-y-3">
+    <form onSubmit={save} className="space-y-6">
       <fieldset disabled={!canWrite || saving} className="space-y-3">
+        <h3 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Suggestions</h3>
+        {model.data?.model === null && (
+          <p className="text-sm text-muted-foreground">
+            AI is not configured. An admin can connect a model in Settings → Integrations.
+          </p>
+        )}
         <label className="block space-y-1 text-sm">
           <span>Suggestions per UTC day</span>
           <input type="number" min="1" value={limit} onChange={(event) => setLimit(event.target.value)} className="block w-full rounded-md border bg-background px-2.5 py-2" />
@@ -94,6 +105,9 @@ function SettingsForm({ appId, settings, canWrite }: { appId: string; settings: 
             </p>
           </div>
         </div>
+        {app.platform === "ai" && (
+          <LlmSettings mode={mode} onMode={setMode} redactions={redactions} onRedactions={setRedactions} />
+        )}
       </fieldset>
       {canWrite && <Btn variant="primary" type="submit" disabled={saving}>{saving ? "Saving…" : "Save"}</Btn>}
     </form>

@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
-const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
+const { cleanup, fireEvent, render, screen, waitFor, within } = await import("@testing-library/react");
 const { createMemoryRouter, Outlet, RouterProvider } = await import("react-router-dom");
 const { default: SettingsPage } = await import("@/routes/projects.$projectId.apps.$appId.settings");
 const { setSessionTokens } = await import("@/lib/api");
@@ -66,13 +66,15 @@ it("saves the content mode and the redactions of an ai app", async () => {
   globalThis.fetch = (async (input: Request | string, init?: RequestInit) => {
     const request = new Request(input, init);
     requests.push({ url: request.url, method: request.method, body: request.method === "PUT" ? await request.json() : null });
-    return Response.json({ tokenPrefix: "smt_1234", lastUsedAt: null });
+    return Response.json({ dailyLimit: null, autoMinRate: null, sendSource: true });
   }) as unknown as typeof fetch;
   open("ai", true, { contentMode: "off", redactions: [] });
   fireEvent.click(await screen.findByLabelText(/Full/));
-  fireEvent.click(screen.getByRole("button", { name: "Save LLM settings" }));
-  await waitFor(() => expect(requests.find((request) => request.method === "PUT")).toBeTruthy());
-  const put = requests.find((request) => request.method === "PUT")!;
+  const card = (await screen.findByRole("heading", { name: "AI" })).closest("section")!;
+  await within(card).findByLabelText("Suggestions per UTC day");
+  fireEvent.click(within(card).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(requests.filter((request) => request.method === "PUT")).toHaveLength(2));
+  const put = requests.find((request) => request.url.includes("/ai-config"))!;
   expect(put.url).toContain("/api/apps/a1/ai-config");
   expect(put.body).toEqual({
     contentMode: "full",
@@ -92,5 +94,6 @@ it("holds the app's AI settings in one card: the suggestions for every platform,
   const card = (await screen.findByRole("heading", { name: "AI" })).closest("section")!;
   expect(card.contains(await screen.findByRole("heading", { name: "Suggestions" }))).toBe(true);
   expect(card.contains(await screen.findByText("Prompt content"))).toBe(true);
-  expect(card.contains(screen.getByRole("button", { name: "Save LLM settings" }))).toBe(true);
+  expect(await within(card).findAllByRole("button", { name: "Save" })).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Save LLM settings" })).toBeNull();
 });

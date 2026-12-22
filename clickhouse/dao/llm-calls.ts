@@ -1,5 +1,5 @@
 import { chCommand, chQuery } from "../client";
-import { chLimit, descKeyset } from "../cursor";
+import { chLimit, descKeyset, MAX_LIMIT } from "../cursor";
 import { mergeParams, raw, where } from "../params";
 import {
   llmCalls,
@@ -203,7 +203,7 @@ export const llmCallsDAO = {
     const limit =
       options.groupBy === "hour" || options.groupBy === "day"
         ? 200
-        : chLimit(options.limit);
+        : chLimit(options.groupBy === "release" ? MAX_LIMIT : options.limit);
     const rolled =
       options.groupBy !== "user" &&
       options.userId === undefined &&
@@ -415,7 +415,7 @@ export const llmCallsDAO = {
                 countIf(value IS NOT NULL) AS numeric,
                 avg(value) AS mean
            FROM (
-             SELECT ${group} AS key, scoreName AS name, scoreValue AS value
+             SELECT ${group} AS key, scoreName AS name, scoreValue AS value, startedAt
                FROM (
                  SELECT traceId AS scoredTrace, spanId AS scoredSpan,
                         name AS scoreName, value AS scoreValue
@@ -435,7 +435,7 @@ export const llmCallsDAO = {
                ) AS calls ON scoredTrace = traceId AND scoredSpan = spanId
            )
           GROUP BY key, name
-          ORDER BY key DESC, name ASC
+          ORDER BY max(startedAt) DESC, key DESC, name ASC
           LIMIT {limit:UInt32}`,
         mergeParams([filters.params, { limit }]),
       ),

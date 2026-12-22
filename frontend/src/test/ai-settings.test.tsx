@@ -114,6 +114,29 @@ it("saves the suggestions and, for an ai app, the prompt content with one Save",
   fetch.mockRestore();
 });
 
+it("hands over the prompt content that was stored even when the suggestions could not be saved", async () => {
+  const saved: unknown[] = [];
+  const fetch = mockFetch((path, init) => {
+    if (path === "/api/ai") return Response.json({ model: "model" });
+    if (init?.method === "PUT")
+      return path.endsWith("/ai-settings")
+        ? Response.json({ error: "Down" }, { status: 500 })
+        : Response.json({ aiConfig: JSON.parse(String(init.body)) });
+    return Response.json({ dailyLimit: 5, autoMinRate: null, ...source });
+  });
+  render(
+    <AppAiSettings
+      app={{ ...app, platform: "ai" as const, aiConfig: { contentMode: "off", redactions: [] } }}
+      canWrite
+      onSaved={(patch) => saved.push(patch)}
+    />,
+  );
+  fireEvent.click(await screen.findByLabelText(/Full/));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(saved).toEqual([{ aiConfig: { contentMode: "full", redactions: [] } }]));
+  fetch.mockRestore();
+});
+
 it("does not save the prompt content of an invalid suggestions form", async () => {
   const writes: string[] = [];
   const fetch = mockFetch((path, init) => {

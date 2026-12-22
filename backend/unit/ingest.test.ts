@@ -496,6 +496,20 @@ describe("OTLP traces", () => {
   });
 });
 
+describe("OTLP traces with fields that are not lists", () => {
+  it("answers 200 instead of failing on attributes or events that are not lists", async () => {
+    for (const platform of ["service", "ai"] as const) {
+      sdkApp(platform);
+      for (const body of [
+        '{"resourceSpans":[{"resource":{"attributes":{}},"scopeSpans":[]}]}',
+        '{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"a","spanId":"b","attributes":{},"events":[null,{"attributes":1}]}]}]}]}',
+        '{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"a","spanId":"b","events":1}]}]}]}',
+      ])
+        expect((await ingest("otlp/v1/traces", body)).status).toBe(200);
+    }
+  });
+});
+
 describe("OTLP traces to an ai app", () => {
   const traceId = "0af7651916cd43dd8448eb211c80319c";
   const body = JSON.stringify({

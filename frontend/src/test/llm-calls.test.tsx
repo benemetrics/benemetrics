@@ -34,23 +34,21 @@ const callRequests = () => requested.filter(({ pathname }) => pathname.endsWith(
 
 function show(platform: string, search = "", page: "traces" | "events" = "traces") {
   setSessionTokens({ idToken: `h.${btoa(JSON.stringify({ groups: [] }))}.s` });
-  render(
-    <RouterProvider
-      router={createMemoryRouter(
-        [
-          {
-            path: "/projects/:projectId/apps/:appId",
-            element: <Outlet context={{ app: { id: "a1", name: "agent", platform }, canWrite: true, crashFree: null }} />,
-            children: [
-              { path: "traces", element: <TracesPage /> },
-              { path: "events", element: <EventsPage /> },
-            ],
-          },
+  const router = createMemoryRouter(
+    [
+      {
+        path: "/projects/:projectId/apps/:appId",
+        element: <Outlet context={{ app: { id: "a1", name: "agent", platform }, canWrite: true, crashFree: null }} />,
+        children: [
+          { path: "traces", element: <TracesPage /> },
+          { path: "events", element: <EventsPage /> },
         ],
-        { initialEntries: [`/projects/p/apps/a1/${page}${search}`] },
-      )}
-    />,
+      },
+    ],
+    { initialEntries: [`/projects/p/apps/a1/${page}${search}`] },
   );
+  render(<RouterProvider router={router} />);
+  return router;
 }
 
 it("lists an ai app's calls on its Traces tab, each linking to its details, and pages through them", async () => {
@@ -88,6 +86,19 @@ it("reads the last 24 hours, narrowed by the filters of the address, which can b
   await waitFor(() =>
     expect(Date.now() - Date.parse(callRequests().at(-1)!.searchParams.get("from")!)).toBeGreaterThan(600_000_000),
   );
+});
+
+it("follows the window of the address, going back and forth included, and reads 24 hours for one it does not know", async () => {
+  const router = show("ai", "?window=foo");
+  await screen.findByText("chat first");
+  expect(screen.getByLabelText<HTMLSelectElement>("Call time window").value).toBe("24h");
+  const age = (index: number) => Date.now() - Date.parse(callRequests()[index]!.searchParams.get("from")!);
+  expect(age(0)).toBeLessThan(87_000_000);
+  await router.navigate("/projects/p/apps/a1/traces?window=7d");
+  await waitFor(() => expect(callRequests().length).toBeGreaterThan(1));
+  expect(age(callRequests().length - 1)).toBeGreaterThan(600_000_000);
+  await router.navigate(-1);
+  await waitFor(() => expect(age(callRequests().length - 1)).toBeLessThan(87_000_000));
 });
 
 it("leaves the Events tab to the events, whatever the platform", async () => {

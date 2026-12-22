@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo } from "react";
 import { useOutletContext, useSearchParams } from "react-router-dom";
 import { llmWindows } from "@/lib/llm";
 import { Btn, Pill } from "@/components/ui-kit";
@@ -13,8 +13,9 @@ const select = "rounded-md border bg-background px-2 py-1.5 text-sm";
 export function LlmCalls() {
   const { app } = useOutletContext<AppOutlet>();
   const [search, setSearch] = useSearchParams();
-  const window = (search.get("window") ?? "24h") as keyof typeof llmWindows;
-  const [from, setFrom] = useState(() => new Date(Date.now() - (llmWindows[window] ?? llmWindows["24h"])).toISOString());
+  const requested = search.get("window") ?? "";
+  const window = requested in llmWindows ? (requested as keyof typeof llmWindows) : "24h";
+  const from = useMemo(() => new Date(Date.now() - llmWindows[window]).toISOString(), [window]);
   const filters: LlmFilters = {
     from,
     ...Object.fromEntries(dimensions.flatMap((key) => (search.get(key) ? [[key, search.get(key)!]] : []))),
@@ -35,10 +36,7 @@ export function LlmCalls() {
           aria-label="Call time window"
           className={select}
           value={window}
-          onChange={(event) => {
-            setFrom(new Date(Date.now() - llmWindows[event.target.value as keyof typeof llmWindows]).toISOString());
-            set("window", event.target.value);
-          }}
+          onChange={(event) => set("window", event.target.value)}
         >
           {Object.keys(llmWindows).map((key) => (
             <option key={key} value={key}>

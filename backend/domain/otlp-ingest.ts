@@ -23,24 +23,26 @@ export async function ingestOtlpTraces(
   },
   request: OtlpExportTraceServiceRequest,
 ) {
-  const resourceSpans = (
-    Array.isArray(request.resourceSpans) ? request.resourceSpans : []
-  )
-    .filter(Boolean)
-    .map((resource) => ({
-      ...resource,
-      scopeSpans: (Array.isArray(resource.scopeSpans)
-        ? resource.scopeSpans
-        : []
-      )
-        .filter(Boolean)
-        .map((scope) => ({
-          ...scope,
-          spans: (Array.isArray(scope.spans) ? scope.spans : []).filter(
-            Boolean,
-          ),
+  const list = <T>(value: T[] | undefined) =>
+    (Array.isArray(value) ? value : []).filter(Boolean);
+  const resourceSpans = list(request.resourceSpans).map((resource) => ({
+    ...resource,
+    resource: {
+      ...resource.resource,
+      attributes: list(resource.resource?.attributes),
+    },
+    scopeSpans: list(resource.scopeSpans).map((scope) => ({
+      ...scope,
+      spans: list(scope.spans).map((span) => ({
+        ...span,
+        attributes: list(span.attributes),
+        events: list(span.events).map((event) => ({
+          ...event,
+          attributes: list(event.attributes),
         })),
-    }));
+      })),
+    })),
+  }));
   const maxSpans = ingestLimits().maxOtlpSpans;
   const spans = resourceSpans
     .flatMap((resource) => resource.scopeSpans)

@@ -46,7 +46,7 @@ export type ModelsDev = Record<
   }
 >;
 
-export const listedProviders = (raw: ModelsDev) =>
+const listedProviders = (raw: ModelsDev) =>
   [
     ...natives.filter(({ id }) => raw[id]),
     ...Object.entries(raw)
@@ -157,7 +157,8 @@ export const modelsDev = () => {
         return models
           .filter(
             ([known]) =>
-              model === known || new RegExp(`^${RegExp.escape(known)}-(\\d|latest$)`).test(model),
+              model === known ||
+              (model.startsWith(`${known}-`) && /^(\d|latest$)/.test(model.slice(known.length + 1))),
           )
           .sort(([a], [b]) => b.length - a.length)[0]?.[1];
       };

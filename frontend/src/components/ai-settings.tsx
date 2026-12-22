@@ -54,28 +54,28 @@ function SettingsForm({ app, settings, canWrite, onSaved }: { app: AiApp; settin
       return;
     }
     setSaving(true);
-    try {
-      const [updated, config] = await Promise.all([
-        call(client.api.apps({ appId: app.id })["ai-settings"].put(body)),
-        app.platform === "ai"
-          ? call(
-              client.api.apps({ appId: app.id })["ai-config"].put({
-                contentMode: mode,
-                redactions: redactions.split("\n").filter((line) => line.trim() !== ""),
-              }),
-            )
-          : undefined,
-      ]);
-      setLimit(String(updated.dailyLimit ?? ""));
-      setRate(String(updated.autoMinRate ?? ""));
-      setSendSource(updated.sendSource);
-      if (config) onSaved(config);
-      toast.success("AI settings saved");
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : "Could not save AI settings");
-    } finally {
-      setSaving(false);
+    const results = await Promise.allSettled([
+      call(client.api.apps({ appId: app.id })["ai-settings"].put(body)),
+      app.platform === "ai"
+        ? call(
+            client.api.apps({ appId: app.id })["ai-config"].put({
+              contentMode: mode,
+              redactions: redactions.split("\n").filter((line) => line.trim() !== ""),
+            }),
+          )
+        : undefined,
+    ]);
+    const [updated, config] = results;
+    if (updated.status === "fulfilled") {
+      setLimit(String(updated.value.dailyLimit ?? ""));
+      setRate(String(updated.value.autoMinRate ?? ""));
+      setSendSource(updated.value.sendSource);
     }
+    if (config.status === "fulfilled" && config.value) onSaved(config.value);
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed) toast.error(failed.reason instanceof Error ? failed.reason.message : "Could not save AI settings");
+    else toast.success("AI settings saved");
+    setSaving(false);
   }
 
   return (

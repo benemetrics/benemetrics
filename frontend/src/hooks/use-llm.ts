@@ -24,12 +24,8 @@ export type LlmGroup = "none" | "model" | "user" | "feature" | "source" | "relea
 
 type Calls = ReturnType<typeof client.api.apps>["llm"]["calls"]["get"];
 export type LlmCall = Data<Calls>["data"][number];
-export type LlmUsage = Data<ReturnType<typeof client.api.apps>["llm"]["usage"]["get"]>["data"][number];
 export type LlmScore = LlmCall["scores"][number];
 export type ScoreGroup = "none" | "model" | "feature" | "release" | "day";
-export type ScoreTrend = Data<
-  ReturnType<typeof client.api.apps>["llm"]["scores"]["usage"]["get"]
->["data"][number];
 export type LlmTraceCall = Data<
   ReturnType<ReturnType<typeof client.api.apps>["llm"]["traces"]>["get"]
 >["data"][number];

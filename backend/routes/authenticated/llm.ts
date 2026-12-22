@@ -18,26 +18,8 @@ const filters = {
   "environment?": "string",
 } as const;
 
-const callCursor = arktype({
-  timestamp: "string.date.iso",
-  id: "string",
-});
-
-const pageQuery = {
-  "cursor?": "string",
-  "limit?": "string.integer.parse",
-} as const;
-
-const pageLimit = (
-  query: { limit?: number },
-  ctx: { mustBe: (m: string) => false },
-) =>
-  query.limit === undefined ||
-  (query.limit >= 1 && query.limit <= 100) ||
-  ctx.mustBe("between 1 and 100");
-
 const readCursor = async (cursor: string) => {
-  const decoded = callCursor(
+  const decoded = arktype({ timestamp: "string.date.iso", id: "string" })(
     await Promise.try(() =>
       JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")),
     ).catch(() => null),
@@ -81,7 +63,8 @@ export const llmRoutes = new Elysia<"/llm", AppScoped>({ prefix: "/llm" })
     {
       query: arktype({
         ...filters,
-        ...pageQuery,
+        "cursor?": "string",
+        "limit?": "string.integer.parse",
         "sort?": "'cost'",
         "kind?": "string",
         "score?": "string",
@@ -89,7 +72,9 @@ export const llmRoutes = new Elysia<"/llm", AppScoped>({ prefix: "/llm" })
         "reviewed?": "'true' | 'false'",
       }).narrow(
         (query, ctx) =>
-          pageLimit(query, ctx) &&
+          (query.limit === undefined ||
+            (query.limit >= 1 && query.limit <= 100) ||
+            ctx.mustBe("between 1 and 100")) &&
           (!query.sort || !query.cursor || ctx.mustBe("sent without a sort")) &&
           (query.maxScore === undefined ||
             query.score !== undefined ||

@@ -201,7 +201,7 @@ provider credentials.
 there are, how many carry a number, and their mean. `groupBy` is `none`,
 `model`, `feature`, `release` or `day` (the day the call started). It joins
 scores to calls, so a score whose call is outside the window or not stored
-does not count. It returns at most 100 rows, newest group first. The overview page shows it as **Scores by** release, day, model
+does not count. It returns at most 100 rows, the groups of the most recent call first (a release by its last call, not by its name). The overview page shows it as **Scores by** release, day, model
 or feature.
 
 ## Flag arms
@@ -236,7 +236,7 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
 | Route                              | Returns                                                                      |
 | ---------------------------------- | ---------------------------------------------------------------------------- |
 | `GET /llm/calls`                   | `{data, nextCursor}`: calls without content, newest first, filterable by model, user, feature, source, release, environment, kind, status and time |
-| `GET /llm/usage`                   | `{data}`: calls, tokens in/out/cached/reasoning, cost, latency and the first and last call (`firstSeen`, `lastSeen`; to the hour when the rollup answers), grouped by `none`, `model`, `user`, `feature`, `source`, `release`, `environment`, `hour` or `day` (time groups answer oldest bucket last, at most 200; `release` answers the latest call first, the others the most calls first) |
+| `GET /llm/usage`                   | `{data}`: calls, tokens in/out/cached/reasoning, cost, latency and the first and last call (`firstSeen`, `lastSeen`; to the hour when the rollup answers), grouped by `none`, `model`, `user`, `feature`, `source`, `release`, `environment`, `hour` or `day` (time groups answer oldest bucket last, at most 200; `release` answers the 100 releases called most recently, latest call first; the others the 20 with most calls) |
 | `GET /llm/traces/:traceId`         | `{data}`: the first 200 calls of one trace with content; 404 when empty      |
 | `GET /llm/flags/:flagKey/arms`     | `{data}`: per arm calls, traces, errors, tokens, cost, p95, scores            |
 | `GET /llm/scores/usage`            | `{data}`: `{key, name, scores, numeric, mean}` per group and score name      |

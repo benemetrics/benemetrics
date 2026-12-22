@@ -139,6 +139,7 @@ export function mapLlmCalls(
       };
 
       for (const span of spans) {
+        if (!span.traceId || !span.spanId) continue;
         const attributes = attributesOf(span.attributes);
         const operation = attributes["gen_ai.operation.name"];
         const requested = attributes["gen_ai.request.model"];
@@ -183,13 +184,13 @@ export function mapLlmCalls(
               out = redaction.replaceAll(out, "[redacted]");
           return out.slice(0, 32768);
         };
-        const started = nanoToSeconds(span.startTimeUnixNano) ?? 0;
-        const ended = nanoToSeconds(span.endTimeUnixNano) ?? started;
+        const started = nanoToSeconds(span.startTimeUnixNano) || Date.now() / 1000;
+        const ended = Math.max(nanoToSeconds(span.endTimeUnixNano) ?? started, started);
         const failed = span.status?.code === 2;
 
         rows.push({
-          traceId: span.traceId ?? "",
-          spanId: span.spanId ?? "",
+          traceId: span.traceId,
+          spanId: span.spanId,
           parentSpanId: span.parentSpanId ?? "",
           kind,
           name:

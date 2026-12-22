@@ -61,6 +61,7 @@ it("shows the exporter and score snippets where the data would appear, with no L
   expect(screen.queryByText(/LLM setup/)).toBeNull();
   expect(screen.queryByText("p95 latency")).toBeNull();
   expect(screen.queryByText("Errors")).toBeNull();
+  expect(screen.queryByText(/no built-in price/)).toBeNull();
 });
 
 it("charts the cost per hour for a short window and per day for 30 days", async () => {

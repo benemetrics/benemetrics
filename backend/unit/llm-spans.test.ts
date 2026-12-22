@@ -310,6 +310,24 @@ describe("mapLlmCalls", () => {
     expect(bare!.errorType).toBe("boom");
   });
 
+  it("places a span without a start time at the moment it is received, and never gives it a negative latency", () => {
+    const before = Date.now();
+    const [unset, zero, backwards] = map([
+      span({ startTimeUnixNano: undefined, endTimeUnixNano: undefined }),
+      span({ startTimeUnixNano: "0", endTimeUnixNano: "0" }),
+      span({ startTimeUnixNano: "1700000002000000000", endTimeUnixNano: "1700000001000000000" }),
+    ]);
+    for (const call of [unset!, zero!]) {
+      expect(Date.parse(call.startedAt)).toBeGreaterThanOrEqual(before);
+      expect(call.latencyMs).toBe(0);
+    }
+    expect(backwards!.latencyMs).toBe(0);
+  });
+
+  it("skips a span that has no trace or span id, which no call could be addressed by", () => {
+    expect(map([span({ spanId: undefined }), span({ traceId: undefined }), span()])).toHaveLength(1);
+  });
+
   describe("content", () => {
     const withContent = span({
       attributes: [

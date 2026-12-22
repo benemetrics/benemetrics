@@ -35,19 +35,10 @@ const count = (value: unknown) =>
     ? Math.floor(value)
     : 0;
 
-const contentAttributes = new Set([
-  "gen_ai.input.messages",
-  "gen_ai.output.messages",
-  "gen_ai.system_instructions",
-  "gen_ai.tool.call.arguments",
-  "gen_ai.tool.call.result",
-  "gen_ai.prompt",
-  "gen_ai.completion",
-]);
-
 const isContent = ({ key }: OtlpKeyValue) =>
-  contentAttributes.has(key ?? "") ||
-  /^gen_ai\.(prompt|completion)\./.test(key ?? "");
+  /^gen_ai\.(input\.messages|output\.messages|system_instructions|tool\.call\.(arguments|result)|(prompt|completion)(\..*)?)$/.test(
+    key ?? "",
+  );
 
 export const withoutLlmContent = (request: OtlpExportTraceServiceRequest) => ({
   resourceSpans: (request.resourceSpans ?? []).map((resourceSpans) => ({

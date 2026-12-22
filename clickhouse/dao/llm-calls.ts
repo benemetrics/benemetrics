@@ -199,7 +199,10 @@ export const llmCallsDAO = {
   async usage(
     options: LlmCallFilter & { groupBy: LlmUsageGroup; limit?: number },
   ) {
-    const limit = chLimit(options.limit);
+    const limit =
+      options.groupBy === "hour" || options.groupBy === "day"
+        ? 200
+        : chLimit(options.limit);
     const rolled =
       options.groupBy !== "user" &&
       options.userId === undefined &&
@@ -372,7 +375,7 @@ export const llmCallsDAO = {
     groupBy: LlmScoreGroup;
     limit?: number;
   }) {
-    const limit = chLimit(options.limit);
+    const limit = options.groupBy === "day" ? 200 : chLimit(options.limit);
     const group = {
       none: "''",
       model: "model",

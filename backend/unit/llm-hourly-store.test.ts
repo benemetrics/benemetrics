@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
 import { redis } from "bun";
 import { startLlmRollup } from "../llm-rollup";
 import { migration } from "clickhouse/migrations/0023_llm_hourly";
@@ -92,6 +92,33 @@ describe("LLM usage reads", () => {
     return query.mock.calls.at(-1)![0].sql;
   };
 
+  it("returns every bucket of a 7 day hourly chart, not the first 20 rows", async () => {
+    const query = spyOn(client, "chQuery").mockResolvedValue([]);
+    for (const groupBy of ["hour", "day"] as const)
+      await llmCallsDAO.usage({
+        projectId: "p",
+        appId: "a",
+        from: new Date(Date.now() - 7 * 86_400_000).toISOString(),
+        groupBy,
+      });
+    expect(query.mock.calls.map(([{ params }]) => params!.limit)).toEqual([200, 200]);
+    await llmCallsDAO.usage({
+      projectId: "p",
+      appId: "a",
+      from: new Date(Date.now() - 7 * 86_400_000).toISOString(),
+      groupBy: "model",
+    });
+    expect(query.mock.calls.at(-1)![0].params!.limit).toBe(20);
+    await llmCallsDAO.scoreUsage({
+      projectId: "p",
+      appId: "a",
+      from: new Date(Date.now() - 30 * 86_400_000).toISOString(),
+      groupBy: "day",
+      limit: 100,
+    });
+    expect(query.mock.calls.at(-1)![0].params!.limit).toBe(200);
+  });
+
   it("reads the rollup for a window of days", async () => {
     const sql = await sqlOf({});
     expect(sql).toContain("benemetrics_llm_hourly` FINAL");
@@ -134,6 +161,16 @@ describe("LLM rollup sweep", () => {
     spyOn(redis, "send").mockResolvedValue(null as never);
     await sweep();
     expect(reconcile).toHaveBeenCalledTimes(2);
+  });
+
+  it("recomputes the last day on the hour, so calls that reached the store late are counted", async () => {
+    const { sweep, reconcile } = start();
+    await Bun.sleep(5);
+    spyOn(redis, "send").mockResolvedValue("OK");
+    setSystemTime(new Date("2026-12-21T10:00:20.000Z"));
+    await sweep();
+    setSystemTime();
+    expect(Date.parse("2026-12-21T10:00:20.000Z") - Date.parse(reconcile.mock.calls[1]![0])).toBe(86_400_000);
   });
 
   it("reports a failed run and keeps going", async () => {

@@ -23,13 +23,28 @@ export async function ingestOtlpTraces(
   },
   request: OtlpExportTraceServiceRequest,
 ) {
-  const resourceSpans = request.resourceSpans ?? [];
+  const resourceSpans = (
+    Array.isArray(request.resourceSpans) ? request.resourceSpans : []
+  )
+    .filter(Boolean)
+    .map((resource) => ({
+      ...resource,
+      scopeSpans: (Array.isArray(resource.scopeSpans)
+        ? resource.scopeSpans
+        : []
+      )
+        .filter(Boolean)
+        .map((scope) => ({
+          ...scope,
+          spans: (Array.isArray(scope.spans) ? scope.spans : []).filter(
+            Boolean,
+          ),
+        })),
+    }));
   const maxSpans = ingestLimits().maxOtlpSpans;
   const spans = resourceSpans
-    .flatMap((resource) =>
-      Array.isArray(resource?.scopeSpans) ? resource.scopeSpans : [],
-    )
-    .flatMap((scope) => (Array.isArray(scope?.spans) ? scope.spans : []));
+    .flatMap((resource) => resource.scopeSpans)
+    .flatMap((scope) => scope.spans);
   if (spans.length > maxSpans)
     throw status(413, {
       error: `OTLP request carries more than ${maxSpans} spans`,

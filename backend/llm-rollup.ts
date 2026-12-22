@@ -24,7 +24,9 @@ export function startLlmRollup() {
       )
         return;
       await llmCallsDAO.reconcileHourly(
-        new Date(Date.now() - 1_800_000).toISOString(),
+        new Date(
+          Date.now() - (Date.now() % 3_600_000 < 60_000 ? 86_400_000 : 1_800_000),
+        ).toISOString(),
       );
     } catch (err) {
       console.error("[llm] hourly rollup failed:", err);

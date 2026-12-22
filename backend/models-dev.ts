@@ -46,12 +46,6 @@ export type ModelsDev = Record<
   }
 >;
 
-const chatProtocols = [
-  "@ai-sdk/openai-compatible",
-  "@ai-sdk/openai",
-  "@openrouter/ai-sdk-provider",
-];
-
 export const listedProviders = (raw: ModelsDev) =>
   [
     ...natives.filter(({ id }) => raw[id]),
@@ -59,7 +53,7 @@ export const listedProviders = (raw: ModelsDev) =>
       .filter(
         ([id, { npm, api }]) =>
           !natives.some((native) => native.id === id) &&
-          chatProtocols.includes(npm ?? "") &&
+          ["@ai-sdk/openai-compatible", "@ai-sdk/openai", "@openrouter/ai-sdk-provider"].includes(npm ?? "") &&
           api &&
           !api.includes("{"),
       )
@@ -73,16 +67,6 @@ export const listedProviders = (raw: ModelsDev) =>
   ]
     .filter((one, at, all) => all.findIndex((other) => other.baseUrl === one.baseUrl) === at)
     .sort((a, b) => a.name.localeCompare(b.name));
-
-const systems: Record<string, string> = {
-  gemini: "gcp.gemini",
-  xai: "x_ai",
-  "aws.bedrock": "amazon-bedrock",
-  "azure.ai.openai": "azure",
-  "azure.ai.inference": "azure",
-  "gcp.vertex_ai": "google-vertex",
-  "ibm.watsonx.ai": "watsonx",
-};
 
 const parse = (raw: ModelsDev) => {
   const listed = listedProviders(raw);
@@ -149,7 +133,17 @@ export const modelsDev = (ttlMs = 24 * 3_600_000, retryMs = 60_000) => {
       const prices = (await current())?.prices;
       return (provider: string, model: string) => {
         const name = provider.toLowerCase();
-        const models = prices?.get(systems[name] ?? name) ?? [];
+        const models = prices?.get(
+            ({
+              gemini: "gcp.gemini",
+              xai: "x_ai",
+              "aws.bedrock": "amazon-bedrock",
+              "azure.ai.openai": "azure",
+              "azure.ai.inference": "azure",
+              "gcp.vertex_ai": "google-vertex",
+              "ibm.watsonx.ai": "watsonx",
+            } as Record<string, string>)[name] ?? name,
+          ) ?? [];
         return models
           .filter(
             ([known]) =>

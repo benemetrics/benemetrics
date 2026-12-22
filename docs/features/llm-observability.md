@@ -128,9 +128,9 @@ received a call in the last half hour, from the calls with their duplicates
 collapsed, and the newer count replaces the older one. So a batch an exporter
 or NATS delivers twice is counted once, the figures equal those of the calls,
 and a run can be repeated or missed. A call shows in the rollup within a minute or two
-of arriving. A start also catches up the last day; a call that arrives more
-than a half hour late, while no replica ran, stays out until the next start
-within a day of it. An index on when a call was received (`receivedAt`)
+of arriving. A start and the first run of every hour also recompute the last day, so a call
+that arrives more than a half hour late stays out for at most an hour; one
+older than a day stays out. An index on when a call was received (`receivedAt`)
 keeps the sweep from reading the table.
 
 The rollup counts by whole hours (the hour that holds the window's start is

@@ -53,6 +53,7 @@ it("shows the prompt content settings, and no price table, only for an ai app", 
   open("ai");
   expect(await screen.findByText("Prompt content")).toBeTruthy();
   expect(screen.queryByText(/Prices/)).toBeNull();
+  expect(screen.queryByText("Source map token")).toBeNull();
   expect(screen.queryByRole("button", { name: "Add a model" })).toBeNull();
   cleanup();
   open("frontend");

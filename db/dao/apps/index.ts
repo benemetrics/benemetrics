@@ -338,9 +338,9 @@ export const appAiDAO = {
     );
     return db.with(app)
       .insert(appAi)
-      .values({ appId: sql`(select id from app)`, ...data })
+      .values({ appId: sql`${db.select({ id: app.id }).from(app)}`, ...data })
       .onConflictDoUpdate({ target: appAi.appId, set: data })
-      .returning({ aiConfig: appAi.aiConfig, publicKey: sql<string>`(select public_key from app)` })
+      .returning({ aiConfig: appAi.aiConfig, publicKey: sql<string>`${db.select({ publicKey: app.publicKey }).from(app)}` })
       .then(([row]) => requiredRow(row));
   },
 };

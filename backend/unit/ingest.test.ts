@@ -481,6 +481,19 @@ describe("OTLP traces", () => {
       expect((await ingest("otlp/v1/traces", body)).status).toBe(400);
     expect(pushed).not.toHaveBeenCalled();
   });
+
+  it("skips null resources, scopes and spans instead of failing the request", async () => {
+    for (const platform of ["service", "ai"] as const) {
+      const { pushed } = sdkApp(platform);
+      for (const body of [
+        '{"resourceSpans":[null]}',
+        '{"resourceSpans":[{"scopeSpans":[null]}]}',
+        '{"resourceSpans":[{"scopeSpans":[{"spans":[null]}]}]}',
+      ])
+        expect((await ingest("otlp/v1/traces", body)).status).toBe(200);
+      expect(pushed).not.toHaveBeenCalled();
+    }
+  });
 });
 
 describe("OTLP traces to an ai app", () => {

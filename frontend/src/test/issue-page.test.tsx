@@ -215,9 +215,10 @@ it("does not ask Linear again on focus once it has the ticket", async () => {
   ticketAnswer = () => Response.json(linearTicket);
   show("");
   await screen.findByRole("link", { name: "ENG-7" });
+  await new Promise((resolve) => setTimeout(resolve, 100));
   const asked = ticketAsks;
   window.dispatchEvent(new Event("focus"));
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await new Promise((resolve) => setTimeout(resolve, 100));
   expect(ticketAsks).toBe(asked);
 });
 

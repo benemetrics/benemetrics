@@ -69,7 +69,7 @@ app's token is a 400.
 AI apps (`ai`) have `app_ai`, which holds `aiConfig`: the prompt content
 mode and the redaction patterns (see
 [LLM observability](llm-observability.md)). The row is created by the first
-`PUT /api/apps/:appId/ai-config`; its foreign key carries the platform and a
+`PUT /api/apps/:appId/ai-config`, which only an admin can call (403 otherwise); its foreign key carries the platform and a
 check pins it to `ai`. Without a row the app stores no prompt content. Calls are priced by the
 built-in list, never per app. An AI app takes no source maps, so rotating its token is a 400.
 

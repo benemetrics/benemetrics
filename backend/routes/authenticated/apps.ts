@@ -214,7 +214,8 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
   )
   .put(
     "/ai-config",
-    async ({ app, body: aiConfig }) => {
+    async ({ access, app, body: aiConfig }) => {
+      if (!access.isAdmin) return status(403, { error: "Admin access required" });
       for (const pattern of aiConfig.redactions) {
         const problem = checkLogRegex(pattern);
         if (problem) return status(400, { error: problem });

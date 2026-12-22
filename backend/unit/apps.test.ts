@@ -318,9 +318,9 @@ describe("app routes", () => {
     }
   });
 
-  it("saves an AI setup and forgets the cached key, rejecting a malformed one or an unsupported redaction (400), and a non-ai app (409)", async () => {
+  it("saves an AI setup for an admin and forgets the cached key, rejecting a malformed one or an unsupported redaction (400), a non-ai app (409), and anyone but an admin (403)", async () => {
     {
-      signIn();
+      signIn({ groups: [process.env.OIDC_ADMIN_GROUP ?? "admin"] });
       reach();
       const aiConfig = {
         contentMode: "redacted",
@@ -342,6 +342,16 @@ describe("app routes", () => {
     {
       mock.clearAllMocks();
       signIn();
+      reach();
+      const set = spyOn(appAiDAO, "set");
+      expect(
+        (await call("PUT", `/api/apps/${appId}/ai-config`, { contentMode: "full", redactions: [] })).status,
+      ).toBe(403);
+      expect(set).not.toHaveBeenCalled();
+    }
+    {
+      mock.clearAllMocks();
+      signIn({ groups: [process.env.OIDC_ADMIN_GROUP ?? "admin"] });
       reach();
       const set = spyOn(appAiDAO, "set");
       const valid = { contentMode: "off", redactions: [] };

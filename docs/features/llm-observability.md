@@ -242,7 +242,7 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
 | `GET /llm/scores/usage`            | `{data}`: `{key, name, scores, numeric, mean}` per group and score name      |
 | `POST /llm/scores`                 | A human score (write access); no body in the answer                          |
 | `POST /api/:id/llm/scores`         | A score from an app, with its key                                            |
-| `PUT /api/apps/:appId/ai-config`   | Saves `aiConfig` (write access)                                              |
+| `PUT /api/apps/:appId/ai-config`   | Saves `aiConfig` (admin with write access)                                  |
 
 ## The pages
 

@@ -19,7 +19,7 @@ Benemetrics can report its own errors to one of its apps: see [self-tracking.md]
 | `service`   | A service app's own state (below); `null` for the other platforms.                     |
 
 The platform decides what the UI shows: `service` apps get **Log setup** and
-**Metrics setup** tabs; the others get **Releases**. Admins of every platform
+**Metrics setup** tabs; `ai` apps get **LLM review**; the SDK platforms (`frontend`, `backend`, `mobile`) get **Releases**. Admins of every platform
 also get an **API** tab for the API key (non-admins never see it or request the
 key), an **AI** tab and a **Settings** tab. Settings holds the repository URL
 and branch and, on an SDK app, the source map token (create or rotate it; the

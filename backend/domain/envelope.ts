@@ -178,8 +178,9 @@ export function parseEnvelope(raw: string): ParsedEnvelope | null {
 export const eventEnvelope = (
   payload: SentryEvent,
   type: EventItem["header"]["type"] = "event",
+  sdk?: EnvelopeHeader["sdk"],
 ): ParsedEnvelope => ({
-  header: { event_id: payload.event_id, sent_at: new Date().toISOString() },
+  header: { event_id: payload.event_id, sent_at: new Date().toISOString(), sdk },
   items: [{ header: { type, content_type: "application/json" }, payload }],
 });
 
@@ -199,14 +200,13 @@ export const extractEventId = ({
 
 export const stringTags = (tags: SentryEvent["tags"]): Record<string, string> =>
   Object.fromEntries(
-    Object.entries((Array.isArray(tags) ? undefined : tags) ?? {})
+    Object.entries(tags ?? {})
       .filter(([, value]) => ["string", "number", "boolean"].includes(typeof value))
       .map(([key, value]) => [key, String(value)]),
   );
 
-export function validRelease(value: unknown): string | null {
-  return typeof value === "string" &&
-    value.length > 0 &&
+export function validRelease(value: string | null | undefined): string | null {
+  return value &&
     value.length <= 200 &&
     !/["\x00-\x1f]/.test(value)
     ? value

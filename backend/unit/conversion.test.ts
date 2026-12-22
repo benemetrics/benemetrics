@@ -3,7 +3,7 @@
  * pure transformations; the HTTP tests only exercise a few shapes.
  */
 import { describe, it, expect, mock } from "bun:test";
-import { convertSpanToTransaction } from "../domain/ingest";
+import { convertSpanToTransaction } from "../domain/span-transaction";
 import { convertOtlpToEnvelopes } from "../domain/otlp-convert";
 import {
   extractEventId,

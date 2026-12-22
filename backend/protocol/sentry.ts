@@ -18,15 +18,15 @@ export const sentryEvent = type({
   "environment?": "string | null",
   "transaction?": "string | null",
   "status?": "string | null",
-  "fingerprint?": "unknown[]",
+  "fingerprint?": "string[]",
   "start_timestamp?": "number | string",
   "timestamp?": "number | string",
   "measurements?": "Record<string, unknown>",
-  "tags?": "object",
+  "tags?": "Record<string, unknown>",
   "user?": type("string").or({
-    "id?": "unknown",
-    "email?": "unknown",
-    "username?": "unknown",
+    "id?": "string | number | null",
+    "email?": "string | null",
+    "username?": "string | null",
   }),
   "exception?": {
     "values?": type({
@@ -60,16 +60,16 @@ export const sentrySession = type({
   "sid?": "string | null",
   "init?": "boolean | null",
   "status?": "string | null",
-  "attrs?": { "release?": "unknown" },
+  "attrs?": { "release?": "string | null" },
 }).onUndeclaredKey("ignore").narrow(notArray);
 
 export const sentrySessions = type({
-  "attrs?": { "release?": "unknown" },
+  "attrs?": { "release?": "string | null" },
   "aggregates?": type({
-    "exited?": "number | string",
-    "errored?": "number | string",
-    "abnormal?": "number | string",
-    "crashed?": "number | string",
+    "exited?": "number",
+    "errored?": "number",
+    "abnormal?": "number",
+    "crashed?": "number",
   }).array(),
 }).onUndeclaredKey("ignore").narrow(notArray);
 

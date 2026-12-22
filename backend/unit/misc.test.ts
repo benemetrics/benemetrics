@@ -111,7 +111,7 @@ describe("validRelease", () => {
   it("keeps bounded, query-safe strings only", () => {
     expect(validRelease("1.2.3-beta+abc")).toBe("1.2.3-beta+abc");
     expect(validRelease("x".repeat(200))).toHaveLength(200);
-    for (const bad of ["", "x".repeat(201), 'a"b', "a\nb", "a\tb", 1, null]) {
+    for (const bad of ["", "x".repeat(201), 'a"b', "a\nb", "a\tb", null]) {
       expect(validRelease(bad)).toBeNull();
     }
   });
@@ -307,8 +307,8 @@ describe("extractMetricSamples", () => {
             {
               attrs: { release: "1.0" },
               aggregates: [
-                { exited: 3, errored: "1", crashed: 2 },
-                { abnormal: 1, crashed: "bad" },
+                { exited: 3, errored: 1, crashed: 2 },
+                { abnormal: 1, crashed: 0 },
                 // Negative counts from a broken SDK are ignored.
                 { exited: -5, crashed: -1 },
               ],

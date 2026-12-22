@@ -4,8 +4,9 @@ import type {
   OtlpSpan,
   OtlpExportTraceServiceRequest,
 } from "../protocol/otlp";
-import type { SentryEvent } from "../protocol/sentry";
-import type { ParsedEnvelope } from "./envelope";
+import type { SpanV2 } from "../protocol/sentry";
+import { eventEnvelope, type ParsedEnvelope } from "./envelope";
+import { spansToTransaction } from "./span-transaction";
 
 function randomHex(length: number): string {
   return crypto.randomUUID().replace(/-/g, "").slice(0, length);
@@ -49,22 +50,6 @@ export function toTags(
   return out;
 }
 
-function toMeasurements(
-  attributes: OtlpKeyValue[] | undefined,
-): Record<string, { value: number }> {
-  const measurements: Record<string, { value: number }> = {};
-  for (const attribute of attributes ?? []) {
-    if (!attribute.key?.startsWith("sentry.measurement.")) continue;
-    const value = unwrapValue(attribute.value);
-    if (typeof value === "number" && Number.isFinite(value)) {
-      measurements[attribute.key.replace("sentry.measurement.", "")] = {
-        value,
-      };
-    }
-  }
-  return measurements;
-}
-
 function spanKindToOp(kind: number | undefined): string {
   return (
     ["internal", "internal", "server", "client", "producer", "consumer"][
@@ -77,47 +62,25 @@ export function spanStatus(status: OtlpSpan["status"]): string {
   return ["unknown", "ok", "error"][status?.code ?? 0] ?? "unknown";
 }
 
-function buildTransaction(
-  span: OtlpSpan,
-  tags: Record<string, string>,
-): SentryEvent {
-  const traceId = span.traceId || randomHex(32);
-  const spanId = span.spanId || randomHex(16);
-  const startTimestamp =
-    nanoToSeconds(span.startTimeUnixNano) ?? Date.now() / 1000;
-  const endTimestamp = nanoToSeconds(span.endTimeUnixNano) ?? startTimestamp;
-  const status = spanStatus(span.status);
-  const op = spanKindToOp(span.kind);
-
+const spanV2 = (span: OtlpSpan, traceId: string, isSegment: boolean): SpanV2 => {
+  const start = nanoToSeconds(span.startTimeUnixNano) ?? Date.now() / 1000;
   return {
-    transaction: span.name || "unknown",
-    event_id: spanId,
+    span_id: span.spanId || randomHex(16),
+    parent_span_id: span.parentSpanId || undefined,
     trace_id: traceId,
-    span_id: spanId,
-    start_timestamp: startTimestamp,
-    timestamp: endTimestamp,
-    duration: endTimestamp - startTimestamp,
-    op,
-    status,
-    ...(tags["service.version"] && { release: tags["service.version"] }),
-    ...((tags["deployment.environment.name"] ??
-      tags["deployment.environment"]) && {
-      environment:
-        tags["deployment.environment.name"] ?? tags["deployment.environment"],
-    }),
-    contexts: {
-      trace: {
-        trace_id: traceId,
-        span_id: spanId,
-        op,
-        status,
-        ...(span.parentSpanId ? { parent_span_id: span.parentSpanId } : {}),
-      },
-    },
-    measurements: toMeasurements(span.attributes),
-    tags: { ...tags, ...toTags(span.attributes) },
+    name: span.name || "unknown",
+    op: spanKindToOp(span.kind),
+    status: spanStatus(span.status),
+    start_timestamp: start,
+    end_timestamp: nanoToSeconds(span.endTimeUnixNano) ?? start,
+    is_segment: isSegment,
+    attributes: Object.fromEntries(
+      (span.attributes ?? []).flatMap(({ key, value }) =>
+        key ? [[key, { value: unwrapValue(value) }]] : [],
+      ),
+    ),
   };
-}
+};
 
 export function convertOtlpToEnvelopes(
   request: OtlpExportTraceServiceRequest,
@@ -129,52 +92,35 @@ export function convertOtlpToEnvelopes(
     );
   });
 
-  const envelopes: ParsedEnvelope[] = [];
-  for (const items of Map.groupBy(
-    flattened,
-    ({ span }) => span.traceId || randomHex(32),
-  ).values()) {
-    const spanIds = new Set(
-      items
-        .map((item) => item.span.spanId)
-        .filter((id): id is string => Boolean(id)),
-    );
+  return [
+    ...Map.groupBy(
+      flattened,
+      ({ span }) => span.traceId || randomHex(32),
+    ).entries(),
+  ].map(([traceId, items]) => {
+    const spanIds = new Set(items.map(({ span }) => span.spanId));
     const segment =
       items.find(
-        (item) =>
-          !item.span.parentSpanId || !spanIds.has(item.span.parentSpanId),
+        ({ span }) => !span.parentSpanId || !spanIds.has(span.parentSpanId),
       ) ?? items[0]!;
-
-    const transaction = buildTransaction(segment.span, segment.tags);
-    transaction.spans = items
-      .filter((item) => item !== segment)
-      .map(({ span }) => {
-        const startTimestamp =
-          nanoToSeconds(span.startTimeUnixNano) ?? Date.now() / 1000;
-        return {
-          span_id: span.spanId || randomHex(16),
-          ...(span.parentSpanId ? { parent_span_id: span.parentSpanId } : {}),
-          name: span.name || "unknown",
-          op: spanKindToOp(span.kind),
-          start_timestamp: startTimestamp,
-          timestamp: nanoToSeconds(span.endTimeUnixNano) ?? startTimestamp,
-          status: spanStatus(span.status),
-        };
-      });
-
-    envelopes.push({
-      header: {
-        event_id: transaction.event_id as string,
-        sent_at: new Date().toISOString(),
-        sdk: { name: "otlp-json", version: "1.0" },
+    const transaction = spansToTransaction(
+      items.map(({ span }) => spanV2(span, traceId, span === segment.span)),
+    )!;
+    const tags = { ...segment.tags, ...toTags(segment.span.attributes) };
+    const environment =
+      segment.tags["deployment.environment.name"] ??
+      segment.tags["deployment.environment"];
+    return eventEnvelope(
+      {
+        ...transaction,
+        ...(segment.tags["service.version"] && {
+          release: segment.tags["service.version"],
+        }),
+        ...(environment && { environment }),
+        tags,
       },
-      items: [
-        {
-          header: { type: "transaction", content_type: "application/json" },
-          payload: transaction,
-        },
-      ],
-    });
-  }
-  return envelopes;
+      "transaction",
+      { name: "otlp-json", version: "1.0" },
+    );
+  });
 }

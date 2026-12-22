@@ -46,17 +46,13 @@ export function issueFingerprint(event: SentryEvent): string {
   return (
     event.fingerprint?.length
       ? event.fingerprint
-          .map((component) => {
-            const value = String(component);
-            return value.trim() === "{{ default }}" ? fallback : value;
-          })
+          .map((component) =>
+            component.trim() === "{{ default }}" ? fallback : component,
+          )
           .join("::")
       : fallback
   ).slice(0, 500);
 }
-
-const nonEmpty = (value: unknown): value is string =>
-  typeof value === "string" && value.length > 0;
 
 export function issueDigest(event: SentryEvent): IssueDigest {
   const top = topException(event);
@@ -80,7 +76,7 @@ export function issueDigest(event: SentryEvent): IssueDigest {
     type: top ? "error" : "message",
     release: validRelease(event.release),
     environment: event.environment || null,
-    user: [user?.id, user?.email, user?.username].find(nonEmpty) ?? null,
+    user: String([user?.id, user?.email, user?.username].find(Boolean) ?? "") || null,
     replayId: event.contexts?.replay?.replay_id || null,
     tags: stringTags(event.tags),
   };

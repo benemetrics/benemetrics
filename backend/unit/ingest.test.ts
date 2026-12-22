@@ -580,6 +580,26 @@ describe("log lines and item lengths", () => {
   });
 });
 
+describe("Event fields the pipeline reads", () => {
+  it("keeps a numeric user id and answers 400 for fields of the wrong type", async () => {
+    const { pushed } = sdkApp();
+    const post = (event: object) => ingest("store/", JSON.stringify(event));
+    expect((await post({ message: "m", user: { id: 42 } })).status).toBe(200);
+    expect(JSON.parse(stored(pushed).at(-1)!.issueEvents!)[0].user).toBe("42");
+    for (const event of [
+      { user: { id: {} } },
+      { user: { email: 5 } },
+      { fingerprint: [1] },
+    ])
+      expect((await post(event)).status).toBe(400);
+    for (const item of [
+      '{"type":"session"}\n{"sid":"s","attrs":{"release":5}}',
+      '{"type":"sessions"}\n{"aggregates":[{"exited":"1"}]}',
+    ])
+      expect((await ingest("envelope/", `{}\n${item}\n`)).status).toBe(400);
+  });
+});
+
 describe("OTLP span ids", () => {
   it("answers 400 for an id that is not a short string", async () => {
     sdkApp();

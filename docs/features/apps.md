@@ -195,6 +195,9 @@ Sentry, grouped by fingerprint into an issue. Fingerprints are capped at 500
 characters. Log lines differ, see below. An event id (envelope header,
 event, span and check-in ids, OTLP span ids) that is present but not a string
 of 1 to 64 characters answers 400; a missing one is replaced with a random id.
+An event whose `user` fields, `fingerprint`, or a session's `release` and
+aggregate counts have the wrong type answers 400 (a user `id` may be a number);
+the schemas in `protocol/sentry.ts` are the only place those types are checked.
 A log line is the exception: an id it maps that is not valid is dropped and the line gets a random one.
 
 ### Log setup
@@ -484,6 +487,9 @@ live here.
   only) and OTLP skip it. `sdkItems` writes the event id it computes into
   the envelope header, so the replay object keys and the stored event share
   one id even when the SDK sent none.
+- Sentry span-v2 items and OTLP spans become transactions through one
+  builder (`domain/span-transaction.ts`); OTLP spans are first shaped like
+  span-v2 items, so an OTLP span's `sentry.op` attribute now sets its op.
 - Event ids are checked once at the entrance, by the schemas in
   `protocol/sentry.ts` and `protocol/otlp.ts` (a string of 1 to 64
   characters, else 400); past that, an id is either there or missing and

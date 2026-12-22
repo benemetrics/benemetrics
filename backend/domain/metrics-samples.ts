@@ -138,8 +138,7 @@ export function extractMetricSamples(input: {
     // Server-mode SDKs pre-aggregate finished sessions.
     if (isSessions(item)) {
       for (const group of item.payload.aggregates ?? []) {
-        const n = (key: keyof typeof group) =>
-          Math.max(0, toFiniteNumber(group[key]) ?? 0);
+        const n = (key: keyof typeof group) => Math.max(0, group[key] ?? 0);
         countSessions(
           item.payload.attrs,
           n("exited") + n("errored") + n("abnormal") + n("crashed"),

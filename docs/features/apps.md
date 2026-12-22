@@ -192,9 +192,10 @@ checked against the OpenTelemetry SDK exporters' own gRPC libraries.
 
 Every SDK `event` item becomes an issue occurrence whatever its level, as in
 Sentry, grouped by fingerprint into an issue. Fingerprints are capped at 500
-characters. Log lines differ, see below. An event id that is not a string
-of 1 to 64 characters is replaced with a random one, in envelopes and OTLP
-span ids alike.
+characters. Log lines differ, see below. An event id (envelope header,
+event, span and check-in ids, OTLP span ids) that is present but not a string
+of 1 to 64 characters answers 400; a missing one is replaced with a random id.
+A log line is the exception: an id it maps that is not valid is dropped and the line gets a random one.
 
 ### Log setup
 
@@ -483,9 +484,11 @@ live here.
   only) and OTLP skip it. `sdkItems` writes the event id it computes into
   the envelope header, so the replay object keys and the stored event share
   one id even when the SDK sent none.
-- Every ingest path keeps an event id only if it is a string of 1 to 64
-  characters (`usableEventId`): the id keys the stored event and names its
-  replay objects. SDK ids are 32 hex characters, 36 with dashes.
+- Event ids are checked once at the entrance, by the schemas in
+  `protocol/sentry.ts` and `protocol/otlp.ts` (a string of 1 to 64
+  characters, else 400); past that, an id is either there or missing and
+  gets a random one. The id keys the stored event and names its replay
+  objects. SDK ids are 32 hex characters, 36 with dashes.
 - Releases are bounded and stripped of characters that would break the
   issue query language (`release:"…"`).
 - Source maps are applied before issues are grouped, and grouping uses the

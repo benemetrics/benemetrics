@@ -14,7 +14,7 @@ import { metrics, TOPICS } from "../nats";
 // Counters derived here from events and sessions. Alerts and stats count
 // their rows, so a same-named SDK measurement or pushed series would inflate
 // them; those are dropped.
-export const derivedCounters = [
+const derivedCounters = [
   "event_count",
   "error_count",
   "fatal_count",
@@ -43,7 +43,6 @@ export interface ParsedSample {
   tags: Record<string, string>;
 }
 
-/** What a push may carry; the parsers read one more to tell it is over. */
 export const maxSamples = 1000;
 
 export async function pushSamples(

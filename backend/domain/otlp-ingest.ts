@@ -1,7 +1,9 @@
 import { status } from "elysia";
 import type { AiConfig } from "shared/apps";
-import type { OtlpExportTraceServiceRequest } from "../protocol/otlp";
+import { otlpTraces, type OtlpExportTraceServiceRequest } from "../protocol/otlp";
+import { valid } from "../protocol/valid";
 import { ingestLimits } from "../ingest-limits";
+import { eventEnvelope } from "./envelope";
 import { ingest } from "./ingest";
 import { metrics } from "../nats";
 import { TOPICS } from "../topics";
@@ -21,13 +23,15 @@ const tooManySpans = () =>
   });
 
 export function decodeOtlpTraces(bytes: Uint8Array) {
+  let request: OtlpExportTraceServiceRequest;
   try {
-    return decodeTraceRequest(bytes, ingestLimits().maxOtlpSpans);
+    request = decodeTraceRequest(bytes, ingestLimits().maxOtlpSpans);
   } catch (error) {
     throw error instanceof RangeError && error.message === "Too many spans"
       ? tooManySpans()
       : status(400, { error: "Invalid OTLP traces payload" });
   }
+  return valid<OtlpExportTraceServiceRequest>(otlpTraces, request, "OTLP traces payload");
 }
 
 export async function ingestOtlpTraces(
@@ -48,27 +52,20 @@ export async function ingestOtlpTraces(
     throw tooManySpans();
 
   const receivedAt = new Date().toISOString();
-  let envelopes: ReturnType<typeof convertOtlpToEnvelopes>;
-  let calls: ReturnType<typeof mapLlmCalls> = [];
-  let failures: ReturnType<typeof failureEvents>;
-  try {
-    envelopes = convertOtlpToEnvelopes(
-      app.platform === "ai"
-        ? withoutLlmContent(request, app.aiConfig?.contentMode ?? "off")
-        : request,
-    );
-    if (app.platform === "ai")
-      calls = mapLlmCalls(
-        request,
-        app.aiConfig ?? { contentMode: "off", redactions: [] },
-        catalog.prices(),
-      );
-    failures = failureEvents(request);
-  } catch (error) {
-    if (error instanceof RangeError)
-      throw status(400, { error: "The payload is nested too deeply" });
-    throw error;
-  }
+  const envelopes = convertOtlpToEnvelopes(
+    app.platform === "ai"
+      ? withoutLlmContent(request, app.aiConfig?.contentMode ?? "off")
+      : request,
+  );
+  const calls =
+    app.platform === "ai"
+      ? mapLlmCalls(
+          request,
+          app.aiConfig ?? { contentMode: "off", redactions: [] },
+          catalog.prices(),
+        )
+      : [];
+  const failures = failureEvents(request);
   const context = { projectId: app.projectId, appId: app.id, receivedAt };
   await Promise.all([
     ...(calls.length
@@ -80,25 +77,7 @@ export async function ingestOtlpTraces(
           metrics.push(TOPICS.METRICS, llmMetricSamples(calls, context)),
         ]
       : []),
-    ...failures.map(
-      (event) =>
-        ingest(
-          app,
-          {
-            header: {
-              event_id: event.event_id as string,
-              sent_at: receivedAt,
-            },
-            items: [
-              {
-                header: { type: "event", content_type: "application/json" },
-                payload: event,
-              },
-            ],
-          },
-          "envelope",
-        ),
-    ),
+    ...failures.map((event) => ingest(app, eventEnvelope(event), "envelope")),
     ...envelopes.map((envelope) => ingest(app, envelope, "envelope")),
   ]);
   return { ids: envelopes.map(({ header }) => header.event_id) };

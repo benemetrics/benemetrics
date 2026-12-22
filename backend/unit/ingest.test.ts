@@ -11,6 +11,7 @@ import * as sourceMaps from "../source-maps";
 import { ingest as ingestEnvelope } from "../domain/ingest";
 import { replayObjectPrefix } from "../domain/replays";
 import { NatsPayloadTooLargeError, NatsPublishError } from "../nats-bucket";
+import { logConfig } from "../../scripts/demo/payloads";
 import { len, fixed64, keyValue, stringValue } from "./otlp-wire";
 
 const projectId = "0190f5a0-0000-7000-8000-000000000001";
@@ -191,7 +192,7 @@ describe("ingest input", () => {
     }
   });
 
-  it("rejects span items whose payload is null or holds null spans, and replaces an event_id longer than 64 characters or not a string, answering a retry with the same id", async () => {
+  it("rejects span items whose payload is null or holds null spans, and rejects an event_id that is not 1 to 64 characters, answering a retry with the same id", async () => {
     {
       sdkApp();
       for (const payload of ["null", '{"version":2,"items":[null]}'])
@@ -207,16 +208,20 @@ describe("ingest input", () => {
     {
       mock.clearAllMocks();
       const { pushed } = sdkApp();
-      for (const id of [`"${"a".repeat(65)}"`, "5"]) {
-        const response = await ingest(
-          "envelope/",
-          `{"event_id":${id}}\n{"type":"event"}\n{}\n`,
-        );
-        expect(response.status).toBe(200);
-        const { id: kept } = (await response.json()) as { id: string };
-        expect(kept).toMatch(/^[0-9a-f-]{36}$/);
-        expect(stored(pushed).at(-1)?.id).toBe(kept);
-      }
+      for (const body of [
+        `{"event_id":"${"a".repeat(65)}"}\n{"type":"event"}\n{}\n`,
+        `{"event_id":5}\n{"type":"event"}\n{}\n`,
+        `{"event_id":""}\n{"type":"event"}\n{}\n`,
+        `{}\n{"type":"event"}\n{"event_id":"${"a".repeat(65)}"}\n`,
+        `{}\n{"type":"check_in"}\n{"check_in_id":5}\n`,
+        `{}\n{"type":"span"}\n{"span_id":""}\n`,
+      ])
+        expect((await ingest("envelope/", body)).status).toBe(400);
+      const response = await ingest("envelope/", `{}\n{"type":"event"}\n{}\n`);
+      expect(response.status).toBe(200);
+      const { id: kept } = (await response.json()) as { id: string };
+      expect(kept).toMatch(/^[0-9a-f-]{36}$/);
+      expect(stored(pushed).at(-1)?.id).toBe(kept);
       const id = crypto.randomUUID();
       for (let attempt = 0; attempt < 2; attempt++)
         expect(
@@ -546,6 +551,50 @@ describe("OTLP metrics and logs that are not OTLP/JSON", () => {
   });
 });
 
+describe("log lines and item lengths", () => {
+  it("keeps a log line whose id is too long under a fresh id, and reads an item whose length is not a number by its line", async () => {
+    const { pushed } = sdkApp();
+    spyOn(appDAO, "findByPublicKey").mockResolvedValue({
+      id: appId,
+      projectId,
+      platform: "service",
+      allowedOrigins: [],
+      publicKey,
+      logConfig: {
+        ...logConfig,
+        mappings: [...logConfig.mappings, { target: "event_id", kind: "field", source: "id" }],
+      },
+      aiConfig: null,
+    } as never);
+    const response = await ingest("logs", JSON.stringify({ msg: "hello", id: "x".repeat(100) }));
+    expect(response.status).toBe(200);
+    const { ids } = (await response.json()) as { ids: string[] };
+    expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
+
+    const envelope = await ingest(
+      "envelope/",
+      `{"event_id":"abc"}\n{"type":"event","length":"5"}\n{"message":"kept"}\n`,
+    );
+    expect(envelope.status).toBe(200);
+    expect(stored(pushed).at(-1)?.envelopeItems).toContain("kept");
+  });
+});
+
+describe("OTLP span ids", () => {
+  it("answers 400 for an id that is not a short string", async () => {
+    sdkApp();
+    for (const spanId of [12345, "x".repeat(65)])
+      expect(
+        (
+          await ingest(
+            "otlp/v1/traces",
+            JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: "t", spanId }] }] }] }),
+          )
+        ).status,
+      ).toBe(400);
+  });
+});
+
 describe("OTLP/JSON special float values", () => {
   it("accepts NaN and Infinity sent as strings", async () => {
     sdkApp();
@@ -805,6 +854,12 @@ describe("OTLP traces over protobuf", () => {
         headers: { "content-type": "application/x-protobuf", ...headers },
       }),
     );
+
+  it("answers 400 for a span id longer than the schema allows", async () => {
+    sdkApp();
+    const span = len(1, len(2, len(2, len(2, Buffer.alloc(65, 1)))));
+    expect((await post(span)).status).toBe(400);
+  });
 
   it("stores a protobuf body like the JSON one, reads a gzipped one, rejects a gzip body that does not inflate or a protobuf body that does not decode (400) and one over the cap (413)", async () => {
     {

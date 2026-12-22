@@ -18,30 +18,15 @@ import type {
 } from "../../protocol/otlp";
 import { otlpLogs, otlpMetrics, otlpTraces } from "../../protocol/otlp";
 import { valid } from "../../protocol/valid";
-import {
-  parseEnvelope,
-  usableEventId,
-  type ParsedEnvelope,
-} from "../../domain/envelope";
+import { eventEnvelope, parseEnvelope } from "../../domain/envelope";
 import { mapRecord } from "shared/log-pipeline";
 import { type } from "arktype";
-import { checkEvent, type SentryEvent } from "../../protocol/sentry";
+import { id, sentryEvent, type SentryEvent } from "../../protocol/sentry";
 import { scoreBody, scoreRow } from "../../domain/llm-scores";
 import { metrics } from "../../nats";
 import { TOPICS } from "../../topics";
 import { maxSamples, pushSamples } from "../../domain/metrics-samples";
 import { parsePrometheusText } from "../../domain/prometheus";
-
-/** One event as an envelope of its own. */
-const envelopeOf = (eventId: string, payload: SentryEvent): ParsedEnvelope => ({
-  header: { event_id: eventId, sent_at: new Date().toISOString() },
-  items: [
-    { header: { type: "event", content_type: "application/json" }, payload },
-  ],
-});
-
-const eventIdOf = (id: unknown) =>
-  usableEventId(id) ? id : crypto.randomUUID();
 
 const ingestLogs = async (
   app: { projectId: string; id: string },
@@ -49,14 +34,7 @@ const ingestLogs = async (
 ) => ({
   ids: (
     await Promise.all(
-      records.map((record) => {
-        const eventId = eventIdOf(record.event_id);
-        return ingest(
-          app,
-          envelopeOf(eventId, { ...record, event_id: eventId }),
-          "log",
-        );
-      }),
+      records.map((record) => ingest(app, eventEnvelope(record), "log")),
     )
   ).map(({ id }) => id),
 });
@@ -80,8 +58,10 @@ export const ingestionRoutes = new Elysia()
       const now = new Date().toISOString();
       const records = lines.flatMap((line) => {
         const mapped = mapRecord(line, logConfig, now);
-        const record = mapped.status === "fail" ? undefined : checkEvent(mapped.record);
-        return record && !(record instanceof type.errors) ? [record] : [];
+        if (mapped.status === "fail") return [];
+        const { event_id, ...rest } = mapped.record;
+        const record = id.allows(event_id) ? mapped.record : rest;
+        return sentryEvent.allows(record) ? [record as SentryEvent] : [];
       });
       if (records.length === 0)
         return status(400, { error: "No log message found" });
@@ -123,13 +103,12 @@ export const ingestionRoutes = new Elysia()
   .post(
     "/:projectId/store/",
     async ({ app, request }) => {
-      const event = checkEvent(
+      const event = valid<SentryEvent>(
+        sentryEvent,
         await readIngestJson(request, { growsWhenLarge: true }),
+        "event",
       );
-      if (event instanceof type.errors)
-        return status(400, { error: `Invalid event: ${event.summary}` });
-      const envelope = envelopeOf(eventIdOf(event.event_id), event);
-      return ingest(app, await sdkItems(app, envelope), "store");
+      return ingest(app, await sdkItems(app, eventEnvelope(event)), "store");
     },
     { parse: "none" },
   )
@@ -151,15 +130,14 @@ export const ingestionRoutes = new Elysia()
         );
         return ingestOtlpTraces(app, decodeOtlpTraces(bytes));
       }
-      const parsed = valid<OtlpExportTraceServiceRequest>(
-        otlpTraces,
-        await readIngestJson(request, { maxBytes: limit }),
+      return ingestOtlpTraces(
+        app,
+        valid<OtlpExportTraceServiceRequest>(
+          otlpTraces,
+          await readIngestJson(request, { maxBytes: limit }),
+          "OTLP traces payload",
+        ),
       );
-      if (parsed instanceof type.errors)
-        return status(400, {
-          error: `Invalid OTLP traces payload: ${parsed.summary}`,
-        });
-      return ingestOtlpTraces(app, parsed);
     },
     { parse: "none" },
   )
@@ -189,11 +167,8 @@ export const ingestionRoutes = new Elysia()
       const parsed = valid<OtlpExportMetricsServiceRequest>(
         otlpMetrics,
         await readIngestJson(request, { maxBytes: ingestLimits().maxOtlpBytes }),
+        "OTLP metrics payload",
       );
-      if (parsed instanceof type.errors)
-        return status(400, {
-          error: `Invalid OTLP metrics payload: ${parsed.summary}`,
-        });
       const samples = convertOtlpMetrics(parsed, maxSamples + 1);
       if (samples === "delta")
         return status(400, {
@@ -211,11 +186,8 @@ export const ingestionRoutes = new Elysia()
       const parsed = valid<OtlpExportLogsServiceRequest>(
         otlpLogs,
         await readIngestJson(request, { maxBytes: ingestLimits().maxOtlpBytes }),
+        "OTLP logs payload",
       );
-      if (parsed instanceof type.errors)
-        return status(400, {
-          error: `Invalid OTLP logs payload: ${parsed.summary}`,
-        });
       const records = convertOtlpLogs(parsed, new Date().toISOString());
       assertItemCount(records.length, "Logs");
       return ingestLogs(app, records);

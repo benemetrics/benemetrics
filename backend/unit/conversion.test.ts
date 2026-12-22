@@ -193,17 +193,6 @@ describe("convertOtlpToEnvelopes", () => {
     }
     {
       mock.clearAllMocks();
-      for (const spanId of [12345, "x".repeat(65)]) {
-        const [envelope] = convertOtlpToEnvelopes({
-          resourceSpans: [
-            { scopeSpans: [{ spans: [{ traceId: "t", spanId }] }] },
-          ],
-        } as never);
-        expect(envelope!.header.event_id).toMatch(/^[0-9a-f]{16}$/);
-      }
-    }
-    {
-      mock.clearAllMocks();
       const envelopes = convertOtlpToEnvelopes({
         resourceSpans: [
           {

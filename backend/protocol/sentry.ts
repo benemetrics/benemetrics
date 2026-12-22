@@ -1,17 +1,16 @@
 import { type, type Traversal } from "arktype";
-import { valid } from "./valid";
-
-// The payloads of the envelope items the backend reads, checked once where an
-// envelope or event enters (`parseEnvelope`, `/store/`, the log routes). Each
-// schema declares only what ingestion reads: other keys pass through and are
-// stored as sent (`onUndeclaredKey("ignore")` overrides the app-wide
-// "delete"). A field an SDK may send as `null` accepts it.
 
 const notArray = (value: object, ctx: Traversal) =>
   !Array.isArray(value) || ctx.mustBe("an object");
 
+export const id = type("1 <= string <= 64");
+
+export const sentryEnvelopeHeader = type({ "event_id?": id })
+  .onUndeclaredKey("ignore")
+  .narrow(notArray);
+
 export const sentryEvent = type({
-  "event_id?": "unknown",
+  "event_id?": id,
   "message?": "string | null",
   "level?": "string | null",
   "culprit?": "string | null",
@@ -57,9 +56,6 @@ export const sentryEvent = type({
   },
 }).onUndeclaredKey("ignore").narrow(notArray);
 
-/** The event as sent, or why it is not one: the schema's own output drops the keys it does not declare. */
-export const checkEvent = (value: unknown) => valid<SentryEvent>(sentryEvent, value);
-
 export const sentrySession = type({
   "sid?": "string | null",
   "init?": "boolean | null",
@@ -92,12 +88,12 @@ const spanV2 = type({
 });
 
 export const sentrySpan = type({
-  "span_id?": "unknown",
+  "span_id?": id,
   "version?": "unknown",
   "items?": spanV2.array(),
 }).onUndeclaredKey("ignore").narrow(notArray);
 
-export const sentryCheckIn = type({ "check_in_id?": "unknown" })
+export const sentryCheckIn = type({ "check_in_id?": id })
   .onUndeclaredKey("ignore")
   .narrow(notArray);
 
@@ -105,7 +101,6 @@ export const sentryReplayEvent = type({ "replay_id?": "string | null" })
   .onUndeclaredKey("ignore")
   .narrow(notArray);
 
-// Other keys are stored as sent, so a payload built by a converter may carry them.
 export type SentryEvent = typeof sentryEvent.infer & Record<string, unknown>;
 export type SpanV2 = NonNullable<typeof sentrySpan.infer["items"]>[number];
 export type SentrySession = typeof sentrySession.infer;

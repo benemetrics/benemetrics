@@ -9,7 +9,7 @@ import type {
   OtlpKeyValue,
   OtlpSpan,
 } from "../protocol/otlp";
-import { nanoToSeconds, unwrapValue } from "./otlp-convert";
+import { nanoToSeconds, spanStatus, unwrapValue } from "./otlp-convert";
 
 export type LlmCall = Omit<LlmCallRow, "projectId" | "appId" | "receivedAt">;
 
@@ -232,8 +232,7 @@ export function mapLlmCalls(
                 1e6
               : null,
           latencyMs: Math.round((ended - started) * 1000),
-          status:
-            ["unknown", "ok", "error"][span.status?.code ?? 0] ?? "unknown",
+          status: spanStatus(span.status),
           errorType: short(
             attributes["error.type"] ??
               (failed ? content(span.status?.message) : ""),

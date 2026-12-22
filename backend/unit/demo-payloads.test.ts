@@ -2,7 +2,7 @@ import { describe, expect, it, mock } from "bun:test";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { unzipSync } from "fflate";
 import { mapRecord } from "shared/log-pipeline";
-import { extractEventId, parseEnvelope, usableEventId } from "../domain/envelope";
+import { extractEventId, parseEnvelope } from "../domain/envelope";
 import { extractMetricSamples } from "../domain/metrics-samples";
 import { mapsFromBundle } from "../source-maps";
 import { parsePrometheusText } from "../domain/prometheus";
@@ -64,7 +64,7 @@ describe("demo payloads", () => {
       mock.clearAllMocks();
       for (const kind of errorKinds) {
         const event = errorEvent(kind, ctx) as Record<string, any>;
-        expect(usableEventId(event.event_id)).toBe(true);
+        expect(event.event_id).toBeTruthy();
         expect(event.exception.values[0].type).toBe(kind.type);
         expect(event.exception.values[0].stacktrace.frames.length).toBeGreaterThan(1);
         expect(event.release).toBe("2.4.1");

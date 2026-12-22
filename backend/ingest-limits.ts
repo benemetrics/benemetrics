@@ -39,11 +39,6 @@ export function ingestLimits(): IngestLimits {
   };
 }
 
-/**
- * The stream's bytes, read with a hard cap. With `growsWhenLarge`, an item
- * header that declares an attachment or a replay lifts the cap for the rest
- * of the body: the header precedes its payload, so it lifts in time.
- */
 export async function readBytesCapped(
   stream: AsyncIterable<Uint8Array> | null,
   maxBytes: number,
@@ -101,7 +96,6 @@ export async function readIngestBody(
   return new TextDecoder().decode(await readIngestBytes(request, options));
 }
 
-/** The body parsed as JSON, or `null` when it is not JSON. */
 export async function readIngestJson(
   request: Request,
   options?: ReadIngestBodyOptions,

@@ -1,9 +1,10 @@
-import { ElysiaCustomStatusResponse, status } from "elysia";
-import { type } from "arktype";
+import { ElysiaCustomStatusResponse } from "elysia";
+import { valid } from "../protocol/valid";
 import type { EnvelopeHeader } from "../protocol/envelope-header";
 import type { ItemHeader } from "../protocol/item-header";
 import {
   sentryCheckIn,
+  sentryEnvelopeHeader,
   sentryEvent,
   sentryReplayEvent,
   sentrySession,
@@ -29,7 +30,6 @@ export type SpanItem = ItemOf<"span", SentrySpan>;
 type CheckInItem = ItemOf<"check_in", SentryCheckIn>;
 type ReplayEventItem = ItemOf<"replay_event", SentryReplayEvent>;
 
-/** An item, its payload typed by its header: checked once, by `parseEnvelope`. */
 export type ParsedItem =
   | EventItem
   | SessionItem
@@ -114,8 +114,7 @@ export function parseEnvelope(raw: string): ParsedEnvelope | null {
     const headerLine = nextLine();
     if (headerLine === null) return null;
     const header = JSON.parse(headerLine || "{}") as EnvelopeHeader;
-    if (!header || typeof header !== "object" || Array.isArray(header))
-      return null;
+    valid(sentryEnvelopeHeader, header, "envelope header");
     const items: ParsedItem[] = [];
     while (offset < bytes.length) {
       const itemHeaderLine = nextLine();
@@ -127,23 +126,20 @@ export function parseEnvelope(raw: string): ParsedEnvelope | null {
       } catch {
         break;
       }
-      const rawLength = itemHeader.length;
       const declared =
-        typeof rawLength === "number" && rawLength > 0 ? rawLength : null;
+        typeof itemHeader.length === "number" && itemHeader.length > 0
+          ? itemHeader.length
+          : null;
       let payloadText: string;
-      if (typeof rawLength === "number" && rawLength === 0) {
+      if (declared === null) {
         const save = offset;
         const line = nextLine();
         if (line === null) break;
-        if (looksLikeItemHeader(line)) {
+        if (itemHeader.length === 0 && looksLikeItemHeader(line)) {
           offset = save;
           continue;
         }
         payloadText = line;
-      } else if (declared === null) {
-        const payloadLine = nextLine();
-        if (payloadLine === null) break;
-        payloadText = payloadLine;
       } else {
         const end = Math.min(offset + declared, bytes.length);
         const sliced = decoder.decode(bytes.subarray(offset, end));
@@ -168,11 +164,8 @@ export function parseEnvelope(raw: string): ParsedEnvelope | null {
       } catch {
         payload = payloadText;
       }
-      const checked = payloadSchemas.get(itemHeader.type)?.(payload);
-      if (checked instanceof type.errors)
-        throw status(400, {
-          error: `Invalid ${itemHeader.type} item: ${checked.summary}`,
-        });
+      const schema = payloadSchemas.get(itemHeader.type);
+      if (schema) valid(schema, payload, `${itemHeader.type} item`);
       items.push({ header: itemHeader, payload } as ParsedItem);
     }
     return { header, items };
@@ -182,8 +175,13 @@ export function parseEnvelope(raw: string): ParsedEnvelope | null {
   }
 }
 
-export const usableEventId = (id: unknown): id is string =>
-  typeof id === "string" && id.length > 0 && id.length <= 64;
+export const eventEnvelope = (
+  payload: SentryEvent,
+  type: EventItem["header"]["type"] = "event",
+): ParsedEnvelope => ({
+  header: { event_id: payload.event_id, sent_at: new Date().toISOString() },
+  items: [{ header: { type, content_type: "application/json" }, payload }],
+});
 
 export const extractEventId = ({
   header,
@@ -197,7 +195,7 @@ export const extractEventId = ({
     ...items.filter(isEvent).map(({ payload }) => payload.event_id),
     ...items.filter(isSpan).map(({ payload }) => payload.span_id),
     ...items.filter(isCheckIn).map(({ payload }) => payload.check_in_id),
-  ].find(usableEventId) ?? crypto.randomUUID();
+  ].find(Boolean) ?? crypto.randomUUID();
 
 export const stringTags = (tags: SentryEvent["tags"]): Record<string, string> =>
   Object.fromEntries(

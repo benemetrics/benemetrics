@@ -19,7 +19,7 @@ const otlp = scope({
   },
   span: {
     "traceId?": "string",
-    "spanId?": "string",
+    "spanId?": "string <= 64",
     "parentSpanId?": "string",
     "name?": "string",
     "kind?": "number",
@@ -74,15 +74,12 @@ export const otlpLogs = otlp.logs;
 
 export type OtlpAnyValue = typeof otlp.anyValue.infer;
 export type OtlpKeyValue = typeof otlp.keyValue.infer;
-export type OtlpResource = typeof otlp.resource.infer;
-export type OtlpInstrumentationScope = typeof otlp.scope.infer;
 export type OtlpSpanEvent = typeof otlp.spanEvent.infer;
 export type OtlpSpan = typeof otlp.span.infer;
 export type OtlpScopeSpans = typeof otlp.scopeSpans.infer;
 export type OtlpResourceSpans = typeof otlp.resourceSpans.infer;
 export type OtlpDataPoint = typeof otlp.dataPoint.infer;
 export type OtlpMetric = typeof otlp.metric.infer;
-export type OtlpLogRecord = typeof otlp.logRecord.infer;
 export type OtlpExportTraceServiceRequest = typeof otlp.traces.infer;
 export type OtlpExportMetricsServiceRequest = typeof otlp.metrics.infer;
 export type OtlpExportLogsServiceRequest = typeof otlp.logs.infer;

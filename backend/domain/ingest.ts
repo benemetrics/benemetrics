@@ -1,6 +1,5 @@
 import { events, metrics, TOPICS } from "../nats";
 import { createHash } from "node:crypto";
-import type { MetricSample } from "clickhouse";
 import { extractMetricSamples } from "./metrics-samples";
 import type { BenemetricsEventMessage } from "../protocol/events";
 import type { SpanV2 } from "../protocol/sentry";
@@ -10,9 +9,9 @@ import {
   isErrorEvent,
   isEvent,
   isSpan,
-  usableEventId,
   type EventItem,
   type ParsedEnvelope,
+  type ParsedItem,
   type SpanItem,
 } from "./envelope";
 import { extractIssueDigests } from "./issue-digest";
@@ -135,21 +134,21 @@ export async function ingest(
   );
   const eventId = extractEventId({ header: parsed.header, items });
   const later = items.filter(isEvent).slice(1);
+  const laterSet = new Set<ParsedItem>(later);
   const groups = [
-    { id: eventId, items: items.filter((item) => !later.includes(item as EventItem)) },
+    { id: eventId, items: items.filter((item) => !laterSet.has(item)) },
     ...later.map((item, index) => ({
-      id: usableEventId(item.payload.event_id)
-        ? item.payload.event_id
-        : createHash("sha256")
-            .update(JSON.stringify(["envelope-event", eventId, index + 1]))
-            .digest("hex"),
+      id:
+        item.payload.event_id ??
+        createHash("sha256")
+          .update(JSON.stringify(["envelope-event", eventId, index + 1]))
+          .digest("hex"),
       items: [item],
     })),
   ];
-  const outgoing: { message: BenemetricsEventMessage; samples: MetricSample[] }[] = [];
-  for (const [index, { id, items: original }] of groups.entries()) {
+  const outgoing = groups.map(({ id, items: original }, index) => {
     const group = original.map((item) =>
-      isEvent(item) && !usableEventId(item.payload.event_id)
+      isEvent(item) && !item.payload.event_id
         ? { ...item, payload: { ...item.payload, event_id: id } }
         : item,
     );
@@ -169,7 +168,7 @@ export async function ingest(
       receivedAt: new Date().toISOString(),
       type,
     };
-    outgoing.push({
+    return {
       message,
       samples: extractMetricSamples({
         projectId: app.projectId,
@@ -178,8 +177,8 @@ export async function ingest(
         items: group,
         receivedAt: message.receivedAt,
       }),
-    });
-  }
+    };
+  });
   await Promise.all(
     outgoing.flatMap(({ message, samples }) => [
       events.push(`${TOPICS.EVENTS}.${app.projectId}.${app.id}`, message),

@@ -5,7 +5,7 @@ import type {
   OtlpExportTraceServiceRequest,
 } from "../protocol/otlp";
 import type { SentryEvent } from "../protocol/sentry";
-import { usableEventId, type ParsedEnvelope } from "./envelope";
+import type { ParsedEnvelope } from "./envelope";
 
 function randomHex(length: number): string {
   return crypto.randomUUID().replace(/-/g, "").slice(0, length);
@@ -73,7 +73,7 @@ function spanKindToOp(kind: number | undefined): string {
   );
 }
 
-function spanStatus(status: OtlpSpan["status"]): string {
+export function spanStatus(status: OtlpSpan["status"]): string {
   return ["unknown", "ok", "error"][status?.code ?? 0] ?? "unknown";
 }
 
@@ -82,7 +82,7 @@ function buildTransaction(
   tags: Record<string, string>,
 ): SentryEvent {
   const traceId = span.traceId || randomHex(32);
-  const spanId = usableEventId(span.spanId) ? span.spanId : randomHex(16);
+  const spanId = span.spanId || randomHex(16);
   const startTimestamp =
     nanoToSeconds(span.startTimeUnixNano) ?? Date.now() / 1000;
   const endTimestamp = nanoToSeconds(span.endTimeUnixNano) ?? startTimestamp;

@@ -64,7 +64,7 @@ export function issueDigest(event: SentryEvent): IssueDigest {
   const level = event.level?.toLowerCase() ?? "";
   const user = typeof event.user === "string" ? { id: event.user } : event.user;
   return {
-    eventId: nonEmpty(event.event_id) ? event.event_id : crypto.randomUUID(),
+    eventId: event.event_id ?? crypto.randomUUID(),
     fingerprint: issueFingerprint(event),
     title: top
       ? `${top.type ?? "Error"}: ${top.value ?? ""}`.trim()

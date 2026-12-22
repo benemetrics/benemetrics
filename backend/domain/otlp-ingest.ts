@@ -39,33 +39,13 @@ export async function ingestOtlpTraces(
   },
   request: OtlpExportTraceServiceRequest,
 ) {
-  const list = <T>(value: T[] | undefined) =>
-    (Array.isArray(value) ? value : []).filter(Boolean);
   if (
-    list(request.resourceSpans)
-      .flatMap((resource) => list(resource.scopeSpans))
-      .reduce((total, scope) => total + list(scope.spans).length, 0) >
+    request.resourceSpans
+      .flatMap((resource) => resource.scopeSpans ?? [])
+      .reduce((total, scope) => total + (scope.spans?.length ?? 0), 0) >
     ingestLimits().maxOtlpSpans
   )
     throw tooManySpans();
-  const resourceSpans = list(request.resourceSpans).map((resource) => ({
-    ...resource,
-    resource: {
-      ...resource.resource,
-      attributes: list(resource.resource?.attributes),
-    },
-    scopeSpans: list(resource.scopeSpans).map((scope) => ({
-      ...scope,
-      spans: list(scope.spans).map((span) => ({
-        ...span,
-        attributes: list(span.attributes),
-        events: list(span.events).map((event) => ({
-          ...event,
-          attributes: list(event.attributes),
-        })),
-      })),
-    })),
-  }));
 
   const receivedAt = new Date().toISOString();
   let envelopes: ReturnType<typeof convertOtlpToEnvelopes>;
@@ -74,16 +54,16 @@ export async function ingestOtlpTraces(
   try {
     envelopes = convertOtlpToEnvelopes(
       app.platform === "ai"
-        ? withoutLlmContent({ resourceSpans }, app.aiConfig?.contentMode ?? "off")
-        : { resourceSpans },
+        ? withoutLlmContent(request, app.aiConfig?.contentMode ?? "off")
+        : request,
     );
     if (app.platform === "ai")
       calls = mapLlmCalls(
-        { resourceSpans },
+        request,
         app.aiConfig ?? { contentMode: "off", redactions: [] },
         catalog.prices(),
       );
-    failures = failureEvents({ resourceSpans });
+    failures = failureEvents(request);
   } catch (error) {
     if (error instanceof RangeError)
       throw status(400, { error: "OTLP payload is nested too deeply" });

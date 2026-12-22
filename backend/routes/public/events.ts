@@ -16,6 +16,8 @@ import type {
   OtlpExportMetricsServiceRequest,
   OtlpExportTraceServiceRequest,
 } from "../../protocol/otlp";
+import { otlpLogs, otlpMetrics, otlpTraces } from "../../protocol/otlp";
+import { valid } from "../../protocol/valid";
 import {
   parseEnvelope,
   usableEventId,
@@ -149,11 +151,14 @@ export const ingestionRoutes = new Elysia()
         );
         return ingestOtlpTraces(app, decodeOtlpTraces(bytes));
       }
-      const parsed = (await readIngestJson(request, {
-        maxBytes: limit,
-      })) as OtlpExportTraceServiceRequest | null;
-      if (!Array.isArray(parsed?.resourceSpans))
-        return status(400, { error: "Invalid OTLP traces payload" });
+      const parsed = valid<OtlpExportTraceServiceRequest>(
+        otlpTraces,
+        await readIngestJson(request, { maxBytes: limit }),
+      );
+      if (parsed instanceof type.errors)
+        return status(400, {
+          error: `Invalid OTLP traces payload: ${parsed.summary}`,
+        });
       return ingestOtlpTraces(app, parsed);
     },
     { parse: "none" },
@@ -181,11 +186,14 @@ export const ingestionRoutes = new Elysia()
   .post(
     "/:projectId/otlp/v1/metrics",
     async ({ app, request }) => {
-      const parsed = (await readIngestJson(request, {
-        maxBytes: ingestLimits().maxOtlpBytes,
-      })) as OtlpExportMetricsServiceRequest | null;
-      if (!Array.isArray(parsed?.resourceMetrics))
-        return status(400, { error: "Invalid OTLP metrics payload" });
+      const parsed = valid<OtlpExportMetricsServiceRequest>(
+        otlpMetrics,
+        await readIngestJson(request, { maxBytes: ingestLimits().maxOtlpBytes }),
+      );
+      if (parsed instanceof type.errors)
+        return status(400, {
+          error: `Invalid OTLP metrics payload: ${parsed.summary}`,
+        });
       const samples = convertOtlpMetrics(parsed, maxSamples + 1);
       if (samples === "delta")
         return status(400, {
@@ -200,11 +208,14 @@ export const ingestionRoutes = new Elysia()
     async ({ app, request }) => {
       if (app.platform !== "service")
         return status(400, { error: "Logs need a service app" });
-      const parsed = (await readIngestJson(request, {
-        maxBytes: ingestLimits().maxOtlpBytes,
-      })) as OtlpExportLogsServiceRequest | null;
-      if (!Array.isArray(parsed?.resourceLogs))
-        return status(400, { error: "Invalid OTLP logs payload" });
+      const parsed = valid<OtlpExportLogsServiceRequest>(
+        otlpLogs,
+        await readIngestJson(request, { maxBytes: ingestLimits().maxOtlpBytes }),
+      );
+      if (parsed instanceof type.errors)
+        return status(400, {
+          error: `Invalid OTLP logs payload: ${parsed.summary}`,
+        });
       const records = convertOtlpLogs(parsed, new Date().toISOString());
       assertItemCount(records.length, "Logs");
       return ingestLogs(app, records);

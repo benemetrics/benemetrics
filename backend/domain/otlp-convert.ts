@@ -120,12 +120,12 @@ function buildTransaction(
 }
 
 export function convertOtlpToEnvelopes(
-  request: Required<OtlpExportTraceServiceRequest>,
+  request: OtlpExportTraceServiceRequest,
 ): ParsedEnvelope[] {
   const flattened = request.resourceSpans.flatMap((resourceSpans) => {
-    const tags = toTags(resourceSpans?.resource?.attributes);
-    return (resourceSpans?.scopeSpans ?? []).flatMap((scopeSpans) =>
-      (scopeSpans?.spans ?? []).map((span) => ({ span, tags })),
+    const tags = toTags(resourceSpans.resource?.attributes);
+    return (resourceSpans.scopeSpans ?? []).flatMap((scopeSpans) =>
+      (scopeSpans.spans ?? []).map((span) => ({ span, tags })),
     );
   });
 

@@ -17,13 +17,13 @@ export function convertOtlpLogs(
   request: OtlpExportLogsServiceRequest,
   now: string,
 ): SentryEvent[] {
-  return (request.resourceLogs ?? []).flatMap((resource) =>
-    (resource?.scopeLogs ?? []).flatMap((scope) =>
-      (scope?.logRecords ?? []).flatMap((log) => {
-        const body = unwrapValue(log?.body);
+  return request.resourceLogs.flatMap((resource) =>
+    (resource.scopeLogs ?? []).flatMap((scope) =>
+      (scope.logRecords ?? []).flatMap((log) => {
+        const body = unwrapValue(log.body);
         const message = typeof body === "string" ? body : JSON.stringify(body);
         if (!message) return [];
-        const tags = toTags(log.attributes, toTags(resource?.resource?.attributes));
+        const tags = toTags(log.attributes, toTags(resource.resource?.attributes));
         const seconds = nanoToSeconds(log.timeUnixNano ?? log.observedTimeUnixNano);
         return [
           {

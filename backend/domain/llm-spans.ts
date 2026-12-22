@@ -55,7 +55,7 @@ export const withoutLlmContent = (
   const isKept = ({ key = "" }: OtlpKeyValue) =>
     !isContent(key) && (contentMode !== "off" || isKnown(key));
   return {
-    resourceSpans: (request.resourceSpans ?? []).map((resourceSpans) => ({
+    resourceSpans: request.resourceSpans.map((resourceSpans) => ({
       ...resourceSpans,
       scopeSpans: (resourceSpans.scopeSpans ?? []).map((scope) => ({
         ...scope,
@@ -121,7 +121,7 @@ export function mapLlmCalls(
       : [];
   try {
     const rows: LlmCall[] = [];
-    for (const resourceSpans of request.resourceSpans ?? []) {
+    for (const resourceSpans of request.resourceSpans) {
       const resource = attributesOf(resourceSpans.resource?.attributes);
       const spans = (resourceSpans.scopeSpans ?? []).flatMap(
         (scope) => scope.spans ?? [],
@@ -290,7 +290,7 @@ export function mapLlmCalls(
 export function failureEvents(
   request: OtlpExportTraceServiceRequest,
 ): SentryEvent[] {
-  return (request.resourceSpans ?? []).flatMap((resourceSpans) => {
+  return request.resourceSpans.flatMap((resourceSpans) => {
     const resource = attributesOf(resourceSpans.resource?.attributes);
     const release = text(resource["service.version"]);
     const environment = text(

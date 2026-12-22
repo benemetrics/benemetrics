@@ -384,6 +384,11 @@ live here.
   items are typed (`ParsedItem`), so the issue, metric and replay code reads
   fields without re-checking them. Item types with no schema (attachments,
   profiles, feedback, `replay_recording`) are stored as sent.
+- OTLP/JSON bodies (traces, metrics, logs) are checked the same way against
+  the schemas in `backend/protocol/otlp.ts`: a wrong type, a `null` in a list
+  or a list that is not one answers 400 with the field named, instead of being
+  skipped. The protobuf and gRPC decoders build the same shapes, so they skip
+  the check.
 - The DSN path's project id is never read: Sentry SDKs require an integer
   there, and the public key alone identifies the app.
 - The ingest routes (envelope, `/store/`, `/logs`, OTLP) live together in

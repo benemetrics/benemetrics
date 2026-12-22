@@ -1,4 +1,5 @@
 import { type, type Traversal } from "arktype";
+import { valid } from "./valid";
 
 // The payloads of the envelope items the backend reads, checked once where an
 // envelope or event enters (`parseEnvelope`, `/store/`, the log routes). Each
@@ -57,10 +58,7 @@ export const sentryEvent = type({
 }).onUndeclaredKey("ignore").narrow(notArray);
 
 /** The event as sent, or why it is not one: the schema's own output drops the keys it does not declare. */
-export const checkEvent = (value: unknown) => {
-  const checked = sentryEvent(value);
-  return checked instanceof type.errors ? checked : (value as SentryEvent);
-};
+export const checkEvent = (value: unknown) => valid<SentryEvent>(sentryEvent, value);
 
 export const sentrySession = type({
   "sid?": "string | null",

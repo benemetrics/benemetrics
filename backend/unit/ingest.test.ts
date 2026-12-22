@@ -503,7 +503,7 @@ describe("OTLP traces", () => {
     expect(pushed).not.toHaveBeenCalled();
   });
 
-  it("skips null resources, scopes and spans instead of failing the request", async () => {
+  it("answers 400 for null resources, scopes and spans", async () => {
     for (const platform of ["service", "ai"] as const) {
       const { pushed } = sdkApp(platform);
       for (const body of [
@@ -511,14 +511,14 @@ describe("OTLP traces", () => {
         '{"resourceSpans":[{"scopeSpans":[null]}]}',
         '{"resourceSpans":[{"scopeSpans":[{"spans":[null]}]}]}',
       ])
-        expect((await ingest("otlp/v1/traces", body)).status).toBe(200);
+        expect((await ingest("otlp/v1/traces", body)).status).toBe(400);
       expect(pushed).not.toHaveBeenCalled();
     }
   });
 });
 
 describe("OTLP traces with fields that are not lists", () => {
-  it("answers 200 instead of failing on attributes or events that are not lists", async () => {
+  it("answers 400 for attributes or events that are not lists", async () => {
     for (const platform of ["service", "ai"] as const) {
       sdkApp(platform);
       for (const body of [
@@ -526,8 +526,23 @@ describe("OTLP traces with fields that are not lists", () => {
         '{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"a","spanId":"b","attributes":{},"events":[null,{"attributes":1}]}]}]}]}',
         '{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"a","spanId":"b","events":1}]}]}]}',
       ])
-        expect((await ingest("otlp/v1/traces", body)).status).toBe(200);
+        expect((await ingest("otlp/v1/traces", body)).status).toBe(400);
     }
+  });
+});
+
+describe("OTLP metrics and logs that are not OTLP/JSON", () => {
+  it("answers 400 with the field that is wrong", async () => {
+    sdkApp();
+    for (const [path, body] of [
+      ["metrics", '{"resourceMetrics":[null]}'],
+      ["metrics", '{"resourceMetrics":[{"scopeMetrics":[{"metrics":[{"name":1}]}]}]}'],
+      ["logs", '{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"severityNumber":"high"}]}]}]}'],
+      ["logs", '{"resourceLogs":{}}'],
+    ] as const)
+      expect((await ingest(`otlp/v1/${path}`, body)).status).toBe(400);
+    const response = await ingest("otlp/v1/logs", '{"resourceLogs":{}}');
+    expect(((await response.json()) as { error: string }).error).toContain("resourceLogs");
   });
 });
 

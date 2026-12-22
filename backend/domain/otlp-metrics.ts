@@ -39,16 +39,16 @@ export function convertOtlpMetrics(
   limit = maxSamples,
 ): ParsedSample[] | "delta" {
   const samples: ParsedSample[] = [];
-  const metrics = (request.resourceMetrics ?? []).flatMap((resource) => {
-    const instance = (resource?.resource?.attributes ?? []).filter(
+  const metrics = request.resourceMetrics.flatMap((resource) => {
+    const instance = (resource.resource?.attributes ?? []).filter(
       ({ key }) => key === "service.instance.id",
     );
-    return (resource?.scopeMetrics ?? [])
-      .flatMap((scope) => scope?.metrics ?? [])
+    return (resource.scopeMetrics ?? [])
+      .flatMap((scope) => scope.metrics ?? [])
       .map((metric): [OtlpMetric, OtlpKeyValue[]] => [metric, instance]);
   });
   for (const [metric, instance] of metrics) {
-    const name = metric?.name;
+    const name = metric.name;
     if (!name) continue;
     const histogram =
       metric.histogram ?? metric.exponentialHistogram ?? metric.summary;

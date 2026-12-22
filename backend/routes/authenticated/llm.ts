@@ -18,19 +18,18 @@ const filters = {
   "environment?": "string",
 } as const;
 
-const readCursor = async (cursor: string) => {
-  const decoded = arktype({ timestamp: "string.date.iso", id: "string" })(
-    await Promise.try(() =>
-      JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")),
-    ).catch(() => null),
-  );
-  return decoded instanceof arktype.errors ? null : decoded;
+const callCursor = arktype({ timestamp: "string.date.iso", id: "string" });
+const scoreCursor = arktype({ traceId: "string", spanId: "string", name: "string", source: "string" });
+
+const decode = (cursor: string): unknown => {
+  try {
+    return JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
 };
 
-const writeCursor = (last: { startedAt: string; spanId: string }) =>
-  Buffer.from(
-    JSON.stringify({ timestamp: last.startedAt, id: last.spanId }),
-  ).toString("base64url");
+const encode = (cursor: object) => Buffer.from(JSON.stringify(cursor)).toString("base64url");
 
 export const llmRoutes = new Elysia<"/llm", AppScoped>({ prefix: "/llm" })
   .get(
@@ -39,8 +38,8 @@ export const llmRoutes = new Elysia<"/llm", AppScoped>({ prefix: "/llm" })
       app,
       query: { cursor, limit, maxScore, reviewed, sort, ...filter },
     }) => {
-      const after = cursor ? await readCursor(cursor) : undefined;
-      if (after === null) return status(400, { error: "Invalid call cursor" });
+      const after = cursor ? callCursor(decode(cursor)) : undefined;
+      if (after instanceof arktype.errors) return status(400, { error: "Invalid call cursor" });
       const requested = limit ?? 20;
       const rows = await llmCallsDAO.list({
         projectId: app.projectId,
@@ -57,7 +56,7 @@ export const llmRoutes = new Elysia<"/llm", AppScoped>({ prefix: "/llm" })
       return {
         data,
         nextCursor:
-          !sort && rows.length > requested && last ? writeCursor(last) : null,
+          !sort && rows.length > requested && last ? encode({ timestamp: last.startedAt, id: last.spanId }) : null,
       };
     },
     {
@@ -98,13 +97,7 @@ export const llmRoutes = new Elysia<"/llm", AppScoped>({ prefix: "/llm" })
   .get(
     "/scores",
     async ({ app, query: { traceIds, cursor, limit } }) => {
-      const after = cursor
-        ? arktype({ traceId: "string", spanId: "string", name: "string", source: "string" })(
-            await Promise.try(() =>
-              JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")),
-            ).catch(() => null),
-          )
-        : undefined;
+      const after = cursor ? scoreCursor(decode(cursor)) : undefined;
       if (after instanceof arktype.errors)
         return status(400, { error: "Invalid score cursor" });
       const requested = limit ?? 100;
@@ -121,14 +114,7 @@ export const llmRoutes = new Elysia<"/llm", AppScoped>({ prefix: "/llm" })
         data,
         nextCursor:
           rows.length > requested && last
-            ? Buffer.from(
-                JSON.stringify({
-                  traceId: last.traceId,
-                  spanId: last.spanId,
-                  name: last.name,
-                  source: last.source,
-                }),
-              ).toString("base64url")
+            ? encode({ traceId: last.traceId, spanId: last.spanId, name: last.name, source: last.source })
             : null,
       };
     },

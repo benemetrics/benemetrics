@@ -136,7 +136,7 @@ describe("LLM pages UI", () => {
   it("compares the releases of the calls", async () => {
     await view.navigate(`${appUrl}/releases`);
     const body = await waitForTextInUI(view, "9.9.9");
-    expect(body).toMatch(/9\.9\.9\s+[^\n\t]*ago\s+30/);
+    expect(body).toMatch(/30\s*calls/);
     expect(body).not.toMatch(/crash-free/i);
   }, 30000);
 });

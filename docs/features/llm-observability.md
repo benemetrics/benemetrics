@@ -262,14 +262,15 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
   filter set shows as a pill that removes it. The Events tab stays the list of
   the app's events: one per trace (the root span's transaction, holding the
   trace's other spans) and the events SDKs send.
-- **Releases** (an AI app's own page, not the SDK apps' list of releases from
-  events and sessions, see [Releases](releases.md)): one row per release of the
-  window's calls (24 hours, 7 days by default, or 30), compared on calls, cost,
-  cost per call, tokens, error rate, p95 latency and the mean of each score,
-  with a link to the release's issues. It reads `GET /llm/usage` and
-  `GET /llm/scores/usage` grouped by `release`: the 20 releases called most
-  recently, newest first, each with the time of its last call; calls without a
-  release are one row shown as `—`.
+- **Releases**: the same page as the other apps' ([Releases](releases.md)), built
+  from the app's events (a trace's root transaction carries the resource's
+  `service.version`), with no crash-free (an AI app has no sessions of that
+  kind). The fourth card is the cost of the last 30 days instead, and each
+  active or dead release adds a line from its calls: calls, cost, cost per
+  call, tokens, error rate, p95 latency and the mean of each score. It reads
+  `GET /llm/usage` and `GET /llm/scores/usage` grouped by `release` over the
+  last 30 days, beside the releases routes; a release with no call in that
+  window shows no such line.
 - **Call details** (`/traces/:traceId`): the steps of one trace as a tree with
   tokens, cost, latency, flags and errors, and the content when it is stored, a
   rating section on each model call, and a link back to the Traces tab.

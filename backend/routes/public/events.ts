@@ -30,17 +30,10 @@ import { pushSamples } from "../../domain/metrics-samples";
 import { parsePrometheusText } from "../../domain/prometheus";
 
 /** One event as an envelope of its own. */
-const envelopeOf = (
-  eventId: string,
-  payload: unknown,
-  length: number,
-): ParsedEnvelope => ({
+const envelopeOf = (eventId: string, payload: unknown): ParsedEnvelope => ({
   header: { event_id: eventId, sent_at: new Date().toISOString() },
   items: [
-    {
-      header: { type: "event", content_type: "application/json", length },
-      payload,
-    },
+    { header: { type: "event", content_type: "application/json" }, payload },
   ],
 });
 
@@ -71,7 +64,7 @@ export const ingestionRoutes = new Elysia()
         const eventId = eventIdOf(record.event_id);
         return ingest(
           app,
-          envelopeOf(eventId, { ...record, event_id: eventId }, line.length),
+          envelopeOf(eventId, { ...record, event_id: eventId }),
           "log",
         );
       });
@@ -121,11 +114,7 @@ export const ingestionRoutes = new Elysia()
       const event = await Promise.try(JSON.parse, rawBody).catch(() => null);
       if (!event || typeof event !== "object" || Array.isArray(event))
         return status(400, { error: "The event must be a JSON object" });
-      const envelope = envelopeOf(
-        eventIdOf(event.event_id),
-        event,
-        rawBody.length,
-      );
+      const envelope = envelopeOf(eventIdOf(event.event_id), event);
       return ingest(app, await sdkItems(app, envelope), "store");
     },
     { parse: "none" },
@@ -241,11 +230,7 @@ export const ingestionRoutes = new Elysia()
         const eventId = crypto.randomUUID();
         return ingest(
           app,
-          envelopeOf(
-            eventId,
-            { ...record, event_id: eventId },
-            JSON.stringify(record).length,
-          ),
+          envelopeOf(eventId, { ...record, event_id: eventId }),
           "log",
         );
       });

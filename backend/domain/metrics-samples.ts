@@ -1,9 +1,10 @@
-import type { ParsedEnvelope } from "./envelope";
-import { normalizeTransactionPayload, validRelease } from "./envelope";
+import {
+  normalizeTransactionPayload,
+  validRelease,
+  type ParsedItem,
+} from "./envelope";
 import type { MetricSample } from "clickhouse";
 import { metrics, TOPICS } from "../nats";
-
-type ParsedItem = ParsedEnvelope["items"][number];
 
 // Counters derived here from events and sessions. Alerts and stats count
 // their rows, so a same-named SDK measurement or pushed series would inflate

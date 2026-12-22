@@ -13,7 +13,6 @@ import { MAX_DELIVERIES, STREAMS, TOPICS } from "./topics";
 import { Bucket } from "./nats-bucket";
 
 export { MAX_DELIVERIES, STREAMS, TOPICS } from "./topics";
-export { STREAM_CONSUMERS as CONSUMERS };
 
 const backlogMb = Number(env.INGEST_BACKLOG_MB || 1024);
 if (!(backlogMb >= 1)) throw new Error(`INGEST_BACKLOG_MB must be a number of at least 1, got "${env.INGEST_BACKLOG_MB}"`);

@@ -97,11 +97,7 @@ export async function ingestOtlpTraces(
             },
             items: [
               {
-                header: {
-                  type: "event",
-                  content_type: "application/json",
-                  length: JSON.stringify(event).length,
-                },
+                header: { type: "event", content_type: "application/json" },
                 payload: event,
               },
             ],
@@ -109,13 +105,7 @@ export async function ingestOtlpTraces(
           "envelope",
         ),
     ),
-    ...envelopes.map((envelope) =>
-      ingest(
-        app,
-        { header: JSON.parse(envelope.envelopeHeader), items: envelope.items },
-        "envelope",
-      ),
-    ),
+    ...envelopes.map((envelope) => ingest(app, envelope, "envelope")),
   ]);
-  return { ids: envelopes.map((envelope) => envelope.id) };
+  return { ids: envelopes.map(({ header }) => header.event_id) };
 }

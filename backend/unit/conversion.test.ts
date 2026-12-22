@@ -136,7 +136,8 @@ describe("convertOtlpToEnvelopes", () => {
       const envelopes = convertOtlpToEnvelopes(JSON.parse(raw));
       expect(envelopes).toHaveLength(1);
       const envelope = envelopes![0]!;
-      expect(envelope.id).toBe("root");
+      expect(envelope.header.event_id).toBe("root");
+      expect(Object.keys(envelope).sort()).toEqual(["header", "items"]);
       expect(envelope.items).toHaveLength(1);
       expect(envelope.items[0]!.header.type).toBe("transaction");
       const transaction = envelope.items[0]!.payload as Record<string, unknown>;
@@ -185,7 +186,7 @@ describe("convertOtlpToEnvelopes", () => {
         ],
       });
 
-      expect(envelopes.map(({ id }) => id)).toEqual(["root", "other"]);
+      expect(envelopes.map(({ header }) => header.event_id)).toEqual(["root", "other"]);
       const transaction = envelopes[0]!.items[0]!.payload as {
         duration: number;
         spans: unknown[];
@@ -206,7 +207,7 @@ describe("convertOtlpToEnvelopes", () => {
             { scopeSpans: [{ spans: [{ traceId: "t", spanId }] }] },
           ],
         } as never);
-        expect(envelope!.id).toMatch(/^[0-9a-f]{16}$/);
+        expect(envelope!.header.event_id).toMatch(/^[0-9a-f]{16}$/);
       }
     }
     {

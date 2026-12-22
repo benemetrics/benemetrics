@@ -4,19 +4,11 @@ import type {
   OtlpSpan,
   OtlpExportTraceServiceRequest,
 } from "../protocol/otlp";
-import type { ItemHeader } from "../protocol/item-header";
-import { usableEventId } from "./envelope";
+import { usableEventId, type ParsedEnvelope } from "./envelope";
 
 interface FlattenedSpan {
   span: OtlpSpan;
   tags: Record<string, string>;
-}
-
-interface OtlpEnvelope {
-  id: string;
-  envelopeHeader: string;
-  envelopeItems: string;
-  items: Array<{ header: ItemHeader; payload: unknown }>;
 }
 
 function randomHex(length: number): string {
@@ -139,7 +131,7 @@ function buildTransaction(
 
 export function convertOtlpToEnvelopes(
   request: Required<OtlpExportTraceServiceRequest>,
-): OtlpEnvelope[] {
+): ParsedEnvelope[] {
   const flattened: FlattenedSpan[] = [];
   for (const resourceSpans of request.resourceSpans) {
     const tags = toTags(resourceSpans?.resource?.attributes);
@@ -159,7 +151,7 @@ export function convertOtlpToEnvelopes(
     else byTrace.set(traceId, [item]);
   }
 
-  const envelopes: OtlpEnvelope[] = [];
+  const envelopes: ParsedEnvelope[] = [];
   for (const items of byTrace.values()) {
     const first = items[0];
     if (!first) continue;
@@ -191,24 +183,18 @@ export function convertOtlpToEnvelopes(
         };
       });
 
-    const eventId = transaction.event_id as string;
-    const itemHeader: ItemHeader = {
-      type: "transaction",
-      content_type: "application/json",
-      length: new TextEncoder().encode(JSON.stringify(transaction)).byteLength,
-    };
-
     envelopes.push({
-      id: eventId,
-      envelopeHeader: JSON.stringify({
-        event_id: eventId,
+      header: {
+        event_id: transaction.event_id as string,
         sent_at: new Date().toISOString(),
         sdk: { name: "otlp-json", version: "1.0" },
-      }),
-      envelopeItems: JSON.stringify([
-        { header: itemHeader, payload: transaction },
-      ]),
-      items: [{ header: itemHeader, payload: transaction }],
+      },
+      items: [
+        {
+          header: { type: "transaction", content_type: "application/json" },
+          payload: transaction,
+        },
+      ],
     });
   }
   return envelopes;

@@ -19,7 +19,6 @@ import { eventsDAO } from "clickhouse";
 import { chQuery } from "clickhouse/client";
 import { raw } from "clickhouse/params";
 import { metrics } from "clickhouse/schema/metrics";
-import type { StoredEvent } from "../protocol/events";
 import { connect, type NatsConnection } from "@nats-io/transport-node";
 import { jetstreamManager } from "@nats-io/jetstream";
 import { issueDigest } from "../domain/issue-digest";
@@ -185,6 +184,15 @@ export function makeWebhookWaiter(
       () => Promise.resolve(getCalls().map((call) => call.body)),
       (bodies) => bodies.some(predicate),
     );
+}
+
+interface StoredEvent {
+  id: string;
+  projectId: string;
+  appId: string;
+  envelopeHeader: string;
+  envelopeItems: string;
+  receivedAt: string;
 }
 
 /**

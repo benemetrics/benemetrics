@@ -78,7 +78,7 @@ export default function IssuePage() {
         </Link>
         {app.platform === "ai" && typeof traceId === "string" && (
           <Link
-            to="/projects/$projectId/apps/$appId/llm/$traceId"
+            to="/projects/$projectId/apps/$appId/traces/$traceId"
             params={{ projectId: params.projectId, appId: params.appId, traceId }}
             className="underline hover:text-foreground"
           >

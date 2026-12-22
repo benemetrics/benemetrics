@@ -120,25 +120,23 @@ describe("LLM pages UI", () => {
     expect(body).toContain("No priced calls in this window.");
   }, 60000);
 
-  it("lists the calls on the Events tab, narrowed by the address", async () => {
-    await view.navigate(`${appUrl}/events?window=7d`);
-    const body = await waitForTextInUI(view, MODEL);
-    expect(body).toMatch(/chat e2e-ui-model/);
-    await view.navigate(`${appUrl}/events?window=7d&status=error`);
+  it("lists the calls on the Traces tab, narrowed by the address, and opens one with its rating section", async () => {
+    await view.navigate(`${appUrl}/traces?window=7d`);
+    await waitForTextInUI(view, MODEL);
+    await view.navigate(`${appUrl}/traces?window=7d&status=error`);
     await waitForTextInUI(view, "No calls.");
-    expect((await bodyText(view)).split("No calls.")[0]).not.toContain(`chat ${MODEL}`);
-  }, 30000);
+    await view.navigate(`${appUrl}/traces?window=7d&reviewed=false`);
+    await waitForTextInUI(view, MODEL);
+    await view.evaluate(`document.querySelector('a[href*="/traces/"]').click()`);
+    const body = await waitForTextInUI(view, "Rate this call");
+    expect(body).toContain("← Traces");
+    expect(body).toContain(MODEL);
+  }, 60000);
 
   it("compares the releases of the calls", async () => {
     await view.navigate(`${appUrl}/releases`);
     const body = await waitForTextInUI(view, "9.9.9");
     expect(body).toMatch(/9\.9\.9\s+[^\n\t]*ago\s+30/);
     expect(body).not.toMatch(/crash-free/i);
-  }, 30000);
-
-  it("queues the calls for review", async () => {
-    await view.navigate(`${appUrl}/llm-review`);
-    const body = await waitForTextInUI(view, MODEL);
-    expect(body).not.toContain("Every call from the last 30 days has a review.");
   }, 30000);
 });

@@ -10,7 +10,7 @@ export function CallRow({ call }: { call: LlmCall }) {
   const params = useParams();
   return (
     <Link
-      to="/projects/$projectId/apps/$appId/llm/$traceId"
+      to="/projects/$projectId/apps/$appId/traces/$traceId"
       params={{ ...params, traceId: call.traceId }}
       className="panel flex flex-wrap items-center gap-x-4 gap-y-1 p-3 text-sm hover:border-primary/40"
     >

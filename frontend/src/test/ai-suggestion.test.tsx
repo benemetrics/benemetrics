@@ -301,7 +301,7 @@ it("links an admin to the call the suggestion made, in the AI app that tracks th
   });
   await withRouter(true);
   const link = await screen.findByRole("link", { name: "View call" });
-  expect(link.getAttribute("href")).toBe("/projects/p1/apps/a1/llm/0197d2a45b1e7c3a8f219a6b3c4d5e6f");
+  expect(link.getAttribute("href")).toBe("/projects/p1/apps/a1/traces/0197d2a45b1e7c3a8f219a6b3c4d5e6f");
   fetch.mockRestore();
 });
 

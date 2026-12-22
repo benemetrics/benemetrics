@@ -9,7 +9,6 @@ import { useOutletContext } from "react-router-dom";
 import { Link, useParams } from "@/components/app-link";
 import type { AppOutlet } from "@/hooks/use-apps";
 import { NotFoundPage } from "@/components/not-found";
-import { LlmCalls } from "@/components/llm-calls";
 import { useAppEvents } from "@/hooks/use-events";
 import { useLive } from "@/hooks/use-live";
 import { eventPayloads, toEventView, type EventView, type StoredEventRecord } from "@/lib/event-view";
@@ -21,27 +20,6 @@ interface OpenReplay {
 }
 
 export default function EventsPage() {
-  const { app } = useOutletContext<AppOutlet>();
-  return app.platform === "ai" ? (
-    <div className="space-y-8">
-      <LlmCalls />
-      <section className="space-y-3">
-        <div>
-          <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Traces</h2>
-          <p className="text-xs text-muted-foreground">
-            One event per trace, with its spans, and the events SDKs send; the calls above are the model, tool and
-            agent steps inside them.
-          </p>
-        </div>
-        <AppEvents />
-      </section>
-    </div>
-  ) : (
-    <AppEvents />
-  );
-}
-
-function AppEvents() {
   const params = useParams();
   const { app } = useOutletContext<AppOutlet>();
   const [level, setLevel] = useState<Level | "all">("all");

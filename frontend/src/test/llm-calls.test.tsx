@@ -4,6 +4,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 GlobalRegistrator.register({ url: "http://localhost/" });
 const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
 const { createMemoryRouter, Outlet, RouterProvider } = await import("react-router-dom");
+const { default: TracesPage } = await import("@/routes/projects.$projectId.apps.$appId.traces");
 const { default: EventsPage } = await import("@/routes/projects.$projectId.apps.$appId.events");
 const { setSessionTokens } = await import("@/lib/api");
 
@@ -31,7 +32,7 @@ afterEach(() => {
 
 const callRequests = () => requested.filter(({ pathname }) => pathname.endsWith("/llm/calls"));
 
-function show(platform: string, search = "") {
+function show(platform: string, search = "", page: "traces" | "events" = "traces") {
   setSessionTokens({ idToken: `h.${btoa(JSON.stringify({ groups: [] }))}.s` });
   render(
     <RouterProvider
@@ -40,22 +41,22 @@ function show(platform: string, search = "") {
           {
             path: "/projects/:projectId/apps/:appId",
             element: <Outlet context={{ app: { id: "a1", name: "agent", platform }, canWrite: true, crashFree: null }} />,
-            children: [{ path: "events", element: <EventsPage /> }],
+            children: [
+              { path: "traces", element: <TracesPage /> },
+              { path: "events", element: <EventsPage /> },
+            ],
           },
         ],
-        { initialEntries: [`/projects/p/apps/a1/events${search}`] },
+        { initialEntries: [`/projects/p/apps/a1/${page}${search}`] },
       )}
     />,
   );
 }
 
-it("lists an ai app's calls on its Events tab, each linking to its trace, and pages through them", async () => {
+it("lists an ai app's calls on its Traces tab, each linking to its details, and pages through them", async () => {
   show("ai");
   const row = await screen.findByText("chat first");
-  expect(row.closest("a")?.getAttribute("href")).toBe("/projects/p/apps/a1/llm/t-s1");
-  expect(await screen.findByText("No matching events.")).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "Traces" })).toBeTruthy();
-  expect(screen.getByText(/one event per trace/i)).toBeTruthy();
+  expect(row.closest("a")?.getAttribute("href")).toBe("/projects/p/apps/a1/traces/t-s1");
   fireEvent.click(screen.getByRole("button", { name: "Load more" }));
   expect(await screen.findByText("chat third")).toBeTruthy();
   expect(callRequests().at(-1)!.searchParams.get("cursor")).toBe("next");
@@ -78,15 +79,23 @@ it("reads the last 24 hours, narrowed by the filters of the address, which can b
   fireEvent.change(screen.getByLabelText("Call status"), { target: { value: "error" } });
   await waitFor(() => expect(callRequests().at(-1)!.searchParams.get("status")).toBe("error"));
 
+  fireEvent.change(screen.getByLabelText("Call review"), { target: { value: "false" } });
+  await waitFor(() => expect(callRequests().at(-1)!.searchParams.get("reviewed")).toBe("false"));
+  fireEvent.change(screen.getByLabelText("Call review"), { target: { value: "" } });
+  await waitFor(() => expect(callRequests().at(-1)!.searchParams.has("reviewed")).toBe(false));
+
   fireEvent.change(screen.getByLabelText("Call time window"), { target: { value: "7d" } });
   await waitFor(() =>
     expect(Date.now() - Date.parse(callRequests().at(-1)!.searchParams.get("from")!)).toBeGreaterThan(600_000_000),
   );
 });
 
-it("shows no calls on the Events tab of the other platforms", async () => {
-  show("backend");
-  await screen.findByText("No matching events.");
+it("leaves the Events tab to the events, whatever the platform", async () => {
+  for (const platform of ["ai", "backend"]) {
+    show(platform, "", "events");
+    await screen.findByText("No matching events.");
+    expect(screen.queryByRole("heading", { name: "Traces" })).toBeNull();
+    cleanup();
+  }
   expect(callRequests()).toHaveLength(0);
-  expect(screen.queryByRole("heading", { name: "Traces" })).toBeNull();
 });

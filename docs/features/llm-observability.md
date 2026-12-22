@@ -46,7 +46,7 @@ ids, the model and provider when the span has them, the release and the
 environment. The event id comes from the span, so a retried export stores it
 once. On an AI app the issue page links the trace of the event it shows
 (the latest one, or the one it was opened from) to its
-[trace page](#the-pages), a "View LLM trace" link above the issue.
+[call details](#the-pages), a "View LLM trace" link above the issue.
 
 Benemetrics sends its own AI fix suggestion calls to an AI app this way, when
 `SENTRY_DSN_AI` is set ([Self-tracking](self-tracking.md#ai-calls)); it is the
@@ -168,23 +168,21 @@ wins, whoever sent it. The table
 Reads show scores beside their calls: `GET /llm/calls` and the trace carry a
 `scores` list per call, and `/llm/calls` filters by `score` (a name),
 `maxScore` (with `score`: a value at or below it) and `reviewed`
-(`true`: has a `human` score). `sort=cost` returns the costliest priced
+(`true`: has a `human` score; `false`: has none). `sort=cost` returns the costliest priced
 calls of the window instead, most expensive first, with no next page (`limit`
 caps it); it takes no cursor.
 
-## Review
+## Rating
 
-The **LLM review** page walks the generations of the last 30 days that have no
-`human` score, one at a time: the conversation, a thumbs up or down (recorded as
-the score `review`) and an optional comment, then the next call. Skipping only
-hides a call for the visit. It needs write access and stored content (redacted
-or full), since a reviewer has to read the conversation. The score is
-eventually consistent: it reaches the queue after NATS delivers it, so the page
-also hides calls reviewed in the current visit.
+Each model call of a trace page has a "Rate this call" section: a thumbs up or
+down, recorded as the `human` score `review`, and an optional comment. It needs
+write access to the app. The score is eventually consistent (it reaches the
+lists after NATS delivers it). The Traces tab filters the calls by review
+(`reviewed`): not reviewed, to find what still needs a look, or reviewed.
 
 ## Replay
 
-The trace page is the replay: the steps of a conversation as a tree, with the
+The call details page is the replay: the steps of a conversation as a tree, with the
 messages of each step rendered by role (the current GenAI message shape and
 the older `{role, content}` one; anything else is shown as stored). The page's
 address is the share link, and it opens only for people with access to the app.
@@ -248,17 +246,17 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
   window, a chart of the cost per hour (windows up to 7 days) or per day (30
   days), with an empty bar where nothing was called, a usage table grouped by
   one dimension (clicking a row filters the page's figures and offers a "View
-  calls" link to the Events tab), the most expensive calls and the score
+  calls" link to the Traces tab), the most expensive calls and the score
   trends. Latency and error totals are not repeated there. Where there are no
   calls or no scores yet, it shows the exporter snippet and the score request.
-- **Events** (an AI app's, above its events): the calls, newest first, 24 hours
-  by default (or 1 hour, 7 or 30 days), each linking to its trace, with a
-  status filter and a "Load more" button. The window and the filters (`model`,
-  `userId`, `feature`, `source`, `release`, `environment`, `status`) are in the
-  address, so a filtered list can be linked; each filter set shows as a pill
-  that removes it.
-  Below them, under "Traces", the app's events: one per trace (the root span's
-  transaction, holding the trace's other spans) and the events SDKs send.
+- **Traces** (an AI app only): the calls, newest first, 24 hours by default
+  (or 1 hour, 7 or 30 days), each linking to its details, with a status filter,
+  a review filter and a "Load more" button. The window and the filters
+  (`model`, `userId`, `feature`, `source`, `release`, `environment`, `status`,
+  `reviewed`) are in the address, so a filtered list can be linked; each
+  filter set shows as a pill that removes it. The Events tab stays the list of
+  the app's events: one per trace (the root span's transaction, holding the
+  trace's other spans) and the events SDKs send.
 - **Releases** (an AI app's own page, not the SDK apps' list of releases from
   events and sessions, see [Releases](releases.md)): one row per release of the
   window's calls (24 hours, 7 days by default, or 30), compared on calls, cost,
@@ -267,9 +265,9 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
   `GET /llm/scores/usage` grouped by `release`: the 20 releases called most
   recently, newest first, each with the time of its last call; calls without a
   release are one row shown as `—`.
-- **LLM trace**: the steps of one trace as a tree with tokens, cost, latency,
-  flags and errors, and the content when it is stored.
-- **LLM review**: the human labelling queue.
+- **Call details** (`/traces/:traceId`): the steps of one trace as a tree with
+  tokens, cost, latency, flags and errors, and the content when it is stored, a
+  rating section on each model call, and a link back to the Traces tab.
 - **Settings** (admins): for an AI app, also the content mode and the
   redactions.
 

@@ -74,7 +74,7 @@ export function LlmOverview() {
               </Pill>
             </button>
             <Link
-              to="/projects/$projectId/apps/$appId/events"
+              to="/projects/$projectId/apps/$appId/traces"
               params={params}
               search={{ [groups[pick.group]]: pick.value, window }}
               className="font-mono text-xs text-muted-foreground underline hover:text-foreground"

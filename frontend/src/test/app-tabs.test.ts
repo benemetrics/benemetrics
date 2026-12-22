@@ -26,16 +26,17 @@ describe("App tab bar by platform", () => {
 
   it("shows the LLM tabs only for ai apps, which keep releases", () => {
     expect(labels({ platform: "ai" })).toEqual(
-      expect.arrayContaining(["Performance", "LLM review", "Releases", "Issues"]),
+      expect.arrayContaining(["Performance", "Traces", "Releases", "Issues"]),
     );
     expect(labels({ platform: "ai" })).not.toContain("LLM");
+    expect(labels({ platform: "ai" })).not.toContain("LLM review");
     expect(labels({ platform: "ai" })).not.toContain("LLM inbox");
     expect(labels({ platform: "ai" })).not.toContain("LLM setup");
     expect(labels({ platform: "ai" })).not.toContain("Log setup");
     for (const platform of ["service", "frontend", "backend", "mobile"] as const) {
       expect(labels({ platform })).not.toContain("LLM");
       expect(labels({ platform })).not.toContain("LLM inbox");
-      expect(labels({ platform })).not.toContain("LLM review");
+      expect(labels({ platform })).not.toContain("Traces");
     }
   });
 

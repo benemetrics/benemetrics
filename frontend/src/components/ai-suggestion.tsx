@@ -62,7 +62,7 @@ function CallLink({ generationId }: { generationId: string }) {
   const { data } = useAiTracking();
   return data ? (
     <Link
-      to="/projects/$projectId/apps/$appId/llm/$traceId"
+      to="/projects/$projectId/apps/$appId/traces/$traceId"
       params={{ projectId: data.projectId, appId: data.appId, traceId: generationId.replaceAll("-", "") }}
       className="font-mono text-[11px] text-muted-foreground underline hover:text-foreground"
     >

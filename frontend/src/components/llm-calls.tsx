@@ -6,7 +6,7 @@ import { CallRow } from "@/components/llm-call-row";
 import type { AppOutlet } from "@/hooks/use-apps";
 import { useLlmCalls, type LlmFilters } from "@/hooks/use-llm";
 
-const dimensions = ["model", "userId", "feature", "source", "release", "environment", "status"] as const;
+const dimensions = ["model", "userId", "feature", "source", "release", "environment", "status", "reviewed"] as const;
 
 const select = "rounded-md border bg-background px-2 py-1.5 text-sm";
 
@@ -31,7 +31,6 @@ export function LlmCalls() {
   return (
     <section className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Calls</h2>
         <select
           aria-label="Call time window"
           className={select}
@@ -57,8 +56,18 @@ export function LlmCalls() {
           <option value="ok">ok</option>
           <option value="error">error</option>
         </select>
+        <select
+          aria-label="Call review"
+          className={select}
+          value={search.get("reviewed") ?? ""}
+          onChange={(event) => set("reviewed", event.target.value)}
+        >
+          <option value="">Any review</option>
+          <option value="false">Not reviewed</option>
+          <option value="true">Reviewed</option>
+        </select>
         {dimensions
-          .filter((key) => key !== "status" && search.get(key))
+          .filter((key) => key !== "status" && key !== "reviewed" && search.get(key))
           .map((key) => (
             <button key={key} type="button" onClick={() => set(key, null)}>
               <Pill tone="primary">

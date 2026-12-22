@@ -62,7 +62,8 @@ function Step({
         <p className="mt-2 text-xs text-muted-foreground">Content is not stored for this app.</p>
       )}
       {canWrite && call.kind === "generation" && (
-        <div className="mt-3">
+        <div className="mt-3 space-y-2 border-t pt-3">
+          <h3 className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Rate this call</h3>
           <Thumbs appId={appId} traceId={call.traceId} spanId={call.spanId} />
         </div>
       )}
@@ -95,11 +96,11 @@ export default function LlmTracePage() {
       <title>{`${app.name} · Trace — benemetrics`}</title>
       <div className="flex items-center justify-between gap-3">
         <Link
-          to="/projects/$projectId/apps/$appId/performance"
+          to="/projects/$projectId/apps/$appId/traces"
           params={params}
           className="font-mono text-xs text-muted-foreground hover:text-foreground"
         >
-          ← Performance
+          ← Traces
         </Link>
         <Btn onClick={() => copyToClipboard(JSON.stringify(trace.data, null, 2), "Trace JSON")}>
           <Copy className="h-3.5 w-3.5" /> Copy as JSON

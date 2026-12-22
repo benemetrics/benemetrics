@@ -143,7 +143,7 @@ it("selects the event it is opened from, even when it is not among the recent on
 it("links an ai app's issue to the LLM trace of its event, and no other app's", async () => {
   show("?event=e8", true, "ai");
   const link = await screen.findByRole("link", { name: "View LLM trace" });
-  expect(link.getAttribute("href")).toBe(`/projects/p/apps/a1/llm/${"t".repeat(32)}`);
+  expect(link.getAttribute("href")).toBe(`/projects/p/apps/a1/traces/${"t".repeat(32)}`);
   cleanup();
 
   show("?event=e8");

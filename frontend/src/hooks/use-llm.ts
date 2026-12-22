@@ -114,11 +114,11 @@ export function useScoreTrends(appId: string, from: string, groupBy: ScoreGroup)
   );
 }
 
-export function useLlmTrace(appId: string, traceId: string, enabled = true) {
+export function useLlmTrace(appId: string, traceId: string) {
   return useResource(
     async (signal) => (await call(client.api.apps({ appId }).llm.traces({ traceId }).get(abortable(signal)))).data,
     [appId, traceId],
-    { fallbackError: "Failed to load the trace.", enabled },
+    { fallbackError: "Failed to load the trace." },
   );
 }
 

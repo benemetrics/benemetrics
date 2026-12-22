@@ -24,12 +24,10 @@ export function Thumbs({
   appId,
   traceId,
   spanId,
-  onScored,
 }: {
   appId: string;
   traceId: string;
   spanId: string;
-  onScored?: () => void;
 }) {
   const [comment, setComment] = useState("");
   const [sending, setSending] = useState(false);
@@ -49,7 +47,6 @@ export function Thumbs({
       setSent(value);
       setComment("");
       toast.success("Review saved");
-      onScored?.();
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not save the review");
     } finally {

@@ -104,12 +104,12 @@ it("lists the costliest calls of the window under the chart, each linking to its
   );
   expect(await screen.findByText("Most expensive calls")).toBeTruthy();
   const row = await screen.findByText("chat gpt-4o");
-  expect(row.closest("a")?.getAttribute("href")).toContain("/llm/t1");
+  expect(row.closest("a")?.getAttribute("href")).toContain("/traces/t1");
   expect(screen.getByText("$4.50")).toBeTruthy();
   expect(sorts).toContain("cost");
 });
 
-it("moves the calls to the Events tab: a picked usage row links to them, and the page lists none itself", async () => {
+it("moves the calls to the Traces tab: a picked usage row links to them, and the page lists none itself", async () => {
   const served = globalThis.fetch;
   globalThis.fetch = (async (input: Request | string) => {
     const url = new URL(typeof input === "string" ? input : input.url, "http://localhost");
@@ -140,6 +140,6 @@ it("moves the calls to the Events tab: a picked usage row links to them, and the
   const modelRow = await screen.findByRole("button", { name: "gpt-4o" });
   fireEvent.click(modelRow);
   const link = await screen.findByRole("link", { name: "View calls" });
-  expect(link.getAttribute("href")).toBe("/projects/p/apps/a1/events?model=gpt-4o&window=24h");
+  expect(link.getAttribute("href")).toBe("/projects/p/apps/a1/traces?model=gpt-4o&window=24h");
   globalThis.fetch = served;
 });

@@ -197,6 +197,26 @@ describe("models.dev catalog", () => {
       expect(price("aws.bedrock", "jp.anthropic.claude-opus-4-7")).toBeDefined();
     });
 
+    it("carries the cache-read price of a model that lists one", async () => {
+      serve({
+        openai: {
+          name: "OpenAI",
+          npm: "@ai-sdk/openai",
+          models: {
+            "gpt-4o": { cost: { input: 2.5, output: 10, cache_read: 1.25 }, modalities: text },
+            "gpt-4o-mini": model(0.15, 0.6),
+          },
+        },
+      });
+      const price = await modelsDev().prices();
+      expect(price("openai", "gpt-4o")).toEqual({
+        inputPerMTok: 2.5,
+        outputPerMTok: 10,
+        cacheReadPerMTok: 1.25,
+      });
+      expect(price("openai", "gpt-4o-mini")?.cacheReadPerMTok).toBeUndefined();
+    });
+
     it("is undefined for an unknown provider or model, or while the catalog is unavailable", async () => {
       const price = await priceOf();
       expect(price("my-gateway", "gpt-4o")).toBeUndefined();

@@ -41,7 +41,7 @@ export type ModelsDev = Record<
     api?: string;
     models: Record<
       string,
-      { cost?: { input?: number; output?: number }; modalities?: { output?: string[] } }
+      { cost?: { input?: number; output?: number; cache_read?: number }; modalities?: { output?: string[] } }
     >;
   }
 >;
@@ -68,6 +68,12 @@ export const listedProviders = (raw: ModelsDev) =>
     .filter((one, at, all) => all.findIndex((other) => other.baseUrl === one.baseUrl) === at)
     .sort((a, b) => a.name.localeCompare(b.name));
 
+export type ModelPrice = {
+  inputPerMTok: number;
+  outputPerMTok: number;
+  cacheReadPerMTok?: number;
+};
+
 const parse = (raw: ModelsDev) => {
   const listed = listedProviders(raw);
   return {
@@ -82,7 +88,16 @@ const parse = (raw: ModelsDev) => {
         natives.find((native) => native.id === id)?.system ?? id,
         Object.entries(models ?? {}).flatMap(([model, { cost }]) =>
           cost?.input !== undefined && cost.output !== undefined
-            ? [[model, { inputPerMTok: cost.input, outputPerMTok: cost.output }] as const]
+            ? [
+                [
+                  model,
+                  {
+                    inputPerMTok: cost.input,
+                    outputPerMTok: cost.output,
+                    cacheReadPerMTok: cost.cache_read,
+                  } as ModelPrice,
+                ] as const,
+              ]
             : [],
         ),
       ]),

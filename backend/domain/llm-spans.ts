@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { AiConfig } from "shared/apps";
 import { RRegex } from "shared/regex";
 import type { LlmCallRow } from "clickhouse/schema/llm-calls";
+import type { ModelPrice } from "../models-dev";
 import type {
   OtlpExportTraceServiceRequest,
   OtlpKeyValue,
@@ -95,7 +96,7 @@ export function mapLlmCalls(
   priceOf: (
     provider: string,
     model: string,
-  ) => { inputPerMTok: number; outputPerMTok: number } | undefined,
+  ) => ModelPrice | undefined,
 ): LlmCall[] {
   const redactions = config.redactions.flatMap((pattern) => {
     try {
@@ -170,6 +171,10 @@ export function mapLlmCalls(
           first(attributes, "gen_ai.provider.name", "gen_ai.system"),
         );
         const price = priceOf(provider, model);
+        const cachedTokens = count(
+          attributes["gen_ai.usage.cache_read.input_tokens"],
+        );
+        const billedCached = Math.min(cachedTokens, count(input));
         const content = (value: unknown) => {
           if (config.contentMode === "off") return "";
           let out = text(value);
@@ -198,12 +203,12 @@ export function mapLlmCalls(
           reasoningTokens: count(
             attributes["gen_ai.usage.reasoning.output_tokens"],
           ),
-          cachedTokens: count(
-            attributes["gen_ai.usage.cache_read.input_tokens"],
-          ),
+          cachedTokens,
           costUsd:
             price && (input !== undefined || output !== undefined)
-              ? (count(input) * price.inputPerMTok +
+              ? ((count(input) - billedCached) * price.inputPerMTok +
+                  billedCached *
+                    (price.cacheReadPerMTok ?? price.inputPerMTok) +
                   count(output) * price.outputPerMTok) /
                 1e6
               : null,

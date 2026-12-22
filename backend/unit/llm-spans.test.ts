@@ -123,6 +123,44 @@ describe("mapLlmCalls", () => {
     }
   });
 
+  it("prices the cached tokens at the cache-read price when the catalog lists one, never above the input count", () => {
+    const priceWithCache = () => ({
+      inputPerMTok: 2.5,
+      outputPerMTok: 10,
+      cacheReadPerMTok: 1.25,
+    });
+    const cost = (cached: number) =>
+      mapLlmCalls(
+        {
+          resourceSpans: [
+            {
+              scopeSpans: [
+                {
+                  spans: [
+                    span({
+                      attributes: [
+                        str("gen_ai.operation.name", "chat"),
+                        str("gen_ai.provider.name", "openai"),
+                        str("gen_ai.request.model", "gpt-4o"),
+                        int("gen_ai.usage.input_tokens", 1000),
+                        int("gen_ai.usage.output_tokens", 200),
+                        int("gen_ai.usage.cache_read.input_tokens", cached),
+                      ],
+                    }),
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        config,
+        priceWithCache,
+      )[0]!.costUsd;
+    expect(cost(400)).toBeCloseTo(0.004, 10);
+    expect(cost(0)).toBeCloseTo(0.0045, 10);
+    expect(cost(5000)).toBeCloseTo((1000 * 1.25 + 2000) / 1e6, 10);
+  });
+
   it("keeps a failure message under the content mode", () => {
     const failing = span({
       status: { code: 2, message: "bad prompt: jane@example.com" },

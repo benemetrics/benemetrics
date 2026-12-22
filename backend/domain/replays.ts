@@ -1,6 +1,6 @@
 import { deleteObjects, objectStore } from "../object-store";
 import { observability } from "../observability";
-import type { ParsedItem } from "./envelope";
+import { isErrorEvent, isReplayEvent, type ParsedItem } from "./envelope";
 
 const UPLOAD_TIMEOUT_MS = 5000;
 
@@ -27,29 +27,12 @@ export const purgeReplays = (projectId: string, appId?: string) =>
       : `replays/${sanitizeKeyPart(projectId)}/`,
   );
 
-function replayIdOf(payload: unknown): string | null {
-  const replayId = (payload as Record<string, unknown> | null)?.replay_id;
-  return typeof replayId === "string" && replayId.length > 0 ? replayId : null;
-}
-
 function replayKeyFor(items: ParsedItem[], fallback: string): string {
   const replayId =
+    items.filter(isReplayEvent).map(({ payload }) => payload.replay_id).find(Boolean) ??
     items
-      .values()
-      .filter((item) => item.header.type === "replay_event")
-      .map((item) => replayIdOf(item.payload))
-      .find(Boolean) ??
-    items
-      .values()
-      .filter((item) => item.header.type === "event")
-      .map((item) =>
-        replayIdOf(
-          (
-            (item.payload as Record<string, unknown> | null)?.contexts as
-              Record<string, unknown> | null | undefined
-          )?.replay,
-        ),
-      )
+      .filter(isErrorEvent)
+      .map(({ payload }) => payload.contexts?.replay?.replay_id)
       .find(Boolean);
   return sanitizeKeyPart(replayId ?? fallback);
 }

@@ -374,6 +374,16 @@ live here.
 
 ### Ingest
 
+- Payloads are checked once, where they enter, against the arktype schemas in
+  `backend/protocol/sentry.ts` (`parseEnvelope` for each `event`, `transaction`,
+  `session`, `sessions`, `span`, `check_in` and `replay_event` item,
+  `/store/`, and each mapped log record). A payload that breaks its schema
+  answers 400 with the schema's message, and nothing of the envelope is stored.
+  A schema declares only the fields ingestion reads, so other keys are stored
+  as sent, and a field an SDK may send as `null` accepts it. Past that point the
+  items are typed (`ParsedItem`), so the issue, metric and replay code reads
+  fields without re-checking them. Item types with no schema (attachments,
+  profiles, feedback, `replay_recording`) are stored as sent.
 - The DSN path's project id is never read: Sentry SDKs require an integer
   there, and the public key alone identifies the app.
 - The ingest routes (envelope, `/store/`, `/logs`, OTLP) live together in

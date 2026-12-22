@@ -23,6 +23,7 @@ import {
 } from "../../domain/envelope";
 import { mapRecord } from "shared/log-pipeline";
 import { type } from "arktype";
+import { checkEvent, type SentryEvent } from "../../protocol/sentry";
 import { scoreBody, scoreRow } from "../../domain/llm-scores";
 import { metrics } from "../../nats";
 import { TOPICS } from "../../topics";
@@ -30,7 +31,7 @@ import { maxSamples, pushSamples } from "../../domain/metrics-samples";
 import { parsePrometheusText } from "../../domain/prometheus";
 
 /** One event as an envelope of its own. */
-const envelopeOf = (eventId: string, payload: unknown): ParsedEnvelope => ({
+const envelopeOf = (eventId: string, payload: SentryEvent): ParsedEnvelope => ({
   header: { event_id: eventId, sent_at: new Date().toISOString() },
   items: [
     { header: { type: "event", content_type: "application/json" }, payload },
@@ -42,7 +43,7 @@ const eventIdOf = (id: unknown) =>
 
 const ingestLogs = async (
   app: { projectId: string; id: string },
-  records: Record<string, unknown>[],
+  records: SentryEvent[],
 ) => ({
   ids: (
     await Promise.all(
@@ -77,9 +78,8 @@ export const ingestionRoutes = new Elysia()
       const now = new Date().toISOString();
       const records = lines.flatMap((line) => {
         const mapped = mapRecord(line, logConfig, now);
-        return mapped.status === "fail"
-          ? []
-          : [mapped.record as Record<string, unknown>];
+        const record = mapped.status === "fail" ? undefined : checkEvent(mapped.record);
+        return record && !(record instanceof type.errors) ? [record] : [];
       });
       if (records.length === 0)
         return status(400, { error: "No log message found" });
@@ -121,9 +121,11 @@ export const ingestionRoutes = new Elysia()
   .post(
     "/:projectId/store/",
     async ({ app, request }) => {
-      const event = (await readIngestJson(request, { growsWhenLarge: true })) as Record<string, unknown> | null;
-      if (!event || typeof event !== "object" || Array.isArray(event))
-        return status(400, { error: "The event must be a JSON object" });
+      const event = checkEvent(
+        await readIngestJson(request, { growsWhenLarge: true }),
+      );
+      if (event instanceof type.errors)
+        return status(400, { error: `Invalid event: ${event.summary}` });
       const envelope = envelopeOf(eventIdOf(event.event_id), event);
       return ingest(app, await sdkItems(app, envelope), "store");
     },

@@ -3,6 +3,7 @@ import type { AiConfig } from "shared/apps";
 import { RRegex } from "shared/regex";
 import type { LlmCallRow } from "clickhouse/schema/llm-calls";
 import type { ModelPrice } from "../models-dev";
+import type { SentryEvent } from "../protocol/sentry";
 import type {
   OtlpExportTraceServiceRequest,
   OtlpKeyValue,
@@ -288,7 +289,7 @@ export function mapLlmCalls(
 
 export function failureEvents(
   request: OtlpExportTraceServiceRequest,
-): Record<string, unknown>[] {
+): SentryEvent[] {
   return (request.resourceSpans ?? []).flatMap((resourceSpans) => {
     const resource = attributesOf(resourceSpans.resource?.attributes);
     const release = text(resource["service.version"]);

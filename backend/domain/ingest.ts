@@ -3,41 +3,32 @@ import { createHash } from "node:crypto";
 import type { MetricSample } from "clickhouse";
 import { extractMetricSamples } from "./metrics-samples";
 import type { BenemetricsEventMessage } from "../protocol/events";
-import type { ItemHeader } from "../protocol/item-header";
+import type { SpanV2 } from "../protocol/sentry";
 import {
   extractEventId,
   extractRelease,
+  isErrorEvent,
   isEvent,
+  isSpan,
   usableEventId,
+  type EventItem,
   type ParsedEnvelope,
-  type ParsedItem,
+  type SpanItem,
 } from "./envelope";
 import { extractIssueDigests } from "./issue-digest";
 import { symbolicateFrames } from "../source-maps";
 import { offloadReplayItems } from "./replays";
 import { observability } from "../observability";
 
-interface SpanV2 {
-  span_id?: string;
-  parent_span_id?: string;
-  trace_id?: string;
-  name?: string;
-  op?: string;
-  status?: string;
-  start_timestamp?: number;
-  end_timestamp?: number;
-  is_segment?: boolean;
-  attributes?: Record<string, unknown>;
-  measurements?: Record<string, unknown>;
-}
-
 const attributeValue = (attr: unknown) =>
   typeof attr === "object" && attr !== null
     ? (attr as { value?: unknown }).value
     : attr;
 
-const attribute = (span: SpanV2, key: string) =>
-  attributeValue(span.attributes?.[key]);
+const attribute = (span: SpanV2, key: string) => {
+  const value = attributeValue(span.attributes?.[key]);
+  return typeof value === "string" ? value : undefined;
+};
 
 function measurementsOfSpan(span: SpanV2): Record<string, { value: unknown }> {
   return Object.fromEntries([
@@ -55,23 +46,16 @@ function measurementsOfSpan(span: SpanV2): Record<string, { value: unknown }> {
 
 const spanOp = (span: SpanV2) => attribute(span, "sentry.op") || span.op;
 
-export function convertSpanToTransaction(
-  itemHeader: ItemHeader,
-  payload: unknown,
-): ParsedItem {
-  const p = payload as { version?: unknown; items?: unknown } | null;
-  if (p?.version !== 2 || !Array.isArray(p.items))
-    return { header: itemHeader, payload };
-  const spans = p.items.filter(
-    (span): span is SpanV2 => span !== null && typeof span === "object",
-  );
-  const segment = spans.find((span) => span.is_segment) ?? spans[0];
-  if (!segment) return { header: itemHeader, payload };
+export function convertSpanToTransaction(item: SpanItem): SpanItem | EventItem {
+  const { version, items } = item.payload;
+  if (version !== 2 || !items) return item;
+  const segment = items.find((span) => span.is_segment) ?? items[0];
+  if (!segment) return item;
   const op = spanOp(segment);
   const measurements = measurementsOfSpan(segment);
-  const children = spans.filter((span) => !span.is_segment);
+  const children = items.filter((span) => !span.is_segment);
   return {
-    header: { ...itemHeader, type: "transaction" },
+    header: { ...item.header, type: "transaction" },
     payload: {
       transaction:
         segment.name || attribute(segment, "sentry.segment.name") || "unknown",
@@ -125,17 +109,11 @@ export async function sdkItems(
           !["replay_event", "replay_recording"].includes(item.header.type),
       ),
     };
-  for (const item of parsed.items) {
-    if (item.header.type !== "event") continue;
-    if (!item.payload || typeof item.payload !== "object") continue;
-    await symbolicateFrames(
-      app.id,
-      item.payload as Record<string, unknown>,
-    ).catch((e) => {
+  for (const { payload } of parsed.items.filter(isErrorEvent))
+    await symbolicateFrames(app.id, payload).catch((e) => {
       console.error("[source-maps] symbolication failed:", e);
       observability.report(e);
     });
-  }
   const eventId = extractEventId(parsed);
   return {
     header: { ...parsed.header, event_id: eventId },
@@ -152,33 +130,29 @@ export async function ingest(
   parsed: ParsedEnvelope,
   type: BenemetricsEventMessage["type"],
 ): Promise<{ id: string }> {
-  const items = parsed.items.map((item: ParsedItem): ParsedItem =>
-    item.header.type === "span"
-      ? convertSpanToTransaction(item.header, item.payload)
-      : item,
+  const items = parsed.items.map((item) =>
+    isSpan(item) ? convertSpanToTransaction(item) : item,
   );
   const eventId = extractEventId({ header: parsed.header, items });
   const later = items.filter(isEvent).slice(1);
   const groups = [
-    items.filter((item) => !later.includes(item)),
-    ...later.map((item) => [item]),
+    { id: eventId, items: items.filter((item) => !later.includes(item as EventItem)) },
+    ...later.map((item, index) => ({
+      id: usableEventId(item.payload.event_id)
+        ? item.payload.event_id
+        : createHash("sha256")
+            .update(JSON.stringify(["envelope-event", eventId, index + 1]))
+            .digest("hex"),
+      items: [item],
+    })),
   ];
   const outgoing: { message: BenemetricsEventMessage; samples: MetricSample[] }[] = [];
-  for (const [index, original] of groups.entries()) {
-    const itemId = (original[0]?.payload as Record<string, unknown> | null)?.event_id;
-    const id = index === 0
-      ? eventId
-      : usableEventId(itemId)
-        ? itemId
-        : createHash("sha256").update(JSON.stringify(["envelope-event", eventId, index])).digest("hex");
-    const group = original.map((item) => {
-      const payload = item.payload as Record<string, unknown>;
-      return isEvent(item) &&
-        payload && typeof payload === "object" && !Array.isArray(payload) &&
-        !usableEventId(payload.event_id)
-        ? { ...item, payload: { ...payload, event_id: id } }
-        : item;
-    });
+  for (const [index, { id, items: original }] of groups.entries()) {
+    const group = original.map((item) =>
+      isEvent(item) && !usableEventId(item.payload.event_id)
+        ? { ...item, payload: { ...item.payload, event_id: id } }
+        : item,
+    );
     const header = index === 0 ? parsed.header : { ...parsed.header, event_id: id };
     const message: BenemetricsEventMessage = {
       id,

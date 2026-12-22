@@ -191,7 +191,7 @@ describe("ingest input", () => {
     }
   });
 
-  it("stores span items whose payload is null or holds null spans, and replaces an event_id longer than 64 characters or not a string, answering a retry with the same id", async () => {
+  it("rejects span items whose payload is null or holds null spans, and replaces an event_id longer than 64 characters or not a string, answering a retry with the same id", async () => {
     {
       sdkApp();
       for (const payload of ["null", '{"version":2,"items":[null]}'])
@@ -202,7 +202,7 @@ describe("ingest input", () => {
               `{"event_id":"a"}\n{"type":"span"}\n${payload}\n`,
             )
           ).status,
-        ).toBe(200);
+        ).toBe(400);
     }
     {
       mock.clearAllMocks();
@@ -228,6 +228,26 @@ describe("ingest input", () => {
           ).json(),
         ).toEqual({ id });
     }
+  });
+});
+
+describe("Event payloads", () => {
+  it("stores a /store/ event as sent, keys the schema does not declare included, and answers 400 for a payload that breaks it", async () => {
+    const { pushed } = sdkApp();
+    const event = {
+      event_id: "e".repeat(32),
+      extra: { k: 1 },
+      exception: {
+        values: [
+          { type: "E", mechanism: 1, stacktrace: { frames: [{ filename: "a.js", colno: 5 }] } },
+        ],
+      },
+    };
+    expect((await ingest("store/", JSON.stringify(event))).status).toBe(200);
+    const [item] = JSON.parse(stored(pushed).at(-1)!.envelopeItems);
+    expect(item.payload).toEqual(event);
+    expect((await ingest("store/", '{"level":42}')).status).toBe(400);
+    expect((await ingest("store/", "[1]")).status).toBe(400);
   });
 });
 

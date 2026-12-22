@@ -1,12 +1,7 @@
-import type { ItemHeader } from "../protocol/item-header";
-import { stringTags, validRelease } from "./envelope";
+import { isErrorEvent, stringTags, validRelease, type ParsedItem } from "./envelope";
+import type { SentryEvent } from "../protocol/sentry";
 
-interface ExceptionFrame {
-  filename?: string;
-  function?: string;
-  lineno?: number;
-  in_app?: boolean;
-}
+type Exception = NonNullable<NonNullable<SentryEvent["exception"]>["values"]>[number];
 
 export interface IssueDigest {
   eventId: string;
@@ -24,34 +19,17 @@ export interface IssueDigest {
 
 // The newest in_app frame with a filename, else the newest frame with a
 // filename, else the last frame (SDKs send frames oldest-first).
-const crashFrame = (frames: ExceptionFrame[] | undefined) =>
-  Array.isArray(frames)
-    ? (frames.findLast((frame) => frame?.in_app === true && frame.filename) ??
-      frames.findLast((frame) => frame?.filename) ??
-      frames.at(-1))
-    : undefined;
+const crashFrame = (frames: NonNullable<Exception["stacktrace"]>["frames"] = []) =>
+  frames.findLast((frame) => frame.in_app === true && frame.filename) ??
+  frames.findLast((frame) => frame.filename) ??
+  frames.at(-1);
 
-interface ExceptionValue {
-  type?: string;
-  value?: string;
-  stacktrace?: { frames?: ExceptionFrame[] };
-}
+const topException = (event: SentryEvent) => event.exception?.values?.[0];
 
-function topException(
-  payload: Record<string, unknown>,
-): ExceptionValue | undefined {
-  return (payload.exception as { values?: ExceptionValue[] } | undefined)
-    ?.values?.[0];
-}
-
-function defaultFingerprint(payload: Record<string, unknown>): string {
-  const top = topException(payload);
-  if (!top) {
-    const message = payload.message;
-    return typeof message === "string" && message.trim()
-      ? `msg:${message.slice(0, 200)}`
-      : "unknown";
-  }
+function defaultFingerprint(event: SentryEvent): string {
+  const top = topException(event);
+  if (!top)
+    return event.message?.trim() ? `msg:${event.message.slice(0, 200)}` : "unknown";
   const frame = crashFrame(top.stacktrace?.frames);
   return frame
     ? `${top.type ?? "Error"}@${frame.filename ?? ""}:${frame.function ?? ""}`
@@ -61,69 +39,52 @@ function defaultFingerprint(payload: Record<string, unknown>): string {
 // Capped: the fingerprint is part of a unique Postgres index, whose entries
 // cannot exceed ~2.7 KB. A longer one fails the issue insert, and the events
 // consumer would retry that message forever.
-export function issueFingerprint(payload: Record<string, unknown>): string {
-  const fallback = defaultFingerprint(payload);
+export function issueFingerprint(event: SentryEvent): string {
+  const fallback = defaultFingerprint(event);
   // An explicit fingerprint is a list of components; `{{ default }}`
   // stands for the default component and the rest join with `::`.
-  const fingerprint =
-    Array.isArray(payload.fingerprint) && payload.fingerprint.length > 0
-      ? payload.fingerprint
+  return (
+    event.fingerprint?.length
+      ? event.fingerprint
           .map((component) => {
             const value = String(component);
             return value.trim() === "{{ default }}" ? fallback : value;
           })
           .join("::")
-      : fallback;
-  return fingerprint.slice(0, 500);
+      : fallback
+  ).slice(0, 500);
 }
 
-export function issueDigest(payload: Record<string, unknown>): IssueDigest {
-  const top = topException(payload);
+const nonEmpty = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0;
+
+export function issueDigest(event: SentryEvent): IssueDigest {
+  const top = topException(event);
   const frame = crashFrame(top?.stacktrace?.frames);
-  const level =
-    typeof payload.level === "string" ? payload.level.toLowerCase() : "";
-  const user = payload.user as
-    { id?: unknown; email?: unknown; username?: unknown } | undefined;
-  const replayId = (payload.contexts as { replay?: { replay_id?: unknown } })
-    ?.replay?.replay_id;
-  const nonEmpty = (value: unknown): value is string =>
-    typeof value === "string" && value.length > 0;
+  const level = event.level?.toLowerCase() ?? "";
+  const user = typeof event.user === "string" ? { id: event.user } : event.user;
   return {
-    eventId: nonEmpty(payload.event_id)
-      ? payload.event_id
-      : crypto.randomUUID(),
-    fingerprint: issueFingerprint(payload),
+    eventId: nonEmpty(event.event_id) ? event.event_id : crypto.randomUUID(),
+    fingerprint: issueFingerprint(event),
     title: top
       ? `${top.type ?? "Error"}: ${top.value ?? ""}`.trim()
-      : typeof payload.message === "string" && payload.message.trim()
-        ? payload.message.slice(0, 200)
-        : issueFingerprint(payload),
-    culprit: nonEmpty(payload.culprit)
-      ? payload.culprit
-      : frame?.filename
-        ? `${frame.filename}:${frame.lineno ?? 1}`
-        : null,
+      : event.message?.trim()
+        ? event.message.slice(0, 200)
+        : issueFingerprint(event),
+    culprit:
+      event.culprit ||
+      (frame?.filename ? `${frame.filename}:${frame.lineno ?? 1}` : null),
     level: ["fatal", "error", "warning", "info", "debug"].includes(level)
       ? level
       : "error",
     type: top ? "error" : "message",
-    release: validRelease(payload.release),
-    environment: nonEmpty(payload.environment) ? payload.environment : null,
+    release: validRelease(event.release),
+    environment: event.environment || null,
     user: [user?.id, user?.email, user?.username].find(nonEmpty) ?? null,
-    replayId: nonEmpty(replayId) ? replayId : null,
-    tags: stringTags(payload.tags),
+    replayId: event.contexts?.replay?.replay_id || null,
+    tags: stringTags(event.tags),
   };
 }
 
-export function extractIssueDigests(
-  items: Array<{ header: ItemHeader; payload: unknown }>,
-): IssueDigest[] {
-  return items
-    .filter(
-      (item) =>
-        item.header.type === "event" &&
-        !!item.payload &&
-        typeof item.payload === "object",
-    )
-    .map((item) => issueDigest(item.payload as Record<string, unknown>));
-}
+export const extractIssueDigests = (items: ParsedItem[]): IssueDigest[] =>
+  items.filter(isErrorEvent).map(({ payload }) => issueDigest(payload));

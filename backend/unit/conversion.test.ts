@@ -10,17 +10,14 @@ import {
   extractRelease,
   parseEnvelope,
 } from "../domain/envelope";
-import type { ItemHeader } from "../protocol/item-header";
 
-const header: ItemHeader = {
-  type: "span",
-  content_type: "application/json",
-  length: 0,
-};
+const header = { type: "span" as const, content_type: "application/json" };
 
 describe("convertSpanToTransaction", () => {
   it("converts a span segment with children and measurements", () => {
-    const result = convertSpanToTransaction(header, {
+    const result = convertSpanToTransaction({
+      header,
+      payload: {
       version: 2,
       items: [
         {
@@ -48,6 +45,7 @@ describe("convertSpanToTransaction", () => {
           status: "ok",
         },
       ],
+      },
     });
 
     expect(result.header.type).toBe("transaction");
@@ -71,13 +69,9 @@ describe("convertSpanToTransaction", () => {
 
   it("passes through non-v2 or empty payloads", () => {
     const payload = { version: 1 };
-    expect(convertSpanToTransaction(header, payload).payload).toBe(payload);
-    expect(
-      convertSpanToTransaction(header, { version: 2, items: [] }).payload,
-    ).toEqual({ version: 2, items: [] });
-    expect(
-      convertSpanToTransaction(header, { version: 2, items: [] }).header.type,
-    ).toBe("span");
+    expect(convertSpanToTransaction({ header, payload }).payload).toBe(payload);
+    const empty = { header, payload: { version: 2, items: [] } };
+    expect(convertSpanToTransaction(empty)).toBe(empty);
   });
 });
 
@@ -241,6 +235,42 @@ describe("convertOtlpToEnvelopes", () => {
 });
 
 describe("envelope parsing branches", () => {
+  it("checks each item's payload against its schema once, and passes other keys and other item types through", () => {
+    const envelope = (type: string, payload: string) =>
+      `{"event_id":"x"}\n{"type":"${type}"}\n${payload}`;
+    const failure = (raw: string) => {
+      try {
+        parseEnvelope(raw);
+      } catch (error) {
+        return error;
+      }
+    };
+
+    // Other keys, nulls and the legacy list of tag pairs are accepted.
+    const accepted = parseEnvelope(
+      envelope("event", '{"level":null,"tags":[["a","b"]],"extra":{"k":1}}'),
+    )!;
+    expect(accepted.items[0]!.payload).toEqual({
+      level: null,
+      tags: [["a", "b"]],
+      extra: { k: 1 },
+    });
+    // A type without a schema is stored as sent, even when it is not JSON.
+    expect(parseEnvelope(envelope("attachment", "raw bytes"))!.items).toHaveLength(1);
+
+    for (const [type, payload] of [
+      ["event", '{"level":42}'],
+      ["event", '{"exception":{"values":[{"stacktrace":{"frames":["x"]}}]}}'],
+      ["event", "[1]"],
+      ["transaction", '{"start_timestamp":true}'],
+      ["session", '{"sid":7}'],
+      ["sessions", '{"aggregates":[{"crashed":{}}]}'],
+      ["replay_event", '{"replay_id":7}'],
+      ["event", "not json"],
+    ] as const)
+      expect(failure(envelope(type, payload))).toMatchObject({ code: 400 });
+  });
+
   it("parses zero-length placeholders and header/payload edge cases, extracts ids, items and releases", () => {
     {
       // Header only.

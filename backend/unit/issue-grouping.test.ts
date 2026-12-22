@@ -7,10 +7,9 @@
 
 import { describe, it, expect } from "bun:test";
 import { issueFingerprint, issueDigest } from "../domain/issue-digest";
+import type { SentryEvent } from "../protocol/sentry";
 
-function errorEvent(
-  overrides: Record<string, unknown> = {},
-): Record<string, unknown> {
+function errorEvent(overrides: SentryEvent = {}): SentryEvent {
   return {
     event_id: "e1",
     message: "boom",
@@ -18,7 +17,7 @@ function errorEvent(
   };
 }
 
-function frames(...list: Array<Record<string, unknown>>): unknown {
+function frames(...list: Array<{ filename?: string; function?: string; lineno?: number; in_app?: boolean }>): SentryEvent["exception"] {
   return {
     values: [
       { type: "TypeError", value: "boom", stacktrace: { frames: list } },

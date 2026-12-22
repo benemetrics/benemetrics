@@ -123,9 +123,9 @@ describe("extractMetricSamples", () => {
     payload: unknown,
   ): ParsedItem {
     return {
-      header: { content_type: "application/json", length: 0, ...header },
+      header: { content_type: "application/json", ...header },
       payload,
-    };
+    } as ParsedItem;
   }
 
   it("extracts event levels, tags, dimensions and measurements", () => {
@@ -145,7 +145,7 @@ describe("extractMetricSamples", () => {
         ),
         item({ type: "event" }, { level: "warning" }),
         item({ type: "event" }, { level: "INFO" }),
-        item({ type: "event" }, { level: 42 }),
+        item({ type: "event" }, { level: null }),
         item(
           { type: "transaction" },
           {
@@ -162,12 +162,12 @@ describe("extractMetricSamples", () => {
         ),
         item({ type: "transaction" }, { start_timestamp: "x", timestamp: 2 }),
         item({ type: "span" }, { foo: "bar" }),
-        item({ type: "event" }, "not-an-object"),
+        item({ type: "event" }, {}),
       ],
     });
 
     // Per item: every item counts as an event; fatal gets its own counter;
-    // a missing or non-string level is an error; a timed transaction adds
+    // a missing or null level is an error; a timed transaction adds
     // its computed duration (ms, overriding the payload's), failure_rate and
     // its numeric measurements.
     expect(

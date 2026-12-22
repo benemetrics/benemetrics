@@ -4,6 +4,7 @@ import type {
   OtlpSpan,
   OtlpExportTraceServiceRequest,
 } from "../protocol/otlp";
+import type { SentryEvent } from "../protocol/sentry";
 import { usableEventId, type ParsedEnvelope } from "./envelope";
 
 function randomHex(length: number): string {
@@ -79,7 +80,7 @@ function spanStatus(status: OtlpSpan["status"]): string {
 function buildTransaction(
   span: OtlpSpan,
   tags: Record<string, string>,
-): Record<string, unknown> {
+): SentryEvent {
   const traceId = span.traceId || randomHex(32);
   const spanId = usableEventId(span.spanId) ? span.spanId : randomHex(16);
   const startTimestamp =

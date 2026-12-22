@@ -48,9 +48,9 @@ export function LlmSettings({
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-3 border-t pt-6">
       <section className="space-y-3">
-        <h2 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Prompt content</h2>
+        <h3 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Prompt content</h3>
         <div className="space-y-2">
           {modes.map(([value, label, hint]) => (
             <label key={value} className="flex items-start gap-2 text-sm">

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { validAiSettings, type AiSettings } from "shared/ai";
 import { Btn, Skeleton } from "@/components/ui-kit";
@@ -6,19 +6,21 @@ import { useAiModel } from "@/hooks/use-ai";
 import { useResource } from "@/hooks/use-resource";
 import { abortable, call, client } from "@/lib/client";
 
-export function AppAiSettings({ appId, canWrite }: { appId: string; canWrite: boolean }) {
+export function AppAiSettings({ appId, canWrite, children }: { appId: string; canWrite: boolean; children?: ReactNode }) {
   const model = useAiModel();
   return (
-    <section className="panel max-w-xl space-y-5 p-4 sm:p-5">
-      <header className="space-y-1">
-        <h2 className="font-semibold">AI suggestions</h2>
+    <section className="panel max-w-xl space-y-6 p-4 sm:p-5">
+      <h2 className="font-semibold">AI</h2>
+      <div className="space-y-3">
+        <h3 className="font-mono text-xs uppercase tracking-wider text-muted-foreground">Suggestions</h3>
         {model.data?.model === null && (
           <p className="text-sm text-muted-foreground">
             AI is not configured. An admin can connect a model in Settings → Integrations.
           </p>
         )}
-      </header>
-      <Settings appId={appId} canWrite={canWrite} />
+        <Settings appId={appId} canWrite={canWrite} />
+      </div>
+      {children}
     </section>
   );
 }

@@ -93,11 +93,12 @@ backend enforces the same rule.
 
 ## AI suggestions
 
-Admins with write access to the project see an **AI suggestions** card in the
-app's **Settings** tab, below the repository. It holds the app's daily
-suggestion limit, optional automatic generation threshold and the switch that
-sends source code to the AI; the repository used to link code is in the same
-tab.
+Admins with write access to the project see an **AI** card in the app's
+**Settings** tab, below the repository. Its **Suggestions** part holds the
+app's daily suggestion limit, optional automatic generation threshold and the
+switch that sends source code to the AI; an AI app's card also holds its
+**Prompt content** (the content mode and the redactions, saved on their own
+button). The repository used to link code is in the same tab.
 The model connection is global, in **Settings → Integrations**. See
 [AI fix suggestions](issue-ai-suggestion.md).
 

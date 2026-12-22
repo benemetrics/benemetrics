@@ -80,11 +80,17 @@ it("saves the content mode and the redactions of an ai app", async () => {
   });
 });
 
-it("holds the app's AI suggestion settings, whatever the platform", async () => {
-  for (const platform of ["frontend", "service", "ai"]) {
+it("holds the app's AI settings in one card: the suggestions for every platform, and for an ai app its prompt content too", async () => {
+  for (const platform of ["frontend", "service"]) {
     open(platform);
-    expect(await screen.findByText("AI suggestions")).toBeTruthy();
-    expect(await screen.findByLabelText("Repository URL")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "AI" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Suggestions" })).toBeTruthy();
+    expect(screen.queryByText("Prompt content")).toBeNull();
     cleanup();
   }
+  open("ai");
+  const card = (await screen.findByRole("heading", { name: "AI" })).closest("section")!;
+  expect(card.contains(await screen.findByRole("heading", { name: "Suggestions" }))).toBe(true);
+  expect(card.contains(await screen.findByText("Prompt content"))).toBe(true);
+  expect(card.contains(screen.getByRole("button", { name: "Save LLM settings" }))).toBe(true);
 });

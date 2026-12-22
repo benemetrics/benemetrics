@@ -13,8 +13,9 @@ export default function SettingsPage() {
     <div className="space-y-5">
       <title>{`${app.name} · Settings — benemetrics`}</title>
       <RepositorySettings key={app.id} app={app} canWrite={user.isAdmin} onSaved={updateApp} />
-      <AppAiSettings key={`ai-${app.id}`} appId={app.id} canWrite={user.isAdmin && canWrite} />
-      {app.platform === "ai" && <LlmSettings key={app.id} app={app} canWrite={user.isAdmin} onSaved={updateApp} />}
+      <AppAiSettings key={`ai-${app.id}`} appId={app.id} canWrite={user.isAdmin && canWrite}>
+        {app.platform === "ai" && <LlmSettings key={app.id} app={app} canWrite={user.isAdmin} onSaved={updateApp} />}
+      </AppAiSettings>
       {(app.platform === "frontend" || app.platform === "backend" || app.platform === "mobile") && <SourceMapTokenPanel key={app.id} appId={app.id} />}
     </div>
   );

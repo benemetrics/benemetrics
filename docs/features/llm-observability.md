@@ -273,8 +273,8 @@ Routes under `/llm` live at `/api/apps/:appId/llm`. They need read access to the
 - **Call details** (`/traces/:traceId`): the steps of one trace as a tree with
   tokens, cost, latency, flags and errors, and the content when it is stored, a
   rating section on each model call, and a link back to the Traces tab.
-- **Settings** (admins): for an AI app, also the content mode and the
-  redactions.
+- **Settings** (admins): the AI card; for an AI app, its prompt content (the
+  content mode and the redactions) is in that card.
 
 ## Not built yet
 

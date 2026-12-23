@@ -27,7 +27,7 @@
     "@nats-io/jetstream": "^3.4.0",
     "@nats-io/transport-node": "^3.4.0",
     "@sentry/core": "8.55.2",
-    "arktype": "2.2.8",
+    "arktype": "3.0.11",
     "clsx": "^2.1.1",
     "drizzle-orm": "1.0.0-rc.4",
     "elysia": "^1.4.30",
@@ -45,6 +45,7 @@
     "tailwindcss": "4"
   },
   "devDependencies": {
+    "@ark/aot": "3.0.11",
     "@sentry/bun": "^8.0.0",
     "@sentry/cli": "3.8.2",
     "@sentry/esbuild-plugin": "11.12.0",

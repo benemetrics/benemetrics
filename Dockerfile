@@ -14,7 +14,7 @@ COPY db/ ./db/
 COPY clickhouse/ ./clickhouse/
 COPY shared/ ./shared/
 COPY scripts/build.ts ./scripts/build.ts
-COPY tsconfig.json ./
+COPY tsconfig.json ark.json ./
 
 RUN bun run build
 

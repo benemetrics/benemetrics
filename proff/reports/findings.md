@@ -40,6 +40,29 @@ them. The likely driver is that the consumers are caught up: the API publishes o
 1 to 2 k rps is about one part per table per second. The change was reverted. At that rate parts are not the
 problem; the merge rewrite of `benemetrics_metrics` and `benemetrics_events` is.
 
+## Where one API's CPU goes (CPU profile, 1 replica, ~1,200 rps)
+
+`PROFILE=1`, 70 k requests, 73 s of CPU (the process is saturated). Shares, with the profiler's overhead
+inflating the absolute numbers (a warm in-process benchmark parses an envelope in 5 to 43 µs, far below what
+the shares imply), so read this as a ranking:
+
+| area | share | what it is |
+|---|---|---|
+| arktype validation | 21 % | `backend/protocol/valid.ts` runs the schema, which clones the whole payload for its morphs, then throws the clone away and returns the input |
+| Postgres through drizzle | 17 % | one `select ... from source_maps` per error event (1,504 queries for 1,500 error events in a 5,000-request run), plus drizzle's query building |
+| NATS bucket and client | 15 % | per-row `JSON.stringify`, string concatenation, `Buffer.byteLength` twice per line, the publish |
+| request body read | 7.5 % | `readBytesCapped` |
+| envelope parse | 7.5 % | `parseEnvelope` takes a string, so the bytes are decoded by the body reader and encoded again |
+| source-map symbolication | 7 % | `trace-mapping` and the frame matching, on top of its query |
+| Elysia / HTTP | 7 % | |
+| `domain/ingest` | 5 % | |
+| Valkey (`cached()`) | 1 % | two round trips per request |
+
+Ordered by cost over effort: stop cloning in `valid`, cache the source-map lookup (one Postgres query per error
+event today), hand the body bytes to `parseEnvelope`. None of them alone moves a single API near 20 k rps: the
+profile has no dominant item, so 20 k per process needs the ingest path to do far less per request (publish the
+raw body and validate, symbolicate and extract digests in the consumer) and more than one thread per API.
+
 ## ClickHouse
 
 1. **Merge write amplification.** At the peak the NATS tables flush parts of 67 to 3.9 k rows

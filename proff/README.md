@@ -63,6 +63,14 @@ instead (1 CPU per component). `REPLICAS` sets the number of API replicas (defau
 `stall.ts` and `live.ts` are diagnostic probes for chasing a stall.
 `reports/latest.md` is the last report and `reports/findings.md` the analysis of it.
 
+## Profile the API
+
+`PROFILE=1 bun proff/up.ts` runs the backend from source under `bun --cpu-prof` (`compose.profile.yml`;
+the checkout is mounted, profiles land in `.state/prof/`). Send load (`STAGES=1500 STAGE_SECONDS=60 HOLD=0
+bun proff/load.ts`), `docker stop -t 30 proff-backend-1` to write the profile, then
+`bun proff/rollup.ts .state/prof/<file>.cpuprofile` for CPU time by area. The profiler slows the process, so
+read the shares as a ranking, not as absolute microseconds.
+
 ## Rerun after merging master
 
 ```

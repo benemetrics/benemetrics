@@ -3,7 +3,7 @@ import { CLIENT_ID, ISSUER, PORTS, PROJECT } from "./lib";
 
 const root = `${import.meta.dir}/..`;
 const stress = process.env.LIMITS === "stress";
-const files = ["docker-compose.yml", ...(stress ? ["docker-compose.stress.yml"] : []), "proff/compose.yml", ...(stress ? [] : ["proff/compose.unlimited.yml"])].flatMap((f) => ["-f", f]);
+const files = ["docker-compose.yml", ...(stress ? ["docker-compose.stress.yml"] : []), "proff/compose.yml", ...(stress ? [] : ["proff/compose.unlimited.yml"]), ...(process.env.PROFILE ? ["proff/compose.profile.yml"] : [])].flatMap((f) => ["-f", f]);
 const compose = ["docker", "compose", "-p", PROJECT, ...files];
 
 const env = (extra: Record<string, string>) => ({

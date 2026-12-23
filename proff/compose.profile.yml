@@ -1,0 +1,9 @@
+services:
+  backend:
+    working_dir: /work
+    command: !override ["bun", "--cpu-prof", "--cpu-prof-md", "--cpu-prof-dir=/prof", "backend/index.ts"]
+    volumes:
+      - ./:/work
+      - ./proff/.state/prof:/prof
+      - ./proff/.state/empty:/work/backend/public:ro
+      - ./proff/.state/empty:/work/backend/assets:ro

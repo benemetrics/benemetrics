@@ -1,4 +1,5 @@
 import { Elysia, status } from "elysia";
+import { assertFound } from "../../domain/route-schemas";
 import { type as arktype } from "arktype";
 import { appQueryKeyDAO } from "db/dao/app-query-keys";
 import { forget, keys } from "../../cache";
@@ -12,7 +13,7 @@ export const adminAppQueryKeyRoutes = new Elysia<
   .get(
     "",
     async ({ params: { appId } }) =>
-      (await appQueryKeyDAO.find(appId)) ?? status(404, ""),
+      assertFound(appQueryKeyDAO.find(appId)),
   )
   .post("/rotate", async ({ params: { appId } }) => {
     const rotated = await appQueryKeyDAO.rotate(appId);

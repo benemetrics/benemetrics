@@ -6,7 +6,7 @@ import { connectionDAO } from "db/dao/connections";
 import { findJiraTicket } from "../../jira";
 import { findLinearTicket } from "../../linear";
 import { issueEventsDAO } from "clickhouse";
-import { cursorQuery } from "../../domain/route-schemas";
+import { assertFound, cursorQuery } from "../../domain/route-schemas";
 import {
   findIssue,
   issueFingerprint,
@@ -43,7 +43,7 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
   .get(
     "/:id",
     async ({ app, params: { id } }) =>
-      (await findIssue(app.id, id)) ?? status(404, ""),
+      assertFound(findIssue(app.id, id)),
     { params: issueParams },
   )
   .get(
@@ -78,7 +78,7 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
   )
   .get(
     "/:id/suggestion",
-    async ({ app, params: { id } }) => (await issueSuggestionDAO.find(id, app.id)) ?? status(404, ""),
+    ({ app, params: { id } }) => assertFound(issueSuggestionDAO.find(id, app.id)),
     { params: issueParams },
   )
   // The suggestion's pieces as the job publishes them (see `live`).
@@ -145,11 +145,11 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
   .patch(
     "/:id",
     async ({ app, params: { id }, body }) =>
-      (await issueDAO.update(id, app.id, {
+      assertFound(issueDAO.update(id, app.id, {
         status: body.status,
         resolvedAt:
           body.status === "resolved" ? new Date().toISOString() : null,
-      })) ?? status(404, ""),
+      })),
     {
       params: issueParams,
       body: arktype({ status: arktype.enumerated(...ISSUE_STATUSES) }),

@@ -1,4 +1,5 @@
 import { Elysia, status } from "elysia";
+import { assertFound } from "../../domain/route-schemas";
 import { type as arktype } from "arktype";
 import { appDAO, appSdkDAO } from "db/dao/apps";
 import { repoBranchSchema, repoUrlSchema } from "shared/apps";
@@ -12,7 +13,7 @@ export const adminAppRoutes = new Elysia<"/apps/:appId", Admin>({
   .put(
     "/repository",
     async ({ params: { appId }, body }) =>
-      (await appDAO.update(appId, body)) ?? status(404, ""),
+      assertFound(appDAO.update(appId, body)),
     {
       body: arktype({
         repoUrl: repoUrlSchema.or("null"),
@@ -23,7 +24,7 @@ export const adminAppRoutes = new Elysia<"/apps/:appId", Admin>({
   .get(
     "/source-map-token",
     async ({ params: { appId } }) =>
-      (await appSdkDAO.findToken(appId)) ?? status(404, ""),
+      assertFound(appSdkDAO.findToken(appId)),
   )
   .post("/source-map-token/rotate", async ({ params: { appId } }) => {
     const rotated = await appSdkDAO.rotateToken(appId);

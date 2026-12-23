@@ -123,7 +123,7 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
         .use(aiSettingsRoutes)
         .get(
           "/",
-          async ({ app }) => (await appDAO.findById(app.id)) ?? status(404, ""),
+          ({ app }) => assertFound(appDAO.findById(app.id)),
         )
         .patch(
           "/",

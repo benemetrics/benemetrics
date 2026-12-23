@@ -2,7 +2,7 @@ import { Link, useNavigate, useParams } from "@/components/app-link";
 import { useEffect, useRef, useState } from "react";
 import { Code2, Copy, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { AppForm, ProjectForm, type AppFormResult } from "@/components/create-forms";
+import { AppForm, ProjectForm } from "@/components/create-forms";
 import { ConfirmAction } from "@/components/confirm-action";
 import { ProjectChannels } from "@/components/project-channels";
 import { ProjectTrackerLink } from "@/components/project-tracker-link";

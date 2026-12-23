@@ -4,7 +4,7 @@
  * parsing, channel redaction, the egress guard, the log regex gate and
  * ClickHouse parameter composition.
  */
-import { describe, it, expect, spyOn, mock } from "bun:test";
+import { describe, it, expect, mock } from "bun:test";
 import {
   assertTargetingRules,
   assertValue,

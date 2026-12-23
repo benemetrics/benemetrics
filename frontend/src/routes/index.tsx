@@ -7,7 +7,6 @@ import { abortable, call, client } from "@/lib/client";
 import {
   useProjectEvents,
   useProjects,
-  type ProjectApp,
   type ProjectCounts,
 } from "@/hooks/use-projects";
 import { useResource } from "@/hooks/use-resource";

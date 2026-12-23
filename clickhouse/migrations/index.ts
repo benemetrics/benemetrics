@@ -50,7 +50,3 @@ export const CLICKHOUSE_MIGRATIONS = [
   llmHourly,
   issueStats,
 ];
-
-export { readEventsInterval } from "./ttl";
-export type { ClickHouseMigration } from "./types";
-export type { MigrationDb } from "./db";

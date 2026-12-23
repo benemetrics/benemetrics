@@ -97,5 +97,3 @@ export const flagSegments = pgTable(
     index().on(table.segmentId),
   ],
 );
-
-export type Segment = typeof segments.$inferSelect;

@@ -231,12 +231,6 @@ export function initSentryForTest(config: {
   });
 }
 
-/** Shape returned by the event read endpoints in the e2e API tests. */
-export interface TestResult {
-  id?: string;
-  [key: string]: unknown;
-}
-
 /** Builds `waitForEvent` bound to a listener + app id; throws on timeout. */
 export function makeEventWaiters<T = Record<string, unknown>>(
   getBaseUrl: () => string,

@@ -1,5 +1,4 @@
 import type {
-  FeatureFlagStatus,
   FeatureFlagVariant,
   FlagResults,
   TargetingRule as BackendTargetingRule,

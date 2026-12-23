@@ -174,7 +174,7 @@ const mockConnection = (handler: (path: string, init?: RequestInit) => Response)
 
 it("shows the saved connection without its key, saves a changed model, and keeps the key unless one is typed", async () => {
   const writes: unknown[] = [];
-  const fetch = mockConnection((path, init) => {
+  const fetch = mockConnection((_, init) => {
     if (init?.method === "PUT") {
       const body = JSON.parse(String(init.body));
       writes.push(body);

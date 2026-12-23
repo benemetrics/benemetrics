@@ -517,6 +517,19 @@ describe("sourceMapDAO", () => {
     expect(await sourceMapDAO.find(app.id, "1", [], ["a.js"])).toEqual([]);
   });
 
+  it("lists one app's maps newest first and never another app's", async () => {
+    const mine = await appOf(await projectId(), "frontend");
+    const other = await appOf(await projectId(), "frontend");
+    await appSdkDAO.rotateToken(mine.id);
+    await appSdkDAO.rotateToken(other.id);
+    const map = (filename: string) => ({ release: "1", dist: null, filename, debugId: null, checksum: "c" });
+    await sourceMapDAO.create(mine.id, [map("a.js.map")]);
+    await sourceMapDAO.create(mine.id, [map("b.js.map")]);
+    await sourceMapDAO.create(other.id, [map("c.js.map")]);
+    expect((await sourceMapDAO.list(mine.id)).map((row) => row.filename)).toEqual(["b.js.map", "a.js.map"]);
+    expect(await sourceMapDAO.list(crypto.randomUUID())).toEqual([]);
+  });
+
   it("stores sources_checksum, returns it from find, and a re-upload without sources clears it", async () => {
     const app = await appOf(await projectId(), "frontend");
     await appSdkDAO.rotateToken(app.id);

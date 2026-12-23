@@ -13,6 +13,7 @@ export const keys = {
   },
   flags: (projectId: string) => `flags:${projectId}`,
   issues: (appId: string) => `issues:${appId}`,
+  sourceMaps: (appId: string) => `sourcemaps:${appId}`,
   releases: (projectId: string, appId: string) => `releases:${projectId}:${appId}`,
   scopes: "scopes",
   alerts: { sweeperLock: "alerts:sweeper:lock" },

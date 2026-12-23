@@ -65,6 +65,23 @@ Handing the body bytes to `parseEnvelope` is worth only a few µs. None of them 
 profile has no dominant item, so 20 k per process needs the ingest path to do far less per request (publish the
 raw body and validate, symbolicate and extract digests in the consumer) and more than one thread per API.
 
+## Fixes applied and measured (1 replica, compiled build, `bun proff/bench.ts`)
+
+| change | accepted at a 4,000 rps target | API CPU per request at saturation |
+|---|---|---|
+| baseline | 2,249 to 2,364 rps | 424 to 444 µs |
+| arktype 2.2.8 to 3.0.11 and precompiled validators | 3,323 to 3,725 rps | 252 to 253 µs |
+| source-map rows cached per app in Valkey | 2,700 to 3,666 rps (noisy) | 251 to 259 µs |
+
+The cache removes the Postgres query from the ingest path (1,504 statements for 1,500 error events in a
+5,000-request run before, none after) but did not lower the API's CPU per request: `cached()` costs two Valkey
+round trips and a JSON parse per error event, about what the query cost. What it buys is no Postgres dependency
+or load on that path, and the lookup the symbolicating consumer will reuse.
+
+Precompile needs the config module imported first by every bundled entrypoint. `backend/consumer-entry.ts` did not,
+so the consumer exited at boot in the previous build (found when its NATS backlog grew to 7,216); it now imports it
+first, and `backend/unit/entrypoints.test.ts` checks every entrypoint in `scripts/build.ts`.
+
 ## ClickHouse
 
 1. **Merge write amplification.** At the peak the NATS tables flush parts of 67 to 3.9 k rows

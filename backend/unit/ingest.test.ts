@@ -11,7 +11,6 @@ import * as sourceMaps from "../source-maps";
 import { ingest as ingestEnvelope } from "../domain/ingest";
 import { replayObjectPrefix } from "../domain/replays";
 import { NatsPayloadTooLargeError, NatsPublishError } from "../nats-bucket";
-import { logConfig } from "../../scripts/demo/payloads";
 import { len, fixed64, keyValue, stringValue } from "./otlp-wire";
 
 const projectId = "0190f5a0-0000-7000-8000-000000000001";
@@ -561,8 +560,14 @@ describe("log lines and item lengths", () => {
       allowedOrigins: [],
       publicKey,
       logConfig: {
-        ...logConfig,
-        mappings: [...logConfig.mappings, { target: "event_id", kind: "field", source: "id" }],
+        format: "json",
+        regex: "",
+        mappings: [
+          { target: "message", kind: "field", source: "msg" },
+          { target: "event_id", kind: "field", source: "id" },
+        ],
+        unmapped: "drop",
+        version: 1,
       },
       aiConfig: null,
     } as never);

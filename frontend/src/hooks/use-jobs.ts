@@ -2,8 +2,6 @@ import { useCallback } from "react";
 import { abortable, call, client } from "@/lib/client";
 import { useResource } from "./use-resource";
 
-/** A background job on its third claim or later: it keeps retrying. */
-
 const PAGE_SIZE = 50;
 
 async function jobsPage(cursor: string, signal?: AbortSignal) {

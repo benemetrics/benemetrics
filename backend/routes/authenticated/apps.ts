@@ -36,8 +36,6 @@ export const appsRoutes = new Elysia<"/apps/:appId", Authenticated>({
 })
   // Nested routes add their own path params; "+": "ignore" keeps them, since
   // ArkType cannot delete keys from Bun's non-configurable router params.
-  // "standalone" runs this beside a route's own params; without it the
-  // guard's schema replaces them and a bad nested id is never rejected.
   .guard({ schema: "standalone", params: arktype({ "+": "ignore", appId: "string.uuid" }) })
   .resolve(async ({ params: { appId }, access, request }) => {
     const app = await access.app(appId);

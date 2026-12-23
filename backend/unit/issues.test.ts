@@ -465,6 +465,8 @@ describe("issue routes", () => {
       reach();
       spyOn(issueDAO, "findById").mockResolvedValue(undefined);
       expect((await call("GET", `${issuesPath}/${issueId}`)).status).toBe(404);
+      for (const tail of ["", "/events", "/histogram", "/tags/browser", "/ticket"])
+        expect((await call("GET", `${issuesPath}/bad${tail}`)).status).toBe(400);
       expect((await call("GET", `${issuesPath}/${issueId}/events`)).status).toBe(
         404,
       );

@@ -78,10 +78,7 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
   )
   .get(
     "/:id/suggestion",
-    async ({ app, params }) => {
-      if (!issueParams.allows(params)) return status(400, "Invalid issue ID");
-      return (await issueSuggestionDAO.find(params.id, app.id)) ?? status(404, "");
-    },
+    async ({ app, params: { id } }) => (await issueSuggestionDAO.find(id, app.id)) ?? status(404, ""),
     { params: issueParams },
   )
   // The suggestion's pieces as the job publishes them (see `live`).
@@ -95,7 +92,6 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
     {
       params: issueParams,
       query: arktype({ "since?": "string.date.iso" }),
-      beforeHandle: ({ params }) => (issueParams.allows(params) ? undefined : status(400, "Invalid issue ID")),
     },
   )
   .get(
@@ -169,7 +165,6 @@ export const issueSuggestionRoutes = new Elysia<"", Authenticated>()
     "/apps/:appId/issues/:id/suggestion",
     async ({ params, user }) => {
       if (!user) return status(403, { error: "Forbidden" });
-      if (!suggestionParams.allows(params)) return status(400, "Invalid app or issue ID");
       const code = await issueSuggestionDAO.claim(params.id, params.appId, user);
       return status(code, code === 403 ? { error: "Write access required" } : "");
     },

@@ -1,3 +1,4 @@
+import "./arktype-config";
 // Side-effects worker: the issue/alert consumers and the background jobs.
 // The API (`backend/index.ts`) never starts these; run this file as its own
 // process (Helm `consumer` Deployment, `bun backend/consumer-entry.ts` in

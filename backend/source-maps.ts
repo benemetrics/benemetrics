@@ -1,4 +1,6 @@
 import * as trace from "@jridgewell/trace-mapping";
+import { cached, forget, keys } from "./cache";
+import { MAX_LIMIT } from "db/dao/cursor";
 import { sourceMapDAO } from "db/dao/source-maps";
 import { objectStore } from "./object-store";
 
@@ -169,6 +171,7 @@ export async function storeSourceMaps(appId: string, maps: SourceMap[]) {
   );
   if ((await sourceMapDAO.create(appId, [...rows.values()])).length === 0)
     await Promise.all(bodies.keys().map((key) => store.delete(key)));
+  else await forget(keys.sourceMaps(appId));
 }
 
 export async function loadSources(appId: string, checksums: string[]) {
@@ -259,21 +262,26 @@ export async function symbolicateFrames(
   const pathOf = (filename: string) =>
     filename[0] === "/" ? filename : URL.parse(filename)?.pathname;
   const basenameOf = (filename: string) => filename.split(/[\\/]/).at(-1)!;
-  // Newest first, so `find` picks a debug ID's latest upload. The basenames
-  // of each frame's file and of its path (a URL's query string is in the
-  // first, not the second): every way `bestFor` matches by name.
-  const rows = await sourceMapDAO.find(appId, release, [...debugIdOf.values()], [
-    ...new Set(
-      frames
-        .map(({ filename }) => filename)
-        .filter((filename) => typeof filename === "string")
-        .flatMap((filename: string) =>
-          [filename, pathOf(filename)]
-            .filter((name) => name !== undefined)
-            .map(basenameOf),
-        ),
-    ),
-  ]);
+  const { maps: stored } = await cached(keys.sourceMaps(appId), {
+    maps: async () => {
+      const listed = await sourceMapDAO.list(appId);
+      return listed.length < MAX_LIMIT ? listed : null;
+    },
+  });
+  const rows =
+    stored ??
+    (await sourceMapDAO.find(appId, release, [...debugIdOf.values()], [
+      ...new Set(
+        frames
+          .map(({ filename }) => filename)
+          .filter((filename) => typeof filename === "string")
+          .flatMap((filename: string) =>
+            [filename, pathOf(filename)]
+              .filter((name) => name !== undefined)
+              .map(basenameOf),
+          ),
+      ),
+    ]));
   const maps = rows.filter((row) => row.release === release);
 
   // The artifact for a frame's file. The event's dist wins over the

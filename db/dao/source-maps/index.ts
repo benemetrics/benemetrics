@@ -73,6 +73,15 @@ export const sourceMapDAO = {
       .returning({ id: sourceMaps.id });
   },
 
+  // An app's maps, newest first (up to 200).
+  list: (appId: string) =>
+    db
+      .select()
+      .from(sourceMaps)
+      .where(eq(sourceMaps.appId, appId))
+      .orderBy(desc(sourceMaps.id))
+      .limit(MAX_LIMIT),
+
   // The maps an event's frames can use, newest first (up to 200): those of
   // its debug IDs, and the release's maps whose file (minus `.map`) has one
   // of the given basenames (symbolicateFrames passes those of every name a

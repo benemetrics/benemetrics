@@ -28,6 +28,7 @@ import {
   or,
   sql,
   type SQL,
+  type SQLWrapper,
 } from "drizzle-orm";
 import { QueryBuilder, type PgInsertValue } from "drizzle-orm/pg-core";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
@@ -63,6 +64,9 @@ export type FeatureFlagPatch = Partial<
 
 export class FlagInputError extends Error {}
 
+const variantsJson = (variant: Record<"key" | "name" | "value" | "weight" | "position", SQLWrapper>) =>
+  sql`jsonb_agg(jsonb_build_object('key', ${variant.key}, 'name', ${variant.name}, 'value', ${variant.value}, 'weight', ${variant.weight}) order by ${variant.position})`;
+
 const featureFlagWithSegments = {
   ...getColumns(featureFlags),
   segments: sql<
@@ -70,7 +74,7 @@ const featureFlagWithSegments = {
   >`coalesce(jsonb_agg(${flagSegments.segmentId} order by ${flagSegments.position}, ${flagSegments.segmentId}) filter (where ${flagSegments.segmentId} is not null), '[]'::jsonb)`,
   variants: sql<FeatureFlagVariant[]>`coalesce(${new QueryBuilder()
     .select({
-      variants: sql`jsonb_agg(jsonb_build_object('key', ${flagVariants.key}, 'name', ${flagVariants.name}, 'value', ${flagVariants.value}, 'weight', ${flagVariants.weight}) order by ${flagVariants.position})`,
+      variants: variantsJson(flagVariants),
     })
     .from(flagVariants)
     .where(eq(flagVariants.flagId, featureFlags.id))}, '[]'::jsonb)`,
@@ -198,22 +202,13 @@ export const featureFlagDAO = {
       .with(project, valid, saved, insertedSegments, variantInput, insertedVariants)
       .select({
         validIds: sql<string[]>`coalesce(${db.select({ ids: sql`jsonb_agg(${valid.id})` }).from(valid)}, '[]'::jsonb)`,
-        id: saved.id,
-        key: saved.key,
-        description: saved.description,
-        type: saved.type,
-        value: saved.value,
-        status: saved.status,
-        projectId: saved.projectId,
-        primaryMetric: saved.primaryMetric,
-        measurementVersion: saved.measurementVersion,
-        updatedAt: saved.updatedAt,
+        ...saved._.selectedFields,
         segments: sql<string[]>`coalesce(${db
           .select({ segments: sql`jsonb_agg(${insertedSegments.segmentId} order by ${insertedSegments.position})` })
           .from(insertedSegments)}, '[]'::jsonb)`,
         variants: sql<FeatureFlagVariant[]>`coalesce(${db
           .select({
-            variants: sql`jsonb_agg(jsonb_build_object('key', ${insertedVariants.key}, 'name', ${insertedVariants.name}, 'value', ${insertedVariants.value}, 'weight', ${insertedVariants.weight}) order by ${insertedVariants.position})`,
+            variants: variantsJson(insertedVariants),
           })
           .from(insertedVariants)}, '[]'::jsonb)`,
       })
@@ -279,7 +274,7 @@ export const featureFlagDAO = {
                   .where(eq(flagSegments.flagId, featureFlags.id))}, '[]'::jsonb),
                 'variants', coalesce(${db
                   .select({
-                    variants: sql`jsonb_agg(jsonb_build_object('key', ${flagVariants.key}, 'name', ${flagVariants.name}, 'value', ${flagVariants.value}, 'weight', ${flagVariants.weight}) order by ${flagVariants.position})`,
+                    variants: variantsJson(flagVariants),
                   })
                   .from(flagVariants)
                   .where(eq(flagVariants.flagId, featureFlags.id))}, '[]'::jsonb)
@@ -516,16 +511,7 @@ export const featureFlagDAO = {
                 validIds: hasSegments
                   ? sql<string[]>`coalesce(${db.select({ ids: sql`jsonb_agg(${valid.id})` }).from(valid)}, '[]'::jsonb)`
                   : sql<string[]>`'[]'::jsonb`,
-                id: saved.id,
-                key: saved.key,
-                description: saved.description,
-                type: saved.type,
-                value: saved.value,
-                status: saved.status,
-                projectId: saved.projectId,
-                primaryMetric: saved.primaryMetric,
-                measurementVersion: saved.measurementVersion,
-                updatedAt: saved.updatedAt,
+                ...saved._.selectedFields,
                 segments: sql<string[]>`coalesce(${
                   hasSegments
                     ? db
@@ -542,12 +528,12 @@ export const featureFlagDAO = {
                   hasVariants
                     ? db
                         .select({
-                          variants: sql`jsonb_agg(jsonb_build_object('key', ${upsertedVariants.key}, 'name', ${upsertedVariants.name}, 'value', ${upsertedVariants.value}, 'weight', ${upsertedVariants.weight}) order by ${upsertedVariants.position})`,
+                          variants: variantsJson(upsertedVariants),
                         })
                         .from(upsertedVariants)
                     : db
                         .select({
-                          variants: sql`jsonb_agg(jsonb_build_object('key', ${flagVariants.key}, 'name', ${flagVariants.name}, 'value', ${flagVariants.value}, 'weight', ${flagVariants.weight}) order by ${flagVariants.position})`,
+                          variants: variantsJson(flagVariants),
                         })
                         .from(flagVariants)
                         .where(eq(flagVariants.flagId, saved.id))
@@ -601,16 +587,7 @@ export const featureFlagDAO = {
               .with(saved)
               .select({
                 found: featureFlags.id,
-                id: saved.id,
-                key: saved.key,
-                description: saved.description,
-                type: saved.type,
-                value: saved.value,
-                status: saved.status,
-                projectId: saved.projectId,
-                primaryMetric: saved.primaryMetric,
-                measurementVersion: saved.measurementVersion,
-                updatedAt: saved.updatedAt,
+                ...saved._.selectedFields,
                 segments: sql<string[]>`coalesce(${db
                   .select({
                     segments: sql`jsonb_agg(${flagSegments.segmentId} order by ${flagSegments.position}, ${flagSegments.segmentId})`,
@@ -619,7 +596,7 @@ export const featureFlagDAO = {
                   .where(eq(flagSegments.flagId, saved.id))}, '[]'::jsonb)`,
                 variants: sql<FeatureFlagVariant[]>`coalesce(${db
                   .select({
-                    variants: sql`jsonb_agg(jsonb_build_object('key', ${flagVariants.key}, 'name', ${flagVariants.name}, 'value', ${flagVariants.value}, 'weight', ${flagVariants.weight}) order by ${flagVariants.position})`,
+                    variants: variantsJson(flagVariants),
                   })
                   .from(flagVariants)
                   .where(eq(flagVariants.flagId, saved.id))}, '[]'::jsonb)`,

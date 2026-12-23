@@ -64,12 +64,11 @@ const payloadSchemas = new Map<string, (payload: unknown) => unknown>([
   ["replay_event", sentryReplayEvent],
 ]);
 
-function isJson(text: string): boolean {
+function tryParse(text: string): unknown {
   try {
-    JSON.parse(text);
-    return true;
+    return JSON.parse(text);
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -121,7 +120,7 @@ export function parseEnvelope(raw: string): ParsedEnvelope | null {
         typeof itemHeader.length === "number" && itemHeader.length > 0
           ? itemHeader.length
           : null;
-      let payloadText: string;
+      let payload: unknown;
       if (declared === null) {
         const save = offset;
         const line = nextLine();
@@ -130,30 +129,27 @@ export function parseEnvelope(raw: string): ParsedEnvelope | null {
           offset = save;
           continue;
         }
-        payloadText = line;
+        payload = tryParse(line);
+        if (payload === undefined) payload = line;
       } else {
         const end = Math.min(offset + declared, bytes.length);
         const sliced = decoder.decode(bytes.subarray(offset, end));
-        payloadText = sliced;
         let consumed = end;
-        if (!isJson(sliced)) {
+        payload = tryParse(sliced);
+        if (payload === undefined) {
           const lineEnd = bytes.indexOf(0x0a, offset);
           const line = decoder.decode(
             bytes.subarray(offset, lineEnd === -1 ? bytes.length : lineEnd),
           );
-          if (isJson(line)) {
-            payloadText = line;
+          const parsedLine = tryParse(line);
+          if (parsedLine === undefined) payload = sliced;
+          else {
+            payload = parsedLine;
             consumed = lineEnd === -1 ? bytes.length : lineEnd + 1;
           }
         }
         offset = consumed;
         if (bytes[offset] === 0x0a) offset += 1;
-      }
-      let payload: unknown = null;
-      try {
-        payload = JSON.parse(payloadText);
-      } catch {
-        payload = payloadText;
       }
       const schema = payloadSchemas.get(itemHeader.type);
       if (schema) valid(schema, payload, `${itemHeader.type} item`);

@@ -1,7 +1,8 @@
 import { $ } from "bun";
 import { PROJECT, stateFile } from "./lib";
 
-const cpu = async () => Number(/usage_usec (\d+)/.exec(await $`docker exec ${PROJECT}-backend-1 cat /sys/fs/cgroup/cpu.stat`.text())![1]);
+const stat = process.env.PROFF_CPU_STAT_CMD ?? `docker exec ${PROJECT}-backend-1 cat /sys/fs/cgroup/cpu.stat`;
+const cpu = async () => Number(/usage_usec (\d+)/.exec(await $`sh -c ${stat}`.text())![1]);
 
 for (const rps of (process.env.RATES ?? "1000,4000").split(",")) {
   const before = await cpu();

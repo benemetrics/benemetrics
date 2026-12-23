@@ -81,3 +81,14 @@ bun proff/up.ts --build && bun proff/run.ts --skip-up
 
 Stop everything and delete the data:
 `docker ps -aq --filter label=com.docker.compose.project=proff | xargs docker rm -fv`
+
+## Remote deployment (Helm on k3s in an Incus container)
+
+`proff/helm-values.yaml` deploys the chart with the locally built image (`pullPolicy: Never`, imported with `docker save | incus exec <ct> -- k3s ctr images import -`) and capped resources. Seed and load from another machine:
+
+```
+PROFF_HOST=<laptop ip reachable from the cluster> PROFF_BASE_URL=http://<incus host>:31339 PROFF_CLICKHOUSE=http://<incus host>:31340 bun proff/remote.ts
+PROFF_CPU_STAT_CMD='ssh root@<incus host> "incus exec <ct> -- k3s kubectl exec deploy/bm-benemetrics-backend -- cat /sys/fs/cgroup/cpu.stat"' bun proff/bench.ts
+```
+
+`PROFF_HOST` is the host of the Keycloak that runs in the local compose stack; it has to match the chart's `oidc.issuer`.

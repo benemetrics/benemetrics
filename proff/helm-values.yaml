@@ -1,0 +1,39 @@
+image:
+  repository: proff-benemetrics
+  tag: latest
+  pullPolicy: Never
+oidc:
+  issuer: http://192.168.1.239:18080/realms/benemetrics
+  clientId: benemetrics
+networkPolicy:
+  enabled: false
+ingress:
+  enabled: false
+backend:
+  replicaCount: 1
+  service:
+    type: LoadBalancer
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 768Mi }
+  extraEnv:
+    - { name: OIDC_ALLOW_INSECURE_HTTP, value: "true" }
+consumer:
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 192Mi }
+  extraEnv:
+    - { name: OIDC_ALLOW_INSECURE_HTTP, value: "true" }
+config:
+  ingestBacklogMb: 64
+dependencies:
+  postgres:
+    resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { memory: 384Mi } }
+  clickhouse:
+    resources: { requests: { cpu: 100m, memory: 384Mi }, limits: { memory: 1536Mi } }
+  nats:
+    resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 512Mi } }
+  valkey:
+    resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 128Mi } }
+  objectStorage:
+    resources: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 384Mi } }

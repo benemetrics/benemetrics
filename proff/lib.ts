@@ -1,12 +1,12 @@
 import { mkdirSync } from "node:fs";
 
 export const STATE = `${import.meta.dir}/.state`;
-export const HOST = "172.17.0.1";
+export const HOST = process.env.PROFF_HOST ?? "172.17.0.1";
 export const PROJECT = "proff";
 export const PORTS = { backend: 31338, postgres: 5442, valkey: 6389, clickhouse: 8133, natsMonitor: 8232, keycloak: 18080 };
 export const ISSUER = `http://${HOST}:${PORTS.keycloak}/realms/benemetrics`;
 export const CLIENT_ID = "benemetrics";
-export const BASE_URL = `http://localhost:${PORTS.backend}`;
+export const BASE_URL = process.env.PROFF_BASE_URL ?? `http://localhost:${PORTS.backend}`;
 
 mkdirSync(STATE, { recursive: true });
 
@@ -37,7 +37,7 @@ export const stateFile = (name: string) => `${STATE}/${name}.json`;
 export const readState = <T>(name: string) => Bun.file(stateFile(name)).json() as Promise<T>;
 
 export async function clickhouse<T = Record<string, unknown>>(query: string): Promise<T[]> {
-  const response = await fetch(`http://localhost:${PORTS.clickhouse}/?default_format=JSON`, { method: "POST", body: query });
+  const response = await fetch(`${process.env.PROFF_CLICKHOUSE ?? `http://localhost:${PORTS.clickhouse}`}/?default_format=JSON`, { method: "POST", body: query });
   if (!response.ok) throw new Error(`clickhouse ${response.status}: ${(await response.text()).slice(0, 300)}`);
   return ((await response.json()) as { data: T[] }).data;
 }

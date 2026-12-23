@@ -92,3 +92,5 @@ PROFF_CPU_STAT_CMD='ssh root@<incus host> "incus exec <ct> -- k3s kubectl exec d
 ```
 
 `PROFF_HOST` is the host of the Keycloak that runs in the local compose stack; it has to match the chart's `oidc.issuer`.
+
+Lower ClickHouse memory on the remote cluster (about 785 Mi down to 415 Mi at idle): `proff/clickhouse-lowmem.xml` is mounted next to the chart's config as a second ConfigMap (`kubectl create configmap proff-ch-lowmem --from-file=lowmem.xml=proff/clickhouse-lowmem.xml`, then add it as a volume and a `config.d/lowmem.xml` subPath mount on the `bm-benemetrics-clickhouse` StatefulSet). It caps the server at 1 GiB, shrinks the mark caches and removes the system log tables that are only needed for diagnosis. Do not lower `background_pool_size`: ClickHouse refuses to start (`number_of_free_entries_in_pool_to_execute_mutation` is 20).

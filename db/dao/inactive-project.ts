@@ -5,7 +5,6 @@ import { MAX_LIMIT } from "./cursor";
 import type { alertChannels } from "db/schema/alerts";
 import type { featureFlags, segments } from "db/schema/feature-flags";
 
-/** Deletes up to a page of the rows of a project that is already inactive; the job repeats until none is left. */
 export function deleteOfInactiveProject(
   table: typeof alertChannels | typeof featureFlags | typeof segments,
   projectId: string,

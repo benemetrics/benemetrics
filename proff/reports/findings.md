@@ -22,12 +22,31 @@ runs the load generator and Chrome. Tables are in [latest.md](latest.md). Ramp 2
   Not proven which component is the limit; the next step is to repeat on a machine with NVMe or the
   data directories on tmpfs, and to give the load generator its own host.
 
+## One API replica, and an experiment that did not work
+
+With `REPLICAS=1` ([baseline-1-replica.md](baseline-1-replica.md)) the stack is clean up to 1,000 rps and then
+accepts a flat 2.0 to 2.3 k rps. The API process sits at about 100 % CPU, one saturated core, while ClickHouse
+averages 58 to 119 %: **with one replica the limit is the API's ingest path** (about 430 µs of CPU per request),
+not ClickHouse. Reaching 20 k rps in one API means cutting that cost about ten times or running the ingest on
+more than one thread.
+
+Tried: `nats_max_block_size = 65536` and `nats_flush_interval_ms = 5000` on the NATS engine tables (and, on the live
+server, `stream_poll_timeout_ms` / `stream_flush_interval_ms` = 5000), to get fewer and larger parts
+([nats-batching-1-replica.md](nats-batching-1-replica.md)). **No effect**: 492 new parts of 2,377 rows on
+`benemetrics_metrics` against 500 of 2,647, merge time 21 s against 25 s, accepted rps within noise (1.8 to 1.95 k
+against 2.0 to 2.3 k). The settings were applied (checked in `SHOW CREATE TABLE`), so the flush is not driven by
+them. The likely driver is that the consumers are caught up: the API publishes one message per 100 ms window
+(`backend/nats-bucket.ts`) and ClickHouse flushes a block whenever it has drained what is pending, which at
+1 to 2 k rps is about one part per table per second. The change was reverted. At that rate parts are not the
+problem; the merge rewrite of `benemetrics_metrics` and `benemetrics_events` is.
+
 ## ClickHouse
 
-1. **Tiny parts and merge write amplification.** At the peak the NATS tables flush parts of 67 to
-   3.9 k rows (`benemetrics_issue_stats` 294 parts of 67 rows, merges rewrite 40× the rows kept;
-   `benemetrics_metrics` 549 parts, 105 merges, 61 s). Merge cost follows the flush rate, not the data.
-   Larger NATS engine blocks or a longer flush interval is the thing to try.
+1. **Merge write amplification.** At the peak the NATS tables flush parts of 67 to 3.9 k rows
+   (`benemetrics_metrics` 549 parts, 105 merges, 61 s; `benemetrics_events` 59 s of merging for 958 k rows).
+   `benemetrics_issue_stats` merges look like 40× only because the aggregating engine collapses its rows.
+   The NATS engine settings do not change the part size (see above); partitioning, codecs and insert-side
+   batching are what is left to try.
 2. **Dashboard queries are slow on a loaded ClickHouse**: `metrics/breakdown` p95 1.0 s, `metrics/series`
    1.0 s, `metrics/stats` 450 ms, the release list with crash-free 870 ms (1.6 M rows read), session
    counts 985 ms (0.9 M rows). The Performance tab fires one of each per card.

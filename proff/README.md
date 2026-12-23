@@ -1,7 +1,7 @@
 # Performance stress test
 
 One command builds the checked-out code, starts one real stack (Keycloak login,
-six API replicas behind nginx, a consumer, Postgres, Valkey, ClickHouse, NATS,
+one API behind nginx, a consumer, Postgres, Valkey, ClickHouse, NATS,
 RustFS), ramps ingest from 20 to 20,000 requests per second, browses the UI
 while it runs, and writes a report of what is slow.
 
@@ -33,7 +33,7 @@ reads those traces back through the stack's own events API; no second stack.
 
 Memory limits come from `compose.unlimited.yml` (no CPU limit), so the limit that
 shows is the machine. `LIMITS=stress` uses the repo's `docker-compose.stress.yml`
-instead (1 CPU per component). `REPLICAS` sets the number of API replicas (default 6).
+instead (1 CPU per component). `REPLICAS` sets the number of API replicas (default 1: one API has to carry the whole ramp).
 
 ## What a run does
 

@@ -36,7 +36,7 @@ export async function startKeycloak() {
 }
 
 export async function start(extra: Record<string, string> = {}) {
-  await $`${compose} up -d --no-build --scale backend=${process.env.REPLICAS ?? 4} lb consumer`.cwd(root).env(env(extra));
+  await $`${compose} up -d --no-build --scale backend=${process.env.REPLICAS ?? 1} lb consumer`.cwd(root).env(env(extra));
   for (let i = 0; i < 120; i++) {
     if ((await fetch(`http://localhost:${PORTS.backend}/livez`).catch(() => null))?.ok) return;
     await Bun.sleep(1000);

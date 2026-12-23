@@ -32,7 +32,7 @@ dependencies:
   clickhouse:
     resources: { requests: { cpu: 100m, memory: 384Mi }, limits: { cpu: "1", memory: 1536Mi } }
   nats:
-    resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { cpu: "1", memory: 512Mi } }
+    resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { cpu: "1", memory: 1536Mi } }
   valkey:
     resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { cpu: "1", memory: 128Mi } }
   objectStorage:

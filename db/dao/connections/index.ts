@@ -37,6 +37,19 @@ type JiraSettings = {
   apiToken: string;
 };
 
+const trackerFields = {
+  type: connections.type,
+  apiKey: connectionLinearSecrets.apiKey,
+  siteUrl: connectionJiraConfig.siteUrl,
+  email: connectionJiraConfig.email,
+  apiToken: connectionJiraSecrets.apiToken,
+};
+
+const openTracker = (row: { type: "jira" | "linear"; apiKey: string | null; siteUrl: string | null; email: string | null; apiToken: string | null }) =>
+  row.type === "jira"
+    ? { type: "jira" as const, siteUrl: row.siteUrl!, email: row.email!, apiToken: openSecret(row.apiToken!) }
+    : { type: "linear" as const, apiKey: openSecret(row.apiKey!) };
+
 export const connectionDAO = {
   create: (data: NewConnection) => {
     const saved = db
@@ -205,39 +218,17 @@ export const connectionDAO = {
 
   trackerSecret: () =>
     db
-      .select({
-        type: connections.type,
-        apiKey: connectionLinearSecrets.apiKey,
-        siteUrl: connectionJiraConfig.siteUrl,
-        email: connectionJiraConfig.email,
-        apiToken: connectionJiraSecrets.apiToken,
-      })
+      .select(trackerFields)
       .from(connections)
       .leftJoin(connectionLinearSecrets, eq(connectionLinearSecrets.connectionId, connections.id))
       .leftJoin(connectionJiraConfig, eq(connectionJiraConfig.connectionId, connections.id))
       .leftJoin(connectionJiraSecrets, eq(connectionJiraSecrets.connectionId, connections.id))
       .limit(1)
-      .then(([row]) =>
-        row &&
-        (row.type === "jira"
-          ? {
-              type: "jira" as const,
-              siteUrl: row.siteUrl!,
-              email: row.email!,
-              apiToken: openSecret(row.apiToken!),
-            }
-          : { type: "linear" as const, apiKey: openSecret(row.apiKey!) }),
-      ),
+      .then(([row]) => row && openTracker(row)),
 
   trackerForIssue: (appId: string, issueId: string) =>
     db
-      .select({
-        type: connections.type,
-        apiKey: connectionLinearSecrets.apiKey,
-        siteUrl: connectionJiraConfig.siteUrl,
-        email: connectionJiraConfig.email,
-        apiToken: connectionJiraSecrets.apiToken,
-      })
+      .select(trackerFields)
       .from(issues)
       .crossJoin(connections)
       .leftJoin(connectionLinearSecrets, eq(connectionLinearSecrets.connectionId, connections.id))
@@ -245,15 +236,5 @@ export const connectionDAO = {
       .leftJoin(connectionJiraSecrets, eq(connectionJiraSecrets.connectionId, connections.id))
       .where(and(eq(issues.id, issueId), eq(issues.appId, appId)))
       .limit(1)
-      .then(([row]) =>
-        row &&
-        (row.type === "jira"
-          ? {
-              type: "jira" as const,
-              siteUrl: row.siteUrl!,
-              email: row.email!,
-              apiToken: openSecret(row.apiToken!),
-            }
-          : { type: "linear" as const, apiKey: openSecret(row.apiKey!) }),
-      ),
+      .then(([row]) => row && openTracker(row)),
 };

@@ -122,3 +122,11 @@ consistent with the I/O pressure above but was not isolated.
 
 One run, one machine shared with the load generator and Chrome. Route tables hold only the 100
 server requests the UI made. Read p95 of rare routes as "at least this slow once".
+
+## Function-level CPU profile of the API (1 replica, 4,000 rps target)
+
+Workflow: `bun proff/api-bundle.ts` (production bundle, readable names), start the stack with `PROFILE=1`, load, `docker stop -t 30 proff-backend-1`, then `bun proff/rollup-fn.ts <profile.cpuprofile> fn1 fn2 ...`.
+
+Share of API CPU: `bestFor` 19.2 % (after caching the whole per-app source-map set, it re-derived file and basename per row, tier and frame), NATS `flush` 11.1 %, `ingest` 10.4 %, `parseEnvelope` 9.0 %, `Bucket.push` 7.6 %, `symbolicateFrames` 4.4 %. `JSON.stringify` 11 % (`ingest` builds the message strings, `Bucket.push` escapes them again) and `JSON.parse` 10.5 % (`parseEnvelope` parsed every payload twice; `cached()` parses the app's source-map rows per error event).
+
+Fixes: names derived once per event in `bestFor`; each payload parsed once in `parseEnvelope`. Measured effect is small: 246-248 µs per request (was 251-259), 2.9k rps accepted. The profiler inflates `bestFor`; the real ceiling is spread across JSON work and the HTTP server.

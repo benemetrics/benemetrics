@@ -2,11 +2,7 @@ import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
 import { appAiDAO, appDAO, appServiceDAO } from "db/dao/apps";
 import { alertRuleDAO } from "db/dao/alerts/rules";
-import {
-  NO_THRESHOLD,
-  normalizeRule,
-  ruleFields,
-} from "../../domain/alerting/rules";
+import { NO_THRESHOLD, normalizeRule, ruleFields } from "../../domain/alerting/rules";
 import { issueDAO } from "db/dao/issues";
 import { eventsDAO, issueEventsDAO, metricsDAO, releaseEventsDAO } from "clickhouse";
 import { chLimit } from "clickhouse/cursor";
@@ -16,12 +12,7 @@ import { objectStore } from "../../object-store";
 import { checkLogRegex } from "shared/log-pipeline";
 import { cached, forget, keys } from "../../cache";
 import { isMutation } from "../../auth";
-import {
-  displayName,
-  assertFound,
-  cursorQuery,
-  idCursorQuery,
-} from "../../domain/route-schemas";
+import { displayName, assertFound, cursorQuery, idCursorQuery } from "../../domain/route-schemas";
 import { aiConfigSchema, allowedOriginsSchema, logConfigSchema } from "shared/apps";
 import { live, TOPICS } from "../../nats";
 import type { Authenticated } from ".";

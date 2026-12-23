@@ -1,34 +1,15 @@
-import type {
-  FeatureFlagStatus,
-  FeatureFlagType,
-  FeatureFlagVariant,
-} from "shared/feature-flags";
+import type { FeatureFlagStatus, FeatureFlagType, FeatureFlagVariant } from "shared/feature-flags";
 import { db, type DbConn } from "db";
 import {
-  featureFlags,
-  flagSegments,
-  flagVariants,
-  segmentRules,
+  featureFlags, flagSegments, flagVariants, segmentRules,
   segments,
 } from "db/schema/feature-flags";
 import { projects, activeProjects } from "db/schema/project";
 import {
-  and,
-  count,
-  desc,
-  eq,
-  exists,
-  getColumns,
-  gt,
-  ilike,
-  inArray,
-  lt,
-  ne,
-  notInArray,
-  or,
-  sql,
-  type SQL,
-  type SQLWrapper,
+  and, count, desc, eq,
+  exists, getColumns, gt, ilike,
+  inArray, lt, ne, notInArray,
+  or, sql, type SQL, type SQLWrapper,
 } from "drizzle-orm";
 import { QueryBuilder, type PgInsertValue } from "drizzle-orm/pg-core";
 import { cursorLimit, MAX_LIMIT } from "../cursor";

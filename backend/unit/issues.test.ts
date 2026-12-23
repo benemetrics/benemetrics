@@ -4,7 +4,10 @@
  * event projection with the issue state in Postgres.
  */
 import type { IssueStatus } from "shared/issues";
-import { describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  describe, expect, it, spyOn,
+  mock,
+} from "bun:test";
 import { db } from "db";
 import { issueDAO } from "db/dao/issues";
 import { issueSuggestionDAO } from "db/dao/ai/suggestions";

@@ -1,14 +1,15 @@
 import { db } from "db";
 import {
-  projects,
-  activeProjects,
-  activeProjectPublicFields,
-  type ProjectInsert,
+  projects, activeProjects, activeProjectPublicFields, type ProjectInsert,
   projectPublicFields,
 } from "db/schema/project";
 import { apps, activeApps } from "db/schema/apps";
 import { adminRuleId, permissionsRulesProjects, permissionsGrantsProjects } from "db/schema/permissions";
-import { and, eq, count, desc, exists, gt, inArray, isNull, notExists, or, sql } from "drizzle-orm";
+import {
+  and, eq, count, desc,
+  exists, gt, inArray, isNull,
+  notExists, or, sql,
+} from "drizzle-orm";
 import type { AnyPgColumn, WithSubqueryWithSelection } from "drizzle-orm/pg-core";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 import { alertChannels } from "db/schema/alerts";

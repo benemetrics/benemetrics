@@ -8,10 +8,7 @@ import { findLinearTicket } from "../../linear";
 import { issueEventsDAO } from "clickhouse";
 import { assertFound, cursorQuery } from "../../domain/route-schemas";
 import {
-  findIssue,
-  issueFingerprint,
-  issueFiltersSchema,
-  listIssues,
+  findIssue, issueFingerprint, issueFiltersSchema, listIssues,
   PAGE_SIZE,
 } from "../../domain/issues";
 import { ISSUE_STATUSES } from "shared/issues";

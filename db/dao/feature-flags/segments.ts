@@ -1,24 +1,10 @@
 import type { TargetingRule } from "shared/feature-flags";
 import { db, type DbConn } from "db";
+import { featureFlags, flagSegments, segmentRules, segments } from "db/schema/feature-flags";
 import {
-  featureFlags,
-  flagSegments,
-  segmentRules,
-  segments,
-} from "db/schema/feature-flags";
-import {
-  and,
-  count,
-  desc,
-  eq,
-  exists,
-  getColumns,
-  gte,
-  inArray,
-  lt,
-  ne,
-  or,
-  sql,
+  and, count, desc, eq,
+  exists, getColumns, gte, inArray,
+  lt, ne, or, sql,
   type SQLWrapper,
 } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";

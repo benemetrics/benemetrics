@@ -1,27 +1,19 @@
 import { db } from "db";
 import {
-  apps,
-  activeApps,
-  appKeyFields,
-  hexKey,
-  appPublicFields,
-  appAi,
-  appSdks,
-  appServices,
-  appServiceFields,
-  type AppInsert,
-  type AppKeys,
+  apps, activeApps, appKeyFields, hexKey,
+  appPublicFields, appAi, appSdks, appServices,
+  appServiceFields, type AppInsert, type AppKeys,
 } from "db/schema/apps";
 import { activeProjects } from "db/schema/project";
 import { issues } from "db/schema/issues";
 import { metricCards } from "db/schema/metric-cards";
 import type { AiConfig, LogConfig, Platform } from "shared/apps";
+import { defaultMetricCards, type CardFormat, type CardSummary } from "shared/metric-cards";
 import {
-  defaultMetricCards,
-  type CardFormat,
-  type CardSummary,
-} from "shared/metric-cards";
-import { eq, and, asc, count, exists, gt, inArray, lt, sql, type SQL } from "drizzle-orm";
+  eq, and, asc, count,
+  exists, gt, inArray, lt,
+  sql, type SQL,
+} from "drizzle-orm";
 import type { WithSubqueryWithSelection } from "drizzle-orm/pg-core";
 import { cursorLimit } from "../cursor";
 import { requiredRow, whereNotNull } from "db/utils";

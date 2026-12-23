@@ -1,4 +1,4 @@
-const prof = await Bun.file(process.argv[2]).json();
+const prof = await Bun.file(process.argv[2]!).json();
 const nodes = new Map<number, any>(prof.nodes.map((n: any) => [n.id, n]));
 const parent = new Map<number, number>();
 for (const n of prof.nodes) for (const c of n.children ?? []) parent.set(c, n.id);

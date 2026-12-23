@@ -48,7 +48,7 @@ the shares imply), so read this as a ranking:
 
 | area | share | what it is |
 |---|---|---|
-| arktype validation | 21 % | `backend/protocol/valid.ts` runs the schema, which clones the whole payload for its morphs, then throws the clone away and returns the input |
+| arktype validation | 21 to 27 % | `backend/arktype-config.ts` sets `onUndeclaredKey: "delete"` globally, which turns every schema into a morph, so each `valid()` deep-clones the payload and `valid` then returns the original and drops the clone. Warm microbenchmark: `parseEnvelope` 17 µs with `"ignore"`, 76 µs with the real config; `"ignore"` globally gives 0 clones and still rejects arrays. The per-type `.onUndeclaredKey("ignore")` in `sentry.ts` has no effect while the global is `"delete"`, and `Type.allows` skips the `.narrow()` (an array passes) so it cannot replace the call |
 | Postgres through drizzle | 17 % | one `select ... from source_maps` per error event (1,504 queries for 1,500 error events in a 5,000-request run), plus drizzle's query building |
 | NATS bucket and client | 15 % | per-row `JSON.stringify`, string concatenation, `Buffer.byteLength` twice per line, the publish |
 | request body read | 7.5 % | `readBytesCapped` |
@@ -58,8 +58,10 @@ the shares imply), so read this as a ranking:
 | `domain/ingest` | 5 % | |
 | Valkey (`cached()`) | 1 % | two round trips per request |
 
-Ordered by cost over effort: stop cloning in `valid`, cache the source-map lookup (one Postgres query per error
-event today), hand the body bytes to `parseEnvelope`. None of them alone moves a single API near 20 k rps: the
+Ordered by cost over effort: stop the clone (needs the global `onUndeclaredKey` decision above: every route body that
+relies on stripping unknown keys would need `"delete"` set on it), cache the source-map lookup (one Postgres query per
+error event today; the cache design rule makes a key from client-sent filenames unsafe, so it needs a bounded key).
+Handing the body bytes to `parseEnvelope` is worth only a few µs. None of them alone moves a single API near 20 k rps: the
 profile has no dominant item, so 20 k per process needs the ingest path to do far less per request (publish the
 raw body and validate, symbolicate and extract digests in the consumer) and more than one thread per API.
 

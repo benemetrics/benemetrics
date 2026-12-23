@@ -69,7 +69,8 @@ instead (1 CPU per component). `REPLICAS` sets the number of API replicas (defau
 the checkout is mounted, profiles land in `.state/prof/`). Send load (`STAGES=1500 STAGE_SECONDS=60 HOLD=0
 bun proff/load.ts`), `docker stop -t 30 proff-backend-1` to write the profile, then
 `bun proff/rollup.ts .state/prof/<file>.cpuprofile` for CPU time by area. The profiler slows the process, so
-read the shares as a ranking, not as absolute microseconds.
+read the shares as a ranking, not as absolute microseconds. `bun proff/bench.ts` measures accepted rps and API CPU
+per request at `RATES` (default 1000,4000) on the running stack, the number to compare before and after a change.
 
 ## Rerun after merging master
 

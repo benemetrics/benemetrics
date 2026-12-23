@@ -15,25 +15,25 @@ backend:
     type: LoadBalancer
   resources:
     requests: { cpu: 100m, memory: 128Mi }
-    limits: { memory: 768Mi }
+    limits: { cpu: "1", memory: 768Mi }
   extraEnv:
     - { name: OIDC_ALLOW_INSECURE_HTTP, value: "true" }
 consumer:
   resources:
     requests: { cpu: 50m, memory: 64Mi }
-    limits: { memory: 192Mi }
+    limits: { cpu: "1", memory: 192Mi }
   extraEnv:
     - { name: OIDC_ALLOW_INSECURE_HTTP, value: "true" }
 config:
   ingestBacklogMb: 64
 dependencies:
   postgres:
-    resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { memory: 384Mi } }
+    resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { cpu: "1", memory: 384Mi } }
   clickhouse:
-    resources: { requests: { cpu: 100m, memory: 384Mi }, limits: { memory: 1536Mi } }
+    resources: { requests: { cpu: 100m, memory: 384Mi }, limits: { cpu: "1", memory: 1536Mi } }
   nats:
-    resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 512Mi } }
+    resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { cpu: "1", memory: 512Mi } }
   valkey:
-    resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 128Mi } }
+    resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { cpu: "1", memory: 128Mi } }
   objectStorage:
-    resources: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 384Mi } }
+    resources: { requests: { cpu: 20m, memory: 64Mi }, limits: { cpu: "1", memory: 384Mi } }

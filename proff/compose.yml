@@ -1,0 +1,30 @@
+x-host: &host
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+
+services:
+  postgres:
+    ports: !override
+      - "${PORT_POSTGRES}:5432"
+  valkey:
+    ports: !override
+      - "${PORT_VALKEY}:6379"
+  clickhouse:
+    ports: !override
+      - "${PORT_CLICKHOUSE}:8123"
+  nats:
+    ports: !override
+      - "${PORT_NATS_MONITOR}:8222"
+  rustfs:
+    ports: !override []
+  backend:
+    <<: *host
+    image: proff-benemetrics
+    ports: !override
+      - "${PORT_BACKEND}:31337"
+    environment:
+      OIDC_CLIENT_ID: proff
+  consumer:
+    <<: *host
+    image: proff-benemetrics
+    command: !override ["consumer-entry.js"]

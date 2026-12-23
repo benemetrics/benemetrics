@@ -86,18 +86,16 @@ export const segmentRoutes = new Elysia<
     { params: idParams },
   );
 
-const variantsSchema = flagVariantSchema.array().optional();
-
 // Removed surfaces fail loudly instead of being silently dropped: audience
 // rules live on groups, the key is the identity, and variant weights carry
 // exposure. Other undeclared keys (id, key, type on PATCH) are ignored.
 const removedFields = {
-  "targetingRules?": "never",
-  "name?": "never",
-  "rolloutPercentage?": "never",
+  "targetingRules?": "undefined",
+  "name?": "undefined",
+  "rolloutPercentage?": "undefined",
 } as const;
 
-function badInput(error: unknown): never {
+function badInput(error: Error): never {
   if (error instanceof FlagInputError)
     throw status(400, { error: error.message });
   throw error;
@@ -131,7 +129,7 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
         description: "string?",
         type: flagTypeSchema,
         value: "string | number | boolean",
-        variants: variantsSchema,
+        variants: flagVariantSchema.array().optional(),
         segments: "string.uuid[] <= 200?",
         primaryMetric: "string >= 1?",
         ...removedFields,
@@ -198,7 +196,7 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
             type: flagTypeSchema,
             description: "string?",
             value: "(string | number | boolean)?",
-            variants: variantsSchema,
+            variants: flagVariantSchema.array().optional(),
             segments: "string.uuid[] <= 200?",
             primaryMetric: "string >= 1?",
             ...removedFields,
@@ -262,7 +260,7 @@ export const featureFlagRoutes = new Elysia<"/feature-flags", ProjectScoped>({
           body: arktype({
             targetingKey: "string?",
             context: "Record<string, unknown>?",
-            variants: variantsSchema,
+            variants: flagVariantSchema.array().optional(),
             segments: "string.uuid[] <= 200?",
             ...removedFields,
           }),

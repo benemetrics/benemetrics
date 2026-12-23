@@ -1,0 +1,6 @@
+{
+	"$schema": "./node_modules/@ark/aot/ark.schema.json",
+	"precompile": {
+		"config": "./backend/arktype-config.ts"
+	}
+}

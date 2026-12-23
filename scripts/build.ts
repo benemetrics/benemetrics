@@ -1,3 +1,4 @@
+import { precompile } from "@ark/aot/unplugin";
 import { cp, rm } from "node:fs/promises";
 import { basename } from "node:path";
 
@@ -13,6 +14,7 @@ const bundle = await Bun.build({
   target: "bun",
   minify: true,
   external: ["crypto"],
+  plugins: [precompile.bun()],
 });
 if (!bundle.success) throw new AggregateError(bundle.logs, "Failed to bundle the backend");
 await cp("db/migrations", "dist/migrations", { recursive: true });

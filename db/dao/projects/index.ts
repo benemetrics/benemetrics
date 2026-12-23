@@ -9,6 +9,7 @@ import {
 import { apps, activeApps } from "db/schema/apps";
 import { adminRuleId, permissionsRulesProjects, permissionsGrantsProjects } from "db/schema/permissions";
 import { and, eq, count, desc, exists, gt, inArray, isNull, notExists, or, sql } from "drizzle-orm";
+import type { AnyPgColumn, WithSubqueryWithSelection } from "drizzle-orm/pg-core";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 import { alertChannels } from "db/schema/alerts";
 import { featureFlags, segments } from "db/schema/feature-flags";
@@ -40,23 +41,24 @@ const projectCounts = {
     .where(eq(featureFlags.projectId, activeProjects.id))}`.mapWith(Number),
 };
 
+const adminLinkOf = (project: WithSubqueryWithSelection<{ id: AnyPgColumn }, string>) =>
+  db.$with("admin_link").as(
+    db.insert(permissionsRulesProjects).select(
+      db
+        .select({
+          permissionRuleId: sql<string>`${adminRuleId}::uuid`.as("permission_rule_id"),
+          projectId: sql<string>`${project.id}`.as("project_id"),
+        })
+        .from(project),
+    ),
+  );
+
 export const projectDAO = {
   create: (data: ProjectInsert) => {
     const project = db
       .$with("project")
       .as(db.insert(projects).values(data).returning(projectPublicFields));
-    const adminLink = db.$with("admin_link").as(
-      db.insert(permissionsRulesProjects).select(
-        db
-          .select({
-            permissionRuleId: sql<string>`${adminRuleId}::uuid`.as(
-              "permission_rule_id",
-            ),
-            projectId: sql<string>`${project.id}`.as("project_id"),
-          })
-          .from(project),
-      ),
-    );
+    const adminLink = adminLinkOf(project);
     return db
       .with(project, adminLink)
       .select()
@@ -87,18 +89,7 @@ export const projectDAO = {
         )
         .returning(projectPublicFields),
     );
-    const adminLink = db.$with("admin_link").as(
-      db.insert(permissionsRulesProjects).select(
-        db
-          .select({
-            permissionRuleId: sql<string>`${adminRuleId}::uuid`.as(
-              "permission_rule_id",
-            ),
-            projectId: sql<string>`${project.id}`.as("project_id"),
-          })
-          .from(project),
-      ),
-    );
+    const adminLink = adminLinkOf(project);
     const job = db.$with("job").as(
       db.insert(jobs).select(
         db

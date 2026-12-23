@@ -2,6 +2,7 @@ import { Elysia, status } from "elysia";
 import { type as arktype } from "arktype";
 import { connectionDAO } from "db/dao/connections";
 import { checkJiraAccess } from "../../jira";
+import { checkLinearAccess } from "../../linear";
 import {
   assertFound,
   cursorQuery,
@@ -52,6 +53,17 @@ export const connectionRoutes = new Elysia({ prefix: "/settings/connections" })
       }
     },
     { body: arktype(jiraAccess) },
+  )
+  .post(
+    "/linear/check",
+    async ({ body }) => {
+      try {
+        await checkLinearAccess(body.apiKey);
+      } catch {
+        return status(400, { error: "Linear did not accept the key" });
+      }
+    },
+    { body: arktype({ apiKey: trimmed }) },
   )
   .patch(
     "/:id",

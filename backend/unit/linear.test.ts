@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, mock } from "bun:test";
-import { findLinearTicket, listLinearTeams } from "../linear";
+import { checkLinearAccess, findLinearTicket, listLinearTeams } from "../linear";
 
 const original = globalThis.fetch;
 afterEach(() => {
@@ -123,5 +123,17 @@ describe("listLinearTeams", () => {
       expect(error?.message).not.toContain("boom");
       expect(error?.message).not.toContain("denied");
     }
+  });
+});
+
+describe("checkLinearAccess", () => {
+  it("asks Linear who the key belongs to, and throws when Linear refuses it", async () => {
+    const calls = answer({ data: { viewer: { id: "u1" } } });
+    await checkLinearAccess(key);
+    expect((calls[0]?.init.headers as Record<string, string>)["Authorization"]).toBe(key);
+    expect(JSON.parse(String(calls[0]?.init.body)).query).toContain("viewer");
+
+    answer({ errors: [{ message: "bad key" }] }, 400);
+    await expect(checkLinearAccess(key)).rejects.toThrow("Linear responded with status 400");
   });
 });

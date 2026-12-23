@@ -49,7 +49,7 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
     return Response.json(alertRow);
   }
   if (path === "/api/settings/ai") return Response.json({ baseUrl: "", model: "", keyConfigured: false });
-  if (/\/jira\/check$/.test(path)) return refuseCheck ?? Response.json(null);
+  if (/\/(jira|linear)\/check$/.test(path)) return refuseCheck ?? Response.json(null);
   if (method === "GET") return Response.json(rows);
   if (method === "DELETE") {
     if (refuseDelete) return refuseDelete;
@@ -306,9 +306,25 @@ it("replaces Jira with Linear after asking", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Replace" }));
 
   await waitFor(() => expect(calls.some((call) => call.request === "POST /api/settings/connections")).toBe(true));
-  expect(calls.map((call) => call.request).filter((request) => request.startsWith("DELETE"))).toEqual([
+  expect(calls.map((call) => call.request).filter((request) => !request.startsWith("GET"))).toEqual([
+    "POST /api/settings/connections/linear/check",
     `DELETE /api/settings/connections/${id}`,
+    "POST /api/settings/connections",
   ]);
+});
+
+it("keeps Jira when Linear refuses the key, before removing anything", async () => {
+  rows = [jiraRow];
+  refuseCheck = Response.json({ error: "Linear did not accept the key" }, { status: 400 });
+  show();
+  fireEvent.click(await screen.findByRole("tab", { name: "Linear" }));
+  fireEvent.change(await screen.findByLabelText("API key"), { target: { value: "lin_api_x" } });
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Replace" }));
+
+  expect((await screen.findByRole("alert")).textContent).toContain("Linear did not accept");
+  expect(calls.some((call) => call.request.startsWith("DELETE"))).toBe(false);
+  expect(rows).toEqual([jiraRow]);
 });
 
 it("shows the real state when the new tracker is refused after the old one was removed", async () => {

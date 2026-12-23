@@ -16,6 +16,10 @@ async function graphql(apiKey: string, query: string, variables?: Record<string,
   return body.data;
 }
 
+export async function checkLinearAccess(apiKey: string) {
+  await graphql(apiKey, "query { viewer { id } }");
+}
+
 export async function findLinearTicket(
   apiKey: string,
   issueId: string,

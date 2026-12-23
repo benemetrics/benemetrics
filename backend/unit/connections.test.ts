@@ -1,6 +1,7 @@
 import { describe, expect, it, spyOn, mock } from "bun:test";
 import { connectionDAO, type ConnectionRow } from "db/dao/connections";
 import * as jiraClient from "../jira";
+import * as linearClient from "../linear";
 import { call, signIn } from "./helpers";
 
 const id = "2f1c7d1e-0000-7000-8000-000000000001";
@@ -43,6 +44,7 @@ describe("connection routes", () => {
         ["PATCH", `/api/settings/connections/${id}`, { name: "x" }],
         ["PUT", `/api/settings/connections/${id}/jira`, jira],
         ["POST", "/api/settings/connections/jira/check", jira],
+        ["POST", "/api/settings/connections/linear/check", { apiKey: "k" }],
         ["DELETE", `/api/settings/connections/${id}`, undefined],
       ] as const)
         expect((await call(method, path, body)).status).toBe(403);
@@ -225,6 +227,23 @@ describe("connection routes", () => {
 
       expect((await call("POST", "/api/settings/connections", jira)).status).toBe(409);
     }
+  });
+
+  it("checks a Linear key without storing anything: 200 when Linear accepts it, 400 when it refuses, 400 for an empty key", async () => {
+    signIn({ groups: ["admin"] });
+    const check = spyOn(linearClient, "checkLinearAccess").mockResolvedValueOnce(undefined);
+
+    const accepted = await call("POST", "/api/settings/connections/linear/check", { apiKey: " lin_api_x\n" });
+    expect(accepted.status).toBe(200);
+    expect(await accepted.text()).toBe("");
+    expect(check).toHaveBeenCalledWith("lin_api_x");
+
+    check.mockRejectedValueOnce(new Error("Linear responded with status 401"));
+    const refused = await call("POST", "/api/settings/connections/linear/check", { apiKey: "lin_api_x" });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ error: "Linear did not accept the key" });
+
+    expect((await call("POST", "/api/settings/connections/linear/check", { apiKey: " " })).status).toBe(400);
   });
 
   it("checks Jira's site, email and token without storing anything, and only takes a plain https atlassian.net site, on create and on edit", async () => {

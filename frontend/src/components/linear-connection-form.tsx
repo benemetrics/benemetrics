@@ -37,6 +37,7 @@ export function LinearConnectionForm({
       canSubmit={!!apiKey}
       update={() => call(client.api.settings.connections({ id: connection!.id }).patch({ apiKey }))}
       create={() => call(client.api.settings.connections.post({ name: "Linear", type: "linear", apiKey }))}
+      check={() => call(client.api.settings.connections.linear.check.post({ apiKey }))}
       done={() => setApiKey("")}
       failed="Unable to save the key."
     />

@@ -100,8 +100,10 @@ Under **Settings → Integrations** (admins only) an admin pastes a Linear
 personal API key. It lives in `connections` and `connection_linear_secrets`
 (`db/schema/connections.ts`); at most one tracker connection, Linear or Jira,
 exists per instance (a unique index over a constant, a second create of
-either is 409). To switch trackers the page confirms, deletes the connected one,
-then creates the other; a failed delete leaves the old one in place. Replacing the key is a
+either is 409). To switch trackers the page confirms, checks the new key
+(`POST /api/settings/connections/linear/check`, 200 or 400, nothing stored),
+deletes the connected one, then creates the other; a refused key or a failed
+delete leaves the old one in place. Replacing the key is a
 patch; there is no reading it back, since the API returns only that an
 `api_key` is configured. Removing the connection (200 even if it is already
 gone) makes the lookup answer 404 and the page show no tracker button until one is connected.

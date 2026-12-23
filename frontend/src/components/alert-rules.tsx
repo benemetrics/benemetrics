@@ -6,10 +6,7 @@ import { alertMetrics } from "@/lib/alerts";
 import type { AlertMetric } from "@/lib/data";
 import { call, client } from "@/lib/client";
 import {
-  useAlertRules,
-  useMeasurements,
-  type BackendAlertRule,
-  type BackendAlertOperator,
+  useAlertRules, useMeasurements, type BackendAlertRule, type BackendAlertOperator,
   type BackendAlertTrigger,
 } from "@/hooks/use-alerts";
 import { useProjectChannels } from "@/hooks/use-channels";
@@ -88,16 +85,15 @@ function emptyDraft(): RuleDraft {
   };
 }
 
-export function AlertRules({
-  appId,
-  projectId,
-  canWrite,
-}: {
+export function AlertRules({ appId, projectId, canWrite }: {
   appId: string;
   projectId: string;
   canWrite: boolean;
 }) {
-  const { data, error: loadError, loading, reload, loadMore, mutate } = useAlertRules(appId);
+  const {
+    data, error: loadError, loading, reload,
+    loadMore, mutate,
+  } = useAlertRules(appId);
   const rules = data?.rules;
   // The delivery picker's channels, a page at a time; a rule row names its
   // own, so the page never needs them all.

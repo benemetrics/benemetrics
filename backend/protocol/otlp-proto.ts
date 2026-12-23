@@ -1,11 +1,6 @@
 import type {
-  OtlpAnyValue,
-  OtlpExportTraceServiceRequest,
-  OtlpKeyValue,
-  OtlpResourceSpans,
-  OtlpScopeSpans,
-  OtlpSpan,
-  OtlpSpanEvent,
+  OtlpAnyValue, OtlpExportTraceServiceRequest, OtlpKeyValue, OtlpResourceSpans,
+  OtlpScopeSpans, OtlpSpan, OtlpSpanEvent,
 } from "./otlp";
 
 type Value = bigint | Uint8Array;

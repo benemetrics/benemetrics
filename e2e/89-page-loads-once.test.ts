@@ -6,13 +6,11 @@
  * twice. The browser's own resource timeline counts the requests.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  ADMIN_JWT,
-  primeSession,
-  startTestServer,
-  type TestServer,
-} from "./test-helpers";
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import { ADMIN_JWT, primeSession, startTestServer, type TestServer } from "./test-helpers";
 import { waitForTextInUI } from "./ui-helpers";
 
 let testServer: TestServer;

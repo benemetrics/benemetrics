@@ -4,13 +4,8 @@ import { extractMetricSamples } from "./metrics-samples";
 import type { BenemetricsEventMessage } from "../protocol/events";
 import { convertSpanToTransaction } from "./span-transaction";
 import {
-  extractEventId,
-  extractRelease,
-  isErrorEvent,
-  isEvent,
-  isSpan,
-  type ParsedEnvelope,
-  type ParsedItem,
+  extractEventId, extractRelease, isErrorEvent, isEvent,
+  isSpan, type ParsedEnvelope, type ParsedItem,
 } from "./envelope";
 import { extractIssueDigests } from "./issue-digest";
 import { symbolicateFrames } from "../source-maps";

@@ -8,21 +8,10 @@ import type { useConnection } from "@/hooks/use-connections";
 export type Connection = ReturnType<typeof useConnection>["connection"];
 
 export function TrackerConnection({
-  name,
-  otherName,
-  connection,
-  other,
-  reload,
-  intro,
-  status,
-  fields,
-  submitLabel,
-  canSubmit,
-  update,
-  create,
-  check,
-  done,
-  failed,
+  name, otherName, connection, other,
+  reload, intro, status, fields,
+  submitLabel, canSubmit, update, create,
+  check, done, failed,
 }: {
   name: string;
   otherName: string;

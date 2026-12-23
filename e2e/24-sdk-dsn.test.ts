@@ -7,13 +7,11 @@
  */
 
 import * as Sentry from "@sentry/bun";
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  initSentryForTest,
-  makeEventWaiters,
-  startTestServer,
-  type TestServer,
-} from "./test-helpers";
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import { initSentryForTest, makeEventWaiters, startTestServer, type TestServer } from "./test-helpers";
 let testServer: TestServer;
 const { waitForEvent } = makeEventWaiters<any>(
   () => testServer.baseUrl,

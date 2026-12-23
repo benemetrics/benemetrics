@@ -1,9 +1,4 @@
-import type {
-  OtlpDataPoint,
-  OtlpKeyValue,
-  OtlpExportMetricsServiceRequest,
-  OtlpMetric,
-} from "../protocol/otlp";
+import type { OtlpDataPoint, OtlpKeyValue, OtlpExportMetricsServiceRequest, OtlpMetric } from "../protocol/otlp";
 import { toTags } from "./otlp-convert";
 import { labelSet, maxSamples, reservedMetrics, type ParsedSample } from "./metrics-samples";
 

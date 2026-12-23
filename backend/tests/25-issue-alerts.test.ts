@@ -5,18 +5,14 @@
  * tested (backend/unit/issues.test.ts), their queries in db/tests.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  handleFetch as fetch,
-  TEST_ORIGIN,
-  startTestApp,
-  makeApiRequest,
-  issueUrl,
-  uniq,
-  json,
-  type TestApp,
-  waitFor,
-  makeWebhookWaiter,
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import {
+  handleFetch as fetch, TEST_ORIGIN, startTestApp, makeApiRequest,
+  issueUrl, uniq, json, type TestApp,
+  waitFor, makeWebhookWaiter,
 } from "./test-helpers";
 const apiRequest = makeApiRequest(() => TEST_ORIGIN);
 

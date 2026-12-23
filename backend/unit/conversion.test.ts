@@ -5,11 +5,7 @@
 import { describe, it, expect, mock } from "bun:test";
 import { convertSpanToTransaction } from "../domain/span-transaction";
 import { convertOtlpToEnvelopes } from "../domain/otlp-convert";
-import {
-  extractEventId,
-  extractRelease,
-  parseEnvelope,
-} from "../domain/envelope";
+import { extractEventId, extractRelease, parseEnvelope } from "../domain/envelope";
 
 const header = { type: "span" as const, content_type: "application/json" };
 

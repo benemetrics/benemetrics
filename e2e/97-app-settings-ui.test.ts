@@ -6,10 +6,19 @@
  * linked to the saved repository at the failing release.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { ADMIN_HEADERS, ADMIN_JWT, primeSession, startTestServer, type TestServer } from "./test-helpers";
+import {
+  afterAll, beforeAll, describe, expect,
+  it,
+} from "bun:test";
+import {
+  ADMIN_HEADERS, ADMIN_JWT, primeSession, startTestServer,
+  type TestServer,
+} from "./test-helpers";
 import { clickText, fillPlaceholder, waitForTextInUI } from "./ui-helpers";
-import { connectAi, RELEASE, REPO, seedIssueWithSource, startAiStub } from "./ai-fixture";
+import {
+  connectAi, RELEASE, REPO, seedIssueWithSource,
+  startAiStub,
+} from "./ai-fixture";
 
 let server: TestServer;
 let view: Bun.WebView;

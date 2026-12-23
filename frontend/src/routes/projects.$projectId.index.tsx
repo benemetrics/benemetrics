@@ -1,27 +1,27 @@
 import { Link, useNavigate, useParams } from "@/components/app-link";
 import { useEffect, useRef, useState } from "react";
-import { Code2, Copy, Pencil, Plus, Trash2 } from "lucide-react";
+import {
+  Code2, Copy, Pencil, Plus,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { AppForm, ProjectForm } from "@/components/create-forms";
 import { ConfirmAction } from "@/components/confirm-action";
 import { ProjectChannels } from "@/components/project-channels";
 import { ProjectTrackerLink } from "@/components/project-tracker-link";
 import { NotFoundPage } from "@/components/not-found";
-import { Btn, Crumbs, Pending, Pill, Sparkline, Stat } from "@/components/ui-kit";
+import {
+  Btn, Crumbs, Pending, Pill,
+  Sparkline, Stat,
+} from "@/components/ui-kit";
 import { compact, crashFree, issueCount } from "@/lib/data";
 import { call, client } from "@/lib/client";
 import { lastDayByHour } from "@/lib/time";
 import { useCurrentUser } from "@/lib/oidc";
 import { useKnown } from "@/hooks/use-known";
 import {
-  useAppReleases,
-  useDuplication,
-  useProjectApps,
-  useProjectDetail,
-  useProjectEvents,
-  type KnownApp,
-  type ProjectApp,
-  type ProjectCounts,
+  useAppReleases, useDuplication, useProjectApps, useProjectDetail,
+  useProjectEvents, type KnownApp, type ProjectApp, type ProjectCounts,
 } from "@/hooks/use-projects";
 
 export default function ProjectPage() {
@@ -282,11 +282,7 @@ function ProjectEvents({ projectId }: { projectId: string }) {
 }
 
 /** A page of the project's apps: their releases load after the page, inline. */
-function AppsPage({
-  projectId,
-  projectName,
-  apps,
-}: {
+function AppsPage({ projectId, projectName, apps }: {
   projectId: string;
   projectName: string;
   apps: ProjectApp[];

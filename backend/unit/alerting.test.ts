@@ -1,4 +1,7 @@
-import { describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  describe, expect, it, spyOn,
+  mock,
+} from "bun:test";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import { alertRuleDAO, ChannelInputError } from "db/dao/alerts/rules";
 import { issueDAO } from "db/dao/issues";

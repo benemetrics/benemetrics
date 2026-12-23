@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  afterEach, describe, expect, it,
+  spyOn, mock,
+} from "bun:test";
 import { appDAO } from "db/dao/apps";
 import type { AiConfig, Platform } from "shared/apps";
 import { platforms } from "shared/origin";

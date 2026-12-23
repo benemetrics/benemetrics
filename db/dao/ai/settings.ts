@@ -1,5 +1,8 @@
 import { db } from "db";
-import { and, asc, eq, gt, isNotNull, sql } from "drizzle-orm";
+import {
+  and, asc, eq, gt,
+  isNotNull, sql,
+} from "drizzle-orm";
 import { appAiSettings } from "db/schema/ai";
 import { activeApps } from "db/schema/apps";
 import { activeProjects } from "db/schema/project";

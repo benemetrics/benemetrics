@@ -1,4 +1,7 @@
-import { index, pgTable, text, unique, uuid } from "drizzle-orm/pg-core";
+import {
+  index, pgTable, text, unique,
+  uuid,
+} from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
 import { appSdks } from "./apps";
 

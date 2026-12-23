@@ -7,10 +7,7 @@ import { pages } from "db/dao/cursor";
 import { natsStream, TOPICS } from "../nats";
 import type { AlertMetric, AlertNotification } from "../protocol/alerting";
 import type { TrackedIssue } from "../protocol/issues";
-import {
-  buildAlertNotification,
-  buildIssueAlertNotification,
-} from "../domain/alerting/notifications";
+import { buildAlertNotification, buildIssueAlertNotification } from "../domain/alerting/notifications";
 import { observability } from "../observability";
 
 const COOLDOWN_MS = 3_600_000;

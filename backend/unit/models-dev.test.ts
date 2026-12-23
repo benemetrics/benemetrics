@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import {
+  afterEach, describe, expect, it,
+  spyOn,
+} from "bun:test";
 import { modelsDev } from "../models-dev";
 
 const text = { output: ["text"] };

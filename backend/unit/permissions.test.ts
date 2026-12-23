@@ -1,4 +1,7 @@
-import { describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  describe, expect, it, spyOn,
+  mock,
+} from "bun:test";
 import { permissionRuleDAO } from "db/dao/permissions/rules";
 import { permissionGrantDAO } from "db/dao/permissions/grants";
 import * as cache from "../cache";

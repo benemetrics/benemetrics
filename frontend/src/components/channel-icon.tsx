@@ -1,4 +1,7 @@
-import { Hash, Mail, MessageCircle, Siren, ShieldAlert, Sparkles, Webhook } from "lucide-react";
+import {
+  Hash, Mail, MessageCircle, Siren,
+  ShieldAlert, Sparkles, Webhook,
+} from "lucide-react";
 import type { ChannelType } from "@/lib/data";
 
 const icons: Record<ChannelType, typeof Hash> = {

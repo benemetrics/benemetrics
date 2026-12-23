@@ -1,16 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { getDefaultCurrentScope, getDefaultIsolationScope, setAsyncContextStrategy } from "@sentry/core";
 import {
-  BunClient,
-  Scope,
-  continueTrace,
-  defaultStackParser,
-  getActiveSpan,
-  getCurrentScope,
-  getRootSpan,
-  makeFetchTransport,
-  startSpan,
-  withScope,
+  BunClient, Scope, continueTrace, defaultStackParser,
+  getActiveSpan, getCurrentScope, getRootSpan, makeFetchTransport,
+  startSpan, withScope,
 } from "@sentry/bun";
 
 export type SpanOptions = {

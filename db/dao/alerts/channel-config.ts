@@ -1,6 +1,9 @@
 import { db } from "db";
 import { channelTables } from "db/schema/alert-channel-types";
-import { eq, inArray, ne, sql, type SQL, type Subquery } from "drizzle-orm";
+import {
+  eq, inArray, ne, sql,
+  type SQL, type Subquery,
+} from "drizzle-orm";
 import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import { alertChannelKeys } from "../../../shared/alert-connections";
 

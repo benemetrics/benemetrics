@@ -5,11 +5,7 @@ import { events, issueEvents, issueStats } from "../schema/events";
 import { llmCalls, llmHourly } from "../schema/llm-calls";
 import { llmScores } from "../schema/llm-scores";
 import { metrics } from "../schema/metrics";
-import {
-  DEFAULT_EVENTS_TTL,
-  ttlExpression,
-  type TtlUnit,
-} from "../schema/table";
+import { DEFAULT_EVENTS_TTL, ttlExpression, type TtlUnit } from "../schema/table";
 
 interface EventsTtl {
   table: string;

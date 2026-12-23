@@ -10,12 +10,7 @@ import { applyIngestedEvent } from "../issues/tracking";
 import { ingest } from "../domain/ingest";
 import { live as liveStream, manager, TOPICS } from "../nats";
 import type { IssueDigest } from "../domain/issue-digest";
-import {
-  ADMIN_HEADERS,
-  handleFetch,
-  startTestApp,
-  TEST_ORIGIN,
-} from "./test-helpers";
+import { ADMIN_HEADERS, handleFetch, startTestApp, TEST_ORIGIN } from "./test-helpers";
 
 const digest = (title: string): IssueDigest => ({
   eventId: crypto.randomUUID(),

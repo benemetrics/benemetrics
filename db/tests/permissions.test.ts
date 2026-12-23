@@ -5,12 +5,7 @@ import { appDAO } from "db/dao/apps";
 import { scopeDAO } from "db/dao/permissions/scope";
 import { permissionRuleDAO } from "db/dao/permissions/rules";
 import { permissionGrantDAO } from "db/dao/permissions/grants";
-import {
-  adminRuleId,
-  permissionRules,
-  permissionsGrantsProjects,
-  permissionsRulesProjects,
-} from "db/schema/permissions";
+import { adminRuleId, permissionRules, permissionsGrantsProjects, permissionsRulesProjects } from "db/schema/permissions";
 import { eq } from "drizzle-orm";
 import { violatedConstraint } from "db/pg-errors";
 

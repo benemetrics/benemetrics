@@ -13,10 +13,7 @@ import type { Authenticated } from ".";
 import { featureFlagRoutes, segmentRoutes } from "./feature-flags";
 import { projectTrackerLinkRoutes } from "./project-tracker-link";
 import {
-  displayName,
-  assertFound,
-  idCursorQuery,
-  projectDescription,
+  displayName, assertFound, idCursorQuery, projectDescription,
   stringArray,
 } from "../../domain/route-schemas";
 import { appPlatform } from "shared/apps";

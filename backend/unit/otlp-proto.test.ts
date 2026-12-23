@@ -2,16 +2,9 @@ import { describe, expect, it, mock } from "bun:test";
 import { decodeOtlpTraces } from "../domain/otlp-ingest";
 import { decodeTraceRequest } from "../protocol/otlp-proto";
 import {
-  arrayValue,
-  boolValue,
-  doubleValue,
-  fixed64,
-  intValue,
-  keyValue,
-  kvlistValue,
-  len,
-  num,
-  stringValue,
+  arrayValue, boolValue, doubleValue, fixed64,
+  intValue, keyValue, kvlistValue, len,
+  num, stringValue,
 } from "./otlp-wire";
 
 const traceId = Buffer.from("0af7651916cd43dd8448eb211c80319c", "hex");

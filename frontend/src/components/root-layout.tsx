@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
-import { Bug, LogOut, Moon, Settings, Sun } from "lucide-react";
+import {
+  Bug, LogOut, Moon, Settings,
+  Sun,
+} from "lucide-react";
 import { Toaster } from "@/components/ui/sonner";
 import { NotificationBell } from "@/components/notifications";
 import { Link } from "@/components/app-link";

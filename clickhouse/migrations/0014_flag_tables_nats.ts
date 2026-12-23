@@ -1,14 +1,6 @@
 import { clickhouseConfig, natsEngineConfig } from "../config";
-import {
-  flagExposures,
-  flagExposuresMv,
-  natsFlagExposures,
-} from "../schema/flag-exposures";
-import {
-  flagMetrics,
-  flagMetricsMv,
-  natsFlagMetrics,
-} from "../schema/flag-metrics";
+import { flagExposures, flagExposuresMv, natsFlagExposures } from "../schema/flag-exposures";
+import { flagMetrics, flagMetricsMv, natsFlagMetrics } from "../schema/flag-metrics";
 import { quoteIdentifier } from "../schema/table";
 import type { ClickHouseMigration } from "./types";
 

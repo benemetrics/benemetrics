@@ -1,13 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import {
-  slugify,
-  validateFlagVariants,
-  type ChannelType,
-  type CreateFlagInput,
-  type FlagType,
-  type FlagValue,
-  type Segment,
+  slugify, validateFlagVariants, type ChannelType, type CreateFlagInput,
+  type FlagType, type FlagValue, type Segment,
 } from "@/lib/data";
 import { originOf, platforms, type Platform } from "shared/origin";
 import type { client, Data } from "@/lib/client";
@@ -20,12 +15,8 @@ import { cn } from "@/lib/utils";
 import { dsnLabel } from "@/lib/app-tabs";
 
 function Shell({
-  title,
-  onCancel,
-  onSubmit,
-  canSubmit,
-  submitLabel,
-  children,
+  title, onCancel, onSubmit, canSubmit,
+  submitLabel, children,
 }: {
   title: string;
   onCancel: () => void;
@@ -64,12 +55,7 @@ export interface ProjectFormInput {
 
 export type ProjectFormResult = Pick<Data<typeof client.api.projects.post>, "id" | "name" | "description">;
 
-export function ProjectForm({
-  project,
-  onDone,
-  onCancel,
-  submit,
-}: {
+export function ProjectForm({ project, onDone, onCancel, submit }: {
   project?: ProjectFormResult;
   onDone: (p: ProjectFormResult) => void;
   onCancel: () => void;
@@ -151,10 +137,7 @@ export type AppFormResult = Pick<
 >;
 
 export function AppForm({
-  projectName,
-  app,
-  onDone,
-  onCancel,
+  projectName, app, onDone, onCancel,
   submit,
 }: {
   projectName: string;
@@ -261,10 +244,7 @@ export interface ChannelFormInput {
 }
 
 export function ChannelForm({
-  onDone,
-  onCancel,
-  submit,
-  initial,
+  onDone, onCancel, submit, initial,
   connections,
 }: {
   onDone: () => void;
@@ -437,10 +417,7 @@ interface VariantDraft {
 }
 
 export function EditStep({
-  n,
-  title,
-  hint,
-  action,
+  n, title, hint, action,
   children,
 }: {
   n: number;
@@ -468,10 +445,7 @@ export function EditStep({
 }
 
 export function FlagForm({
-  flag,
-  segments,
-  onDone,
-  onCancel,
+  flag, segments, onDone, onCancel,
   submit,
 }: {
   flag?: FlagView;

@@ -27,7 +27,10 @@ export function useProjectDetail(projectId: string | undefined) {
  * change of project until the new one answers.
  */
 export function useDuplication(projectId: string | undefined) {
-  const { data, loading, notFound, error, reload } = useResource(
+  const {
+    data, loading, notFound, error,
+    reload,
+  } = useResource(
     async (signal) => ({
       projectId,
       ...(await call(

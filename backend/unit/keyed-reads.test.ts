@@ -1,4 +1,7 @@
-import { describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  describe, expect, it, spyOn,
+  mock,
+} from "bun:test";
 import { appQueryKeyDAO } from "db/dao/app-query-keys";
 import { appDAO } from "db/dao/apps";
 import { issueSuggestionDAO } from "db/dao/ai/suggestions";

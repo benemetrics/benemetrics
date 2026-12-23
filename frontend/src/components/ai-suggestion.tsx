@@ -70,8 +70,14 @@ function CallLink({ generationId }: { generationId: string }) {
   ) : null;
 }
 
-function SuggestionCard({ appId, issueId, canWrite, isAdmin, repo }: Props) {
-  const { data, error, loading, notFound, reload } = useSuggestion(appId, issueId);
+function SuggestionCard({
+  appId, issueId, canWrite, isAdmin,
+  repo,
+}: Props) {
+  const {
+    data, error, loading, notFound,
+    reload,
+  } = useSuggestion(appId, issueId);
   const [submitting, setSubmitting] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [postError, setPostError] = useState<string | null>(null);

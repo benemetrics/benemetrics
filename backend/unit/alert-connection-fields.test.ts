@@ -1,10 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
-import {
-  alertChannelKeys,
-  alertConnectionKeys,
-  channelComplete,
-  connectionComplete,
-} from "shared/alert-connections";
+import { alertChannelKeys, alertConnectionKeys, channelComplete, connectionComplete } from "shared/alert-connections";
 
 describe("alert connection fields", () => {
   it("splits each type's keys between its connection and its channel", () => {

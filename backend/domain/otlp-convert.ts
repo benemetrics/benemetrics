@@ -1,9 +1,4 @@
-import type {
-  OtlpAnyValue,
-  OtlpKeyValue,
-  OtlpSpan,
-  OtlpExportTraceServiceRequest,
-} from "../protocol/otlp";
+import type { OtlpAnyValue, OtlpKeyValue, OtlpSpan, OtlpExportTraceServiceRequest } from "../protocol/otlp";
 import type { SpanV2 } from "../protocol/sentry";
 import { eventEnvelope, type ParsedEnvelope } from "./envelope";
 import { spansToTransaction } from "./span-transaction";

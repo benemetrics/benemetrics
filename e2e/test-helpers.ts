@@ -23,10 +23,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { connect, type NatsConnection } from "@nats-io/transport-node";
 import { oidcProvider } from "./oidc-provider";
-import {
-  mainPayload,
-  type StoredEventRecord,
-} from "frontend/src/lib/event-view";
+import { mainPayload, type StoredEventRecord } from "frontend/src/lib/event-view";
 import { parseStoredEvent } from "./stored-events";
 // Static on purpose: a top-level dynamic import of the backend breaks Bun's
 // global S3 client for later files in the same run.

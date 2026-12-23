@@ -2,11 +2,7 @@ import { useState } from "react";
 import { call, client } from "@/lib/client";
 import { TrackerConnection, type Connection } from "@/components/tracker-connection";
 
-export function LinearConnectionForm({
-  connection,
-  other,
-  reload,
-}: {
+export function LinearConnectionForm({ connection, other, reload }: {
   connection: Connection;
   other: Connection;
   reload: () => void;

@@ -3,18 +3,11 @@ import { useMemo, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { toast } from "sonner";
 import {
-  availableSources,
-  runBatch,
-  suggestMappings,
-  targets,
-  type ParserKind,
-  type Pipeline,
+  availableSources, runBatch, suggestMappings, targets,
+  type ParserKind, type Pipeline,
 } from "shared/log-pipeline";
 import {
-  assignSource,
-  kubernetesYaml,
-  mappingRows,
-  pipelineFor,
+  assignSource, kubernetesYaml, mappingRows, pipelineFor,
   sourceType,
 } from "@/lib/log-setup";
 import { copyToClipboard } from "@/lib/clipboard";

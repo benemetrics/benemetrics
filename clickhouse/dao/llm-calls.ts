@@ -1,12 +1,7 @@
 import { chCommand, chQuery } from "../client";
 import { chLimit, descKeyset, MAX_LIMIT } from "../cursor";
 import { mergeParams, raw, where } from "../params";
-import {
-  llmCalls,
-  llmHourly,
-  llmHourlySelect,
-  type LlmCallRow,
-} from "../schema/llm-calls";
+import { llmCalls, llmHourly, llmHourlySelect, type LlmCallRow } from "../schema/llm-calls";
 import { llmScores } from "../schema/llm-scores";
 import { toIsoTimestamp } from "../time";
 

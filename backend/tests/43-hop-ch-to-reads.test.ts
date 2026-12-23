@@ -9,10 +9,7 @@
 import { describe, it, expect } from "bun:test";
 import { eventsDAO } from "clickhouse";
 import {
-  ADMIN_HEADERS,
-  handleFetch as fetch,
-  startTestApp,
-  TEST_ORIGIN,
+  ADMIN_HEADERS, handleFetch as fetch, startTestApp, TEST_ORIGIN,
   waitForEventPayload,
 } from "./test-helpers";
 import type { StoredEventRecord } from "frontend/src/lib/event-view";

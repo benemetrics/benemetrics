@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, expect, it } from "bun:test";
 import { observability } from "../backend/observability";
 import { listener } from "./self-tracking";
-import { ADMIN_JWT, primeSession, startTestServer, waitFor, type TestServer } from "./test-helpers";
+import {
+  ADMIN_JWT, primeSession, startTestServer, waitFor,
+  type TestServer,
+} from "./test-helpers";
 
 let server: TestServer;
 let view: Bun.WebView;

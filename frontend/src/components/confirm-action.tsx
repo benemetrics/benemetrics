@@ -1,12 +1,8 @@
 import type { ReactNode } from "react";
 import { Btn } from "@/components/ui-kit";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
+  Dialog, DialogContent, DialogDescription, DialogFooter,
+  DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 
 export function ConfirmAction({

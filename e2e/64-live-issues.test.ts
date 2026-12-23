@@ -7,13 +7,11 @@
  * navigating.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  ADMIN_JWT,
-  primeSession,
-  startTestServer,
-  type TestServer,
-} from "./test-helpers";
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import { ADMIN_JWT, primeSession, startTestServer, type TestServer } from "./test-helpers";
 import { waitForTextInUI } from "./ui-helpers";
 
 const MESSAGE = `Live issue ${Date.now()}`;

@@ -1,4 +1,7 @@
-import { describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  describe, expect, it, spyOn,
+  mock,
+} from "bun:test";
 import { metricCardDAO } from "db/dao/metric-cards";
 import { scopeDAO } from "db/dao/permissions/scope";
 import { call, signIn } from "./helpers";

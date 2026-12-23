@@ -6,17 +6,15 @@
  * other. The API-level DLQ contract is covered by backend/tests/50.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
+import {
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
 import type { NatsConnection } from "@nats-io/transport-node";
 import { jetstreamManager } from "@nats-io/jetstream";
 import {
-  ADMIN_HEADERS,
-  ADMIN_JWT,
-  primeSession,
-  startTestServer,
-  waitFor,
-  type TestServer,
-  connectNats,
+  ADMIN_HEADERS, ADMIN_JWT, primeSession, startTestServer,
+  waitFor, type TestServer, connectNats,
 } from "./test-helpers";
 import { STREAMS, TOPICS } from "../backend/nats";
 import { STREAM_CONSUMERS } from "../backend/stream-consumers";

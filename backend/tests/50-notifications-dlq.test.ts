@@ -7,24 +7,14 @@
  */
 
 import {
-  describe,
-  it,
-  expect,
-  beforeAll,
-  afterAll,
-  beforeEach,
+  describe, it, expect, beforeAll,
+  afterAll, beforeEach,
 } from "bun:test";
 import type { NatsConnection } from "@nats-io/transport-node";
 import { jetstreamManager } from "@nats-io/jetstream";
 import {
-  ADMIN_HEADERS,
-  connectTestNats,
-  handleFetch,
-  TEST_ORIGIN,
-  json,
-  startTestApp,
-  waitFor,
-  type TestApp,
+  ADMIN_HEADERS, connectTestNats, handleFetch, TEST_ORIGIN,
+  json, startTestApp, waitFor, type TestApp,
 } from "./test-helpers";
 import { STREAMS, TOPICS } from "../nats";
 import { STREAM_CONSUMERS } from "../stream-consumers";

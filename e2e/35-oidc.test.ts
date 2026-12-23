@@ -10,7 +10,10 @@
  * has an enabled permission rule. The tests grant the identity one project
  * with the admin JWT.
  */
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import {
+  afterAll, beforeAll, describe, expect,
+  it,
+} from "bun:test";
 import * as jose from "jose";
 import { app, ADMIN_HEADERS } from "./test-helpers";
 import { db } from "db";

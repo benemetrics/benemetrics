@@ -3,12 +3,7 @@ import { type as arktype } from "arktype";
 import { connectionDAO } from "db/dao/connections";
 import { checkJiraAccess } from "../../jira";
 import { checkLinearAccess } from "../../linear";
-import {
-  assertFound,
-  cursorQuery,
-  displayName,
-  idParams,
-} from "../../domain/route-schemas";
+import { assertFound, cursorQuery, displayName, idParams } from "../../domain/route-schemas";
 
 const trimmed = arktype("string.trim").to("string > 0");
 const siteUrl = arktype("string.trim").to(/^https:\/\/[a-z0-9-]+\.atlassian\.net$/);

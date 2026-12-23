@@ -1,11 +1,7 @@
 import { createClient, type ClickHouseClient } from "@clickhouse/client";
 import { observability } from "../backend/observability";
 import { clickhouseConfig } from "./config";
-import {
-  ClickHouseUnavailableError,
-  describeError,
-  isTransientChError,
-} from "./errors";
+import { ClickHouseUnavailableError, describeError, isTransientChError } from "./errors";
 import type { Fragment } from "./params";
 
 let client: ClickHouseClient | null = null;

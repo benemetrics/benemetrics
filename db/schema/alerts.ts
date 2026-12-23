@@ -1,24 +1,13 @@
 import {
-  pgTable,
-  text,
-  integer,
-  real,
-  index,
-  uuid,
-  boolean,
-  primaryKey,
+  pgTable, text, integer, real,
+  index, uuid, boolean, primaryKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";
 import { apps } from "./apps";
 import { projects } from "./project";
 import { alertConnections } from "./alert-connections";
-import type {
-  AlertChannelType,
-  AlertMetric,
-  AlertOperator,
-  AlertTrigger,
-} from "backend/protocol/alerting";
+import type { AlertChannelType, AlertMetric, AlertOperator, AlertTrigger } from "backend/protocol/alerting";
 
 export const alertChannels = pgTable(
   "alert_channels",

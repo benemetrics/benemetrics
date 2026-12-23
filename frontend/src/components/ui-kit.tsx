@@ -46,11 +46,7 @@ export function formatReplayDuration(seconds?: number) {
   return m > 0 ? `${m}m ${s}s` : `${s}s`;
 }
 
-export function ReplayBadge({
-  duration,
-  className,
-  onClick,
-}: {
+export function ReplayBadge({ duration, className, onClick }: {
   duration?: number | undefined;
   className?: string;
   onClick?: () => void;
@@ -131,12 +127,7 @@ export function Pill({
   );
 }
 
-export function Toggle({
-  on,
-  onChange,
-  label,
-  disabled,
-}: {
+export function Toggle({ on, onChange, label, disabled }: {
   on: boolean;
   onChange: (v: boolean) => void;
   label: string;
@@ -164,11 +155,7 @@ export function Toggle({
   );
 }
 
-export function Stat({
-  label,
-  value,
-  hint,
-}: {
+export function Stat({ label, value, hint }: {
   label: string;
   value: ReactNode;
   hint?: ReactNode;
@@ -184,9 +171,7 @@ export function Stat({
   );
 }
 
-export function Crumbs({
-  items,
-}: {
+export function Crumbs({ items }: {
   items: { label: string; to?: string; params?: Record<string, string>; state?: unknown }[];
 }) {
   return (

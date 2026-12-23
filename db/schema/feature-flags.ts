@@ -1,12 +1,6 @@
 import {
-  pgTable,
-  text,
-  integer,
-  real,
-  index,
-  uniqueIndex,
-  uuid,
-  primaryKey,
+  pgTable, text, integer, real,
+  index, uniqueIndex, uuid, primaryKey,
   jsonb,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";

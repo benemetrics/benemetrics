@@ -1,8 +1,4 @@
-import {
-  clickhouseConfig,
-  natsEngineConfig,
-  type NatsEngineConfig,
-} from "../config";
+import { clickhouseConfig, natsEngineConfig, type NatsEngineConfig } from "../config";
 
 export const quoteIdentifier = (name: string): string =>
   `\`${name.replaceAll("`", "``")}\``;

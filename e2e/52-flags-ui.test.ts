@@ -5,21 +5,15 @@
  * page; each step is verified through the admin API.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  ADMIN_JWT,
-  makeApiRequest,
-  primeSession,
-  startTestServer,
-  waitFor,
-  type TestServer,
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import {
+  ADMIN_JWT, makeApiRequest, primeSession, startTestServer,
+  waitFor, type TestServer,
 } from "./test-helpers";
-import {
-  clickText,
-  fillPlaceholder,
-  setControlValue,
-  waitForTextInUI,
-} from "./ui-helpers";
+import { clickText, fillPlaceholder, setControlValue, waitForTextInUI } from "./ui-helpers";
 
 const FLAG_KEY = `flags-ui-${Date.now()}`;
 const GROUP_NAME = `ui-group-${Date.now()}`;

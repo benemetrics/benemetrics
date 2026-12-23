@@ -1,10 +1,6 @@
 import {
-  isEvent,
-  isSession,
-  isSessions,
-  stringTags,
-  validRelease,
-  type ParsedItem,
+  isEvent, isSession, isSessions, stringTags,
+  validRelease, type ParsedItem,
 } from "./envelope";
 import type { SentrySession } from "../protocol/sentry";
 import { status } from "elysia";
@@ -84,7 +80,10 @@ export function extractMetricSamples(input: {
   items: ParsedItem[];
   receivedAt: string;
 }): MetricSample[] {
-  const { projectId, appId, eventId, items, receivedAt } = input;
+  const {
+    projectId, appId, eventId, items,
+    receivedAt,
+  } = input;
   const samples: MetricSample[] = [];
   const add = (
     metric: string,

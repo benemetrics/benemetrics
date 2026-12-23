@@ -11,12 +11,7 @@
 import { describe, it, expect } from "bun:test";
 import { metricsDAO } from "clickhouse";
 import type { MetricStats } from "shared/metric-cards";
-import {
-  ADMIN_HEADERS,
-  handleFetch as fetch,
-  startTestApp,
-  TEST_ORIGIN,
-} from "./test-helpers";
+import { ADMIN_HEADERS, handleFetch as fetch, startTestApp, TEST_ORIGIN } from "./test-helpers";
 interface SeriesBody {
   metric: string;
   unit: string;

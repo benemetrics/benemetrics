@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import {
+  afterEach, describe, expect, it,
+  spyOn,
+} from "bun:test";
 import { migration } from "clickhouse/migrations/0024_issue_stats";
 import type { MigrationDb } from "clickhouse/migrations/db";
 import * as client from "clickhouse/client";

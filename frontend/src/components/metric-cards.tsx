@@ -1,22 +1,19 @@
 import { useState } from "react";
 import {
-  cardFormats,
-  cardSummaries,
-  type CardFormat,
-  type CardSummary,
+  cardFormats, cardSummaries, type CardFormat, type CardSummary,
   type MetricCard,
 } from "shared/metric-cards";
 import { call, client } from "@/lib/client";
 import { cardValue, formatCardValue, positionBetween } from "@/lib/metric-cards";
 import { useCardStats } from "@/hooks/use-metric-cards";
 import { useMeasurements } from "@/hooks/use-alerts";
-import { Btn, Field, Skeleton, Stat, inputCls } from "@/components/ui-kit";
+import {
+  Btn, Field, Skeleton, Stat,
+  inputCls,
+} from "@/components/ui-kit";
 import { ConfirmAction } from "@/components/confirm-action";
 import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
+  Dialog, DialogContent, DialogFooter, DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 
@@ -37,12 +34,7 @@ const formatLabels: Record<CardFormat, string> = {
   number: "Number",
 };
 
-function CardForm({
-  appId,
-  card,
-  onClose,
-  onSaved,
-}: {
+function CardForm({ appId, card, onClose, onSaved }: {
   appId: string;
   /** The card to edit; none adds a card. */
   card?: MetricCard;
@@ -210,10 +202,7 @@ function CardStat({ appId, card, tick }: { appId: string; card: MetricCard; tick
 }
 
 export function MetricCardsRow({
-  appId,
-  cards,
-  tick,
-  canWrite,
+  appId, cards, tick, canWrite,
   onChange,
 }: {
   appId: string;

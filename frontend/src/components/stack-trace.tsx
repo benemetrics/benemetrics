@@ -2,11 +2,7 @@ import { useState } from "react";
 import type { Frame } from "@/lib/data";
 import { cn } from "@/lib/utils";
 
-export function StackTrace({
-  type,
-  message,
-  frames,
-}: {
+export function StackTrace({ type, message, frames }: {
   type: string;
   message: string;
   frames: Frame[];

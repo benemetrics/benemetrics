@@ -5,7 +5,10 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { ADMIN_HEADERS, handleFetch, startTestApp, TEST_ORIGIN, waitFor } from "./test-helpers";
+import {
+  ADMIN_HEADERS, handleFetch, startTestApp, TEST_ORIGIN,
+  waitFor,
+} from "./test-helpers";
 import { llmSpan, postTrace, readApp, str } from "./support/llm-spans";
 
 describe("LLM releases", () => {

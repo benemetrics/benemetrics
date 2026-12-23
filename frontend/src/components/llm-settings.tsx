@@ -1,11 +1,6 @@
 import type { AiConfig } from "shared/apps";
 
-export function LlmSettings({
-  mode,
-  onMode,
-  redactions,
-  onRedactions,
-}: {
+export function LlmSettings({ mode, onMode, redactions, onRedactions }: {
   mode: AiConfig["contentMode"];
   onMode: (mode: AiConfig["contentMode"]) => void;
   redactions: string;

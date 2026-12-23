@@ -1,12 +1,10 @@
 import { db } from "db";
 import { QueryBuilder } from "drizzle-orm/pg-core";
+import { permissionGrantPublicFields, permissionGrants, permissionsGrantsProjects, type PermissionGrantInsert } from "db/schema/permissions";
 import {
-  permissionGrantPublicFields,
-  permissionGrants,
-  permissionsGrantsProjects,
-  type PermissionGrantInsert,
-} from "db/schema/permissions";
-import { and, asc, count, eq, gt, inArray, sql } from "drizzle-orm";
+  and, asc, count, eq,
+  gt, inArray, sql,
+} from "drizzle-orm";
 import { activeProjects } from "db/schema/project";
 import { cursorLimit } from "../cursor";
 import { requiredRow, whereNotNull } from "db/utils";

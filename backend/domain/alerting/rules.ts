@@ -46,7 +46,10 @@ export function normalizeRule(
       });
     return { trigger: rule.trigger, ...NO_THRESHOLD };
   }
-  const { trigger, metric, operator, threshold, windowSeconds } = rule;
+  const {
+    trigger, metric, operator, threshold,
+    windowSeconds,
+  } = rule;
   if (
     metric === null ||
     operator === null ||

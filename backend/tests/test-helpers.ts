@@ -24,10 +24,7 @@ import { jetstreamManager } from "@nats-io/jetstream";
 import { issueDigest } from "../domain/issue-digest";
 import type { IssueFilter } from "../domain/issue-types";
 import { oidcProvider } from "e2e/oidc-provider";
-import {
-  mainPayload,
-  type StoredEventRecord,
-} from "frontend/src/lib/event-view";
+import { mainPayload, type StoredEventRecord } from "frontend/src/lib/event-view";
 
 /** Canonical origin for in-process requests; DSN hosts derive from it. */
 export const TEST_ORIGIN = "http://test.local";

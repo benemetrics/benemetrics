@@ -7,21 +7,15 @@
  * row is the observable side effect.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
+import {
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
 import type { NatsConnection } from "@nats-io/transport-node";
+import { jetstream as createJetstream, type JetStreamClient } from "@nats-io/jetstream";
 import {
-  jetstream as createJetstream,
-  type JetStreamClient,
-} from "@nats-io/jetstream";
-import {
-  ADMIN_HEADERS,
-  connectTestNats,
-  handleFetch as fetch,
-  startTestApp,
-  TEST_ORIGIN,
-  waitFor,
-  issueUrl,
-  makeEventPublisher,
+  ADMIN_HEADERS, connectTestNats, handleFetch as fetch, startTestApp,
+  TEST_ORIGIN, waitFor, issueUrl, makeEventPublisher,
   waitForConsumerAck,
 } from "./test-helpers";
 import { STREAM_CONSUMERS } from "../stream-consumers";

@@ -1,13 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  ChevronDown,
-  Pause,
-  Pencil,
-  Play,
-  Plus,
-  Search,
-  Trash2,
-  Trophy,
+  ChevronDown, Pause, Pencil, Play,
+  Plus, Search, Trash2, Trophy,
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -26,14 +20,8 @@ import { useProjectFlags, useFlagResults, useFlagWinners } from "@/hooks/use-fla
 import { useResource } from "@/hooks/use-resource";
 import { useCursorList } from "@/hooks/use-cursor-list";
 import {
-  encodeDefaultValue,
-  remainder,
-  splitSentence,
-  toFlagView,
-  toBackendVariants,
-  toSegmentView,
-  type BackendFlag,
-  type FlagView,
+  encodeDefaultValue, remainder, splitSentence, toFlagView,
+  toBackendVariants, toSegmentView, type BackendFlag, type FlagView,
 } from "@/lib/flag-view";
 import { SplitBar, armColors } from "@/components/traffic-split";
 
@@ -522,17 +510,9 @@ export default function FlagsPage() {
 }
 
 function FlagDetail({
-  projectId,
-  flag,
-  groups,
-  savingGroups,
-  segments,
-  onEdit,
-  onDelete,
-  onPromote,
-  onGroups,
-  onStatus,
-  onGiveAll,
+  projectId, flag, groups, savingGroups,
+  segments, onEdit, onDelete, onPromote,
+  onGroups, onStatus, onGiveAll,
 }: {
   projectId: string;
   flag: BackendFlag;

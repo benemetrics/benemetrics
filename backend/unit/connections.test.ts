@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  beforeEach, describe, expect, it,
+  spyOn, mock,
+} from "bun:test";
 import { connectionDAO, type ConnectionRow } from "db/dao/connections";
 import * as jiraClient from "../jira";
 import * as linearClient from "../linear";

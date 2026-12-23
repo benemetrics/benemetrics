@@ -1,8 +1,5 @@
 import {
-  chFloat64,
-  chMaterializedView,
-  chNatsTable,
-  chString,
+  chFloat64, chMaterializedView, chNatsTable, chString,
   chTable,
 } from "./table";
 

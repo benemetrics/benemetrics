@@ -8,12 +8,7 @@ import { ingest } from "./ingest";
 import { metrics } from "../nats";
 import { TOPICS } from "../topics";
 import { catalog } from "../models-dev";
-import {
-  failureEvents,
-  llmMetricSamples,
-  mapLlmCalls,
-  withoutLlmContent,
-} from "./llm-spans";
+import { failureEvents, llmMetricSamples, mapLlmCalls, withoutLlmContent } from "./llm-spans";
 import { convertOtlpToEnvelopes } from "./otlp-convert";
 import { decodeTraceRequest } from "../protocol/otlp-proto";
 

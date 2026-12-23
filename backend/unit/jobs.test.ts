@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  beforeEach, describe, expect, it,
+  spyOn, mock,
+} from "bun:test";
 import { appDAO } from "db/dao/apps";
 import { projectDAO } from "db/dao/projects";
 import { featureFlagDAO } from "db/dao/feature-flags";

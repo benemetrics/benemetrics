@@ -1,6 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { alertChannelKeys, alertConnectionKeys } from "shared/alert-connections";
-import { channelFields, channelTarget, channelTypes, channelVerified, connectionFields } from "../lib/channels";
+import {
+  channelFields, channelTarget, channelTypes, channelVerified,
+  connectionFields,
+} from "../lib/channels";
 
 describe("channel config mapping", () => {
   it("offers only keys the backend knows, and marks exactly its secrets", () => {

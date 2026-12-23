@@ -2,7 +2,10 @@
  * Request and error coverage for the chat, webhook and email notifiers and
  * their helpers.
  */
-import { describe, it, expect, afterEach, mock, spyOn } from "bun:test";
+import {
+  describe, it, expect, afterEach,
+  mock, spyOn,
+} from "bun:test";
 import nodemailer from "nodemailer";
 import { sendEmail } from "../alert-channels/email";
 import { sendSlack } from "../alert-channels/slack";
@@ -11,10 +14,7 @@ import { sendWebhook } from "../alert-channels/webhook";
 import { buildChannelTestNotification } from "../domain/alerting/notifications";
 import { createHmac } from "node:crypto";
 import {
-  formatChatText,
-  optionalRecord,
-  optionalString,
-  optionalStringList,
+  formatChatText, optionalRecord, optionalString, optionalStringList,
   requireString,
 } from "../alert-channels/helpers";
 import type { AlertNotification } from "../protocol/alerting";

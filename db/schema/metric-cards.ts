@@ -1,10 +1,6 @@
 import {
-  check,
-  doublePrecision,
-  index,
-  pgTable,
-  text,
-  uuid,
+  check, doublePrecision, index, pgTable,
+  text, uuid,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";

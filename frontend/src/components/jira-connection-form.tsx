@@ -3,11 +3,7 @@ import { formInputCls } from "@/components/ui-kit";
 import { call, client } from "@/lib/client";
 import { TrackerConnection, type Connection } from "@/components/tracker-connection";
 
-export function JiraConnectionForm({
-  connection,
-  other,
-  reload,
-}: {
+export function JiraConnectionForm({ connection, other, reload }: {
   connection: Connection;
   other: Connection;
   reload: () => void;

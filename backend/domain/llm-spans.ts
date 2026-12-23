@@ -4,11 +4,7 @@ import { RRegex } from "shared/regex";
 import type { LlmCallRow } from "clickhouse/schema/llm-calls";
 import type { ModelPrice } from "../models-dev";
 import type { SentryEvent } from "../protocol/sentry";
-import type {
-  OtlpExportTraceServiceRequest,
-  OtlpKeyValue,
-  OtlpSpan,
-} from "../protocol/otlp";
+import type { OtlpExportTraceServiceRequest, OtlpKeyValue, OtlpSpan } from "../protocol/otlp";
 import { nanoToSeconds, spanStatus, unwrapValue } from "./otlp-convert";
 
 export type LlmCall = Omit<LlmCallRow, "projectId" | "appId" | "receivedAt">;

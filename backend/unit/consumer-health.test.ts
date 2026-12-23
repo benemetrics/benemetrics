@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  afterEach, describe, expect, it,
+  spyOn, mock,
+} from "bun:test";
 import { nats, natsStream } from "../nats";
 import { healthResponse, startConsumers, stopConsumers } from "../consumer";
 

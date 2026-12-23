@@ -1,9 +1,6 @@
 import { Elysia, ElysiaCustomStatusResponse, status } from "elysia";
 import {
-  assertItemCount,
-  readIngestBody,
-  readIngestBytes,
-  readIngestJson,
+  assertItemCount, readIngestBody, readIngestBytes, readIngestJson,
   ingestLimits,
 } from "../../ingest-limits";
 import { authorizedApp } from "../../auth";
@@ -11,11 +8,7 @@ import { ingest, sdkItems } from "../../domain/ingest";
 import { decodeOtlpTraces, ingestOtlpTraces } from "../../domain/otlp-ingest";
 import { convertOtlpLogs } from "../../domain/otlp-logs";
 import { convertOtlpMetrics } from "../../domain/otlp-metrics";
-import type {
-  OtlpExportLogsServiceRequest,
-  OtlpExportMetricsServiceRequest,
-  OtlpExportTraceServiceRequest,
-} from "../../protocol/otlp";
+import type { OtlpExportLogsServiceRequest, OtlpExportMetricsServiceRequest, OtlpExportTraceServiceRequest } from "../../protocol/otlp";
 import { otlpLogs, otlpMetrics, otlpTraces } from "../../protocol/otlp";
 import { valid } from "../../protocol/valid";
 import { eventEnvelope, parseEnvelope } from "../../domain/envelope";

@@ -3,18 +3,9 @@ import { valid } from "../protocol/valid";
 import type { EnvelopeHeader } from "../protocol/envelope-header";
 import type { ItemHeader } from "../protocol/item-header";
 import {
-  sentryCheckIn,
-  sentryEnvelopeHeader,
-  sentryEvent,
-  sentryReplayEvent,
-  sentrySession,
-  sentrySessions,
-  sentrySpan,
-  type SentryCheckIn,
-  type SentryEvent,
-  type SentryReplayEvent,
-  type SentrySession,
-  type SentrySessions,
+  sentryCheckIn, sentryEnvelopeHeader, sentryEvent, sentryReplayEvent,
+  sentrySession, sentrySessions, sentrySpan, type SentryCheckIn,
+  type SentryEvent, type SentryReplayEvent, type SentrySession, type SentrySessions,
   type SentrySpan,
 } from "../protocol/sentry";
 
@@ -184,10 +175,7 @@ export const eventEnvelope = (
   items: [{ header: { type, content_type: "application/json" }, payload }],
 });
 
-export const extractEventId = ({
-  header,
-  items,
-}: {
+export const extractEventId = ({ header, items }: {
   header: EnvelopeHeader;
   items: ParsedItem[];
 }): string =>

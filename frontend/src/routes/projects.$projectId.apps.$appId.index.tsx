@@ -15,10 +15,7 @@ import { occurrencesToEvents, framesFromEventPayload, toIssueView } from "@/lib/
 import { useLive } from "@/hooks/use-live";
 import type { AppOutlet } from "@/hooks/use-apps";
 import {
-  useAppIssues,
-  useIssueCounts,
-  useIssueDetail,
-  useIssueHistogram,
+  useAppIssues, useIssueCounts, useIssueDetail, useIssueHistogram,
   type LiveIssueBatch,
 } from "@/hooks/use-issues";
 

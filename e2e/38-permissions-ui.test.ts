@@ -5,20 +5,15 @@
  * grants and the change trail. It requires an admin OIDC identity.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  ADMIN_HEADERS,
-  ADMIN_JWT,
-  primeSession,
-  startTestServer,
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import {
+  ADMIN_HEADERS, ADMIN_JWT, primeSession, startTestServer,
   type TestServer,
 } from "./test-helpers";
-import {
-  clickText,
-  fillPlaceholder,
-  waitForTextGone,
-  waitForTextInUI,
-} from "./ui-helpers";
+import { clickText, fillPlaceholder, waitForTextGone, waitForTextInUI } from "./ui-helpers";
 
 let testServer: TestServer;
 let view: Bun.WebView;

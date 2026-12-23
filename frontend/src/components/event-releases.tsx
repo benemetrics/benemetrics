@@ -9,15 +9,15 @@ import { NotFoundPage } from "@/components/not-found";
 import { useReleases, useReleaseTotals, type ReleaseSummary } from "@/hooks/use-releases";
 import type { AppOutlet } from "@/hooks/use-apps";
 
-export function EventReleases({
-  stat,
-  details,
-}: {
+export function EventReleases({ stat, details }: {
   stat?: ReactNode;
   details?: (version: string) => ReactNode;
 }) {
   const params = useParams();
-  const { data: releases, notFound, error, loading, nextCursor, loadMore, loadingMore, moreError } = useReleases(params.appId);
+  const {
+    data: releases, notFound, error, loading,
+    nextCursor, loadMore, loadingMore, moreError,
+  } = useReleases(params.appId);
   const totals = useReleaseTotals(params.appId);
   const { app, crashFree: sessions } = useOutletContext<AppOutlet>();
   if (notFound) return <NotFoundPage />;
@@ -117,12 +117,7 @@ export function EventReleases({
   );
 }
 
-function SectionHead({
-  tone,
-  title,
-  note,
-  count,
-}: {
+function SectionHead({ tone, title, note, count }: {
   tone: "active" | "dead";
   title: string;
   note: string;
@@ -145,10 +140,7 @@ function SectionHead({
 }
 
 function ActiveRow({
-  release,
-  share,
-  params,
-  replays,
+  release, share, params, replays,
   details,
 }: {
   release: ReleaseSummary;
@@ -223,12 +215,7 @@ function ActiveRow({
   );
 }
 
-function DeadCard({
-  release,
-  params,
-  replays,
-  details,
-}: {
+function DeadCard({ release, params, replays, details }: {
   release: ReleaseSummary;
   params: { projectId: string; appId: string };
   replays: boolean;

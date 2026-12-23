@@ -1,11 +1,6 @@
 import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  spyOn,
+  afterAll, afterEach, beforeAll, describe,
+  expect, it, spyOn,
 } from "bun:test";
 import http2 from "node:http2";
 import type { AddressInfo } from "node:net";

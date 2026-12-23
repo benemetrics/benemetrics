@@ -1,9 +1,6 @@
 import { connect } from "@nats-io/transport-node";
 import {
-  AckPolicy,
-  DeliverPolicy,
-  jetstreamManager,
-  RetentionPolicy,
+  AckPolicy, DeliverPolicy, jetstreamManager, RetentionPolicy,
   StorageType,
 } from "@nats-io/jetstream";
 import { env } from "bun";

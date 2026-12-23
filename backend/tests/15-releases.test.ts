@@ -23,14 +23,8 @@ import { chQuery } from "clickhouse/client";
 import { raw } from "clickhouse/params";
 import { events, issueEvents } from "clickhouse/schema/events";
 import {
-  handleFetch as fetch,
-  TEST_ORIGIN,
-  waitForStoredEvent,
-  startTestApp,
-  makeApiRequest,
-  issueUrl,
-  uniq,
-  json,
+  handleFetch as fetch, TEST_ORIGIN, waitForStoredEvent, startTestApp,
+  makeApiRequest, issueUrl, uniq, json,
   waitFor,
 } from "./test-helpers";
 const apiRequest = makeApiRequest(() => TEST_ORIGIN);

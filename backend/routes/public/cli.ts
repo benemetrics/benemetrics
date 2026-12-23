@@ -9,11 +9,7 @@ import { appSdkDAO } from "db/dao/apps";
 import { cached, keys } from "../../cache";
 import { objectStore } from "../../object-store";
 import { mapsFromBundle, storeSourceMaps } from "../../source-maps";
-import {
-  ingestLimits,
-  readBytesCapped,
-  readIngestJson,
-} from "../../ingest-limits";
+import { ingestLimits, readBytesCapped, readIngestJson } from "../../ingest-limits";
 
 const CHUNK_BYTES = 8 * 2 ** 20;
 const REQUEST_BYTES = 4 * CHUNK_BYTES;

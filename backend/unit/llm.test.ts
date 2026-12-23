@@ -1,4 +1,7 @@
-import { describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  describe, expect, it, spyOn,
+  mock,
+} from "bun:test";
 import { llmCallsDAO, metricsDAO } from "clickhouse";
 import { scopeDAO } from "db/dao/permissions/scope";
 import { metrics, TOPICS } from "../nats";

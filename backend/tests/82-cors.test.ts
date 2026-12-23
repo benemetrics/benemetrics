@@ -7,10 +7,7 @@
 
 import { beforeAll, expect, it } from "bun:test";
 import {
-  handleFetch as fetch,
-  makeApiRequest,
-  startTestApp,
-  TEST_ORIGIN,
+  handleFetch as fetch, makeApiRequest, startTestApp, TEST_ORIGIN,
   type TestApp,
 } from "./test-helpers";
 

@@ -1,4 +1,7 @@
-import { describe, expect, it, mock, spyOn } from "bun:test";
+import {
+  describe, expect, it, mock,
+  spyOn,
+} from "bun:test";
 import { appAiDAO, appDAO, appSdkDAO, appServiceDAO } from "db/dao/apps";
 import { scopeDAO } from "db/dao/permissions/scope";
 import * as cache from "../cache";

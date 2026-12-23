@@ -3,7 +3,10 @@
  * resolved to their originals in the CONSUMERS stream, the fallbacks, resend
  * and dismiss. The real streams are integration tested (backend/tests/51).
  */
-import { describe, expect, it, mock, spyOn } from "bun:test";
+import {
+  describe, expect, it, mock,
+  spyOn,
+} from "bun:test";
 import { manager, MAX_DELIVERIES, natsStream, STREAMS } from "../nats";
 import { call, signIn } from "./helpers";
 

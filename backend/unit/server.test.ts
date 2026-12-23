@@ -1,4 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  afterAll, beforeAll, describe, expect,
+  it, spyOn, mock,
+} from "bun:test";
 import { readdirSync } from "node:fs";
 import { permissionRuleDAO } from "db/dao/permissions/rules";
 import { projectDAO } from "db/dao/projects";

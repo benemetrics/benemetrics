@@ -1,6 +1,9 @@
 import { db } from "db";
 import { alertConnections } from "db/schema/alert-connections";
-import { and, desc, eq, lt, sql } from "drizzle-orm";
+import {
+  and, desc, eq, lt,
+  sql,
+} from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { whereNotNull } from "db/utils";
 import { sealSecret } from "db/secret-box";

@@ -6,12 +6,7 @@ import type { FlagExposureEvent } from "clickhouse/schema/flag-exposures";
 import type { FlagMetricEvent } from "clickhouse/schema/flag-metrics";
 import { authorizedApp } from "../../auth";
 import { assertFound } from "../../domain/route-schemas";
-import {
-  evaluateFlag,
-  evaluateMany,
-  flagConfig,
-  matchedSegmentIds,
-} from "../../domain/flag-evaluation";
+import { evaluateFlag, evaluateMany, flagConfig, matchedSegmentIds } from "../../domain/flag-evaluation";
 
 export const openFeatureRoutes = new Elysia({ prefix: "/ofrep/v1" })
   .resolve(authorizedApp)

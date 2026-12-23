@@ -1,5 +1,8 @@
 import { useState } from "react";
-import { Bell, Pencil, Plus, Send, Trash2 } from "lucide-react";
+import {
+  Bell, Pencil, Plus, Send,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { ChannelForm } from "@/components/create-forms";
 import { ConfirmAction } from "@/components/confirm-action";

@@ -20,12 +20,7 @@ export function ScorePills({ scores }: { scores: LlmScore[] }) {
   );
 }
 
-export function Thumbs({
-  appId,
-  traceId,
-  spanId,
-  scores,
-}: {
+export function Thumbs({ appId, traceId, spanId, scores }: {
   appId: string;
   traceId: string;
   spanId: string;

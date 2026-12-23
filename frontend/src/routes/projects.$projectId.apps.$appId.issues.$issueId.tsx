@@ -16,12 +16,8 @@ export default function IssuePage() {
   const params = useParams();
   const { app, canWrite } = useOutletContext<AppOutlet>();
   const {
-    issue,
-    occurrences,
-    event,
-    notFound: issueNotFound,
-    error: issueError,
-    loading: issueLoading,
+    issue, occurrences, event, notFound: issueNotFound,
+    error: issueError, loading: issueLoading,
   } = useIssueDetail(params.appId, params.issueId);
   const [search] = useSearchParams();
   const eventId = search.get("event") ?? undefined;

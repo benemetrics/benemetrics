@@ -2,7 +2,10 @@ import { afterEach, expect, it, spyOn } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
-const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
+const {
+  cleanup, fireEvent, render, screen,
+  waitFor,
+} = await import("@testing-library/react");
 const source = { sendSource: true };
 const { AppAiSettings } = await import("@/components/ai-settings");
 const { AiConnection } = await import("@/components/ai-connection");

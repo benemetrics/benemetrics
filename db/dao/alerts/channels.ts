@@ -1,14 +1,14 @@
 import { db, type DbConn } from "db";
-import {
-  alertChannels,
-  alertRuleChannels,
-  alertRules,
-} from "db/schema/alerts";
+import { alertChannels, alertRuleChannels, alertRules } from "db/schema/alerts";
 import { channelWithConfigFields } from "db/schema/channel-config";
 import { alertConnections } from "db/schema/alert-connections";
 import { channelConfigWrites } from "./channel-config";
 import type { AlertChannelType } from "backend/protocol/alerting";
-import { and, count, desc, eq, exists, gt, inArray, lt, notExists, sql } from "drizzle-orm";
+import {
+  and, count, desc, eq,
+  exists, gt, inArray, lt,
+  notExists, sql,
+} from "drizzle-orm";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { whereNotNull } from "db/utils";
 import { openSecret } from "db/secret-box";

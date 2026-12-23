@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import {
+  afterEach, describe, expect, it,
+  mock,
+} from "bun:test";
 import { checkLinearAccess, findLinearTicket, listLinearTeams } from "../linear";
 
 const original = globalThis.fetch;

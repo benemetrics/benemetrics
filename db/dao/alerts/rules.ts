@@ -1,9 +1,6 @@
 import { db, type DbConn } from "db";
 import {
-  alertChannels,
-  alertRules,
-  alertRuleChannels,
-  type AlertRuleInsert,
+  alertChannels, alertRules, alertRuleChannels, type AlertRuleInsert,
   alertRulePublicFields,
 } from "db/schema/alerts";
 import { activeApps, apps } from "db/schema/apps";
@@ -11,18 +8,9 @@ import { activeProjects } from "db/schema/project";
 import type { AlertChannelType, AlertTrigger } from "backend/protocol/alerting";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 import {
-  and,
-  desc,
-  eq,
-  exists,
-  getColumns,
-  gt,
-  inArray,
-  isNull,
-  lt,
-  lte,
-  or,
-  sql,
+  and, desc, eq, exists,
+  getColumns, gt, inArray, isNull,
+  lt, lte, or, sql,
   type SQL,
 } from "drizzle-orm";
 import { cursorLimit, MAX_LIMIT } from "../cursor";

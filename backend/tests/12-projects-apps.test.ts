@@ -19,10 +19,7 @@ import { eq } from "drizzle-orm";
 import { eventsDAO } from "clickhouse/dao/events";
 import { cached, keys, version } from "../cache";
 import {
-  handleFetch as fetch,
-  TEST_ORIGIN,
-  waitForStoredEvent,
-  makeApiRequest,
+  handleFetch as fetch, TEST_ORIGIN, waitForStoredEvent, makeApiRequest,
   waitFor,
 } from "./test-helpers";
 const apiRequest = makeApiRequest(() => TEST_ORIGIN);

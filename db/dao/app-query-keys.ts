@@ -2,7 +2,10 @@ import { db } from "db";
 import { activeApps } from "db/schema/apps";
 import { appQueryKeys } from "db/schema/app-query-keys";
 import { activeProjects } from "db/schema/project";
-import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import {
+  and, eq, inArray, isNull,
+  lt, or, sql,
+} from "drizzle-orm";
 
 export const appQueryKeyDAO = {
   rotate: async (appId: string) => {

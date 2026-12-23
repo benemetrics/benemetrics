@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  afterEach, describe, expect, it,
+  spyOn, mock,
+} from "bun:test";
 import { aiConnectionDAO } from "db/dao/ai/connection";
 import { appDAO } from "db/dao/apps";
 import { catalog } from "../models-dev";

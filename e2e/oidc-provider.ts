@@ -12,12 +12,7 @@
  * provider stays unconfigured and the suite runs without it.
  */
 import * as jose from "jose";
-import {
-  ensureSigningKey,
-  persistPort,
-  readPublicJwk,
-  resolvePort,
-} from "./oidc-fixture";
+import { ensureSigningKey, persistPort, readPublicJwk, resolvePort } from "./oidc-fixture";
 
 export const OIDC_CLIENT_ID = "e2e-oidc-client";
 

@@ -1,13 +1,11 @@
 import { db } from "db";
 import { activeApps } from "db/schema/apps";
 import { activeProjects } from "db/schema/project";
+import { permissionGrants, permissionRules, permissionsGrantsProjects, permissionsRulesProjects } from "db/schema/permissions";
 import {
-  permissionGrants,
-  permissionRules,
-  permissionsGrantsProjects,
-  permissionsRulesProjects,
-} from "db/schema/permissions";
-import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
+  and, desc, eq, inArray,
+  lt, sql,
+} from "drizzle-orm";
 import { unionAll } from "drizzle-orm/pg-core";
 import { cursorLimit } from "../cursor";
 

@@ -1,11 +1,6 @@
 import {
-  chDateTime64,
-  chMaterializedView,
-  chNatsTable,
-  chNullableFloat64,
-  chString,
-  chTable,
-  quoteIdentifier,
+  chDateTime64, chMaterializedView, chNatsTable, chNullableFloat64,
+  chString, chTable, quoteIdentifier,
 } from "./table";
 
 const shared = {

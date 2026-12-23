@@ -8,14 +8,13 @@
  * (The alert-rule list is driven by 72-alerts-ui-actions.)
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  ADMIN_JWT,
-  primeSession,
-  makeApiRequest,
-  startTestServer,
-  type TestServer,
-  waitFor,
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import {
+  ADMIN_JWT, primeSession, makeApiRequest, startTestServer,
+  type TestServer, waitFor,
 } from "./test-helpers";
 import { waitForTextInUI } from "./ui-helpers";
 const RELEASE_VERSION = `app-pages-ui@${Date.now()}`;

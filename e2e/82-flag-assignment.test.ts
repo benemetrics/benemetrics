@@ -7,13 +7,11 @@
  * each user under the arm they were served.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  startTestServer,
-  type TestServer,
-  makeApiRequest,
-  waitFor,
-} from "./test-helpers";
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import { startTestServer, type TestServer, makeApiRequest, waitFor } from "./test-helpers";
 
 const api = makeApiRequest(() => testServer.baseUrl);
 let testServer: TestServer;

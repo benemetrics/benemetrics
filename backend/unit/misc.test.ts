@@ -5,20 +5,13 @@
  * ClickHouse parameter composition.
  */
 import { describe, it, expect, mock } from "bun:test";
-import {
-  assertTargetingRules,
-  assertValue,
-  assertVariants,
-} from "../domain/flag-validation";
+import { assertTargetingRules, assertValue, assertVariants } from "../domain/flag-validation";
 import { expectHttpError } from "./assert-http";
 import { extractMetricSamples } from "../domain/metrics-samples";
 import { validRelease } from "../domain/envelope";
 import { convertOtlpToEnvelopes } from "../domain/otlp-convert";
 import type { ParsedItem } from "../domain/envelope";
-import {
-  assertSafeEgressUrl,
-  fetchEgress,
-} from "../domain/egress";
+import { assertSafeEgressUrl, fetchEgress } from "../domain/egress";
 import { checkLogRegex, parseInput } from "shared/log-pipeline";
 import { parsePrometheusText } from "../domain/prometheus";
 import { mergeParams, raw, where } from "clickhouse/params";

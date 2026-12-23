@@ -3,7 +3,10 @@
  * release's issues classified from their state in Postgres.
  */
 import type { IssueStatus } from "shared/issues";
-import { describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  describe, expect, it, spyOn,
+  mock,
+} from "bun:test";
 import { issueDAO } from "db/dao/issues";
 import { scopeDAO } from "db/dao/permissions/scope";
 import { releaseEventsDAO } from "clickhouse";

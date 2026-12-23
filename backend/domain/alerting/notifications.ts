@@ -1,8 +1,4 @@
-import type {
-  AlertMetric,
-  AlertNotification,
-  AlertOperator,
-} from "../../protocol/alerting";
+import type { AlertMetric, AlertNotification, AlertOperator } from "../../protocol/alerting";
 import type { IssueSummary } from "../../protocol/issues";
 
 export function metricLabel(

@@ -1,12 +1,10 @@
 import { db } from "db";
-import {
-  connectionJiraConfig,
-  connectionJiraSecrets,
-  connectionLinearSecrets,
-  connections,
-} from "db/schema/connections";
+import { connectionJiraConfig, connectionJiraSecrets, connectionLinearSecrets, connections } from "db/schema/connections";
 import { issues } from "db/schema/issues";
-import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import {
+  and, desc, eq, inArray,
+  lt, sql,
+} from "drizzle-orm";
 import { cursorLimit } from "../cursor";
 import { whereNotNull } from "db/utils";
 import { openSecret, sealSecret } from "db/secret-box";

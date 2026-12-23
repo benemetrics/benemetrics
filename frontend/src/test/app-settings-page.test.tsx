@@ -2,7 +2,10 @@ import { afterEach, expect, it } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
-const { cleanup, fireEvent, render, screen, waitFor, within } = await import("@testing-library/react");
+const {
+  cleanup, fireEvent, render, screen,
+  waitFor, within,
+} = await import("@testing-library/react");
 const { createMemoryRouter, Outlet, RouterProvider } = await import("react-router-dom");
 const { default: SettingsPage } = await import("@/routes/projects.$projectId.apps.$appId.settings");
 const { setSessionTokens } = await import("@/lib/api");

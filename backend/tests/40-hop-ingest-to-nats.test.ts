@@ -7,16 +7,14 @@
  * (backend/tests/41, backend/tests/42, backend/tests/43, backend/tests/45).
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
+import {
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
 import type { NatsConnection } from "@nats-io/transport-node";
 import {
-  connectTestNats,
-  handleFetch as fetch,
-  startTestApp,
-  TEST_EVENTS_SUBJECT,
-  TEST_METRICS_SUBJECT,
-  TEST_ORIGIN,
-  waitFor,
+  connectTestNats, handleFetch as fetch, startTestApp, TEST_EVENTS_SUBJECT,
+  TEST_METRICS_SUBJECT, TEST_ORIGIN, waitFor,
 } from "./test-helpers";
 let nats: NatsConnection;
 

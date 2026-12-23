@@ -90,7 +90,10 @@ describe("applyIngestedEvent", () => {
   const rule = { id: ruleId, name: "Issues", channels: [identity] };
 
   it("opens one issue per new fingerprint and fires the new-issue rules once each", async () => {
-    const { tx, listEnabled, recordTriggered, notified, live } = track([rule]);
+    const {
+      tx, listEnabled, recordTriggered, notified,
+      live,
+    } = track([rule]);
     const insert = spyOn(issueDAO, "insert").mockImplementation(
       async ({ fingerprint }) => ({ id: `id-${fingerprint}`, created: true, regressed: false }),
     );

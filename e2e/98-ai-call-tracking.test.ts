@@ -7,7 +7,10 @@
  * mode, the prompt and the answer.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import {
+  afterAll, beforeAll, describe, expect,
+  it,
+} from "bun:test";
 import { ADMIN_HEADERS, startTestServer, waitFor, type TestServer } from "./test-helpers";
 import { connectAi, seedIssueWithSource, startAiStub } from "./ai-fixture";
 

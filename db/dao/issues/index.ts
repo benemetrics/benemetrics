@@ -1,10 +1,10 @@
 import { db, type DbConn } from "db";
-import { and, count, eq, gte, inArray, isNotNull, lt, notInArray, sql } from "drizzle-orm";
 import {
-  issuePublicFields,
-  issueRegressions,
-  issues,
-} from "db/schema/issues";
+  and, count, eq, gte,
+  inArray, isNotNull, lt, notInArray,
+  sql,
+} from "drizzle-orm";
+import { issuePublicFields, issueRegressions, issues } from "db/schema/issues";
 import { activeApps } from "db/schema/apps";
 import type { IssueStatus } from "shared/issues";
 import { MAX_LIMIT } from "../cursor";

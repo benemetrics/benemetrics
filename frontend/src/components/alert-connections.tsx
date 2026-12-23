@@ -12,11 +12,7 @@ import { cn } from "@/lib/utils";
 
 type AlertConnection = Data<typeof client.api.settings["alert-connections"]["get"]>[number];
 
-function ConnectionForm({
-  connection,
-  onDone,
-  onCancel,
-}: {
+function ConnectionForm({ connection, onDone, onCancel }: {
   connection?: AlertConnection;
   onDone: () => void;
   onCancel: () => void;

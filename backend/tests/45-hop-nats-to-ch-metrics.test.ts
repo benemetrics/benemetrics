@@ -7,20 +7,16 @@
  * in ReplacingMergeTree under FINAL reads.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
-import type { NatsConnection } from "@nats-io/transport-node";
 import {
-  jetstream as createJetstream,
-  type JetStreamClient,
-} from "@nats-io/jetstream";
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import type { NatsConnection } from "@nats-io/transport-node";
+import { jetstream as createJetstream, type JetStreamClient } from "@nats-io/jetstream";
 import type { MetricSample } from "clickhouse";
 import {
-  connectTestNats,
-  startTestApp,
-  TEST_METRICS_SUBJECT,
-  waitFor,
-  waitForConsumerAck,
-  metricSamplesForEvent,
+  connectTestNats, startTestApp, TEST_METRICS_SUBJECT, waitFor,
+  waitForConsumerAck, metricSamplesForEvent,
 } from "./test-helpers";
 let nats: NatsConnection;
 let jetstream: JetStreamClient;

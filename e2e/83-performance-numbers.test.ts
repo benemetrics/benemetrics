@@ -7,13 +7,11 @@
  * vitals' p75 and the hourly series.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  ADMIN_HEADERS,
-  startTestServer,
-  waitFor,
-  type TestServer,
-} from "./test-helpers";
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import { ADMIN_HEADERS, startTestServer, waitFor, type TestServer } from "./test-helpers";
 
 let testServer: TestServer;
 

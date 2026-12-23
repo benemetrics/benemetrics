@@ -7,18 +7,15 @@
  * redelivered id collapses in ReplacingMergeTree (FINAL reads).
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
-import type { NatsConnection } from "@nats-io/transport-node";
 import {
-  jetstream as createJetstream,
-  type JetStreamClient,
-} from "@nats-io/jetstream";
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import type { NatsConnection } from "@nats-io/transport-node";
+import { jetstream as createJetstream, type JetStreamClient } from "@nats-io/jetstream";
 import { eventsDAO } from "clickhouse";
 import {
-  connectTestNats,
-  startTestApp,
-  waitForConsumerAck,
-  waitForStoredEvent,
+  connectTestNats, startTestApp, waitForConsumerAck, waitForStoredEvent,
   makeEventPublisher,
 } from "./test-helpers";
 let nats: NatsConnection;

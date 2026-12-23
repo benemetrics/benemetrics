@@ -13,7 +13,7 @@ interface ItemHeader {
     | "feedback"
     | "user_feedback";
   content_type: string;
-  length: number;
+  length?: number;
   filename?: string;
 }
 

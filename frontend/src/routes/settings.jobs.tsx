@@ -8,7 +8,10 @@ import { useFailingJobs } from "@/hooks/use-jobs";
  * the list shows what is stuck and why, so the cause can be fixed.
  */
 export default function SettingsJobsPage() {
-  const { data, loading, error, reload, loadMore } = useFailingJobs();
+  const {
+    data, loading, error, reload,
+    loadMore,
+  } = useFailingJobs();
 
   if (loading && !data) {
     return <div className="panel p-6 text-sm text-muted-foreground">Loading jobs…</div>;

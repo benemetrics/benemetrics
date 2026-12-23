@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { callTree, compareArms, costBuckets, exporterEnv, formatCost, formatMs, parseMessages, scoreCurl, scoreText } from "@/lib/llm";
+import {
+  callTree, compareArms, costBuckets, exporterEnv,
+  formatCost, formatMs, parseMessages, scoreCurl,
+  scoreText,
+} from "@/lib/llm";
 
 describe("formatCost", () => {
   it("shows a dash for an unpriced cost, never zero", () => {

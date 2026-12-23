@@ -7,7 +7,10 @@ const { AckPolicy, jetstream, jetstreamManager } = await import("@nats-io/jetstr
 const { chCommand, chQuery, closeClickHouse } = await import("../../../clickhouse/client");
 const { raw } = await import("../../../clickhouse/params");
 const { natsEngineConfig } = await import("../../../clickhouse/config");
-const { natsEvents, events, eventsMv, issueEvents, issueEventsMv } = await import("../../../clickhouse/schema/events");
+const {
+  natsEvents, events, eventsMv, issueEvents,
+  issueEventsMv,
+} = await import("../../../clickhouse/schema/events");
 const { natsMetrics } = await import("../../../clickhouse/schema/metrics");
 const { natsFlagExposures } = await import("../../../clickhouse/schema/flag-exposures");
 const { natsFlagMetrics } = await import("../../../clickhouse/schema/flag-metrics");

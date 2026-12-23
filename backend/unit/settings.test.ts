@@ -1,5 +1,8 @@
 /** The admin event retention route; the TTL DDL itself is integration tested. */
-import { describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  describe, expect, it, spyOn,
+  mock,
+} from "bun:test";
 import { retentionDAO } from "clickhouse";
 import * as s3Ttl from "../s3-ttl";
 import { call, signIn } from "./helpers";

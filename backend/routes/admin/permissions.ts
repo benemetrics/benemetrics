@@ -1,18 +1,8 @@
 import { permissionGrantDAO } from "db/dao/permissions/grants";
 import { Elysia } from "elysia";
 import { permissionRuleDAO } from "db/dao/permissions/rules";
-import {
-  permissionGrantBodySchema,
-  permissionGrantPatchSchema,
-  permissionRuleBodySchema,
-  permissionRulePatchSchema,
-} from "../../protocol/permissions";
-import {
-  assertFound,
-  cursorQuery,
-  idCursorQuery,
-  idParams,
-} from "../../domain/route-schemas";
+import { permissionGrantBodySchema, permissionGrantPatchSchema, permissionRuleBodySchema, permissionRulePatchSchema } from "../../protocol/permissions";
+import { assertFound, cursorQuery, idCursorQuery, idParams } from "../../domain/route-schemas";
 import { type as arktype } from "arktype";
 import { forget, keys } from "../../cache";
 

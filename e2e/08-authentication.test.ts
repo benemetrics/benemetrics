@@ -8,10 +8,7 @@
 
 import { describe, it, expect, beforeAll } from "bun:test";
 import { app, ADMIN_HEADERS, waitFor } from "./test-helpers";
-import {
-  mainPayload,
-  type StoredEventRecord,
-} from "frontend/src/lib/event-view";
+import { mainPayload, type StoredEventRecord } from "frontend/src/lib/event-view";
 const ORIGIN = "http://localhost:31337";
 let projectId = "";
 let appId = "";

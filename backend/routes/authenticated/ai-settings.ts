@@ -1,4 +1,5 @@
 import { Elysia, status } from "elysia";
+import { assertFound } from "../../domain/route-schemas";
 import { appAiSettingsDAO } from "db/dao/ai/settings";
 import { type as arktype } from "arktype";
 import { validAiSettings } from "shared/ai";
@@ -20,7 +21,7 @@ export const aiSettingsRoutes = new Elysia<"/ai-settings", AppScoped>({
     "/",
     async ({ access, app, body }) => {
       if (!access.isAdmin) return status(403, { error: "Admin access required" });
-      return (await appAiSettingsDAO.set(app.id, body)) ?? status(404, "");
+      return assertFound(appAiSettingsDAO.set(app.id, body));
     },
     { body: aiSettingsSchema },
   );

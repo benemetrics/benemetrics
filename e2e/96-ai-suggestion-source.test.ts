@@ -10,12 +10,18 @@
  * keeps the code out of the prompt.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import {
+  afterAll, beforeAll, describe, expect,
+  it,
+} from "bun:test";
 import { db } from "db";
 import { permissionRules } from "db/schema/permissions";
 import { ADMIN_HEADERS, startTestServer, type TestServer } from "./test-helpers";
 import { identityId, oidcProvider } from "./oidc-provider";
-import { ANSWER, connectAi, RELEASE, REPO, seedIssueWithSource, startAiStub } from "./ai-fixture";
+import {
+  ANSWER, connectAi, RELEASE, REPO,
+  seedIssueWithSource, startAiStub,
+} from "./ai-fixture";
 
 let server: TestServer;
 let issueId: string;

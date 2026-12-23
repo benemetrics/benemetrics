@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, FolderKanban, KeyRound, Loader2, Plus, Trash2, X } from "lucide-react";
+import {
+  Check, FolderKanban, KeyRound, Loader2,
+  Plus, Trash2, X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Btn } from "@/components/ui-kit";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -8,14 +11,8 @@ import { ConfirmAction } from "@/components/confirm-action";
 import { call, client } from "@/lib/client";
 import { cn } from "@/lib/utils";
 import {
-  fresher,
-  useGrantSearch,
-  useLinkedProjects,
-  type ScopeKind,
-  useProjectSearch,
-  useRules,
-  type PermissionGrantRecord,
-  type PermissionRuleRecord,
+  fresher, useGrantSearch, useLinkedProjects, type ScopeKind,
+  useProjectSearch, useRules, type PermissionGrantRecord, type PermissionRuleRecord,
   type ProjectOption,
 } from "@/hooks/use-permissions";
 
@@ -54,11 +51,7 @@ async function saveRow<T>(
   return true;
 }
 
-function ProjectChip({
-  name,
-  busy,
-  onRemove,
-}: {
+function ProjectChip({ name, busy, onRemove }: {
   name: string;
   busy?: boolean;
   onRemove?: () => void;
@@ -99,12 +92,8 @@ type Toggle = (project: ProjectOption, on: boolean) => void | Promise<boolean | 
  * clicks cannot reach the server out of order.
  */
 function ProjectPicker({
-  selected,
-  count,
-  source,
-  kind,
-  onToggle,
-  label,
+  selected, count, source, kind,
+  onToggle, label,
 }: {
   selected: ProjectOption[];
   count?: number;
@@ -209,12 +198,7 @@ function ProjectPicker({
  * lists every project). It mounts with the open popover, so a closed
  * picker asks nothing.
  */
-function ProjectSearch({
-  selected,
-  source,
-  pending,
-  toggle,
-}: {
+function ProjectSearch({ selected, source, pending, toggle }: {
   selected: ProjectOption[];
   source?: string | undefined;
   pending: ReadonlySet<string>;
@@ -249,12 +233,7 @@ function ProjectSearch({
  * Unticking one removes the link and keeps the row, so a misclick can be
  * ticked back. No name filter: the All tab's search marks the links.
  */
-function LinkedProjects({
-  kind,
-  id,
-  pending,
-  toggle,
-}: {
+function LinkedProjects({ kind, id, pending, toggle }: {
   kind: ScopeKind;
   id: string;
   pending: ReadonlySet<string>;
@@ -369,10 +348,7 @@ function PickerRows({
  * cannot overtake the first.
  */
 function ScopeSwitch({
-  label,
-  checked,
-  onSave,
-  children,
+  label, checked, onSave, children,
   className,
 }: {
   label: string;
@@ -403,11 +379,7 @@ function ScopeSwitch({
 const inputCls =
   "w-full rounded-md border bg-background px-2.5 py-1.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20";
 
-function RuleRow({
-  rule,
-  onSaved,
-  onRemove,
-}: {
+function RuleRow({ rule, onSaved, onRemove }: {
   rule: PermissionRuleRecord;
   onSaved: (fresh: PermissionRuleRecord) => void;
   onRemove: () => void;
@@ -461,7 +433,10 @@ function RuleRow({
 }
 
 export default function PermissionsPage() {
-  const { data, error, loading, reload, loadMore, mutate } = useRules();
+  const {
+    data, error, loading, reload,
+    loadMore, mutate,
+  } = useRules();
   const [newName, setNewName] = useState("");
   const [newOidc, setNewOidc] = useState("");
   const [newProjects, setNewProjects] = useState<ProjectOption[]>([]);

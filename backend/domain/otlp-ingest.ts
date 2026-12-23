@@ -1,18 +1,33 @@
 import { status } from "elysia";
 import type { AiConfig } from "shared/apps";
-import type { OtlpExportTraceServiceRequest } from "../protocol/otlp";
+import { otlpTraces, type OtlpExportTraceServiceRequest } from "../protocol/otlp";
+import { valid } from "../protocol/valid";
 import { ingestLimits } from "../ingest-limits";
+import { eventEnvelope } from "./envelope";
 import { ingest } from "./ingest";
 import { metrics } from "../nats";
 import { TOPICS } from "../topics";
 import { catalog } from "../models-dev";
-import {
-  failureEvents,
-  llmMetricSamples,
-  mapLlmCalls,
-  withoutLlmContent,
-} from "./llm-spans";
+import { failureEvents, llmMetricSamples, mapLlmCalls, withoutLlmContent } from "./llm-spans";
 import { convertOtlpToEnvelopes } from "./otlp-convert";
+import { decodeTraceRequest } from "../protocol/otlp-proto";
+
+const tooManySpans = () =>
+  status(413, {
+    error: `OTLP request carries more than ${ingestLimits().maxOtlpSpans} spans`,
+  });
+
+export function decodeOtlpTraces(bytes: Uint8Array) {
+  let request: OtlpExportTraceServiceRequest;
+  try {
+    request = decodeTraceRequest(bytes, ingestLimits().maxOtlpSpans);
+  } catch (error) {
+    throw error instanceof RangeError && error.message === "Too many spans"
+      ? tooManySpans()
+      : status(400, { error: "Invalid OTLP traces payload" });
+  }
+  return valid<OtlpExportTraceServiceRequest>(otlpTraces, request, "OTLP traces payload");
+}
 
 export async function ingestOtlpTraces(
   app: {
@@ -23,58 +38,29 @@ export async function ingestOtlpTraces(
   },
   request: OtlpExportTraceServiceRequest,
 ) {
-  const list = <T>(value: T[] | undefined) =>
-    (Array.isArray(value) ? value : []).filter(Boolean);
-  const maxSpans = ingestLimits().maxOtlpSpans;
   if (
-    list(request.resourceSpans)
-      .flatMap((resource) => list(resource.scopeSpans))
-      .reduce((total, scope) => total + list(scope.spans).length, 0) > maxSpans
+    request.resourceSpans
+      .flatMap((resource) => resource.scopeSpans ?? [])
+      .reduce((total, scope) => total + (scope.spans?.length ?? 0), 0) >
+    ingestLimits().maxOtlpSpans
   )
-    throw status(413, {
-      error: `OTLP request carries more than ${maxSpans} spans`,
-    });
-  const resourceSpans = list(request.resourceSpans).map((resource) => ({
-    ...resource,
-    resource: {
-      ...resource.resource,
-      attributes: list(resource.resource?.attributes),
-    },
-    scopeSpans: list(resource.scopeSpans).map((scope) => ({
-      ...scope,
-      spans: list(scope.spans).map((span) => ({
-        ...span,
-        attributes: list(span.attributes),
-        events: list(span.events).map((event) => ({
-          ...event,
-          attributes: list(event.attributes),
-        })),
-      })),
-    })),
-  }));
+    throw tooManySpans();
 
   const receivedAt = new Date().toISOString();
-  let envelopes: ReturnType<typeof convertOtlpToEnvelopes>;
-  let calls: ReturnType<typeof mapLlmCalls> = [];
-  let failures: ReturnType<typeof failureEvents>;
-  try {
-    envelopes = convertOtlpToEnvelopes(
-      app.platform === "ai"
-        ? withoutLlmContent({ resourceSpans }, app.aiConfig?.contentMode ?? "off")
-        : { resourceSpans },
-    );
-    if (app.platform === "ai")
-      calls = mapLlmCalls(
-        { resourceSpans },
-        app.aiConfig ?? { contentMode: "off", redactions: [] },
-        catalog.prices(),
-      );
-    failures = failureEvents({ resourceSpans });
-  } catch (error) {
-    if (error instanceof RangeError)
-      throw status(400, { error: "OTLP payload is nested too deeply" });
-    throw error;
-  }
+  const envelopes = convertOtlpToEnvelopes(
+    app.platform === "ai"
+      ? withoutLlmContent(request, app.aiConfig?.contentMode ?? "off")
+      : request,
+  );
+  const calls =
+    app.platform === "ai"
+      ? mapLlmCalls(
+          request,
+          app.aiConfig ?? { contentMode: "off", redactions: [] },
+          catalog.prices(),
+        )
+      : [];
+  const failures = failureEvents(request);
   const context = { projectId: app.projectId, appId: app.id, receivedAt };
   await Promise.all([
     ...(calls.length
@@ -86,36 +72,8 @@ export async function ingestOtlpTraces(
           metrics.push(TOPICS.METRICS, llmMetricSamples(calls, context)),
         ]
       : []),
-    ...failures.map(
-      (event) =>
-        ingest(
-          app,
-          {
-            header: {
-              event_id: event.event_id as string,
-              sent_at: receivedAt,
-            },
-            items: [
-              {
-                header: {
-                  type: "event",
-                  content_type: "application/json",
-                  length: JSON.stringify(event).length,
-                },
-                payload: event,
-              },
-            ],
-          },
-          "envelope",
-        ),
-    ),
-    ...envelopes.map((envelope) =>
-      ingest(
-        app,
-        { header: JSON.parse(envelope.envelopeHeader), items: envelope.items },
-        "envelope",
-      ),
-    ),
+    ...failures.map((event) => ingest(app, eventEnvelope(event), "envelope")),
+    ...envelopes.map((envelope) => ingest(app, envelope, "envelope")),
   ]);
-  return { ids: envelopes.map((envelope) => envelope.id) };
+  return { ids: envelopes.map(({ header }) => header.event_id) };
 }

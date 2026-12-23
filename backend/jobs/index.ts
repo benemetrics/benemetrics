@@ -1,6 +1,9 @@
 import { db } from "db";
 import { jobs as jobRows } from "db/schema/jobs";
-import { and, eq, inArray, lte, min, sql } from "drizzle-orm";
+import {
+  and, eq, inArray, lte,
+  min, sql,
+} from "drizzle-orm";
 import type { JobName, JobPayloads } from "../protocol/jobs";
 import { observability } from "../observability";
 

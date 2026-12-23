@@ -1,13 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
-  encodeDefaultValue,
-  moveBoundary,
-  parseFlagValue,
-  parseWeight,
-  remainder,
-  toBackendRules,
-  toFlagView,
-  toSegmentView,
+  encodeDefaultValue, moveBoundary, parseFlagValue, parseWeight,
+  remainder, toBackendRules, toFlagView, toSegmentView,
   type BackendFlag,
 } from "../lib/flag-view";
 import type { TargetingRule } from "../lib/data";

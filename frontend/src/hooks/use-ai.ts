@@ -15,7 +15,10 @@ export function useSuggestion(appId: string, issueId: string) {
     (signal) => call(client.api.apps({ appId }).issues({ id: issueId }).suggestion.get(abortable(signal))),
     [appId, issueId],
   );
-  const { data, error, loading, notFound, reload } = suggestion;
+  const {
+    data, error, loading, notFound,
+    reload,
+  } = suggestion;
   useEffect(() => {
     if (loading || error || notFound || data?.text !== null || data.failed) return;
     const timer = setTimeout(reload, 2000);

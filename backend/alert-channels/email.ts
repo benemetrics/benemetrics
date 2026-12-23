@@ -1,11 +1,6 @@
 import nodemailer from "nodemailer";
 import type { AlertNotification } from "../protocol/alerting";
-import {
-  DELIVERY_TIMEOUT_MS,
-  detailLine,
-  optionalString,
-  requireString,
-} from "./helpers";
+import { DELIVERY_TIMEOUT_MS, detailLine, optionalString, requireString } from "./helpers";
 import { assertSafeEgressHost } from "../domain/egress";
 
 export async function sendEmail(

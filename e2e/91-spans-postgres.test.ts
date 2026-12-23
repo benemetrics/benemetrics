@@ -28,21 +28,12 @@ it("puts a Postgres query in the request's trace", async () => {
 });
 
 it("nests a Postgres transaction's queries under its span", async () => {
-  const connection = (await (
-    await fetch(`${server.baseUrl}/api/settings/alert-connections`, {
+  const { transaction } = await traced("POST /api/apps/:appId/rules", () =>
+    fetch(`${server.baseUrl}/api/apps/${server.appId}/rules`, {
       method: "POST",
       headers: ADMIN_HEADERS,
-      body: JSON.stringify({ name: "spans", type: "webhook", secrets: { url: "http://localhost:9999/hook" } }),
-    })
-  ).json()) as { id: string };
-  const created = await fetch(`${server.baseUrl}/api/projects/${server.projectId}/channels`, {
-    method: "POST",
-    headers: ADMIN_HEADERS,
-    body: JSON.stringify({ name: "spans", connectionId: connection.id }),
-  });
-  const { id } = (await created.json()) as { id: string };
-  const { transaction } = await traced("DELETE /api/projects/:projectId/channels/:channelId", () =>
-    fetch(`${server.baseUrl}/api/projects/${server.projectId}/channels/${id}`, { method: "DELETE", headers: ADMIN_HEADERS }),
+      body: JSON.stringify({ name: "spans", trigger: "threshold", metric: "error_count", operator: "gt", threshold: 2, windowSeconds: 3600 }),
+    }),
   );
   const block = transaction.spans.find((span) => span.op === "db.transaction");
   expect(block).toBeDefined();

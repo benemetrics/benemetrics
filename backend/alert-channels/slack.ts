@@ -1,10 +1,5 @@
 import type { AlertNotification } from "../protocol/alerting";
-import {
-  DELIVERY_TIMEOUT_MS,
-  formatChatText,
-  optionalString,
-  requireString,
-} from "./helpers";
+import { DELIVERY_TIMEOUT_MS, formatChatText, optionalString, requireString } from "./helpers";
 import { fetchEgress } from "../domain/egress";
 
 export async function sendSlack(

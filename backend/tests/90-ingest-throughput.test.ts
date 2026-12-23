@@ -8,10 +8,7 @@ import { describe, it, expect } from "bun:test";
 import { chQuery } from "clickhouse/client";
 import { raw } from "clickhouse/params";
 import {
-  ADMIN_HEADERS,
-  handleFetch as fetch,
-  startTestApp,
-  TEST_ORIGIN,
+  ADMIN_HEADERS, handleFetch as fetch, startTestApp, TEST_ORIGIN,
   waitFor,
 } from "./test-helpers";
 

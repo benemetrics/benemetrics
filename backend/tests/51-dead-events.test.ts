@@ -6,16 +6,15 @@
  * back by `stream_seq` to list, dismiss or resend it. The paging math and the
  * input checks are unit tested (backend/unit/dead-events.test.ts).
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "bun:test";
+import {
+  describe, it, expect, beforeAll,
+  afterAll, beforeEach,
+} from "bun:test";
 import type { NatsConnection } from "@nats-io/transport-node";
 import { jetstreamManager } from "@nats-io/jetstream";
 import {
-  ADMIN_HEADERS,
-  connectTestNats,
-  handleFetch,
-  TEST_ORIGIN,
-  startTestApp,
-  type TestApp,
+  ADMIN_HEADERS, connectTestNats, handleFetch, TEST_ORIGIN,
+  startTestApp, type TestApp,
 } from "./test-helpers";
 import { MAX_DELIVERIES, STREAMS, TOPICS } from "../nats";
 

@@ -1,9 +1,4 @@
-import {
-  ADMIN_HEADERS,
-  handleFetch,
-  TEST_ORIGIN,
-  type TestApp,
-} from "../test-helpers";
+import { ADMIN_HEADERS, handleFetch, TEST_ORIGIN, type TestApp } from "../test-helpers";
 
 export const hex = (length: number) =>
   Array.from(crypto.getRandomValues(new Uint8Array(length)))

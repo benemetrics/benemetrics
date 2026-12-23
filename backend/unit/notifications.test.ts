@@ -3,9 +3,15 @@
  * advisory-to-original resolution and its fallbacks, and the input checks.
  * The real streams are integration tested (backend/tests/50).
  */
-import { describe, expect, it, mock, spyOn } from "bun:test";
+import {
+  describe, expect, it, mock,
+  spyOn,
+} from "bun:test";
 import { JetStreamError } from "@nats-io/jetstream";
-import { manager, MAX_DELIVERIES, natsStream, STREAMS, TOPICS } from "../nats";
+import {
+  manager, MAX_DELIVERIES, natsStream, STREAMS,
+  TOPICS,
+} from "../nats";
 import { call, signIn } from "./helpers";
 
 const admin = () => signIn({ groups: ["admin"] });

@@ -1,4 +1,7 @@
-import { afterEach, expect, it, spyOn, mock } from "bun:test";
+import {
+  afterEach, expect, it, spyOn,
+  mock,
+} from "bun:test";
 import { appDAO } from "db/dao/apps";
 import { featureFlagDAO } from "db/dao/feature-flags";
 import { events, metrics } from "../nats";

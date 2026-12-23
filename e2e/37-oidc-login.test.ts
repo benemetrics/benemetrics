@@ -11,7 +11,10 @@
  * fixture key, so the backend verifies the ID token against its JWKS.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import {
+  afterAll, beforeAll, describe, expect,
+  it,
+} from "bun:test";
 import { app, ADMIN_JWT, primeSession } from "./test-helpers";
 import { oidcProvider } from "./oidc-provider";
 import { waitForTextInUI } from "./ui-helpers";

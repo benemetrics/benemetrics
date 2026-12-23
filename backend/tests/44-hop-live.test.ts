@@ -7,15 +7,10 @@
 
 import { describe, it, expect } from "bun:test";
 import { applyIngestedEvent } from "../issues/tracking";
-import { dispatchIngestedEvent } from "../domain/ingest";
+import { ingest } from "../domain/ingest";
 import { live as liveStream, manager, TOPICS } from "../nats";
 import type { IssueDigest } from "../domain/issue-digest";
-import {
-  ADMIN_HEADERS,
-  handleFetch,
-  startTestApp,
-  TEST_ORIGIN,
-} from "./test-helpers";
+import { ADMIN_HEADERS, handleFetch, startTestApp, TEST_ORIGIN } from "./test-helpers";
 
 const digest = (title: string): IssueDigest => ({
   eventId: crypto.randomUUID(),
@@ -110,25 +105,14 @@ describe("Hop 5: live views", () => {
     const app = await startTestApp();
     const other = await startTestApp();
     const since = new Date().toISOString();
-    const message = (appId: string, projectId: string) => ({
-      id: crypto.randomUUID(),
-      projectId,
-      appId,
-      envelopeHeader: "{}",
-      envelopeItems: "[]",
-      receivedAt: since,
-      type: "store" as const,
-    });
-    const elsewhere = message(other.appId, other.projectId);
-    await dispatchIngestedEvent(
-      { projectId: other.projectId, id: other.appId },
-      elsewhere,
-    );
-    const event = message(app.appId, app.projectId);
-    await dispatchIngestedEvent(
-      { projectId: app.projectId, id: app.appId },
-      event,
-    );
+    const send = (target: { appId: string; projectId: string }) =>
+      ingest(
+        { projectId: target.projectId, id: target.appId },
+        { header: { event_id: crypto.randomUUID() }, items: [] },
+        "store",
+      );
+    await send(other);
+    const { id } = await send(app);
 
     const [start, line] = await lines(
       await live(`${app.appId}/events`, since),
@@ -136,9 +120,9 @@ describe("Hop 5: live views", () => {
     );
     expect(start).toEqual({ receivedAt: since });
     expect(line).toEqual({
-      id: event.id,
-      receivedAt: since,
-      envelopeItems: event.envelopeItems,
+      id,
+      receivedAt: expect.any(String),
+      envelopeItems: "[]",
     });
   });
 });

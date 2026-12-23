@@ -3,11 +3,7 @@ import { type as arktype } from "arktype";
 import { projectDAO } from "db/dao/projects";
 import { forget, keys } from "../../cache";
 import { purgeDelayMs } from "../../domain/app-purge";
-import {
-  displayName,
-  assertFound,
-  projectDescription,
-} from "../../domain/route-schemas";
+import { displayName, assertFound, projectDescription } from "../../domain/route-schemas";
 import type { Admin } from ".";
 
 export const adminProjectRoutes = new Elysia<"/projects", Admin>({

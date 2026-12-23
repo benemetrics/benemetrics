@@ -55,16 +55,3 @@ The tests need the services in `docker-compose.dev.yml`.
 
 Feature behavior is described in [docs/features](docs/features); read the
 relevant page before changing a feature.
-
-## Demo data
-
-To fill a development platform with demo data, sign in as an admin and run:
-
-```
-bun run demo:seed --password <admin password>     # a demo project with apps, issues, logs, replays, source maps
-bun run demo:publish --password <admin password>  # keeps sending, metrics included
-```
-
-Both take `--url` (default `http://localhost:3000`) and `--user`. The seed also
-uploads the source maps that the web and server errors need, and links the IdP group `frontend-team` (`--group`)
-read-only to the demo project, so a second user can be tried against it.

@@ -14,14 +14,13 @@
  * never loads.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  ADMIN_HEADERS,
-  ADMIN_JWT,
-  primeSession,
-  startTestServer,
-  waitFor,
-  type TestServer,
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import {
+  ADMIN_HEADERS, ADMIN_JWT, primeSession, startTestServer,
+  waitFor, type TestServer,
 } from "./test-helpers";
 
 const REPLAY_ID = "load-times-replay-0000-4000-8000-000000000001";

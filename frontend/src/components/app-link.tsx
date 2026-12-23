@@ -1,10 +1,8 @@
-import { forwardRef, type ComponentProps, type FocusEvent, type MouseEvent, type TouchEvent } from "react";
 import {
-  Link as RouterLink,
-  NavLink,
-  useNavigate as useRouterNavigate,
-  useParams as useRouterParams,
-} from "react-router-dom";
+  forwardRef, type ComponentProps, type FocusEvent, type MouseEvent,
+  type TouchEvent,
+} from "react";
+import { Link as RouterLink, NavLink, useNavigate as useRouterNavigate, useParams as useRouterParams } from "react-router-dom";
 import { preload } from "@/lib/preload";
 import { cn } from "@/lib/utils";
 

@@ -1,10 +1,6 @@
 import {
-  index,
-  integer,
-  jsonb,
-  pgTable,
-  text,
-  uuid,
+  index, integer, jsonb, pgTable,
+  text, uuid,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";

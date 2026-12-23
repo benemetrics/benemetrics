@@ -9,11 +9,7 @@ interface Repository {
   repoBranch: string | null;
 }
 
-export function RepositorySettings({
-  app,
-  canWrite,
-  onSaved,
-}: {
+export function RepositorySettings({ app, canWrite, onSaved }: {
   app: Repository & { id: string };
   canWrite: boolean;
   onSaved: (saved: Repository) => void;

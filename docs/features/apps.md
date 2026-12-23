@@ -192,9 +192,13 @@ checked against the OpenTelemetry SDK exporters' own gRPC libraries.
 
 Every SDK `event` item becomes an issue occurrence whatever its level, as in
 Sentry, grouped by fingerprint into an issue. Fingerprints are capped at 500
-characters. Log lines differ, see below. An event id that is not a string
-of 1 to 64 characters is replaced with a random one, in envelopes and OTLP
-span ids alike.
+characters. Log lines differ, see below. An event id (envelope header,
+event, span and check-in ids, OTLP span ids) that is present but not a string
+of 1 to 64 characters answers 400; a missing one is replaced with a random id.
+An event whose `user` fields, `fingerprint`, or a session's `release` and
+aggregate counts have the wrong type answers 400 (a user `id` may be a number);
+the schemas in `protocol/sentry.ts` are the only place those types are checked.
+A log line is the exception: an id it maps that is not valid is dropped and the line gets a random one.
 
 ### Log setup
 
@@ -281,8 +285,9 @@ versions is gone, and its saved targets were dropped by a migration.
   the same statement. A repeat queues nothing. The route invalidates the
   app's credential and access caches after commit. The job deletes issues and
   source-map rows in pages of 1000, removes the bodies and finally deletes
-  the inactive app row. Inserts of issues and source maps lock an active app,
-  so they cannot race past deactivation. Once the final app is gone, its job
+  the inactive app row. Nothing locks an app: an issue or source map inserted
+  while the app is being deleted makes the final delete fail on its foreign key,
+  and the job retries and removes it. Once the final app is gone, its job
   also removes an inactive project whose other children have been removed.
   A failure retries the job; upload chunks expire through bucket lifecycle.
 - **Duplicate project:** copies app names and platforms only. New keys are
@@ -374,6 +379,21 @@ live here.
 
 ### Ingest
 
+- Payloads are checked once, where they enter, against the arktype schemas in
+  `backend/protocol/sentry.ts` (`parseEnvelope` for each `event`, `transaction`,
+  `session`, `sessions`, `span`, `check_in` and `replay_event` item,
+  `/store/`, and each mapped log record). A payload that breaks its schema
+  answers 400 with the schema's message, and nothing of the envelope is stored.
+  A schema declares only the fields ingestion reads, so other keys are stored
+  as sent, and a field an SDK may send as `null` accepts it. Past that point the
+  items are typed (`ParsedItem`), so the issue, metric and replay code reads
+  fields without re-checking them. Item types with no schema (attachments,
+  profiles, feedback, `replay_recording`) are stored as sent.
+- OTLP/JSON bodies (traces, metrics, logs) are checked the same way against
+  the schemas in `backend/protocol/otlp.ts`: a wrong type, a `null` in a list
+  or a list that is not one answers 400 with the field named, instead of being
+  skipped. The protobuf and gRPC decoders build the same shapes, so they skip
+  the check.
 - The DSN path's project id is never read: Sentry SDKs require an integer
   there, and the public key alone identifies the app.
 - The ingest routes (envelope, `/store/`, `/logs`, OTLP) live together in
@@ -408,8 +428,9 @@ live here.
   hash (`appKeyFields`), which `forgetApps` forgets with the scopes (the
   project delete job forgets `appRoots` alone: see
   [projects.md](projects.md#implementation-notes)).
-- Saving log configuration locks the app while it reads its public key, so a
-  concurrent rotation cannot leave the new key's cached configuration stale.
+- Saving log configuration reads the app's public key in the same statement,
+  without a lock. A key rotation that commits during the save can leave the
+  new key's cached configuration stale for up to its 300 s TTL.
 - Permissions are resolved once per request by the resolver of
   `routes/authenticated/index.ts`, through `accessFor(user)`
   (`backend/access.ts`). An app's access is its project's, cached with its
@@ -468,9 +489,14 @@ live here.
   only) and OTLP skip it. `sdkItems` writes the event id it computes into
   the envelope header, so the replay object keys and the stored event share
   one id even when the SDK sent none.
-- Every ingest path keeps an event id only if it is a string of 1 to 64
-  characters (`usableEventId`): the id keys the stored event and names its
-  replay objects. SDK ids are 32 hex characters, 36 with dashes.
+- Sentry span-v2 items and OTLP spans become transactions through one
+  builder (`domain/span-transaction.ts`); OTLP spans are first shaped like
+  span-v2 items, so an OTLP span's `sentry.op` attribute now sets its op.
+- Event ids are checked once at the entrance, by the schemas in
+  `protocol/sentry.ts` and `protocol/otlp.ts` (a string of 1 to 64
+  characters, else 400); past that, an id is either there or missing and
+  gets a random one. The id keys the stored event and names its replay
+  objects. SDK ids are 32 hex characters, 36 with dashes.
 - Releases are bounded and stripped of characters that would break the
   issue query language (`release:"…"`).
 - Source maps are applied before issues are grouped, and grouping uses the
@@ -505,7 +531,8 @@ after they were resolved. See [releases](releases.md).
 
 ### Rules and replays
 
-- An alert rule PATCH merges inside `updateMerged`, against the locked row:
+- An alert rule PATCH merges inside `updateMerged`: it reads the row with its `xmin`
+  and writes only if `xmin` is unchanged, else rereads and merges again, so
   concurrent PATCHes merge onto the latest state instead of overwriting it.
 - A rule carries its target channels twice: `channelIds` for the
   evaluator and `channels` (named) for the alerts page, which pages its

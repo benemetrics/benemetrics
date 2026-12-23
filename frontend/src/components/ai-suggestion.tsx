@@ -2,10 +2,9 @@ import { isValidElement, useEffect, useState } from "react";
 import { Sparkles } from "lucide-react";
 import Markdown, { type Components } from "react-markdown";
 import { ApiError } from "@/lib/api";
-import { abortable, call, client } from "@/lib/client";
+import { call, client } from "@/lib/client";
 import { repoLink, repoPath } from "@/lib/repo-link";
 import { DiffBlock, diffFile } from "@/components/diff-block";
-import { useResource } from "@/hooks/use-resource";
 import { useLive } from "@/hooks/use-live";
 import { useAiModel, useAiTracking, useSuggestion } from "@/hooks/use-ai";
 import { Link } from "@/components/app-link";
@@ -71,8 +70,14 @@ function CallLink({ generationId }: { generationId: string }) {
   ) : null;
 }
 
-function SuggestionCard({ appId, issueId, canWrite, isAdmin, repo }: Props) {
-  const { data, error, loading, notFound, reload } = useSuggestion(appId, issueId);
+function SuggestionCard({
+  appId, issueId, canWrite, isAdmin,
+  repo,
+}: Props) {
+  const {
+    data, error, loading, notFound,
+    reload,
+  } = useSuggestion(appId, issueId);
   const [submitting, setSubmitting] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [postError, setPostError] = useState<string | null>(null);

@@ -1,10 +1,5 @@
 import type { AlertNotification } from "../protocol/alerting";
-import {
-  DELIVERY_TIMEOUT_MS,
-  optionalRecord,
-  optionalString,
-  requireString,
-} from "./helpers";
+import { DELIVERY_TIMEOUT_MS, optionalRecord, optionalString, requireString } from "./helpers";
 import { metricLabel } from "../domain/alerting/notifications";
 
 export async function sendPagerDuty(

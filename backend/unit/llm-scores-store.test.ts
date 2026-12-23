@@ -1,11 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { migration } from "clickhouse/migrations/0022_llm_scores";
 import type { MigrationDb } from "clickhouse/migrations/db";
-import {
-  llmScores,
-  llmScoresMv,
-  natsLlmScores,
-} from "clickhouse/schema/llm-scores";
+import { llmScores, llmScoresMv, natsLlmScores } from "clickhouse/schema/llm-scores";
 import { TOPICS } from "../topics";
 
 const db = (rows: unknown[]): MigrationDb => ({

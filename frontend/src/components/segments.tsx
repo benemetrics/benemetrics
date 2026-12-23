@@ -2,11 +2,7 @@ import { useState } from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { targetingAttributes, type Segment, type TargetingRule } from "@/lib/data";
-import {
-  parseTargetValues,
-  targetingOperators,
-  validateGroupCondition,
-} from "@/lib/flag-targeting";
+import { parseTargetValues, targetingOperators, validateGroupCondition } from "@/lib/flag-targeting";
 import { toBackendRules, toSegmentView, type BackendSegment } from "@/lib/flag-view";
 import { abortable, call, client } from "@/lib/client";
 import { Btn } from "./ui-kit";
@@ -55,12 +51,7 @@ const toRules = (rows: Row[]): TargetingRule[] =>
     values: parseTargetValues(r.values),
   }));
 
-export function Segments({
-  projectId,
-  segments,
-  onChange,
-  onSaved,
-}: {
+export function Segments({ projectId, segments, onChange, onSaved }: {
   projectId: string;
   segments: Segment[];
   onChange: () => void;
@@ -235,11 +226,7 @@ export function Segments({
   );
 }
 
-function UsedBy({
-  count,
-  projectId,
-  segmentId,
-}: {
+function UsedBy({ count, projectId, segmentId }: {
   count: number;
   projectId: string;
   segmentId: string;
@@ -281,14 +268,8 @@ function UsedBy({
 }
 
 function GroupEditor({
-  projectId,
-  draft,
-  setDraft,
-  showErrors,
-  usedBy,
-  saving,
-  onSave,
-  onCancel,
+  projectId, draft, setDraft, showErrors,
+  usedBy, saving, onSave, onCancel,
   onDelete,
 }: {
   projectId: string;

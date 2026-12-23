@@ -3,12 +3,9 @@ import type { AiConfig } from "shared/apps";
 import { RRegex } from "shared/regex";
 import type { LlmCallRow } from "clickhouse/schema/llm-calls";
 import type { ModelPrice } from "../models-dev";
-import type {
-  OtlpExportTraceServiceRequest,
-  OtlpKeyValue,
-  OtlpSpan,
-} from "../protocol/otlp";
-import { nanoToSeconds, unwrapValue } from "./otlp-convert";
+import type { SentryEvent } from "../protocol/sentry";
+import type { OtlpExportTraceServiceRequest, OtlpKeyValue, OtlpSpan } from "../protocol/otlp";
+import { nanoToSeconds, spanStatus, unwrapValue } from "./otlp-convert";
 
 export type LlmCall = Omit<LlmCallRow, "projectId" | "appId" | "receivedAt">;
 
@@ -54,7 +51,7 @@ export const withoutLlmContent = (
   const isKept = ({ key = "" }: OtlpKeyValue) =>
     !isContent(key) && (contentMode !== "off" || isKnown(key));
   return {
-    resourceSpans: (request.resourceSpans ?? []).map((resourceSpans) => ({
+    resourceSpans: request.resourceSpans.map((resourceSpans) => ({
       ...resourceSpans,
       scopeSpans: (resourceSpans.scopeSpans ?? []).map((scope) => ({
         ...scope,
@@ -120,7 +117,7 @@ export function mapLlmCalls(
       : [];
   try {
     const rows: LlmCall[] = [];
-    for (const resourceSpans of request.resourceSpans ?? []) {
+    for (const resourceSpans of request.resourceSpans) {
       const resource = attributesOf(resourceSpans.resource?.attributes);
       const spans = (resourceSpans.scopeSpans ?? []).flatMap(
         (scope) => scope.spans ?? [],
@@ -231,8 +228,7 @@ export function mapLlmCalls(
                 1e6
               : null,
           latencyMs: Math.round((ended - started) * 1000),
-          status:
-            ["unknown", "ok", "error"][span.status?.code ?? 0] ?? "unknown",
+          status: spanStatus(span.status),
           errorType: short(
             attributes["error.type"] ??
               (failed ? content(span.status?.message) : ""),
@@ -288,8 +284,8 @@ export function mapLlmCalls(
 
 export function failureEvents(
   request: OtlpExportTraceServiceRequest,
-): Record<string, unknown>[] {
-  return (request.resourceSpans ?? []).flatMap((resourceSpans) => {
+): SentryEvent[] {
+  return request.resourceSpans.flatMap((resourceSpans) => {
     const resource = attributesOf(resourceSpans.resource?.attributes);
     const release = text(resource["service.version"]);
     const environment = text(

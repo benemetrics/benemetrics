@@ -1,4 +1,8 @@
-import { boolean, check, date, index, integer, jsonb, pgTable, real, text, uuid } from "drizzle-orm/pg-core";
+import {
+  boolean, check, date, index,
+  integer, jsonb, pgTable, real,
+  text, uuid,
+} from "drizzle-orm/pg-core";
 import type { SuggestionRef } from "shared/ai";
 import { sql } from "drizzle-orm/sql";
 import { isoTimestamp } from "./timestamps";

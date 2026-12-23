@@ -8,12 +8,7 @@ import { audienceSentence, splitSentence, toBackendVariants } from "@/lib/flag-v
 const inputClass =
   "w-full min-w-0 rounded-md border bg-card px-2 py-2 text-sm outline-none focus:border-primary";
 
-export function FlagGroups({
-  flag,
-  groups,
-  onChange,
-  disabled,
-}: {
+export function FlagGroups({ flag, groups, onChange, disabled }: {
   flag: Pick<FlagView, "flagId" | "key" | "groups" | "variants" | "defaultValue">;
   groups: Segment[];
   onChange: (groupIds: string[]) => void;

@@ -10,11 +10,7 @@ const windows = { "24h": 86_400_000, "7d": 604_800_000, "30d": 2_592_000_000 } a
 const change = (value: number | null | undefined) =>
   value === null || value === undefined ? "" : `${value > 0 ? "+" : ""}${Math.round(value * 100)}%`;
 
-export function FlagLlmArms({
-  projectId,
-  flagKey,
-  baseline,
-}: {
+export function FlagLlmArms({ projectId, flagKey, baseline }: {
   projectId: string;
   flagKey: string;
   baseline: string;

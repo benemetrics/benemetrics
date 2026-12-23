@@ -6,12 +6,12 @@
  */
 
 import * as Sentry from "@sentry/bun";
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  startTestServer,
-  waitForEventListItem,
-  type TestServer,
-  makeEventWaiters,
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import {
+  startTestServer, waitForEventListItem, type TestServer, makeEventWaiters,
   initSentryForTest,
 } from "./test-helpers";
 let testServer: TestServer;

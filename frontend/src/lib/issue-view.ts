@@ -1,5 +1,8 @@
 import type { client, Data } from "@/lib/client";
-import type { EventItem, Frame, Issue, IssueStatus, Level } from "@/lib/data";
+import type {
+  EventItem, Frame, Issue, IssueStatus,
+  Level,
+} from "@/lib/data";
 
 export type BackendIssue = Data<ReturnType<typeof client.api.apps>["issues"]["get"]>["data"][number];
 

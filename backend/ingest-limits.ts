@@ -39,51 +39,28 @@ export function ingestLimits(): IngestLimits {
   };
 }
 
-async function readCapped(
-  stream: ReadableStream<Uint8Array> | null,
+export async function readBytesCapped(
+  stream: AsyncIterable<Uint8Array> | null,
   maxBytes: number,
-  what: string,
-  growsWhenLarge: boolean,
-): Promise<string> {
-  if (!stream) return "";
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  const chunks: string[] = [];
+  growsWhenLarge = false,
+): Promise<Buffer<ArrayBuffer>> {
+  const chunks: Uint8Array[] = [];
   let total = 0;
   let limit = maxBytes;
-  let large = false;
-  let tail = "";
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    const text = decoder.decode(value, { stream: true });
-    chunks.push(text);
-    if (growsWhenLarge && !large) {
-      // The item headers are peeked as the body is consumed: a declared
-      // attachment/replay item lifts the cap for the rest of the body. The
-      // header precedes its payload, so the cap lifts in time.
-      const haystack = tail + text;
-      if (
-        ['"replay_recording"', '"attachment"'].some((marker) =>
-          haystack.includes(marker),
-        )
-      ) {
-        large = true;
-        limit = ingestLimits().maxLargeEnvelopeBytes;
-      }
-      tail = haystack.slice(-64);
+  let tail = Buffer.alloc(0);
+  for await (const chunk of stream ?? []) {
+    if (growsWhenLarge) {
+      const haystack = Buffer.concat([tail, chunk]);
+      if (['"replay_recording"', '"attachment"'].some((marker) => haystack.includes(marker)))
+        limit = Math.max(maxBytes, ingestLimits().maxLargeEnvelopeBytes);
+      tail = haystack.subarray(-64);
     }
-    if (total > limit) {
-      await reader.cancel().catch(() => {});
-      throw status(413, {
-        error: `${what} exceeds the ${limit} byte limit`,
-      });
-    }
+    total += chunk.byteLength;
+    if (total > limit)
+      throw status(413, { error: `Request body exceeds the ${limit} byte limit` });
+    chunks.push(chunk);
   }
-  chunks.push(decoder.decode());
-  return chunks.join("");
+  return Buffer.concat(chunks);
 }
 
 interface ReadIngestBodyOptions {
@@ -92,44 +69,40 @@ interface ReadIngestBodyOptions {
 }
 
 /**
- * The body, read with a hard cap. The gzip path is capped on the
- * decompressed size — that is the size that costs us memory. A caller's
- * `maxBytes` applies to both paths; without one, envelopes get the default
- * envelope cap, or the larger decompressed cap when gzipped.
+ * The request body, read with a hard cap. The gzip path is capped on the
+ * decompressed size, which is what costs us memory. A caller's `maxBytes`
+ * applies to both paths; without one, envelopes get the default envelope
+ * cap, or the larger decompressed cap when gzipped.
  */
-export async function readIngestBody(
+export function readIngestBytes(
   request: Request,
-  options: ReadIngestBodyOptions = {},
-): Promise<string> {
+  { maxBytes, growsWhenLarge = false }: ReadIngestBodyOptions = {},
+) {
   const limits = ingestLimits();
   const gzip = request.headers.get("content-encoding") === "gzip";
-  return await readCapped(
+  return readBytesCapped(
     (gzip
       ? request.body?.pipeThrough(new DecompressionStream("gzip"))
       : request.body) ?? null,
-    options.maxBytes ??
-      (gzip ? limits.maxDecompressedBytes : limits.maxEnvelopeBytes),
-    "Request body",
-    !gzip && (options.growsWhenLarge ?? true),
+    maxBytes ?? (gzip ? limits.maxDecompressedBytes : limits.maxEnvelopeBytes),
+    growsWhenLarge && !gzip,
   );
 }
 
-export async function readBytesCapped(
-  stream: ReadableStream<Uint8Array> | null,
-  maxBytes: number,
-): Promise<Buffer<ArrayBuffer>> {
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for await (const chunk of stream ?? []) {
-    total += chunk.byteLength;
-    if (total > maxBytes) {
-      throw status(413, {
-        error: `Request body exceeds the ${maxBytes} byte limit`,
-      });
-    }
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
+export async function readIngestBody(
+  request: Request,
+  options?: ReadIngestBodyOptions,
+) {
+  return new TextDecoder().decode(await readIngestBytes(request, options));
+}
+
+export async function readIngestJson(
+  request: Request,
+  options?: ReadIngestBodyOptions,
+): Promise<unknown> {
+  return Promise.try(JSON.parse, await readIngestBody(request, options)).catch(
+    () => null,
+  );
 }
 
 export function assertItemCount(

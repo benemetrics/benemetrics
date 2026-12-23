@@ -2,7 +2,10 @@ import { afterEach, expect, it, spyOn } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
-const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
+const {
+  cleanup, fireEvent, render, screen,
+  waitFor,
+} = await import("@testing-library/react");
 const { RepositorySettings } = await import("@/components/repository-settings");
 
 afterEach(cleanup);

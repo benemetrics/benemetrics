@@ -4,21 +4,14 @@
  * parsing, channel redaction, the egress guard, the log regex gate and
  * ClickHouse parameter composition.
  */
-import { describe, it, expect, spyOn, mock } from "bun:test";
-import {
-  assertTargetingRules,
-  assertValue,
-  assertVariants,
-} from "../domain/flag-validation";
+import { describe, it, expect, mock } from "bun:test";
+import { assertTargetingRules, assertValue, assertVariants } from "../domain/flag-validation";
 import { expectHttpError } from "./assert-http";
 import { extractMetricSamples } from "../domain/metrics-samples";
 import { validRelease } from "../domain/envelope";
 import { convertOtlpToEnvelopes } from "../domain/otlp-convert";
 import type { ParsedItem } from "../domain/envelope";
-import {
-  assertSafeEgressUrl,
-  fetchEgress,
-} from "../domain/egress";
+import { assertSafeEgressUrl, fetchEgress } from "../domain/egress";
 import { checkLogRegex, parseInput } from "shared/log-pipeline";
 import { parsePrometheusText } from "../domain/prometheus";
 import { mergeParams, raw, where } from "clickhouse/params";
@@ -111,7 +104,7 @@ describe("validRelease", () => {
   it("keeps bounded, query-safe strings only", () => {
     expect(validRelease("1.2.3-beta+abc")).toBe("1.2.3-beta+abc");
     expect(validRelease("x".repeat(200))).toHaveLength(200);
-    for (const bad of ["", "x".repeat(201), 'a"b', "a\nb", "a\tb", 1, null]) {
+    for (const bad of ["", "x".repeat(201), 'a"b', "a\nb", "a\tb", null]) {
       expect(validRelease(bad)).toBeNull();
     }
   });
@@ -123,9 +116,9 @@ describe("extractMetricSamples", () => {
     payload: unknown,
   ): ParsedItem {
     return {
-      header: { content_type: "application/json", length: 0, ...header },
+      header: { content_type: "application/json", ...header },
       payload,
-    };
+    } as ParsedItem;
   }
 
   it("extracts event levels, tags, dimensions and measurements", () => {
@@ -145,7 +138,7 @@ describe("extractMetricSamples", () => {
         ),
         item({ type: "event" }, { level: "warning" }),
         item({ type: "event" }, { level: "INFO" }),
-        item({ type: "event" }, { level: 42 }),
+        item({ type: "event" }, { level: null }),
         item(
           { type: "transaction" },
           {
@@ -162,12 +155,12 @@ describe("extractMetricSamples", () => {
         ),
         item({ type: "transaction" }, { start_timestamp: "x", timestamp: 2 }),
         item({ type: "span" }, { foo: "bar" }),
-        item({ type: "event" }, "not-an-object"),
+        item({ type: "event" }, {}),
       ],
     });
 
     // Per item: every item counts as an event; fatal gets its own counter;
-    // a missing or non-string level is an error; a timed transaction adds
+    // a missing or null level is an error; a timed transaction adds
     // its computed duration (ms, overriding the payload's), failure_rate and
     // its numeric measurements.
     expect(
@@ -195,6 +188,35 @@ describe("extractMetricSamples", () => {
     expect(samples.find((sample) => sample.metric === "string")?.value).toBe(
       2.5,
     );
+  });
+
+  it("reads a transaction's measurements from its own, else the trace's, else the trace data's sentry.measurement keys", () => {
+    const names = (payload: unknown) =>
+      extractMetricSamples({
+        projectId: "p",
+        appId: "a",
+        eventId: "e",
+        receivedAt: "2026-01-01T00:00:00.000Z",
+        items: [item({ type: "transaction" }, payload)],
+      })
+        .filter(({ metric }) => metric !== "event_count")
+        .map(({ metric, value }) => [metric, value]);
+    const data = {
+      "sentry.measurement.lcp": 4,
+      "sentry.measurement.bad": "no",
+      other: 1,
+    };
+
+    expect(names({ contexts: { trace: { data } } })).toEqual([["lcp", 4]]);
+    expect(
+      names({ contexts: { trace: { data, measurements: { fcp: { value: 2 } } } } }),
+    ).toEqual([["fcp", 2]]);
+    expect(
+      names({
+        measurements: { cls: 0.5 },
+        contexts: { trace: { data, measurements: { fcp: { value: 2 } } } },
+      }),
+    ).toEqual([["cls", 0.5]]);
   });
 
   it("records a 0/1 failure_rate sample per timed transaction, drops SDK measurements named like a derived counter, and counts sessions per release, one sample per metric and release", () => {
@@ -278,8 +300,8 @@ describe("extractMetricSamples", () => {
             {
               attrs: { release: "1.0" },
               aggregates: [
-                { exited: 3, errored: "1", crashed: 2 },
-                { abnormal: 1, crashed: "bad" },
+                { exited: 3, errored: 1, crashed: 2 },
+                { abnormal: 1, crashed: 0 },
                 // Negative counts from a broken SDK are ignored.
                 { exited: -5, crashed: -1 },
               ],

@@ -24,8 +24,7 @@ split, and the results page measures the arms against each other.
 Only drafts can be deleted; a served flag is retired by archiving, so SDKs
 never get `FLAG_NOT_FOUND` for a flag that was live.
 
-A flag or segment is created in one statement, from the project row under a
-share lock: a project being deleted (inactive) gets none (404). A flag's
+A flag or segment is created in one statement, from the active project row: a project being deleted (inactive) gets none (404). A flag's
 segments are checked against the project in that statement, and one outside
 it stores nothing (400). A PATCH is one statement too. The client sends the flag's `type` (fixed at
 creation, so the page has it): the route checks the value and variants
@@ -40,7 +39,7 @@ flag's `updatedAt` in the same statement. It runs at repeatable read with the
 same retry, for the same reason.
 A status change is one statement, with "archived is final" in its `WHERE`.
 Promote reads the flag and its results first, since results come from
-ClickHouse, then rechecks the flag under a row lock. If the flag changed in
+ClickHouse, then merges inside `updateMerged`, which writes only if the flag is unchanged since it read it (`xmin`), else rereads. If the flag changed in
 between, it returns 409 and the user can reload the results.
 
 Deleting the project stops its flags serving at once

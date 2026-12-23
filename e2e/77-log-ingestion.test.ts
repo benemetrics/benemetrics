@@ -1,9 +1,9 @@
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  ADMIN_HEADERS,
-  startTestServer,
-  waitFor,
-  waitForEventListItem,
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import {
+  ADMIN_HEADERS, startTestServer, waitFor, waitForEventListItem,
   type TestServer,
 } from "./test-helpers";
 

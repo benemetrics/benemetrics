@@ -1,10 +1,6 @@
 import type { FlagExposureEvent } from "clickhouse/schema/flag-exposures";
 import type { OfrepEvaluationSuccess } from "shared/feature-flags";
-import {
-  featureFlagDAO,
-  type ServingFlag,
-  type ServingSegment,
-} from "db/dao/feature-flags";
+import { featureFlagDAO, type ServingFlag, type ServingSegment } from "db/dao/feature-flags";
 import { cached, forget, keys } from "../cache";
 import { metrics, nats, TOPICS } from "../nats";
 import { assertFound } from "./route-schemas";

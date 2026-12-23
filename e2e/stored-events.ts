@@ -1,7 +1,4 @@
-import {
-  eventPayloads,
-  type StoredEventRecord,
-} from "frontend/src/lib/event-view";
+import { eventPayloads, type StoredEventRecord } from "frontend/src/lib/event-view";
 
 export const parseStoredEvent = (record: StoredEventRecord) => ({
   ...record,

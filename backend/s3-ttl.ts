@@ -1,7 +1,4 @@
-import {
-  PutBucketLifecycleConfigurationCommand,
-  S3Client,
-} from "@aws-sdk/client-s3";
+import { PutBucketLifecycleConfigurationCommand, S3Client } from "@aws-sdk/client-s3";
 import { s3Credentials } from "./s3-credentials";
 
 // A second S3 client, purpose-built for bucket lifecycle (TTL) management.

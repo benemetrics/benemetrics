@@ -9,10 +9,7 @@ import { useCurrentUser } from "@/lib/oidc";
 import { appDsn, appOtlpUrl } from "@/lib/api";
 import { call, client } from "@/lib/client";
 import { appTabs, dsnLabel, visibleAppTabs } from "@/lib/app-tabs";
-import {
-  useAppDetail,
-  type AppOutlet,
-} from "@/hooks/use-apps";
+import { useAppDetail, type AppOutlet } from "@/hooks/use-apps";
 import { AppForm } from "@/components/create-forms";
 import { ConfirmAction } from "@/components/confirm-action";
 import { Btn, Crumbs, Pending, Pill } from "@/components/ui-kit";
@@ -49,10 +46,7 @@ export default function AppLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const {
-    data: detail,
-    notFound,
-    error,
-    reload,
+    data: detail, notFound, error, reload,
     mutate,
   } = useAppDetail(params.projectId, params.appId);
   const [action, setAction] = useState<"rotate" | "delete" | null>(null);

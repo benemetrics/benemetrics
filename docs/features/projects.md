@@ -242,9 +242,10 @@ writable)` as a CTE that `projectDAO.list` joins. A grant walks only the grant l
   goes on after the last page copied and never copies an app twice (nor
   one deleted since), and a worker whose claim lapsed copies nothing. Any
   number of copies of one source, at once or not, each get their own apps.
-  The copy's row is read only while active, under a share lock, as
-  `appDAO.create` does, so a delete of the copy (an update to inactive)
-  waits for the page, and its delete job then takes the page's apps too.
+  The copy's row is read only while active, as
+  `appDAO.create` does. A delete of the copy that races a page leaves apps
+  the delete job's retry takes: its final project delete fails while an active
+  app remains.
 - The counts are scalar subqueries in the one Postgres query of each route
   (`projectDAO.list` for a page of projects, `projectDAO.findById` for
   one, `appDAO.listByProject` for a page of apps). The subqueries name
@@ -289,14 +290,16 @@ writable)` as a CTE that `projectDAO.list` joins. A grant walks only the grant l
   (`alertRuleDAO.listThresholdApps`) require the project, and access goes through
   the project's links, which cascaded. The cached DSN and upload lookups
   keep answering for up to 300 s: the job forgets each app's keys only as
-  it deletes it. `appDAO.create` inserts from the project row under a
-  share lock: marking a project inactive waits for the insert to commit (and the
-  job, which waits for the delete, then takes the app), and an insert after
-  the delete finds no project and adds nothing (the route's 404).
+  it deletes it. `appDAO.create` inserts from the active project row,
+  with no lock: an insert after the delete finds no project and adds nothing
+  (the route's 404), and one that raced the delete leaves an active app under
+  the inactive project, which makes the job's final delete fail on its foreign
+  key until the retry deletes the app. The one gap is an insert whose statement
+  outlasts the whole delete job.
 - Flags, segments and alert channels are created the same way, each in one
-  statement that inserts from the active project row under a share lock.
+  statement that inserts from the active project row.
   A flag's create also checks its segments against the project in that
-  statement (a key-share lock on each, so a segment delete waits) and
+  statement (a segment deleted meanwhile fails the insert on its foreign key) and
   inserts its segment links and variants from the new row; a segment's
   inserts its rules. A segment outside the project stores nothing and is
   a 400. OFREP's config (`featureFlagDAO.servingConfig`) and the channel

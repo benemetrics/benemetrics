@@ -57,10 +57,6 @@ interface FlagResults {
 }
 
 export type {
-  FeatureFlagStatus,
-  FeatureFlagType,
-  FeatureFlagVariant,
-  TargetingRule,
-  OfrepEvaluationSuccess,
-  FlagResults,
+  FeatureFlagStatus, FeatureFlagType, FeatureFlagVariant, TargetingRule,
+  OfrepEvaluationSuccess, FlagResults,
 };

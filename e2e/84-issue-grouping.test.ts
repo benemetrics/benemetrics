@@ -8,13 +8,11 @@
  * explicit fingerprint overrides the default.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  makeApiRequest,
-  startTestServer,
-  waitFor,
-  type TestServer,
-} from "./test-helpers";
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import { makeApiRequest, startTestServer, waitFor, type TestServer } from "./test-helpers";
 
 const api = makeApiRequest(() => testServer.baseUrl);
 let testServer: TestServer;

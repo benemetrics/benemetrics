@@ -31,4 +31,6 @@ The stats differ from the events in two ways:
 
 It follows the events retention and is purged with its app or project. The
 issue page itself (histogram, timeline, tag breakdown) reads the events by app
-and fingerprint, which the sorting key serves.
+and fingerprint, which the sorting key serves. An issue's fingerprint and the
+issue an event belongs to never change, so those lookups are cached per app
+(`issues:<appId>`, 300 s) and the page's reads cost one database query.

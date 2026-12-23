@@ -5,14 +5,13 @@
  * through the admin API and in the panel's saved-value label.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  ADMIN_HEADERS,
-  ADMIN_JWT,
-  primeSession,
-  startTestServer,
-  waitFor,
-  type TestServer,
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import {
+  ADMIN_HEADERS, ADMIN_JWT, primeSession, startTestServer,
+  waitFor, type TestServer,
 } from "./test-helpers";
 import { clickText, setControlValue, waitForTextInUI } from "./ui-helpers";
 

@@ -1,4 +1,7 @@
-import { describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  describe, expect, it, spyOn,
+  mock,
+} from "bun:test";
 import { alertConnectionDAO, type AlertConnectionRow } from "db/dao/alerts/connections";
 import { call, signIn } from "./helpers";
 

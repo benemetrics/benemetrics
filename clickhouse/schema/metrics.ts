@@ -1,11 +1,6 @@
 import {
-  RECEIVED_AT_PARSE,
-  chDateTime64,
-  chFloat64,
-  chMaterializedView,
-  chNatsTable,
-  chString,
-  chTable,
+  RECEIVED_AT_PARSE, chDateTime64, chFloat64, chMaterializedView,
+  chNatsTable, chString, chTable,
 } from "./table";
 
 export const natsMetrics = chNatsTable(

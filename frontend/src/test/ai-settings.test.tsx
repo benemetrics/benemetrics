@@ -2,7 +2,10 @@ import { afterEach, expect, it, spyOn } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
-const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
+const {
+  cleanup, fireEvent, render, screen,
+  waitFor,
+} = await import("@testing-library/react");
 const source = { sendSource: true };
 const { AppAiSettings } = await import("@/components/ai-settings");
 const { AiConnection } = await import("@/components/ai-connection");
@@ -174,7 +177,7 @@ const mockConnection = (handler: (path: string, init?: RequestInit) => Response)
 
 it("shows the saved connection without its key, saves a changed model, and keeps the key unless one is typed", async () => {
   const writes: unknown[] = [];
-  const fetch = mockConnection((path, init) => {
+  const fetch = mockConnection((_, init) => {
     if (init?.method === "PUT") {
       const body = JSON.parse(String(init.body));
       writes.push(body);

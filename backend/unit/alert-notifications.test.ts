@@ -2,12 +2,7 @@
  * Pure alerting notification builders.
  */
 import { describe, it, expect } from "bun:test";
-import {
-  buildAlertNotification,
-  buildChannelTestNotification,
-  buildIssueAlertNotification,
-  metricLabel,
-} from "../domain/alerting/notifications";
+import { buildAlertNotification, buildChannelTestNotification, buildIssueAlertNotification, metricLabel } from "../domain/alerting/notifications";
 
 describe("alerting notifications", () => {
   it("builds threshold, issue and test notifications", () => {

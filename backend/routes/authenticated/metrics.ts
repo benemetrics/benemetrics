@@ -34,12 +34,10 @@ const METRIC_UNITS: Record<string, "millisecond" | "ratio" | "count"> = {
   llm_tokens: "count",
 };
 
-const MAX_STEP_SECONDS = 24 * 60 * 60;
 // A series read is not paginated: its bucket count (window / step, times the
 // `top` dimensions) is capped instead, which also bounds ClickHouse's memory.
 const MAX_SERIES_BUCKETS = 10_000;
-const MAX_BREAKDOWN_LIMIT = 100;
-const MAX_STATS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const upTo = (max: number) => arktype("string.integer.parse").to(`1 <= number.integer <= ${max}`);
 
 export function autoStepSeconds(windowMs: number): number {
   if (windowMs <= 6 * 60 * 60 * 1000) return 60;
@@ -82,15 +80,7 @@ export const metricsRoutes = new Elysia<"/metrics", AppScoped>({
       if (range instanceof ElysiaCustomStatusResponse) return range;
       const { from, to, windowMs } = range;
       const stepSeconds = query.stepSeconds ?? autoStepSeconds(windowMs);
-      if (stepSeconds < 1 || stepSeconds > MAX_STEP_SECONDS)
-        return status(400, {
-          error: `"stepSeconds" must be between 1 and ${MAX_STEP_SECONDS}`,
-        });
       const top = query.top ?? 1;
-      if (top < 1 || top > MAX_BREAKDOWN_LIMIT)
-        return status(400, {
-          error: `"top" must be between 1 and ${MAX_BREAKDOWN_LIMIT}`,
-        });
       if ((windowMs / 1000 / stepSeconds) * top > MAX_SERIES_BUCKETS)
         return status(400, {
           error: `The read spans more than ${MAX_SERIES_BUCKETS} buckets; raise "stepSeconds", narrow the range or lower "top"`,
@@ -113,8 +103,8 @@ export const metricsRoutes = new Elysia<"/metrics", AppScoped>({
     {
       query: arktype({
         ...readQuery,
-        stepSeconds: "string.integer.parse?",
-        top: "string.integer.parse?",
+        "stepSeconds?": upTo(24 * 60 * 60),
+        "top?": upTo(100),
       }),
     },
   )
@@ -123,7 +113,7 @@ export const metricsRoutes = new Elysia<"/metrics", AppScoped>({
     async ({ query, app }) => {
       const range = resolveRange(query);
       if (range instanceof ElysiaCustomStatusResponse) return range;
-      if (range.windowMs > MAX_STATS_WINDOW_MS)
+      if (range.windowMs > 7 * 24 * 60 * 60 * 1000)
         return status(400, { error: "The window must not exceed 7 days" });
       return {
         data:
@@ -159,10 +149,6 @@ export const metricsRoutes = new Elysia<"/metrics", AppScoped>({
       if (range instanceof ElysiaCustomStatusResponse) return range;
       const { from, to } = range;
       const limit = query.limit ?? 10;
-      if (limit < 1 || limit > MAX_BREAKDOWN_LIMIT)
-        return status(400, {
-          error: `"limit" must be between 1 and ${MAX_BREAKDOWN_LIMIT}`,
-        });
       const data = await metricsDAO.breakdown({
         metric: query.metric,
         projectId: app.projectId,
@@ -177,7 +163,7 @@ export const metricsRoutes = new Elysia<"/metrics", AppScoped>({
     {
       query: arktype({
         ...readQuery,
-        limit: "string.integer.parse?",
+        "limit?": upTo(100),
       }),
     },
   );

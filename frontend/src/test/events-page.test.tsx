@@ -3,7 +3,10 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
 const { cleanup, fireEvent, render, screen } = await import("@testing-library/react");
-const { createMemoryRouter, Outlet, RouterProvider, useSearchParams, useParams } = await import(
+const {
+  createMemoryRouter, Outlet, RouterProvider, useSearchParams,
+  useParams,
+} = await import(
   "react-router-dom"
 );
 const { default: EventsPage } = await import("@/routes/projects.$projectId.apps.$appId.events");

@@ -1,12 +1,7 @@
 import { describe, expect, it, mock } from "bun:test";
 import type { AiConfig } from "shared/apps";
 import type { OtlpKeyValue, OtlpSpan } from "../protocol/otlp";
-import {
-  failureEvents,
-  llmMetricSamples,
-  mapLlmCalls,
-  withoutLlmContent,
-} from "../domain/llm-spans";
+import { failureEvents, llmMetricSamples, mapLlmCalls, withoutLlmContent } from "../domain/llm-spans";
 
 const priceOf = (provider: string, model: string) =>
   provider === "openai" && model.startsWith("gpt-4o")

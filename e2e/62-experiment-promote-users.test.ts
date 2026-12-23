@@ -6,13 +6,11 @@
  * variant and checks that every user is then served the winner.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  startTestServer,
-  type TestServer,
-  makeApiRequest,
-  waitFor,
-} from "./test-helpers";
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import { startTestServer, type TestServer, makeApiRequest, waitFor } from "./test-helpers";
 const api = makeApiRequest(() => testServer.baseUrl);
 let testServer: TestServer;
 

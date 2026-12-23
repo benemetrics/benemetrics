@@ -1,12 +1,6 @@
 import {
-  RECEIVED_AT_PARSE,
-  chDateTime64,
-  chMap,
-  chMaterializedView,
-  chNatsTable,
-  chString,
-  chTable,
-  column,
+  RECEIVED_AT_PARSE, chDateTime64, chMap, chMaterializedView,
+  chNatsTable, chString, chTable, column,
   type TableRow,
 } from "./table";
 

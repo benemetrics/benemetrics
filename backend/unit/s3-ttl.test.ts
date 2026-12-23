@@ -1,10 +1,10 @@
 // The bucket lifecycle setBucketTtl writes: the source map upload chunks
 // expire after a day, the replays with the events TTL.
-import { describe, it, expect, spyOn, mock } from "bun:test";
 import {
-  PutBucketLifecycleConfigurationCommand,
-  S3Client,
-} from "@aws-sdk/client-s3";
+  describe, it, expect, spyOn,
+  mock,
+} from "bun:test";
+import { PutBucketLifecycleConfigurationCommand, S3Client } from "@aws-sdk/client-s3";
 import { setBucketTtl, setBucketTtlWhenReady } from "../s3-ttl";
 
 const bucket = process.env.S3_BUCKET ?? "benemetrics";

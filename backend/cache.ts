@@ -12,6 +12,7 @@ export const keys = {
     byQueryKey: (tokenHash: string) => `apps:query:${tokenHash}`,
   },
   flags: (projectId: string) => `flags:${projectId}`,
+  issues: (appId: string) => `issues:${appId}`,
   releases: (projectId: string, appId: string) => `releases:${projectId}:${appId}`,
   scopes: "scopes",
   alerts: { sweeperLock: "alerts:sweeper:lock" },

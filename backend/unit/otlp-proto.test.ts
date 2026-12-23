@@ -1,16 +1,10 @@
 import { describe, expect, it, mock } from "bun:test";
+import { decodeOtlpTraces } from "../domain/otlp-ingest";
 import { decodeTraceRequest } from "../protocol/otlp-proto";
 import {
-  arrayValue,
-  boolValue,
-  doubleValue,
-  fixed64,
-  intValue,
-  keyValue,
-  kvlistValue,
-  len,
-  num,
-  stringValue,
+  arrayValue, boolValue, doubleValue, fixed64,
+  intValue, keyValue, kvlistValue, len,
+  num, stringValue,
 } from "./otlp-wire";
 
 const traceId = Buffer.from("0af7651916cd43dd8448eb211c80319c", "hex");
@@ -56,6 +50,25 @@ describe("decodeTraceRequest", () => {
     );
     expect(decodeTraceRequest(emptySpans, 4).resourceSpans![0]!.scopeSpans![0]!.spans).toHaveLength(4);
     expect(() => decodeTraceRequest(emptySpans, 3)).toThrow(RangeError);
+  });
+
+  it("answers 413 past the span limit and 400 for a payload it cannot decode", () => {
+    const failure = (bytes: Uint8Array) => {
+      try {
+        decodeOtlpTraces(bytes);
+      } catch (error) {
+        return error;
+      }
+    };
+    const emptySpans = len(1, len(2, len(2, Buffer.alloc(0))));
+    process.env.INGEST_MAX_OTLP_SPANS = "0";
+    try {
+      expect(failure(emptySpans)).toMatchObject({ code: 413 });
+    } finally {
+      delete process.env.INGEST_MAX_OTLP_SPANS;
+    }
+    expect(failure(emptySpans)).toBeUndefined();
+    expect(failure(request.subarray(0, 30))).toMatchObject({ code: 400 });
   });
 
   it("decodes a trace request into the OTLP/JSON shape", () => {

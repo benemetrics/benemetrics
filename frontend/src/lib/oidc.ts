@@ -2,13 +2,8 @@ import * as client from "openid-client";
 import { useSyncExternalStore } from "react";
 import authEnv from "./auth-env";
 import {
-  clearSession,
-  getRefreshToken,
-  getToken,
-  readIdTokenClaims,
-  readTokenExpiry,
-  setSessionTokens,
-  setUnauthorizedHandler,
+  clearSession, getRefreshToken, getToken, readIdTokenClaims,
+  readTokenExpiry, setSessionTokens, setUnauthorizedHandler,
 } from "./api";
 
 // OIDC authorization-code + PKCE from the browser. The backend verifies the

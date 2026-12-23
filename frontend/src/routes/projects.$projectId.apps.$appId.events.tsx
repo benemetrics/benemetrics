@@ -48,14 +48,8 @@ export default function EventsPage() {
   };
 
   const {
-    events,
-    notFound: eventsNotFound,
-    loading,
-    loadingMore,
-    error,
-    hasMore,
-    loadMore,
-    prepend,
+    events, notFound: eventsNotFound, loading, loadingMore,
+    error, hasMore, loadMore, prepend,
   } = useAppEvents(params.appId, filter, !invalid);
   // A live event is newer than any closed range: it is added only when the
   // range is open-ended and the level matches.

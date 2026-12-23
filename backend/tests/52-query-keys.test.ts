@@ -1,11 +1,6 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import { forget, keys } from "../cache";
-import {
-  ADMIN_HEADERS,
-  handleFetch,
-  startTestApp,
-  TEST_ORIGIN,
-} from "./test-helpers";
+import { ADMIN_HEADERS, handleFetch, startTestApp, TEST_ORIGIN } from "./test-helpers";
 
 let a1: { projectId: string; appId: string };
 let a2: { projectId: string; appId: string };

@@ -13,10 +13,8 @@ import type { Authenticated } from ".";
 import { featureFlagRoutes, segmentRoutes } from "./feature-flags";
 import { projectTrackerLinkRoutes } from "./project-tracker-link";
 import {
-  displayName,
-  assertFound,
-  idCursorQuery,
-  projectDescription,
+  displayName, assertFound, idCursorQuery, projectDescription,
+  stringArray,
 } from "../../domain/route-schemas";
 import { appPlatform } from "shared/apps";
 
@@ -123,25 +121,17 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
       const channel = await assertFound(
         alertChannelDAO.findForDelivery(id, channelId),
       );
-      const base = {
-        channelId: channel.id,
-        channelName: channel.name,
-        type: channel.type,
-      };
       try {
         await notifiers[channel.type](
           buildChannelTestNotification(channel.name),
           channel.config,
         );
-        return { result: { ...base, ok: true } };
       } catch {
         // The detail stays in the server log: echoing upstream status
         // text or connection errors would turn the test endpoint into a
         // port/status oracle for the internal network.
         console.error(`[alerting] test delivery failed for ${channel.type} channel ${channel.id}`);
-        return {
-          result: { ...base, ok: false, error: "delivery failed" },
-        };
+        return status(502, { error: "delivery failed" });
       }
     },
     { params: channelParams },
@@ -171,9 +161,7 @@ const projectScope = new Elysia<"/:projectId", Authenticated>({
       ).filter((card) => card !== null),
     {
       query: arktype({
-        appIds: arktype("string.uuid | string.uuid[]")
-          .pipe((ids) => (Array.isArray(ids) ? ids : [ids]))
-          .to("string[] <= 200"),
+        appIds: stringArray.to("string.uuid[] <= 200"),
       }),
     },
   )

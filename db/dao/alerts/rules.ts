@@ -1,9 +1,6 @@
 import { db, type DbConn } from "db";
 import {
-  alertChannels,
-  alertRules,
-  alertRuleChannels,
-  type AlertRuleInsert,
+  alertChannels, alertRules, alertRuleChannels, type AlertRuleInsert,
   alertRulePublicFields,
 } from "db/schema/alerts";
 import { activeApps, apps } from "db/schema/apps";
@@ -11,17 +8,9 @@ import { activeProjects } from "db/schema/project";
 import type { AlertChannelType, AlertTrigger } from "backend/protocol/alerting";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 import {
-  and,
-  desc,
-  eq,
-  exists,
-  gt,
-  inArray,
-  isNull,
-  lt,
-  lte,
-  or,
-  sql,
+  and, desc, eq, exists,
+  getColumns, gt, inArray, isNull,
+  lt, lte, or, sql,
   type SQL,
 } from "drizzle-orm";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
@@ -176,22 +165,27 @@ export const alertRuleDAO = {
     ) => Partial<AlertRuleInsert>,
     channelIds?: string[],
   ) => {
-    return (await db.transaction(async (tx) => {
-      const [current] = await tx
-        .select()
-        .from(alertRules)
-        .where(and(eq(alertRules.appId, appId), eq(alertRules.id, id)))
-        .for("update");
-      if (!current) return false;
-      await tx
-        .update(alertRules)
-        .set(build(current))
-        .where(eq(alertRules.id, id));
-      if (channelIds !== undefined) await setChannels(id, channelIds, tx);
-      return true;
-    }))
-      ? alertRuleDAO.findById(id)
-      : undefined;
+    for (let attempt = 1; ; attempt += 1) {
+      const outcome = await db.transaction(async (tx) => {
+        const [read] = await tx
+          .select({ ...getColumns(alertRules), version: sql<string>`xmin::text` })
+          .from(alertRules)
+          .where(and(eq(alertRules.appId, appId), eq(alertRules.id, id)));
+        if (!read) return "gone";
+        const { version, ...current } = read;
+        const [saved] = await tx
+          .update(alertRules)
+          .set(build(current))
+          .where(and(eq(alertRules.id, id), sql`xmin::text = ${version}`))
+          .returning({ id: alertRules.id });
+        if (!saved) return "changed";
+        if (channelIds !== undefined) await setChannels(id, channelIds, tx);
+        return "saved";
+      });
+      if (outcome === "changed" && attempt < 10) continue;
+      if (outcome === "changed") throw new Error("The alert rule keeps changing");
+      return outcome === "saved" ? alertRuleDAO.findById(id) : undefined;
+    }
   },
 
   delete: (appId: string, id: string) =>

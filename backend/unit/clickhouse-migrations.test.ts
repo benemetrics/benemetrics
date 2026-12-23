@@ -7,22 +7,11 @@ import { describe, it, expect, mock } from "bun:test";
 import { readdirSync } from "node:fs";
 import { CLICKHOUSE_MIGRATIONS } from "clickhouse/migrations";
 import {
-  RECEIVED_AT_PARSE,
-  chDateTime64,
-  chFloat64,
-  chMaterializedView,
-  chNatsTable,
-  chString,
-  chTable,
-  quoteIdentifier,
-  sqlString,
-  ttlExpression,
+  RECEIVED_AT_PARSE, chDateTime64, chFloat64, chMaterializedView,
+  chNatsTable, chString, chTable, quoteIdentifier,
+  sqlString, ttlExpression,
 } from "clickhouse/schema/table";
-import {
-  ClickHouseUnavailableError,
-  describeError,
-  isTransientChError,
-} from "clickhouse/errors";
+import { ClickHouseUnavailableError, describeError, isTransientChError } from "clickhouse/errors";
 import { readEventsInterval } from "clickhouse/migrations/ttl";
 import { migration as legacyMigration } from "clickhouse/migrations/0001_legacy_events_shape";
 import { migration as engineMigration } from "clickhouse/migrations/0002_engine_tables";

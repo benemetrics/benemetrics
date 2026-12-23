@@ -1,15 +1,7 @@
 import {
-  check,
-  boolean,
-  foreignKey,
-  index,
-  jsonb,
-  pgTable,
-  pgView,
-  QueryBuilder,
-  text,
-  unique,
-  uuid,
+  check, boolean, foreignKey, index,
+  jsonb, pgTable, pgView, QueryBuilder,
+  text, unique, uuid,
 } from "drizzle-orm/pg-core";
 import { sql, type SQL } from "drizzle-orm/sql";
 import { eq } from "drizzle-orm";

@@ -1,10 +1,6 @@
 import {
-  mappingFor,
-  newPipeline,
-  targets,
-  type FieldType,
-  type Mapping,
-  type Pipeline,
+  mappingFor, newPipeline, targets, type FieldType,
+  type Mapping, type Pipeline,
 } from "shared/log-pipeline";
 import type { LogConfig } from "shared/apps";
 

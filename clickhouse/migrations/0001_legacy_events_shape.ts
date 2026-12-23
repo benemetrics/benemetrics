@@ -1,12 +1,7 @@
 import { clickhouseConfig } from "../config";
 import { events, eventsMv } from "../schema/events";
 import { metrics } from "../schema/metrics";
-import {
-  DEFAULT_EVENTS_TTL,
-  quoteIdentifier,
-  ttlExpression,
-  type TtlUnit,
-} from "../schema/table";
+import { DEFAULT_EVENTS_TTL, quoteIdentifier, ttlExpression, type TtlUnit } from "../schema/table";
 import type { MigrationDb } from "./db";
 import { readEventsInterval } from "./ttl";
 import type { ClickHouseMigration } from "./types";

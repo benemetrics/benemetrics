@@ -1,9 +1,6 @@
 import type {
-  OtlpAnyValue,
-  OtlpExportTraceServiceRequest,
-  OtlpKeyValue,
-  OtlpSpan,
-  OtlpSpanEvent,
+  OtlpAnyValue, OtlpExportTraceServiceRequest, OtlpKeyValue, OtlpResourceSpans,
+  OtlpScopeSpans, OtlpSpan, OtlpSpanEvent,
 } from "./otlp";
 
 type Value = bigint | Uint8Array;
@@ -128,11 +125,7 @@ function span(buf: Uint8Array): OtlpSpan {
 }
 
 function scopeSpans(buf: Uint8Array, budget: { left: number }) {
-  const out: NonNullable<
-    NonNullable<
-      OtlpExportTraceServiceRequest["resourceSpans"]
-    >[number]["scopeSpans"]
-  >[number] = { spans: [] };
+  const out: OtlpScopeSpans = { spans: [] };
   for (const [field, value] of fields(buf)) {
     if (field === 1) {
       out.scope = {};
@@ -153,12 +146,10 @@ export function decodeTraceRequest(
   maxSpans = Infinity,
 ): OtlpExportTraceServiceRequest {
   const budget = { left: maxSpans };
-  const resourceSpans: NonNullable<
-    OtlpExportTraceServiceRequest["resourceSpans"]
-  > = [];
+  const resourceSpans: OtlpResourceSpans[] = [];
   for (const [field, value] of fields(buf)) {
     if (field !== 1) continue;
-    const entry: (typeof resourceSpans)[number] = { scopeSpans: [] };
+    const entry: OtlpResourceSpans = { scopeSpans: [] };
     for (const [n, item] of fields(bin(value))) {
       if (n === 1) entry.resource = { attributes: attributes(bin(item)) };
       else if (n === 2) entry.scopeSpans!.push(scopeSpans(bin(item), budget));

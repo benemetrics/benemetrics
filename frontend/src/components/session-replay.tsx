@@ -27,12 +27,8 @@ export function ReplayCard({ detail, onWatch }: { detail: string; onWatch: () =>
 }
 
 export function ReplaySheet({
-  open,
-  onClose,
-  title,
-  meta,
-  appId,
-  replayId,
+  open, onClose, title, meta,
+  appId, replayId,
 }: {
   open: boolean;
   onClose: () => void;

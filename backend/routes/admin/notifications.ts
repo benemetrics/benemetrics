@@ -1,6 +1,9 @@
 import { Elysia } from "elysia";
 import { type as arktype } from "arktype";
-import { manager, MAX_DELIVERIES, natsStream, STREAMS, TOPICS } from "../../nats";
+import {
+  manager, MAX_DELIVERIES, natsStream, STREAMS,
+  TOPICS,
+} from "../../nats";
 import { advisories } from "../../domain/dead-letters";
 import { assertFound } from "../../domain/route-schemas";
 import type { NotificationDelivery } from "../../protocol/notifications";

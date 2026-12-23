@@ -5,12 +5,11 @@
  * of leaking an internal error. (Credential checks: 08 and 19.)
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  ADMIN_HEADERS,
-  startTestServer,
-  type TestServer,
-} from "./test-helpers";
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import { ADMIN_HEADERS, startTestServer, type TestServer } from "./test-helpers";
 let testServer: TestServer;
 
 describe("Admin edges", () => {

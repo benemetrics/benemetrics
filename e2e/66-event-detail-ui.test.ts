@@ -6,12 +6,12 @@
  * title on its own page; an unknown event id renders the 404 page.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  ADMIN_JWT,
-  primeSession,
-  startTestServer,
-  waitForEventListItem,
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import {
+  ADMIN_JWT, primeSession, startTestServer, waitForEventListItem,
   type TestServer,
 } from "./test-helpers";
 import { waitForTextInUI } from "./ui-helpers";

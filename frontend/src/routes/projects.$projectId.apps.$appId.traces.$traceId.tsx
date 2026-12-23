@@ -11,12 +11,8 @@ import type { AppOutlet } from "@/hooks/use-apps";
 import { useLlmScores, useLlmTrace, type LlmScore, type LlmTraceCall } from "@/hooks/use-llm";
 
 function Step({
-  appId,
-  call,
-  scores,
-  depth,
-  contentOff,
-  canWrite,
+  appId, call, scores, depth,
+  contentOff, canWrite,
 }: {
   appId: string;
   call: LlmTraceCall;

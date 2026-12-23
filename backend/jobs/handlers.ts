@@ -17,7 +17,7 @@ import { loadSources, symbolicateFrames } from "../source-maps";
 import { observability } from "../observability";
 import { appRoots } from "../auth";
 import { forget } from "../cache";
-import { purgeReplays } from "../domain/ingest";
+import { purgeReplays } from "../domain/replays";
 import { deleteObjects } from "../object-store";
 import type { JobHandlers } from ".";
 

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { BellRing, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { connectionComplete } from "shared/alert-connections";
-import { Btn, Pill } from "@/components/ui-kit";
+import { Btn, formInputCls, Pill } from "@/components/ui-kit";
 import { ConfirmAction } from "@/components/confirm-action";
 import { call, client, type Data } from "@/lib/client";
 import { channelTypes, connectionFields } from "@/lib/channels";
@@ -12,14 +12,7 @@ import { cn } from "@/lib/utils";
 
 type AlertConnection = Data<typeof client.api.settings["alert-connections"]["get"]>[number];
 
-const inputClass =
-  "w-full rounded-md border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20";
-
-function ConnectionForm({
-  connection,
-  onDone,
-  onCancel,
-}: {
+function ConnectionForm({ connection, onDone, onCancel }: {
   connection?: AlertConnection;
   onDone: () => void;
   onCancel: () => void;
@@ -84,7 +77,7 @@ function ConnectionForm({
       )}
       <label className="block space-y-1 text-xs text-muted-foreground">
         Connection name
-        <input value={name} maxLength={200} onChange={(e) => setName(e.target.value)} className={inputClass} />
+        <input value={name} maxLength={200} onChange={(e) => setName(e.target.value)} className={formInputCls} />
       </label>
       {fields.map((field) => (
         <label key={field.key} className="block space-y-1 text-xs text-muted-foreground">
@@ -95,7 +88,7 @@ function ConnectionForm({
             value={values[field.key] ?? ""}
             onChange={(e) => setValues({ ...values, [field.key]: e.target.value })}
             placeholder={connection?.secretsConfigured.includes(field.key) ? "Saved — type to replace, blank keeps it" : field.placeholder}
-            className={cn(inputClass, "font-mono text-xs")}
+            className={cn(formInputCls, "font-mono text-xs")}
           />
         </label>
       ))}

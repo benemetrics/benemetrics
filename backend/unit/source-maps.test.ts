@@ -4,12 +4,12 @@
  * filters as the SQL does (debug IDs, or the release's maps with a given
  * basename), so the basenames symbolication asks for are checked too.
  */
-import { beforeEach, describe, it, expect, spyOn, mock } from "bun:test";
 import {
-  sourceMapForStorage,
-  loadSources,
-  sourcesFromMap,
-  storeSourceMaps,
+  beforeEach, describe, it, expect,
+  spyOn, mock,
+} from "bun:test";
+import {
+  sourceMapForStorage, loadSources, sourcesFromMap, storeSourceMaps,
   symbolicateFrames,
 } from "../source-maps";
 import { sourceMapDAO } from "db/dao/source-maps";

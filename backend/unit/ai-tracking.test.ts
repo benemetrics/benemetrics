@@ -1,4 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  afterEach, beforeEach, describe, expect,
+  it, spyOn, mock,
+} from "bun:test";
 import { AiError, complete } from "../ai";
 import { catalog } from "../models-dev";
 

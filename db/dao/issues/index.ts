@@ -1,10 +1,10 @@
 import { db, type DbConn } from "db";
-import { and, count, eq, gte, inArray, isNotNull, lt, notInArray, sql } from "drizzle-orm";
 import {
-  issuePublicFields,
-  issueRegressions,
-  issues,
-} from "db/schema/issues";
+  and, count, eq, gte,
+  inArray, isNotNull, lt, notInArray,
+  sql,
+} from "drizzle-orm";
+import { issuePublicFields, issueRegressions, issues } from "db/schema/issues";
 import { activeApps } from "db/schema/apps";
 import type { IssueStatus } from "shared/issues";
 import { MAX_LIMIT } from "../cursor";
@@ -27,7 +27,7 @@ export const issueDAO = {
           fingerprint: sql<string>`${data.fingerprint}`.as("fingerprint"),
           lastSeen: sql<string>`${data.receivedAt}::timestamptz`.as("last_seen"),
           createdAt: sql<string>`${data.receivedAt}::timestamptz`.as("created_at"),
-        }).from(activeApps).where(eq(activeApps.id, data.appId)).for("share"))
+        }).from(activeApps).where(eq(activeApps.id, data.appId)))
         .onConflictDoUpdate({
           target: [issues.appId, issues.fingerprint],
           set: {

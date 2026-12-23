@@ -4,13 +4,10 @@ import { chQuery } from "clickhouse/client";
 import { raw } from "clickhouse/params";
 import { events, issueEvents } from "clickhouse/schema/events";
 import { metrics } from "clickhouse/schema/metrics";
-import { replayObjectPrefix } from "../domain/ingest";
+import { replayObjectPrefix } from "../domain/replays";
 import { objectStore } from "../object-store";
 import {
-  ADMIN_HEADERS,
-  handleFetch,
-  startTestApp,
-  TEST_ORIGIN,
+  ADMIN_HEADERS, handleFetch, startTestApp, TEST_ORIGIN,
   waitFor,
 } from "./test-helpers";
 

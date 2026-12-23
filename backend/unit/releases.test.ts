@@ -3,7 +3,10 @@
  * release's issues classified from their state in Postgres.
  */
 import type { IssueStatus } from "shared/issues";
-import { describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  describe, expect, it, spyOn,
+  mock,
+} from "bun:test";
 import { issueDAO } from "db/dao/issues";
 import { scopeDAO } from "db/dao/permissions/scope";
 import { releaseEventsDAO } from "clickhouse";
@@ -95,5 +98,25 @@ describe("release route", () => {
     signIn();
     spyOn(scopeDAO, "app").mockResolvedValue(undefined);
     expect((await call("GET", `/api/apps/${appId}/releases`)).status).toBe(404);
+  });
+
+  it("passes a valid cursor to the list and rejects a malformed one (400)", async () => {
+    signIn();
+    spyOn(scopeDAO, "app").mockResolvedValue({ projectId, writable: false });
+    const list = spyOn(releaseEventsDAO, "list").mockResolvedValue([]);
+    spyOn(issueDAO, "findReleaseStates").mockResolvedValue([]);
+    const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const after = { firstSeen: "2026-12-01T00:00:00.000Z", version: "2.0" };
+    expect((await call("GET", `/api/apps/${appId}/releases?cursor=${encode(after)}`)).status).toBe(200);
+    expect(list).toHaveBeenLastCalledWith(projectId, appId, { limit: 20, after });
+    for (const cursor of [
+      "not-json",
+      encode({ firstSeen: "2026-12-01", version: "2.0" }),
+      encode({ firstSeen: after.firstSeen, version: "" }),
+      encode({ firstSeen: after.firstSeen, version: "x".repeat(201) }),
+      encode({ version: "2.0" }),
+      encode(null),
+    ])
+      expect((await call("GET", `/api/apps/${appId}/releases?cursor=${cursor}`)).status).toBe(400);
   });
 });

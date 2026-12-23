@@ -13,12 +13,12 @@
  * same server root.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  app,
-  ADMIN_JWT,
-  primeSession,
-  makeApiRequest,
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import {
+  app, ADMIN_JWT, primeSession, makeApiRequest,
   uploadWithSentryCli,
 } from "./test-helpers";
 const adminRequest = makeApiRequest(() => baseUrl);

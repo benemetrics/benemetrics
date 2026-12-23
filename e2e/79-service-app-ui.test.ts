@@ -1,19 +1,12 @@
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  ADMIN_HEADERS,
-  ADMIN_JWT,
-  primeSession,
-  startTestServer,
-  waitFor,
-  waitForEventListItem,
-  type TestServer,
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import {
+  ADMIN_HEADERS, ADMIN_JWT, primeSession, startTestServer,
+  waitFor, waitForEventListItem, type TestServer,
 } from "./test-helpers";
-import {
-  bodyText,
-  clickText,
-  fillPlaceholder,
-  waitForTextInUI,
-} from "./ui-helpers";
+import { bodyText, clickText, fillPlaceholder, waitForTextInUI } from "./ui-helpers";
 
 let testServer: TestServer;
 let view: Bun.WebView;

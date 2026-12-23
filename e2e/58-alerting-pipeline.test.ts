@@ -7,12 +7,12 @@
  * notification consumer to POST to a local webhook receiver.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  startTestServer,
-  waitFor,
-  type TestServer,
-  makeApiRequest,
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import {
+  startTestServer, waitFor, type TestServer, makeApiRequest,
   connectNats,
 } from "./test-helpers";
 import { jetstreamManager } from "@nats-io/jetstream";

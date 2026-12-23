@@ -1,9 +1,8 @@
-import { describe, expect, it, spyOn, mock } from "bun:test";
 import {
-  featureFlagDAO,
-  FlagInputError,
-  type FeatureFlagRow,
-} from "db/dao/feature-flags";
+  describe, expect, it, spyOn,
+  mock,
+} from "bun:test";
+import { featureFlagDAO, FlagInputError, type FeatureFlagRow } from "db/dao/feature-flags";
 import { segmentDAO } from "db/dao/feature-flags/segments";
 import { scopeDAO } from "db/dao/permissions/scope";
 import { nats, TOPICS } from "../nats";

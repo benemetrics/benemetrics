@@ -1,9 +1,6 @@
 import { useCallback } from "react";
-import { abortable, call, client, type Data } from "@/lib/client";
+import { abortable, call, client } from "@/lib/client";
 import { useResource } from "./use-resource";
-
-/** A background job on its third claim or later: it keeps retrying. */
-type FailingJob = Data<typeof client.api.jobs.get>[number];
 
 const PAGE_SIZE = 50;
 

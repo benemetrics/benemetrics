@@ -1,12 +1,6 @@
 import {
-  pgTable,
-  text,
-  integer,
-  real,
-  index,
-  uniqueIndex,
-  uuid,
-  primaryKey,
+  pgTable, text, integer, real,
+  index, uniqueIndex, uuid, primaryKey,
   jsonb,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm/sql";
@@ -97,5 +91,3 @@ export const flagSegments = pgTable(
     index().on(table.segmentId),
   ],
 );
-
-export type Segment = typeof segments.$inferSelect;

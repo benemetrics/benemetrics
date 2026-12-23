@@ -1,11 +1,9 @@
-import type {
-  FeatureFlagStatus,
-  FeatureFlagVariant,
-  FlagResults,
-  TargetingRule as BackendTargetingRule,
-} from "shared/feature-flags";
+import type { FeatureFlagVariant, FlagResults, TargetingRule as BackendTargetingRule } from "shared/feature-flags";
 import type { client, Data } from "@/lib/client";
-import type { Flag, FlagType, FlagValue, Segment, TargetingRule, Variant } from "@/lib/data";
+import type {
+  Flag, FlagType, FlagValue, Segment,
+  TargetingRule, Variant,
+} from "@/lib/data";
 
 type BackendOperator = BackendTargetingRule["operator"];
 

@@ -6,12 +6,12 @@
  */
 
 import * as Sentry from "@sentry/bun";
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  initSentryForTest,
-  makeApiRequest,
-  startTestServer,
-  waitFor,
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import {
+  initSentryForTest, makeApiRequest, startTestServer, waitFor,
   type TestServer,
 } from "./test-helpers";
 const api = makeApiRequest(() => testServer.baseUrl);

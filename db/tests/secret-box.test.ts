@@ -1,4 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import {
+  afterEach, beforeEach, describe, expect,
+  it,
+} from "bun:test";
 import { openSecret, sealSecret } from "../secret-box";
 
 const key = Buffer.alloc(32, 7).toString("base64");

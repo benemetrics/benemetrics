@@ -9,16 +9,9 @@ import { timeAgoReal } from "@/lib/time";
 
 function Deliveries() {
   const {
-    items,
-    loading,
-    error,
-    forbidden,
-    hasMore,
-    loadMore,
-    loadingMore,
-    reload,
-    resend,
-    dismiss,
+    items, loading, error, forbidden,
+    hasMore, loadMore, loadingMore, reload,
+    resend, dismiss,
   } = useDeadLetters();
 
   const act = async (seq: number, retry: boolean) => {

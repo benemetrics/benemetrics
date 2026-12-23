@@ -8,7 +8,10 @@ const UNITS: TtlUnit[] = ["day", "week", "month", "year"];
 const MAX_AMOUNT = 1200;
 
 export default function RetentionPage() {
-  const { ttl, loading, error: loadError, s3Error, save, reload } = useEventsRetention();
+  const {
+    ttl, loading, error: loadError, s3Error,
+    save, reload,
+  } = useEventsRetention();
   const [amount, setAmount] = useState("0");
   const [unit, setUnit] = useState<TtlUnit>("day");
   const [saving, setSaving] = useState(false);

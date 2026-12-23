@@ -2,11 +2,7 @@ import type { IssueFilter } from "backend/domain/issue-types";
 import { chInsert, chQuery } from "../client";
 import { chLimit, descKeyset, MAX_LIMIT } from "../cursor";
 import { mergeParams, raw, where, type Fragment } from "../params";
-import {
-  issueEvents,
-  issueStats,
-  type IssueEventRow,
-} from "../schema/events";
+import { issueEvents, issueStats, type IssueEventRow } from "../schema/events";
 
 export interface IssueListRow {
   fingerprint: string;

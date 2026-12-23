@@ -5,17 +5,12 @@
  * and reads the resulting Sentry transaction back through the events API.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  ADMIN_HEADERS,
-  startTestServer,
-  waitFor,
-  type TestServer,
-} from "./test-helpers";
-import {
-  mainPayload,
-  type StoredEventRecord,
-} from "frontend/src/lib/event-view";
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import { ADMIN_HEADERS, startTestServer, waitFor, type TestServer } from "./test-helpers";
+import { mainPayload, type StoredEventRecord } from "frontend/src/lib/event-view";
 let testServer: TestServer;
 
 const hex = (length: number) =>

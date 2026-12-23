@@ -1,7 +1,10 @@
 import { db } from "db";
 import { apps, appSdks } from "db/schema/apps";
 import { sourceMaps } from "db/schema/source-maps";
-import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import {
+  and, desc, eq, inArray,
+  or, sql,
+} from "drizzle-orm";
 import { MAX_LIMIT } from "../cursor";
 
 export const sourceMapDAO = {
@@ -52,8 +55,7 @@ export const sourceMapDAO = {
           .from(appSdks)
           .innerJoin(apps, and(eq(apps.id, appSdks.appId), eq(apps.active, true)))
           .crossJoin(rows)
-          .where(eq(appSdks.appId, appId))
-          .for("share", { of: [appSdks, apps] }),
+          .where(eq(appSdks.appId, appId)),
       )
       .onConflictDoUpdate({
         target: [

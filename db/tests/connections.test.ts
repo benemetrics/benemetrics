@@ -4,12 +4,7 @@ import { eq } from "drizzle-orm";
 import { connectionDAO } from "db/dao/connections";
 import { projectDAO } from "db/dao/projects";
 import { appDAO } from "db/dao/apps";
-import {
-  connectionJiraConfig,
-  connectionJiraSecrets,
-  connectionLinearSecrets,
-  connections,
-} from "db/schema/connections";
+import { connectionJiraConfig, connectionJiraSecrets, connectionLinearSecrets, connections } from "db/schema/connections";
 import { issues } from "db/schema/issues";
 
 beforeEach(async () => {

@@ -4,11 +4,16 @@
  * event projection with the issue state in Postgres.
  */
 import type { IssueStatus } from "shared/issues";
-import { describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  describe, expect, it, spyOn,
+  mock,
+} from "bun:test";
 import { db } from "db";
 import { issueDAO } from "db/dao/issues";
 import { issueSuggestionDAO } from "db/dao/ai/suggestions";
 import * as nats from "../nats";
+import * as cache from "../cache";
+import { keys } from "../cache";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import { alertChannelDAO } from "db/dao/alerts/channels";
 import { scopeDAO } from "db/dao/permissions/scope";
@@ -85,7 +90,10 @@ describe("applyIngestedEvent", () => {
   const rule = { id: ruleId, name: "Issues", channels: [identity] };
 
   it("opens one issue per new fingerprint and fires the new-issue rules once each", async () => {
-    const { tx, listEnabled, recordTriggered, notified, live } = track([rule]);
+    const {
+      tx, listEnabled, recordTriggered, notified,
+      live,
+    } = track([rule]);
     const insert = spyOn(issueDAO, "insert").mockImplementation(
       async ({ fingerprint }) => ({ id: `id-${fingerprint}`, created: true, regressed: false }),
     );
@@ -463,6 +471,8 @@ describe("issue routes", () => {
       reach();
       spyOn(issueDAO, "findById").mockResolvedValue(undefined);
       expect((await call("GET", `${issuesPath}/${issueId}`)).status).toBe(404);
+      for (const tail of ["", "/events", "/histogram", "/tags/browser", "/ticket"])
+        expect((await call("GET", `${issuesPath}/bad${tail}`)).status).toBe(400);
       expect((await call("GET", `${issuesPath}/${issueId}/events`)).status).toBe(
         404,
       );
@@ -502,6 +512,7 @@ describe("issue routes", () => {
         data: [{ bucket: "2026-12-15 10:00:00", count: 3 }],
       });
       expect(histogram).toHaveBeenCalledWith({ appId, fingerprint: "a" });
+      expect(cache.cached).toHaveBeenCalledWith(keys.issues(appId), { [issueId]: expect.any(Function) });
     }
     {
       mock.clearAllMocks();

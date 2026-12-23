@@ -6,11 +6,9 @@ import { connectionDAO } from "db/dao/connections";
 import { findJiraTicket } from "../../jira";
 import { findLinearTicket } from "../../linear";
 import { issueEventsDAO } from "clickhouse";
-import { cursorQuery } from "../../domain/route-schemas";
+import { assertFound, cursorQuery } from "../../domain/route-schemas";
 import {
-  findIssue,
-  issueFiltersSchema,
-  listIssues,
+  findIssue, issueFingerprint, issueFiltersSchema, listIssues,
   PAGE_SIZE,
 } from "../../domain/issues";
 import { ISSUE_STATUSES } from "shared/issues";
@@ -42,18 +40,18 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
   .get(
     "/:id",
     async ({ app, params: { id } }) =>
-      (await findIssue(app.id, id)) ?? status(404, ""),
+      assertFound(findIssue(app.id, id)),
     { params: issueParams },
   )
   .get(
     "/:id/events",
     async ({ app, params: { id }, query }) => {
-      const issue = await issueDAO.findById(id, app.id);
-      if (!issue) return status(404, "");
+      const fingerprint = await issueFingerprint(app.id, id);
+      if (!fingerprint) return status(404, "");
       return {
         data: await issueEventsDAO.timeline({
           appId: app.id,
-          fingerprint: issue.fingerprint,
+          fingerprint,
           cursor: query.cursor,
           limit: query.limit ?? PAGE_SIZE,
         }),
@@ -64,12 +62,12 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
   .get(
     "/:id/histogram",
     async ({ app, params: { id } }) => {
-      const issue = await issueDAO.findById(id, app.id);
-      if (!issue) return status(404, "");
+      const fingerprint = await issueFingerprint(app.id, id);
+      if (!fingerprint) return status(404, "");
       return {
         data: await issueEventsDAO.histogram({
           appId: app.id,
-          fingerprint: issue.fingerprint,
+          fingerprint,
         }),
       };
     },
@@ -77,10 +75,7 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
   )
   .get(
     "/:id/suggestion",
-    async ({ app, params }) => {
-      if (!issueParams.allows(params)) return status(400, "Invalid issue ID");
-      return (await issueSuggestionDAO.find(params.id, app.id)) ?? status(404, "");
-    },
+    ({ app, params: { id } }) => assertFound(issueSuggestionDAO.find(id, app.id)),
     { params: issueParams },
   )
   // The suggestion's pieces as the job publishes them (see `live`).
@@ -94,18 +89,17 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
     {
       params: issueParams,
       query: arktype({ "since?": "string.date.iso" }),
-      beforeHandle: ({ params }) => (issueParams.allows(params) ? undefined : status(400, "Invalid issue ID")),
     },
   )
   .get(
     "/:id/tags/:key",
     async ({ app, params: { id, key }, query }) => {
-      const issue = await issueDAO.findById(id, app.id);
-      if (!issue) return status(404, "");
+      const fingerprint = await issueFingerprint(app.id, id);
+      if (!fingerprint) return status(404, "");
       return {
         data: await issueEventsDAO.tagBreakdown({
           appId: app.id,
-          fingerprint: issue.fingerprint,
+          fingerprint,
           key,
           limit: query.limit,
         }),
@@ -148,11 +142,11 @@ export const issueRoutes = new Elysia<"/issues", AppScoped>({
   .patch(
     "/:id",
     async ({ app, params: { id }, body }) =>
-      (await issueDAO.update(id, app.id, {
+      assertFound(issueDAO.update(id, app.id, {
         status: body.status,
         resolvedAt:
           body.status === "resolved" ? new Date().toISOString() : null,
-      })) ?? status(404, ""),
+      })),
     {
       params: issueParams,
       body: arktype({ status: arktype.enumerated(...ISSUE_STATUSES) }),
@@ -168,7 +162,6 @@ export const issueSuggestionRoutes = new Elysia<"", Authenticated>()
     "/apps/:appId/issues/:id/suggestion",
     async ({ params, user }) => {
       if (!user) return status(403, { error: "Forbidden" });
-      if (!suggestionParams.allows(params)) return status(400, "Invalid app or issue ID");
       const code = await issueSuggestionDAO.claim(params.id, params.appId, user);
       return status(code, code === 403 ? { error: "Write access required" } : "");
     },

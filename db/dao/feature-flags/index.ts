@@ -1,39 +1,22 @@
-import type {
-  FeatureFlagStatus,
-  FeatureFlagType,
-  FeatureFlagVariant,
-} from "shared/feature-flags";
+import type { FeatureFlagStatus, FeatureFlagType, FeatureFlagVariant } from "shared/feature-flags";
 import { db, type DbConn } from "db";
 import {
-  featureFlags,
-  flagSegments,
-  flagVariants,
-  segmentRules,
+  featureFlags, flagSegments, flagVariants, segmentRules,
   segments,
 } from "db/schema/feature-flags";
 import { projects, activeProjects } from "db/schema/project";
 import {
-  and,
-  count,
-  desc,
-  eq,
-  exists,
-  getColumns,
-  gt,
-  ilike,
-  inArray,
-  lt,
-  ne,
-  notInArray,
-  or,
-  sql,
-  type SQL,
+  and, count, desc, eq,
+  exists, getColumns, gt, ilike,
+  inArray, lt, ne, notInArray,
+  or, sql, type SQL, type SQLWrapper,
 } from "drizzle-orm";
 import { QueryBuilder, type PgInsertValue } from "drizzle-orm/pg-core";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
-import { requiredRow, whereNotNull } from "db/utils";
+import { whereNotNull } from "db/utils";
 import { violatedConstraint } from "db/pg-errors";
 import type { SegmentRow } from "./segments";
+import { deleteOfInactiveProject } from "../inactive-project";
 
 export type FeatureFlagRow = typeof featureFlags.$inferSelect & {
   segments: string[];
@@ -62,6 +45,9 @@ export type FeatureFlagPatch = Partial<
 
 export class FlagInputError extends Error {}
 
+const variantsJson = (variant: Record<"key" | "name" | "value" | "weight" | "position", SQLWrapper>) =>
+  sql`jsonb_agg(jsonb_build_object('key', ${variant.key}, 'name', ${variant.name}, 'value', ${variant.value}, 'weight', ${variant.weight}) order by ${variant.position})`;
+
 const featureFlagWithSegments = {
   ...getColumns(featureFlags),
   segments: sql<
@@ -69,7 +55,7 @@ const featureFlagWithSegments = {
   >`coalesce(jsonb_agg(${flagSegments.segmentId} order by ${flagSegments.position}, ${flagSegments.segmentId}) filter (where ${flagSegments.segmentId} is not null), '[]'::jsonb)`,
   variants: sql<FeatureFlagVariant[]>`coalesce(${new QueryBuilder()
     .select({
-      variants: sql`jsonb_agg(jsonb_build_object('key', ${flagVariants.key}, 'name', ${flagVariants.name}, 'value', ${flagVariants.value}, 'weight', ${flagVariants.weight}) order by ${flagVariants.position})`,
+      variants: variantsJson(flagVariants),
     })
     .from(flagVariants)
     .where(eq(flagVariants.flagId, featureFlags.id))}, '[]'::jsonb)`,
@@ -118,15 +104,13 @@ export const featureFlagDAO = {
       db
         .select({ id: projects.id })
         .from(projects)
-        .where(and(eq(projects.id, data.projectId), eq(projects.active, true)))
-        .for("share"),
+        .where(and(eq(projects.id, data.projectId), eq(projects.active, true))),
     );
     const valid = db.$with("valid").as(
       db
         .select({ id: segments.id })
         .from(segments)
-        .where(and(inArray(segments.id, segmentIds), eq(segments.projectId, data.projectId)))
-        .for("key share", { of: [segments] }),
+        .where(and(inArray(segments.id, segmentIds), eq(segments.projectId, data.projectId))),
     );
     const saved = db.$with("saved").as(
       db
@@ -199,22 +183,13 @@ export const featureFlagDAO = {
       .with(project, valid, saved, insertedSegments, variantInput, insertedVariants)
       .select({
         validIds: sql<string[]>`coalesce(${db.select({ ids: sql`jsonb_agg(${valid.id})` }).from(valid)}, '[]'::jsonb)`,
-        id: saved.id,
-        key: saved.key,
-        description: saved.description,
-        type: saved.type,
-        value: saved.value,
-        status: saved.status,
-        projectId: saved.projectId,
-        primaryMetric: saved.primaryMetric,
-        measurementVersion: saved.measurementVersion,
-        updatedAt: saved.updatedAt,
+        ...saved._.selectedFields,
         segments: sql<string[]>`coalesce(${db
           .select({ segments: sql`jsonb_agg(${insertedSegments.segmentId} order by ${insertedSegments.position})` })
           .from(insertedSegments)}, '[]'::jsonb)`,
         variants: sql<FeatureFlagVariant[]>`coalesce(${db
           .select({
-            variants: sql`jsonb_agg(jsonb_build_object('key', ${insertedVariants.key}, 'name', ${insertedVariants.name}, 'value', ${insertedVariants.value}, 'weight', ${insertedVariants.weight}) order by ${insertedVariants.position})`,
+            variants: variantsJson(insertedVariants),
           })
           .from(insertedVariants)}, '[]'::jsonb)`,
       })
@@ -280,7 +255,7 @@ export const featureFlagDAO = {
                   .where(eq(flagSegments.flagId, featureFlags.id))}, '[]'::jsonb),
                 'variants', coalesce(${db
                   .select({
-                    variants: sql`jsonb_agg(jsonb_build_object('key', ${flagVariants.key}, 'name', ${flagVariants.name}, 'value', ${flagVariants.value}, 'weight', ${flagVariants.weight}) order by ${flagVariants.position})`,
+                    variants: variantsJson(flagVariants),
                   })
                   .from(flagVariants)
                   .where(eq(flagVariants.flagId, featureFlags.id))}, '[]'::jsonb)
@@ -368,8 +343,7 @@ export const featureFlagDAO = {
       db
         .select({ id: segments.id })
         .from(segments)
-        .where(and(inArray(segments.id, segmentIds), eq(segments.projectId, projectId)))
-        .for("key share", { of: [segments] }),
+        .where(and(inArray(segments.id, segmentIds), eq(segments.projectId, projectId))),
     );
     const variantInput = db.$with("variant_input").as(
       db
@@ -518,16 +492,7 @@ export const featureFlagDAO = {
                 validIds: hasSegments
                   ? sql<string[]>`coalesce(${db.select({ ids: sql`jsonb_agg(${valid.id})` }).from(valid)}, '[]'::jsonb)`
                   : sql<string[]>`'[]'::jsonb`,
-                id: saved.id,
-                key: saved.key,
-                description: saved.description,
-                type: saved.type,
-                value: saved.value,
-                status: saved.status,
-                projectId: saved.projectId,
-                primaryMetric: saved.primaryMetric,
-                measurementVersion: saved.measurementVersion,
-                updatedAt: saved.updatedAt,
+                ...saved._.selectedFields,
                 segments: sql<string[]>`coalesce(${
                   hasSegments
                     ? db
@@ -544,12 +509,12 @@ export const featureFlagDAO = {
                   hasVariants
                     ? db
                         .select({
-                          variants: sql`jsonb_agg(jsonb_build_object('key', ${upsertedVariants.key}, 'name', ${upsertedVariants.name}, 'value', ${upsertedVariants.value}, 'weight', ${upsertedVariants.weight}) order by ${upsertedVariants.position})`,
+                          variants: variantsJson(upsertedVariants),
                         })
                         .from(upsertedVariants)
                     : db
                         .select({
-                          variants: sql`jsonb_agg(jsonb_build_object('key', ${flagVariants.key}, 'name', ${flagVariants.name}, 'value', ${flagVariants.value}, 'weight', ${flagVariants.weight}) order by ${flagVariants.position})`,
+                          variants: variantsJson(flagVariants),
                         })
                         .from(flagVariants)
                         .where(eq(flagVariants.flagId, saved.id))
@@ -603,16 +568,7 @@ export const featureFlagDAO = {
               .with(saved)
               .select({
                 found: featureFlags.id,
-                id: saved.id,
-                key: saved.key,
-                description: saved.description,
-                type: saved.type,
-                value: saved.value,
-                status: saved.status,
-                projectId: saved.projectId,
-                primaryMetric: saved.primaryMetric,
-                measurementVersion: saved.measurementVersion,
-                updatedAt: saved.updatedAt,
+                ...saved._.selectedFields,
                 segments: sql<string[]>`coalesce(${db
                   .select({
                     segments: sql`jsonb_agg(${flagSegments.segmentId} order by ${flagSegments.position}, ${flagSegments.segmentId})`,
@@ -621,7 +577,7 @@ export const featureFlagDAO = {
                   .where(eq(flagSegments.flagId, saved.id))}, '[]'::jsonb)`,
                 variants: sql<FeatureFlagVariant[]>`coalesce(${db
                   .select({
-                    variants: sql`jsonb_agg(jsonb_build_object('key', ${flagVariants.key}, 'name', ${flagVariants.name}, 'value', ${flagVariants.value}, 'weight', ${flagVariants.weight}) order by ${flagVariants.position})`,
+                    variants: variantsJson(flagVariants),
                   })
                   .from(flagVariants)
                   .where(eq(flagVariants.flagId, saved.id))}, '[]'::jsonb)`,
@@ -645,30 +601,29 @@ export const featureFlagDAO = {
     id: string,
     projectId: string,
     build: (current: FeatureFlagRow) => FeatureFlagPatch,
-  ) =>
-    db.transaction(async (tx) => {
-      // Lock the base row first; the aggregate select cannot use FOR UPDATE.
-      const [locked] = await tx
-        .select({ id: featureFlags.id })
-        .from(featureFlags)
-        .where(
-          and(eq(featureFlags.id, id), eq(featureFlags.projectId, projectId)),
-        )
-        .for("update");
-      if (!locked) return;
-      const { variants, ...values } = build(
-        requiredRow((await selectFlags(eq(featureFlags.id, id), tx))[0]),
-      );
-      // updatedAt is always set (it versions the ETag), so the SET is never
-      // empty even when only the variants change.
-      await tx
-        .update(featureFlags)
-        .set({ ...values, measurementVersion: sql`gen_random_uuid()::text`, updatedAt: sql`now()` })
-        .where(eq(featureFlags.id, id));
-      if (variants !== undefined) await setVariants(id, variants, tx);
-      const [updated] = await selectFlags(eq(featureFlags.id, id), tx);
-      return updated;
-    }),
+  ) => {
+    for (let attempt = 1; ; attempt += 1) {
+      const outcome = await db.transaction(async (tx) => {
+        const owned = and(eq(featureFlags.id, id), eq(featureFlags.projectId, projectId));
+        const [stamp] = await tx.select({ version: sql<string>`xmin::text` }).from(featureFlags).where(owned);
+        const [current] = await selectFlags(owned, tx);
+        if (!stamp || !current) return "gone";
+        const { variants, ...values } = build(current);
+        // updatedAt is always set (it versions the ETag), so the SET is never
+        // empty even when only the variants change.
+        const [saved] = await tx
+          .update(featureFlags)
+          .set({ ...values, measurementVersion: sql`gen_random_uuid()::text`, updatedAt: sql`now()` })
+          .where(and(eq(featureFlags.id, id), sql`xmin::text = ${stamp.version}`))
+          .returning({ id: featureFlags.id });
+        if (!saved) return "changed";
+        if (variants !== undefined) await setVariants(id, variants, tx);
+        return (await selectFlags(eq(featureFlags.id, id), tx))[0];
+      });
+      if (outcome !== "changed") return outcome === "gone" ? undefined : outcome;
+      if (attempt >= 10) throw new Error("The flag keeps changing");
+    }
+  },
 
   list: async (options: {
     cursor?: string;
@@ -728,28 +683,5 @@ export const featureFlagDAO = {
     return row;
   },
 
-  deleteByProject: (projectId: string) =>
-    db
-      .delete(featureFlags)
-      .where(
-        inArray(
-          featureFlags.id,
-          db
-            .select({ id: featureFlags.id })
-            .from(featureFlags)
-            .where(
-              and(
-                eq(featureFlags.projectId, projectId),
-                exists(
-                  db
-                    .select({ id: projects.id })
-                    .from(projects)
-                    .where(and(eq(projects.id, projectId), eq(projects.active, false))),
-                ),
-              ),
-            )
-            .limit(MAX_LIMIT),
-        ),
-      )
-      .returning({ id: featureFlags.id }),
+  deleteByProject: (projectId: string) => deleteOfInactiveProject(featureFlags, projectId),
 };

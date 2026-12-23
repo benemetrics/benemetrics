@@ -7,18 +7,16 @@
  * uploads through the JS `sentry` CLI, not the Rust sentry-cli of e2e/80.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
+import {
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "esbuild";
 import { sentryEsbuildPlugin } from "@sentry/esbuild-plugin";
-import {
-  startTestServer,
-  type TestServer,
-  makeApiRequest,
-  ingestFrame,
-} from "./test-helpers";
+import { startTestServer, type TestServer, makeApiRequest, ingestFrame } from "./test-helpers";
 
 let testServer: TestServer;
 const admin = makeApiRequest(() => testServer.baseUrl);

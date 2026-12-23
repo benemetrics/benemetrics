@@ -339,6 +339,20 @@ describe("alertRuleDAO", () => {
     ).toBeUndefined();
   });
 
+  it("loses none of ten concurrent patches that each build on the row they read", async () => {
+    const { appId } = await scope();
+    const rule = await ruleOf(appId);
+
+    await Promise.all(
+      Array.from({ length: 10 }, () =>
+        alertRuleDAO.updateMerged(appId, rule.id, (current) => ({
+          threshold: (current.threshold ?? 0) + 1,
+        })),
+      ),
+    );
+    expect(await alertRuleDAO.findById(rule.id)).toMatchObject({ threshold: 11 });
+  });
+
   it("keeps duplicate names, and deletes within the app, twice or not", async () => {
     const { appId } = await scope();
     const first = await ruleOf(appId, [], "dup");

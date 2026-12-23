@@ -1,5 +1,8 @@
 import { useState } from "react";
-import { BellRing, Bell, CheckCircle2, RotateCw, Trash2 } from "lucide-react";
+import {
+  BellRing, Bell, CheckCircle2, RotateCw,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { timeAgoReal } from "@/lib/time";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -10,16 +13,9 @@ import { useDeadLetters } from "@/hooks/use-notifications";
 
 export function NotificationBell() {
   const {
-    items,
-    loading,
-    loadingMore,
-    error,
-    forbidden,
-    hasMore,
-    reload,
-    loadMore,
-    resend,
-    dismiss,
+    items, loading, loadingMore, error,
+    forbidden, hasMore, reload, loadMore,
+    resend, dismiss,
   } = useDeadLetters();
   const dead = useDeadEvents();
   const [busy, setBusy] = useState<number | null>(null);

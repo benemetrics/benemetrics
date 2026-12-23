@@ -4,7 +4,10 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 // The DOM must exist before React Testing Library loads.
 if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register({ url: "http://localhost/" });
-const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
+const {
+  cleanup, fireEvent, render, screen,
+  waitFor,
+} = await import("@testing-library/react");
 const { createMemoryRouter, RouterProvider } = await import("react-router-dom");
 const { readIdTokenClaims, setSessionTokens } = await import("../lib/api");
 const { default: IndexPage } = await import("../routes/index");

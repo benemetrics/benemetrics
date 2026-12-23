@@ -11,17 +11,12 @@
  * link, ordering, pagination, empty replays and app isolation.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  startTestServer,
-  ADMIN_HEADERS,
-  waitForEventListItem,
-  type TestServer,
-} from "./test-helpers";
-import {
-  mainPayload,
-  type StoredEventRecord,
-} from "frontend/src/lib/event-view";
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import { startTestServer, ADMIN_HEADERS, waitForEventListItem, type TestServer } from "./test-helpers";
+import { mainPayload, type StoredEventRecord } from "frontend/src/lib/event-view";
 // The later segment's message id sorts before the earlier one; only the
 // start-time prefix in the object key keeps playback order correct.
 const REPLAY_ID = "e2e-replay-0000-4000-8000-000000000001";

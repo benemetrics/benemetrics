@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  afterEach, describe, expect, it,
+  spyOn, mock,
+} from "bun:test";
 import { appDAO } from "db/dao/apps";
 import type { AiConfig, Platform } from "shared/apps";
 import { platforms } from "shared/origin";
@@ -8,7 +11,8 @@ import { api } from "../api";
 import type { BenemetricsEventMessage } from "../protocol/events";
 import * as objectStoreModule from "../object-store";
 import * as sourceMaps from "../source-maps";
-import { ingest as ingestEnvelope, replayObjectPrefix } from "../domain/ingest";
+import { ingest as ingestEnvelope } from "../domain/ingest";
+import { replayObjectPrefix } from "../domain/replays";
 import { NatsPayloadTooLargeError, NatsPublishError } from "../nats-bucket";
 import { len, fixed64, keyValue, stringValue } from "./otlp-wire";
 
@@ -190,7 +194,7 @@ describe("ingest input", () => {
     }
   });
 
-  it("stores span items whose payload is null or holds null spans, and replaces an event_id longer than 64 characters or not a string, answering a retry with the same id", async () => {
+  it("rejects span items whose payload is null or holds null spans, and rejects an event_id that is not 1 to 64 characters, answering a retry with the same id", async () => {
     {
       sdkApp();
       for (const payload of ["null", '{"version":2,"items":[null]}'])
@@ -201,21 +205,25 @@ describe("ingest input", () => {
               `{"event_id":"a"}\n{"type":"span"}\n${payload}\n`,
             )
           ).status,
-        ).toBe(200);
+        ).toBe(400);
     }
     {
       mock.clearAllMocks();
       const { pushed } = sdkApp();
-      for (const id of [`"${"a".repeat(65)}"`, "5"]) {
-        const response = await ingest(
-          "envelope/",
-          `{"event_id":${id}}\n{"type":"event"}\n{}\n`,
-        );
-        expect(response.status).toBe(200);
-        const { id: kept } = (await response.json()) as { id: string };
-        expect(kept).toMatch(/^[0-9a-f-]{36}$/);
-        expect(stored(pushed).at(-1)?.id).toBe(kept);
-      }
+      for (const body of [
+        `{"event_id":"${"a".repeat(65)}"}\n{"type":"event"}\n{}\n`,
+        `{"event_id":5}\n{"type":"event"}\n{}\n`,
+        `{"event_id":""}\n{"type":"event"}\n{}\n`,
+        `{}\n{"type":"event"}\n{"event_id":"${"a".repeat(65)}"}\n`,
+        `{}\n{"type":"check_in"}\n{"check_in_id":5}\n`,
+        `{}\n{"type":"span"}\n{"span_id":""}\n`,
+      ])
+        expect((await ingest("envelope/", body)).status).toBe(400);
+      const response = await ingest("envelope/", `{}\n{"type":"event"}\n{}\n`);
+      expect(response.status).toBe(200);
+      const { id: kept } = (await response.json()) as { id: string };
+      expect(kept).toMatch(/^[0-9a-f-]{36}$/);
+      expect(stored(pushed).at(-1)?.id).toBe(kept);
       const id = crypto.randomUUID();
       for (let attempt = 0; attempt < 2; attempt++)
         expect(
@@ -227,6 +235,26 @@ describe("ingest input", () => {
           ).json(),
         ).toEqual({ id });
     }
+  });
+});
+
+describe("Event payloads", () => {
+  it("stores a /store/ event as sent, keys the schema does not declare included, and answers 400 for a payload that breaks it", async () => {
+    const { pushed } = sdkApp();
+    const event = {
+      event_id: "e".repeat(32),
+      extra: { k: 1 },
+      exception: {
+        values: [
+          { type: "E", mechanism: 1, stacktrace: { frames: [{ filename: "a.js", colno: 5 }] } },
+        ],
+      },
+    };
+    expect((await ingest("store/", JSON.stringify(event))).status).toBe(200);
+    const [item] = JSON.parse(stored(pushed).at(-1)!.envelopeItems);
+    expect(item.payload).toEqual(event);
+    expect((await ingest("store/", '{"level":42}')).status).toBe(400);
+    expect((await ingest("store/", "[1]")).status).toBe(400);
   });
 });
 
@@ -482,7 +510,7 @@ describe("OTLP traces", () => {
     expect(pushed).not.toHaveBeenCalled();
   });
 
-  it("skips null resources, scopes and spans instead of failing the request", async () => {
+  it("answers 400 for null resources, scopes and spans", async () => {
     for (const platform of ["service", "ai"] as const) {
       const { pushed } = sdkApp(platform);
       for (const body of [
@@ -490,14 +518,14 @@ describe("OTLP traces", () => {
         '{"resourceSpans":[{"scopeSpans":[null]}]}',
         '{"resourceSpans":[{"scopeSpans":[{"spans":[null]}]}]}',
       ])
-        expect((await ingest("otlp/v1/traces", body)).status).toBe(200);
+        expect((await ingest("otlp/v1/traces", body)).status).toBe(400);
       expect(pushed).not.toHaveBeenCalled();
     }
   });
 });
 
 describe("OTLP traces with fields that are not lists", () => {
-  it("answers 200 instead of failing on attributes or events that are not lists", async () => {
+  it("answers 400 for attributes or events that are not lists", async () => {
     for (const platform of ["service", "ai"] as const) {
       sdkApp(platform);
       for (const body of [
@@ -505,8 +533,105 @@ describe("OTLP traces with fields that are not lists", () => {
         '{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"a","spanId":"b","attributes":{},"events":[null,{"attributes":1}]}]}]}]}',
         '{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"a","spanId":"b","events":1}]}]}]}',
       ])
-        expect((await ingest("otlp/v1/traces", body)).status).toBe(200);
+        expect((await ingest("otlp/v1/traces", body)).status).toBe(400);
     }
+  });
+});
+
+describe("OTLP metrics and logs that are not OTLP/JSON", () => {
+  it("answers 400 with the field that is wrong", async () => {
+    sdkApp();
+    for (const [path, body] of [
+      ["metrics", '{"resourceMetrics":[null]}'],
+      ["metrics", '{"resourceMetrics":[{"scopeMetrics":[{"metrics":[{"name":1}]}]}]}'],
+      ["logs", '{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"severityNumber":"high"}]}]}]}'],
+      ["logs", '{"resourceLogs":{}}'],
+    ] as const)
+      expect((await ingest(`otlp/v1/${path}`, body)).status).toBe(400);
+    const response = await ingest("otlp/v1/logs", '{"resourceLogs":{}}');
+    expect(((await response.json()) as { error: string }).error).toContain("resourceLogs");
+  });
+});
+
+describe("log lines and item lengths", () => {
+  it("keeps a log line whose id is too long under a fresh id, and reads an item whose length is not a number by its line", async () => {
+    const { pushed } = sdkApp();
+    spyOn(appDAO, "findByPublicKey").mockResolvedValue({
+      id: appId,
+      projectId,
+      platform: "service",
+      allowedOrigins: [],
+      publicKey,
+      logConfig: {
+        format: "json",
+        regex: "",
+        mappings: [
+          { target: "message", kind: "field", source: "msg" },
+          { target: "event_id", kind: "field", source: "id" },
+        ],
+        unmapped: "drop",
+        version: 1,
+      },
+      aiConfig: null,
+    } as never);
+    const response = await ingest("logs", JSON.stringify({ msg: "hello", id: "x".repeat(100) }));
+    expect(response.status).toBe(200);
+    const { ids } = (await response.json()) as { ids: string[] };
+    expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
+
+    const envelope = await ingest(
+      "envelope/",
+      `{"event_id":"abc"}\n{"type":"event","length":"5"}\n{"message":"kept"}\n`,
+    );
+    expect(envelope.status).toBe(200);
+    expect(stored(pushed).at(-1)?.envelopeItems).toContain("kept");
+  });
+});
+
+describe("Event fields the pipeline reads", () => {
+  it("keeps a numeric user id and answers 400 for fields of the wrong type", async () => {
+    const { pushed } = sdkApp();
+    const post = (event: object) => ingest("store/", JSON.stringify(event));
+    expect((await post({ message: "m", user: { id: 42 } })).status).toBe(200);
+    expect(JSON.parse(stored(pushed).at(-1)!.issueEvents!)[0].user).toBe("42");
+    for (const event of [
+      { user: { id: {} } },
+      { user: { email: 5 } },
+      { fingerprint: [1] },
+    ])
+      expect((await post(event)).status).toBe(400);
+    for (const item of [
+      '{"type":"session"}\n{"sid":"s","attrs":{"release":5}}',
+      '{"type":"sessions"}\n{"aggregates":[{"exited":"1"}]}',
+    ])
+      expect((await ingest("envelope/", `{}\n${item}\n`)).status).toBe(400);
+  });
+});
+
+describe("OTLP span ids", () => {
+  it("answers 400 for an id that is not a short string", async () => {
+    sdkApp();
+    for (const spanId of [12345, "x".repeat(65)])
+      expect(
+        (
+          await ingest(
+            "otlp/v1/traces",
+            JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: "t", spanId }] }] }] }),
+          )
+        ).status,
+      ).toBe(400);
+  });
+});
+
+describe("OTLP/JSON special float values", () => {
+  it("accepts NaN and Infinity sent as strings", async () => {
+    sdkApp();
+    const metric = (point: string) =>
+      `{"resourceMetrics":[{"scopeMetrics":[{"metrics":[{"name":"m","gauge":{"dataPoints":[${point}]}},{"name":"h","histogram":{"dataPoints":[{"sum":"Infinity","count":"1"}]}}]}]}]}`;
+    expect((await ingest("otlp/v1/metrics", metric('{"asDouble":"NaN"}'))).status).toBe(200);
+    const logs =
+      '{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"body":{"doubleValue":"Infinity"}}]}]}]}';
+    expect((await ingest("otlp/v1/logs", logs)).status).toBe(200);
   });
 });
 
@@ -757,6 +882,12 @@ describe("OTLP traces over protobuf", () => {
         headers: { "content-type": "application/x-protobuf", ...headers },
       }),
     );
+
+  it("answers 400 for a span id longer than the schema allows", async () => {
+    sdkApp();
+    const span = len(1, len(2, len(2, len(2, Buffer.alloc(65, 1)))));
+    expect((await post(span)).status).toBe(400);
+  });
 
   it("stores a protobuf body like the JSON one, reads a gzipped one, rejects a gzip body that does not inflate or a protobuf body that does not decode (400) and one over the cap (413)", async () => {
     {

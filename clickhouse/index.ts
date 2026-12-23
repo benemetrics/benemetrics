@@ -8,10 +8,7 @@ export { releaseEventsDAO } from "./dao/releases";
 export { metricsDAO } from "./dao/metrics";
 export { llmCallsDAO } from "./dao/llm-calls";
 export type {
-  LlmCallDetailRow,
-  LlmCallListRow,
-  LlmScore,
-  LlmScoreGroup,
+  LlmCallDetailRow, LlmCallListRow, LlmScore, LlmScoreGroup,
   LlmUsageGroup,
 } from "./dao/llm-calls";
 export type { MetricSample } from "./schema/metrics";

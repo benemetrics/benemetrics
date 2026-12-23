@@ -1,4 +1,7 @@
-import { describe, expect, it, spyOn, mock } from "bun:test";
+import {
+  describe, expect, it, spyOn,
+  mock,
+} from "bun:test";
 import { connectionDAO } from "db/dao/connections";
 import { scopeDAO } from "db/dao/permissions/scope";
 import * as jira from "../jira";

@@ -1,17 +1,12 @@
-import { describe, expect, it, spyOn, mock } from "bun:test";
-import { appDAO } from "db/dao/apps";
 import {
-  featureFlagDAO,
-  type FeatureFlagRow,
-  type ServingSegment,
-} from "db/dao/feature-flags";
+  describe, expect, it, spyOn,
+  mock,
+} from "bun:test";
+import { appDAO } from "db/dao/apps";
+import { featureFlagDAO, type FeatureFlagRow, type ServingSegment } from "db/dao/feature-flags";
 import { scopeDAO } from "db/dao/permissions/scope";
 import { flagResultDAO } from "clickhouse/dao/flag-results";
-import {
-  evaluateFlag,
-  isSegmentMatch,
-  matchedSegmentIds,
-} from "../domain/flag-evaluation";
+import { evaluateFlag, isSegmentMatch, matchedSegmentIds } from "../domain/flag-evaluation";
 import { computeResults, computeWinners } from "../domain/flag-stats";
 import * as flagStats from "../domain/flag-stats";
 import { metrics, nats, TOPICS } from "../nats";

@@ -5,19 +5,16 @@
  * through the route-scoped screen.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  ADMIN_JWT,
-  primeSession,
-  startTestServer,
-  type TestServer,
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import {
+  ADMIN_JWT, primeSession, startTestServer, type TestServer,
   makeApiRequest,
 } from "./test-helpers";
 import {
-  clickSelector,
-  clickText,
-  setControlValue,
-  waitForTextGone,
+  clickSelector, clickText, setControlValue, waitForTextGone,
   waitForTextInUI,
 } from "./ui-helpers";
 const admin = makeApiRequest(() => testServer.baseUrl);

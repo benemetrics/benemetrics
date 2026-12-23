@@ -1,15 +1,68 @@
+import { ElysiaCustomStatusResponse } from "elysia";
+import { valid } from "../protocol/valid";
 import type { EnvelopeHeader } from "../protocol/envelope-header";
 import type { ItemHeader } from "../protocol/item-header";
+import {
+  sentryCheckIn, sentryEnvelopeHeader, sentryEvent, sentryReplayEvent,
+  sentrySession, sentrySessions, sentrySpan, type SentryCheckIn,
+  type SentryEvent, type SentryReplayEvent, type SentrySession, type SentrySessions,
+  type SentrySpan,
+} from "../protocol/sentry";
 
-export interface ParsedItem {
-  header: ItemHeader;
-  payload: unknown;
-}
+type ItemOf<Type extends ItemHeader["type"], Payload> = {
+  header: ItemHeader & { type: Type };
+  payload: Payload;
+};
+
+export type EventItem = ItemOf<"event" | "transaction", SentryEvent>;
+type SessionItem = ItemOf<"session", SentrySession>;
+type SessionsItem = ItemOf<"sessions", SentrySessions>;
+export type SpanItem = ItemOf<"span", SentrySpan>;
+type CheckInItem = ItemOf<"check_in", SentryCheckIn>;
+type ReplayEventItem = ItemOf<"replay_event", SentryReplayEvent>;
+
+export type ParsedItem =
+  | EventItem
+  | SessionItem
+  | SessionsItem
+  | SpanItem
+  | CheckInItem
+  | ReplayEventItem
+  | ItemOf<
+      Exclude<
+        ItemHeader["type"],
+        "event" | "transaction" | "session" | "sessions" | "span" | "check_in" | "replay_event"
+      >,
+      unknown
+    >;
+
+const isType =
+  <Item extends ParsedItem>(...types: string[]) =>
+  (item: ParsedItem): item is Item =>
+    types.includes(item.header.type);
+
+export const isEvent = isType<EventItem>("event", "transaction");
+export const isErrorEvent = isType<EventItem>("event");
+export const isSession = isType<SessionItem>("session");
+export const isSessions = isType<SessionsItem>("sessions");
+export const isSpan = isType<SpanItem>("span");
+const isCheckIn = isType<CheckInItem>("check_in");
+export const isReplayEvent = isType<ReplayEventItem>("replay_event");
 
 export interface ParsedEnvelope {
   header: EnvelopeHeader;
   items: ParsedItem[];
 }
+
+const payloadSchemas = new Map<string, (payload: unknown) => unknown>([
+  ["event", sentryEvent],
+  ["transaction", sentryEvent],
+  ["session", sentrySession],
+  ["sessions", sentrySessions],
+  ["span", sentrySpan],
+  ["check_in", sentryCheckIn],
+  ["replay_event", sentryReplayEvent],
+]);
 
 function isJson(text: string): boolean {
   try {
@@ -52,8 +105,7 @@ export function parseEnvelope(raw: string): ParsedEnvelope | null {
     const headerLine = nextLine();
     if (headerLine === null) return null;
     const header = JSON.parse(headerLine || "{}") as EnvelopeHeader;
-    if (!header || typeof header !== "object" || Array.isArray(header))
-      return null;
+    valid(sentryEnvelopeHeader, header, "envelope header");
     const items: ParsedItem[] = [];
     while (offset < bytes.length) {
       const itemHeaderLine = nextLine();
@@ -65,23 +117,20 @@ export function parseEnvelope(raw: string): ParsedEnvelope | null {
       } catch {
         break;
       }
-      const rawLength = itemHeader.length;
       const declared =
-        typeof rawLength === "number" && rawLength > 0 ? rawLength : null;
+        typeof itemHeader.length === "number" && itemHeader.length > 0
+          ? itemHeader.length
+          : null;
       let payloadText: string;
-      if (typeof rawLength === "number" && rawLength === 0) {
+      if (declared === null) {
         const save = offset;
         const line = nextLine();
         if (line === null) break;
-        if (looksLikeItemHeader(line)) {
+        if (itemHeader.length === 0 && looksLikeItemHeader(line)) {
           offset = save;
           continue;
         }
         payloadText = line;
-      } else if (declared === null) {
-        const payloadLine = nextLine();
-        if (payloadLine === null) break;
-        payloadText = payloadLine;
       } else {
         const end = Math.min(offset + declared, bytes.length);
         const sliced = decoder.decode(bytes.subarray(offset, end));
@@ -106,136 +155,54 @@ export function parseEnvelope(raw: string): ParsedEnvelope | null {
       } catch {
         payload = payloadText;
       }
-      items.push({ header: itemHeader, payload });
+      const schema = payloadSchemas.get(itemHeader.type);
+      if (schema) valid(schema, payload, `${itemHeader.type} item`);
+      items.push({ header: itemHeader, payload } as ParsedItem);
     }
     return { header, items };
-  } catch {
+  } catch (error) {
+    if (error instanceof ElysiaCustomStatusResponse) throw error;
     return null;
   }
 }
 
-export function parseStoredEnvelope(stored: {
-  envelopeHeader: string;
-  envelopeItems: string;
-}): ParsedEnvelope | null {
-  try {
-    const header = JSON.parse(stored.envelopeHeader || "{}") as EnvelopeHeader;
-    const items = JSON.parse(stored.envelopeItems);
-    if (Array.isArray(items)) return { header, items: items as ParsedItem[] };
-  } catch {}
-  return null;
-}
+export const eventEnvelope = (
+  payload: SentryEvent,
+  type: EventItem["header"]["type"] = "event",
+  sdk?: EnvelopeHeader["sdk"],
+): ParsedEnvelope => ({
+  header: { event_id: payload.event_id, sent_at: new Date().toISOString(), sdk },
+  items: [{ header: { type, content_type: "application/json" }, payload }],
+});
 
-const ID_FIELDS: Partial<Record<string, string>> = {
-  event: "event_id",
-  transaction: "event_id",
-  span: "span_id",
-  check_in: "check_in_id",
-};
-
-export const usableEventId = (id: unknown): id is string =>
-  typeof id === "string" && id.length > 0 && id.length <= 64;
-
-export function extractEventId(parsed: {
+export const extractEventId = ({ header, items }: {
   header: EnvelopeHeader;
   items: ParsedItem[];
-}): string {
-  const headerId = parsed.header.event_id;
-  if (usableEventId(headerId)) return headerId;
-  for (const type of ["event", "transaction", "span", "check_in"]) {
-    for (const item of parsed.items) {
-      if (item.header.type !== type) continue;
-      const id = (item.payload as Record<string, unknown> | null)?.[
-        ID_FIELDS[type]!
-      ];
-      if (usableEventId(id)) return id;
-    }
-  }
-  return crypto.randomUUID();
-}
+}): string =>
+  [
+    header.event_id,
+    ...items.filter(isEvent).map(({ payload }) => payload.event_id),
+    ...items.filter(isSpan).map(({ payload }) => payload.span_id),
+    ...items.filter(isCheckIn).map(({ payload }) => payload.check_in_id),
+  ].find(Boolean) ?? crypto.randomUUID();
 
-export function validRelease(value: unknown): string | null {
-  return typeof value === "string" &&
-    value.length > 0 &&
+export const stringTags = (tags: SentryEvent["tags"]): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(tags ?? {})
+      .filter(([, value]) => ["string", "number", "boolean"].includes(typeof value))
+      .map(([key, value]) => [key, String(value)]),
+  );
+
+export function validRelease(value: string | null | undefined): string | null {
+  return value &&
     value.length <= 200 &&
     !/["\x00-\x1f]/.test(value)
     ? value
     : null;
 }
 
-export function extractRelease(parsed: { items: ParsedItem[] }): string | null {
-  for (const item of parsed.items) {
-    if (item.header.type !== "event" && item.header.type !== "transaction")
-      continue;
-    const release = validRelease(
-      (item.payload as Record<string, unknown> | null)?.release,
-    );
-    if (release) return release;
-  }
-  return null;
-}
-
-function entryValue(entry: unknown): { value: number } | null {
-  if (typeof entry === "number") return { value: entry };
-  if (
-    typeof entry === "string" &&
-    entry.trim() !== "" &&
-    Number.isFinite(Number(entry))
-  ) {
-    return { value: Number(entry) };
-  }
-  if (entry && typeof entry === "object" && "value" in entry)
-    return entry as { value: number };
-  return null;
-}
-
-function normalizedMeasurements(
-  measurements: unknown,
-): Record<string, { value: number }> | null {
-  if (!measurements || typeof measurements !== "object") return null;
-  const normalized: Record<string, { value: number }> = {};
-  for (const [key, entry] of Object.entries(
-    measurements as Record<string, unknown>,
-  )) {
-    const value = entryValue(entry);
-    if (value !== null) normalized[key] = value;
-  }
-  return Object.keys(normalized).length > 0 ? normalized : null;
-}
-
-export function normalizeTransactionPayload(payload: unknown): unknown {
-  if (!payload || typeof payload !== "object") return payload;
-  const p = { ...(payload as Record<string, any>) };
-  const trace = p.contexts?.trace;
-  if (trace && typeof trace === "object") {
-    if ("trace_id" in trace && !("trace_id" in p)) p.trace_id = trace.trace_id;
-    if ("status" in trace && !("status" in p)) p.status = trace.status;
-    if (
-      "measurements" in trace &&
-      trace.measurements !== undefined &&
-      !("measurements" in p)
-    ) {
-      p.measurements = trace.measurements;
-    }
-    if (trace.data && typeof trace.data === "object") {
-      const derived = normalizedMeasurements(
-        Object.fromEntries(
-          Object.entries(trace.data as Record<string, unknown>)
-            .filter(
-              ([key, value]) =>
-                key.startsWith("sentry.measurement.") &&
-                typeof value === "number",
-            )
-            .map(([key, value]) => [
-              key.replace("sentry.measurement.", ""),
-              value,
-            ]),
-        ),
-      );
-      if (derived && !("measurements" in p)) p.measurements = derived;
-    }
-  }
-  const normalized = normalizedMeasurements(p.measurements);
-  if (normalized) p.measurements = normalized;
-  return p;
-}
+export const extractRelease = ({ items }: { items: ParsedItem[] }) =>
+  items
+    .filter(isEvent)
+    .map(({ payload }) => validRelease(payload.release))
+    .find(Boolean) ?? null;

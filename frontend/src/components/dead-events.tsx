@@ -5,7 +5,10 @@ import { useDeadEvents } from "@/hooks/use-dead-events";
 import { timeAgoReal } from "@/lib/time";
 
 export function DeadEvents() {
-  const { data, loading, error, reload, loadMore, resend, dismiss } = useDeadEvents();
+  const {
+    data, loading, error, reload,
+    loadMore, resend, dismiss,
+  } = useDeadEvents();
 
   const act = async (seq: number, retry: boolean) => {
     try {

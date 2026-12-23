@@ -7,21 +7,15 @@
  */
 
 import * as Sentry from "@sentry/bun";
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  ADMIN_JWT,
-  initSentryForTest,
-  primeSession,
-  startTestServer,
-  waitForEventListItem,
-  type TestServer,
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import {
+  ADMIN_JWT, initSentryForTest, primeSession, startTestServer,
+  waitForEventListItem, type TestServer,
 } from "./test-helpers";
-import {
-  bodyText,
-  clickText,
-  waitForTextGone,
-  waitForTextInUI,
-} from "./ui-helpers";
+import { bodyText, clickText, waitForTextGone, waitForTextInUI } from "./ui-helpers";
 
 const ERROR_MESSAGE = `Events UI error ${Date.now()}`;
 const TRANSACTION_NAME = `GET /events-ui-${Date.now()}`;

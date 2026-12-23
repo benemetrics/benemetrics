@@ -1,28 +1,21 @@
 import { db } from "db";
 import {
-  apps,
-  activeApps,
-  appKeyFields,
-  hexKey,
-  appPublicFields,
-  appAi,
-  appSdks,
-  appServices,
-  appServiceFields,
-  type AppInsert,
-  type AppKeys,
+  apps, activeApps, appKeyFields, hexKey,
+  appPublicFields, appAi, appSdks, appServices,
+  appServiceFields, type AppInsert, type AppKeys,
 } from "db/schema/apps";
 import { activeProjects } from "db/schema/project";
 import { issues } from "db/schema/issues";
 import { metricCards } from "db/schema/metric-cards";
 import type { AiConfig, LogConfig, Platform } from "shared/apps";
+import { defaultMetricCards, type CardFormat, type CardSummary } from "shared/metric-cards";
 import {
-  defaultMetricCards,
-  type CardFormat,
-  type CardSummary,
-} from "shared/metric-cards";
-import { eq, and, asc, count, exists, gt, inArray, isNotNull, lt, ne, sql } from "drizzle-orm";
-import { cursorLimit, MAX_LIMIT } from "../cursor";
+  eq, and, asc, count,
+  exists, gt, inArray, lt,
+  sql, type SQL,
+} from "drizzle-orm";
+import type { WithSubqueryWithSelection } from "drizzle-orm/pg-core";
+import { cursorLimit } from "../cursor";
 import { requiredRow, whereNotNull } from "db/utils";
 import type { JobClaim } from "backend/jobs";
 import { jobs } from "db/schema/jobs";
@@ -39,6 +32,26 @@ const activeAppPublicFields = {
   updatedAt: activeApps.updatedAt,
 };
 
+const goneFields = {
+  id: sql<string>`${apps.id}`.as("id"),
+  publicKey: sql<string>`${appKeyFields.publicKey}`.as("public_key"),
+  tokenHash: sql<string | null>`${appKeyFields.tokenHash}`.as("token_hash"),
+};
+
+const deleteJobOf = (gone: WithSubqueryWithSelection<{ id: SQL.Aliased<string> }, string>, projectId: string) =>
+  db.$with("delete_job").as(
+    db.insert(jobs).select(
+      db
+        .select({
+          name: sql<"app.delete">`'app.delete'`.as("name"),
+          payload: sql<{
+            appId: string;
+          }>`jsonb_build_object('appId', ${gone.id}, 'projectId', ${projectId}::uuid)`.as("payload"),
+        })
+        .from(gone),
+    ),
+  );
+
 export const appDAO = {
   create: (data: Pick<AppInsert, "projectId" | "name" | "platform">) => {
     const app = db.$with("app").as(
@@ -52,8 +65,7 @@ export const appDAO = {
               platform: sql<string>`${data.platform}`.as("platform"),
             })
             .from(activeProjects)
-            .where(eq(activeProjects.id, data.projectId))
-            .for("share"),
+            .where(eq(activeProjects.id, data.projectId)),
         )
         .returning({
           ...appPublicFields,
@@ -190,26 +202,9 @@ export const appDAO = {
         .update(apps)
         .set({ active: false })
         .where(and(eq(apps.id, id), eq(apps.projectId, projectId), eq(apps.active, true)))
-        .returning({
-          id: sql<string>`${apps.id}`.as("id"),
-          publicKey: sql<string>`${appKeyFields.publicKey}`.as("public_key"),
-          tokenHash: sql<string | null>`${appKeyFields.tokenHash}`.as(
-            "token_hash",
-          ),
-        }),
+        .returning(goneFields),
     );
-    const deleteJob = db.$with("delete_job").as(
-      db.insert(jobs).select(
-        db
-          .select({
-            name: sql<"app.delete">`'app.delete'`.as("name"),
-            payload: sql<{
-              appId: string;
-            }>`jsonb_build_object('appId', ${gone.id}, 'projectId', ${projectId}::uuid)`.as("payload"),
-          })
-          .from(gone),
-      ),
-    );
+    const deleteJob = deleteJobOf(gone, projectId);
     const purgeJob = db.$with("purge_job").as(
       db.insert(jobs).select(
         db
@@ -276,26 +271,9 @@ export const appDAO = {
             exists(db.select({ cursor: moved.cursor }).from(moved)),
           ),
         )
-        .returning({
-          id: sql<string>`${apps.id}`.as("id"),
-          publicKey: sql<string>`${appKeyFields.publicKey}`.as("public_key"),
-          tokenHash: sql<string | null>`${appKeyFields.tokenHash}`.as(
-            "token_hash",
-          ),
-        }),
+        .returning(goneFields),
     );
-    const queued = db.$with("queued").as(
-      db.insert(jobs).select(
-        db
-          .select({
-            name: sql<"app.delete">`'app.delete'`.as("name"),
-            payload: sql<{
-              appId: string;
-            }>`jsonb_build_object('appId', ${gone.id}, 'projectId', ${projectId}::uuid)`.as("payload"),
-          })
-          .from(gone),
-      ),
-    );
+    const queued = deleteJobOf(gone, projectId);
     return db
       .with(next, moved, gone, queued)
       .select({
@@ -334,7 +312,7 @@ export const appAiDAO = {
   set: (appId: string, data: { aiConfig: AiConfig }) => {
     const app = db.$with("app").as(
       db.select({ id: apps.id, publicKey: sql<string>`${hexKey(apps.publicKey)}`.as("public_key") })
-        .from(apps).where(and(eq(apps.id, appId), eq(apps.active, true))).for("update"),
+        .from(apps).where(and(eq(apps.id, appId), eq(apps.active, true))),
     );
     const saved = db.$with("saved").as(
       db.insert(appAi)
@@ -354,7 +332,7 @@ export const appServiceDAO = {
   set: (appId: string, data: { logConfig: LogConfig }) => {
     const app = db.$with("app").as(
       db.select({ id: apps.id, publicKey: sql<string>`${hexKey(apps.publicKey)}`.as("public_key") })
-        .from(apps).where(and(eq(apps.id, appId), eq(apps.active, true))).for("update"),
+        .from(apps).where(and(eq(apps.id, appId), eq(apps.active, true))),
     );
     const saved = db.$with("saved").as(
       db.insert(appServices)
@@ -405,7 +383,7 @@ export const appSdkDAO = {
           .select({ appId: activeApps.id, platform: activeApps.platform })
           .from(activeApps)
           .innerJoin(activeProjects, eq(activeProjects.id, activeApps.projectId))
-          .where(eq(activeApps.id, appId)).for("share"),
+          .where(eq(activeApps.id, appId)),
       );
     const rotated = db.$with("rotated").as(
       db

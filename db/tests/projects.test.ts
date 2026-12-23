@@ -309,24 +309,25 @@ describe("projectDAO", () => {
     expect(await db.$count(projects, eq(projects.id, id))).toBe(0);
   });
 
-  it("does not create an app while the project is becoming inactive", async () => {
+  it("refuses to create an app under an inactive project", async () => {
     const { id } = await project();
-    let release = () => {};
-    let locked = () => {};
-    const ready = new Promise<void>((resolve) => { locked = resolve; });
-    const proceed = new Promise<void>((resolve) => { release = resolve; });
-    const changing = db.transaction(async (tx) => {
-      await tx.update(projects).set({ active: false }).where(eq(projects.id, id));
-      locked();
-      await proceed;
-    });
-    await ready;
-    const creation = Promise.resolve(appDAO.create({ projectId: id, name: "late", platform: "service" }));
-    const result = await Promise.race([creation.then(() => "finished"), Bun.sleep(30).then(() => "waiting")]);
-    release();
-    await changing;
-    expect(result).toBe("waiting");
-    expect(await creation).toBeUndefined();
+    await projectDAO.delete(id);
+    expect(await appDAO.create({ projectId: id, name: "late", platform: "service" })).toBeUndefined();
+  });
+
+  it("keeps the inactive project while an app that raced the delete is still active, until the job deletes it", async () => {
+    const { id } = await project();
+    await projectDAO.delete(id);
+    const [job] = await db.select({ id: jobRows.id, attempts: jobRows.attempts, cursor: jobRows.cursor })
+      .from(jobRows).where(sql`${jobRows.payload}->>'projectId' = ${id} and ${jobRows.name} = 'project.delete'`);
+    const claim = requiredRow(job);
+    const [late] = await db.insert(apps).values({ projectId: id, name: "late", platform: "service" }).returning({ id: apps.id });
+    await expect(Promise.resolve(projectDAO.deleteInactive(id, claim))).rejects.toThrow();
+    const step = await appDAO.deleteNext(id, claim);
+    expect(step?.cursor).toBe(requiredRow(late).id);
+    await appDAO.deleteInactive(requiredRow(late).id);
+    await projectDAO.deleteInactive(id, claim);
+    expect(await db.$count(projects, eq(projects.id, id))).toBe(0);
   });
 
   it("counts a project's apps, flags and open issues", async () => {

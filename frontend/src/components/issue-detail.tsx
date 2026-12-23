@@ -1,8 +1,14 @@
 import { useEffect, useState } from "react";
-import { Check, EyeOff, ExternalLink, RotateCcw, X } from "lucide-react";
+import {
+  Check, EyeOff, ExternalLink, RotateCcw,
+  X,
+} from "lucide-react";
 import { compact, type EventItem, type Issue, type IssueStatus } from "@/lib/data";
 import { timeAgoReal } from "@/lib/time";
-import { Btn, LevelBadge, Pill, ReplayBadge, Skeleton, Sparkline, formatReplayDuration } from "@/components/ui-kit";
+import {
+  Btn, LevelBadge, Pill, ReplayBadge,
+  Skeleton, Sparkline, formatReplayDuration,
+} from "@/components/ui-kit";
 import { ReplayCard, ReplaySheet } from "@/components/session-replay";
 import { StackTrace } from "@/components/stack-trace";
 import { AiSuggestion } from "@/components/ai-suggestion";
@@ -17,17 +23,9 @@ import type { Platform } from "shared/origin";
 import { cn } from "@/lib/utils";
 
 export function IssueDetail({
-  appId,
-  platform,
-  repo,
-  histogram,
-  events,
-  selectedEventId,
-  issue,
-  status,
-  onStatus,
-  canWrite,
-  onClose,
+  appId, platform, repo, histogram,
+  events, selectedEventId, issue, status,
+  onStatus, canWrite, onClose,
 }: {
   appId: string | undefined;
   platform: Platform | undefined;

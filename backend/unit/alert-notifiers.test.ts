@@ -5,7 +5,10 @@
  * payload, the headers and the endpoint are asserted without a network.
  */
 
-import { describe, it, expect, afterEach, mock } from "bun:test";
+import {
+  describe, it, expect, afterEach,
+  mock,
+} from "bun:test";
 import { sendMsTeams } from "../alert-channels/msteams";
 import { sendOpsgenie } from "../alert-channels/opsgenie";
 import { sendPagerDuty } from "../alert-channels/pagerduty";

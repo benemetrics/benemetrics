@@ -5,20 +5,15 @@
  * The routes, the evaluator's decisions and the DAOs are unit and DAO tests.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
+import {
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
 import { evaluateThresholdRules } from "../alerting/evaluation";
 import {
-  handleFetch as fetch,
-  TEST_ORIGIN,
-  waitForStoredEvent,
-  startTestApp,
-  makeApiRequest,
-  uniq,
-  json,
-  type TestApp,
-  waitFor,
-  makeWebhookWaiter,
-  metricSamplesForEvent,
+  handleFetch as fetch, TEST_ORIGIN, waitForStoredEvent, startTestApp,
+  makeApiRequest, uniq, json, type TestApp,
+  waitFor, makeWebhookWaiter, metricSamplesForEvent,
 } from "./test-helpers";
 
 const apiRequest = makeApiRequest(() => TEST_ORIGIN);

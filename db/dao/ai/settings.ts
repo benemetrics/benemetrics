@@ -1,5 +1,8 @@
 import { db } from "db";
-import { and, asc, eq, gt, isNotNull, sql } from "drizzle-orm";
+import {
+  and, asc, eq, gt,
+  isNotNull, sql,
+} from "drizzle-orm";
 import { appAiSettings } from "db/schema/ai";
 import { activeApps } from "db/schema/apps";
 import { activeProjects } from "db/schema/project";
@@ -34,8 +37,7 @@ export const appAiSettingsDAO = {
             sendSource: sql<boolean>`${settings.sendSource}::boolean`.as("send_source"),
           })
           .from(activeApps)
-          .where(eq(activeApps.id, appId))
-          .for("no key update"),
+          .where(eq(activeApps.id, appId)),
       )
       .onConflictDoUpdate({
         target: appAiSettings.appId,

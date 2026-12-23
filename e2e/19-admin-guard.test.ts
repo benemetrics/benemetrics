@@ -6,15 +6,14 @@
  * identity without the admin group is refused the admin-only surfaces.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
+import {
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
 import { connect } from "node:net";
 import { db } from "db";
 import { permissionRules } from "db/schema/permissions";
-import {
-  ADMIN_HEADERS,
-  startTestServer,
-  type TestServer,
-} from "./test-helpers";
+import { ADMIN_HEADERS, startTestServer, type TestServer } from "./test-helpers";
 import { identityId, oidcProvider } from "./oidc-provider";
 let testServer: TestServer;
 let memberHeaders: Record<string, string>;

@@ -1,8 +1,8 @@
-import { labelSet, reservedMetrics, type ParsedSample } from "./metrics-samples";
+import { labelSet, maxSamples, reservedMetrics, type ParsedSample } from "./metrics-samples";
 
 export function parsePrometheusText(
   lines: Iterable<string>,
-  limit = 1000,
+  limit = maxSamples,
 ): ParsedSample[] {
   const samples: ParsedSample[] = [];
   for (const line of lines) {

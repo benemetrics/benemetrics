@@ -1,6 +1,4 @@
-import { ApiError } from "@/lib/api";
 import { abortable, call, client, type Data } from "@/lib/client";
-import { currentUser } from "@/lib/oidc";
 import type { CrashFree } from "./use-releases";
 import { NotFoundError, useResource } from "./use-resource";
 

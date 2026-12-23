@@ -8,14 +8,13 @@
  * a rotated token must stop working.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  startTestServer,
-  type TestServer,
-  makeApiRequest,
-  ingestFrame,
-  runSentryCli,
-  uploadWithSentryCli,
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import {
+  startTestServer, type TestServer, makeApiRequest, ingestFrame,
+  runSentryCli, uploadWithSentryCli,
 } from "./test-helpers";
 
 let testServer: TestServer;

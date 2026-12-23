@@ -3,26 +3,17 @@
  * pure transformations; the HTTP tests only exercise a few shapes.
  */
 import { describe, it, expect, mock } from "bun:test";
-import { convertSpanToTransaction } from "../domain/ingest";
+import { convertSpanToTransaction } from "../domain/span-transaction";
 import { convertOtlpToEnvelopes } from "../domain/otlp-convert";
-import {
-  extractEventId,
-  extractRelease,
-  normalizeTransactionPayload,
-  parseEnvelope,
-  parseStoredEnvelope,
-} from "../domain/envelope";
-import type { ItemHeader } from "../protocol/item-header";
+import { extractEventId, extractRelease, parseEnvelope } from "../domain/envelope";
 
-const header: ItemHeader = {
-  type: "span",
-  content_type: "application/json",
-  length: 0,
-};
+const header = { type: "span" as const, content_type: "application/json" };
 
 describe("convertSpanToTransaction", () => {
   it("converts a span segment with children and measurements", () => {
-    const result = convertSpanToTransaction(header, {
+    const result = convertSpanToTransaction({
+      header,
+      payload: {
       version: 2,
       items: [
         {
@@ -50,6 +41,7 @@ describe("convertSpanToTransaction", () => {
           status: "ok",
         },
       ],
+      },
     });
 
     expect(result.header.type).toBe("transaction");
@@ -73,13 +65,9 @@ describe("convertSpanToTransaction", () => {
 
   it("passes through non-v2 or empty payloads", () => {
     const payload = { version: 1 };
-    expect(convertSpanToTransaction(header, payload).payload).toBe(payload);
-    expect(
-      convertSpanToTransaction(header, { version: 2, items: [] }).payload,
-    ).toEqual({ version: 2, items: [] });
-    expect(
-      convertSpanToTransaction(header, { version: 2, items: [] }).header.type,
-    ).toBe("span");
+    expect(convertSpanToTransaction({ header, payload }).payload).toBe(payload);
+    const empty = { header, payload: { version: 2, items: [] } };
+    expect(convertSpanToTransaction(empty)).toBe(empty);
   });
 });
 
@@ -136,7 +124,8 @@ describe("convertOtlpToEnvelopes", () => {
       const envelopes = convertOtlpToEnvelopes(JSON.parse(raw));
       expect(envelopes).toHaveLength(1);
       const envelope = envelopes![0]!;
-      expect(envelope.id).toBe("root");
+      expect(envelope.header.event_id).toBe("root");
+      expect(Object.keys(envelope).sort()).toEqual(["header", "items"]);
       expect(envelope.items).toHaveLength(1);
       expect(envelope.items[0]!.header.type).toBe("transaction");
       const transaction = envelope.items[0]!.payload as Record<string, unknown>;
@@ -185,7 +174,7 @@ describe("convertOtlpToEnvelopes", () => {
         ],
       });
 
-      expect(envelopes.map(({ id }) => id)).toEqual(["root", "other"]);
+      expect(envelopes.map(({ header }) => header.event_id)).toEqual(["root", "other"]);
       const transaction = envelopes[0]!.items[0]!.payload as {
         duration: number;
         spans: unknown[];
@@ -197,17 +186,6 @@ describe("convertOtlpToEnvelopes", () => {
         spans: [{ name: "SELECT orders", parent_span_id: "root", op: "client" }],
       });
       expect(transaction.duration).toBeCloseTo(0.15);
-    }
-    {
-      mock.clearAllMocks();
-      for (const spanId of [12345, "x".repeat(65)]) {
-        const [envelope] = convertOtlpToEnvelopes({
-          resourceSpans: [
-            { scopeSpans: [{ spans: [{ traceId: "t", spanId }] }] },
-          ],
-        } as never);
-        expect(envelope!.id).toMatch(/^[0-9a-f]{16}$/);
-      }
     }
     {
       mock.clearAllMocks();
@@ -242,6 +220,42 @@ describe("convertOtlpToEnvelopes", () => {
 });
 
 describe("envelope parsing branches", () => {
+  it("checks each item's payload against its schema once, and passes other keys and other item types through", () => {
+    const envelope = (type: string, payload: string) =>
+      `{"event_id":"x"}\n{"type":"${type}"}\n${payload}`;
+    const failure = (raw: string) => {
+      try {
+        parseEnvelope(raw);
+      } catch (error) {
+        return error;
+      }
+    };
+
+    // Other keys, nulls and the legacy list of tag pairs are accepted.
+    const accepted = parseEnvelope(
+      envelope("event", '{"level":null,"tags":[["a","b"]],"extra":{"k":1}}'),
+    )!;
+    expect(accepted.items[0]!.payload).toEqual({
+      level: null,
+      tags: [["a", "b"]],
+      extra: { k: 1 },
+    });
+    // A type without a schema is stored as sent, even when it is not JSON.
+    expect(parseEnvelope(envelope("attachment", "raw bytes"))!.items).toHaveLength(1);
+
+    for (const [type, payload] of [
+      ["event", '{"level":42}'],
+      ["event", '{"exception":{"values":[{"stacktrace":{"frames":["x"]}}]}}'],
+      ["event", "[1]"],
+      ["transaction", '{"start_timestamp":true}'],
+      ["session", '{"sid":7}'],
+      ["sessions", '{"aggregates":[{"crashed":{}}]}'],
+      ["replay_event", '{"replay_id":7}'],
+      ["event", "not json"],
+    ] as const)
+      expect(failure(envelope(type, payload))).toMatchObject({ code: 400 });
+  });
+
   it("parses zero-length placeholders and header/payload edge cases, extracts ids, items and releases", () => {
     {
       // Header only.
@@ -297,49 +311,6 @@ describe("envelope parsing branches", () => {
           )!,
         ),
       ).toBe("span-1");
-      expect(
-        parseStoredEnvelope({ envelopeHeader: "bad", envelopeItems: "x" }),
-      ).toBeNull();
     }
-  });
-
-  it("normalizes measurements from trace data", () => {
-    const payload = {
-      contexts: {
-        trace: {
-          trace_id: "t",
-          status: "ok",
-          data: {
-            "sentry.measurement.lcp": 4,
-            ignored: 1,
-            "sentry.measurement.bad": "no",
-          },
-        },
-      },
-      measurements: {
-        fcp: "2.5",
-        ignored: "x",
-        object: { value: 3 },
-      },
-    };
-    const normalized = normalizeTransactionPayload(payload) as Record<
-      string,
-      unknown
-    >;
-    expect(normalized.trace_id).toBe("t");
-    expect(normalized.status).toBe("ok");
-    expect(normalized.measurements).toEqual({
-      fcp: { value: 2.5 },
-      object: { value: 3 },
-    });
-
-    // trace.data is the fallback when the payload has no measurements.
-    const derived = normalizeTransactionPayload({
-      contexts: {
-        trace: { data: { "sentry.measurement.lcp": 4, other: 1 } },
-      },
-    }) as Record<string, unknown>;
-    expect(derived.measurements).toEqual({ lcp: { value: 4 } });
-    expect(normalizeTransactionPayload(null)).toBeNull();
   });
 });

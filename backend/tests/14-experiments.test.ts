@@ -6,19 +6,17 @@
  * the statistics and the route checks are unit tests.
  */
 
-import { describe, it, expect, beforeAll, spyOn } from "bun:test";
+import {
+  describe, it, expect, beforeAll,
+  spyOn,
+} from "bun:test";
 import { nats } from "../nats";
 import { chInsert } from "clickhouse/client";
 import { flagMetrics } from "clickhouse/schema/flag-metrics";
 import { featureFlagDAO } from "db/dao/feature-flags";
 import {
-  handleFetch as fetch,
-  startTestApp,
-  TEST_ORIGIN,
-  type TestApp,
-  makeApiRequest,
-  uniq,
-  waitFor,
+  handleFetch as fetch, startTestApp, TEST_ORIGIN, type TestApp,
+  makeApiRequest, uniq, waitFor,
 } from "./test-helpers";
 
 const admin = makeApiRequest(() => TEST_ORIGIN);

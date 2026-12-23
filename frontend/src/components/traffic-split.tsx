@@ -44,10 +44,7 @@ export function SplitBar({ arms }: { arms: { key: string; weight: number }[] }) 
 }
 
 export function WeightInput({
-  label,
-  weight,
-  max,
-  onChange,
+  label, weight, max, onChange,
   disabled,
 }: {
   label: string;
@@ -84,10 +81,7 @@ export function WeightInput({
   );
 }
 
-export function SplitSlider({
-  arms,
-  onWeights,
-}: {
+export function SplitSlider({ arms, onWeights }: {
   arms: { key: string; weight: number }[];
   onWeights: (weights: number[]) => void;
 }) {

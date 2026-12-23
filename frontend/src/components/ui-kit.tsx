@@ -4,6 +4,21 @@ import type { ReactNode } from "react";
 import type { Level } from "@/lib/data";
 import { cn } from "@/lib/utils";
 
+export const inputCls =
+  "w-full rounded-md border bg-card px-2 py-1.5 text-sm outline-none focus:border-primary";
+
+export const formInputCls =
+  "w-full rounded-md border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20";
+
+export function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="block space-y-1 text-xs text-muted-foreground">
+      {label}
+      {children}
+    </label>
+  );
+}
+
 const levelClass: Record<Level, string> = {
   fatal: "bg-destructive/20 text-destructive border-destructive/40",
   error: "bg-destructive/10 text-destructive border-destructive/30",
@@ -31,11 +46,7 @@ export function formatReplayDuration(seconds?: number) {
   return m > 0 ? `${m}m ${s}s` : `${s}s`;
 }
 
-export function ReplayBadge({
-  duration,
-  className,
-  onClick,
-}: {
+export function ReplayBadge({ duration, className, onClick }: {
   duration?: number | undefined;
   className?: string;
   onClick?: () => void;
@@ -116,12 +127,7 @@ export function Pill({
   );
 }
 
-export function Toggle({
-  on,
-  onChange,
-  label,
-  disabled,
-}: {
+export function Toggle({ on, onChange, label, disabled }: {
   on: boolean;
   onChange: (v: boolean) => void;
   label: string;
@@ -149,11 +155,7 @@ export function Toggle({
   );
 }
 
-export function Stat({
-  label,
-  value,
-  hint,
-}: {
+export function Stat({ label, value, hint }: {
   label: string;
   value: ReactNode;
   hint?: ReactNode;
@@ -169,9 +171,7 @@ export function Stat({
   );
 }
 
-export function Crumbs({
-  items,
-}: {
+export function Crumbs({ items }: {
   items: { label: string; to?: string; params?: Record<string, string>; state?: unknown }[];
 }) {
   return (

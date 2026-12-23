@@ -5,7 +5,10 @@
  * upload, assemble, the body and inflation caps, and upload-token auth. The
  * real CLI runs against it in e2e/80.
  */
-import { beforeEach, describe, it, expect, spyOn, mock } from "bun:test";
+import {
+  beforeEach, describe, it, expect,
+  spyOn, mock,
+} from "bun:test";
 import { strToU8, zipSync } from "fflate";
 import { appSdkDAO } from "db/dao/apps";
 import { sourceMapDAO } from "db/dao/source-maps";

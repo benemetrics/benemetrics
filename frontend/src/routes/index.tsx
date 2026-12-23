@@ -4,12 +4,7 @@ import { toast } from "sonner";
 import { ArrowRight, Boxes, Plus } from "lucide-react";
 import { compact, issueCount } from "@/lib/data";
 import { abortable, call, client } from "@/lib/client";
-import {
-  useProjectEvents,
-  useProjects,
-  type ProjectApp,
-  type ProjectCounts,
-} from "@/hooks/use-projects";
+import { useProjectEvents, useProjects, type ProjectCounts } from "@/hooks/use-projects";
 import { useResource } from "@/hooks/use-resource";
 import { Btn, Crumbs, Pending, Pill } from "@/components/ui-kit";
 import { ProjectForm } from "@/components/create-forms";
@@ -19,7 +14,10 @@ export default function Index() {
   const user = useCurrentUser();
   const [creating, setCreating] = useState(false);
   const navigate = useNavigate();
-  const { data, error, loading, reload, loadMore } = useProjects();
+  const {
+    data, error, loading, reload,
+    loadMore,
+  } = useProjects();
   const projects = data?.projects;
   const more = useRef<HTMLDivElement>(null);
   const next = () => loadMore().catch(() => toast.error("Failed to load more projects."));

@@ -1,4 +1,5 @@
 import type { OtlpExportLogsServiceRequest } from "../protocol/otlp";
+import type { SentryEvent } from "../protocol/sentry";
 import { nanoToSeconds, toTags, unwrapValue } from "./otlp-convert";
 
 const levelOf = (severity = 0) =>
@@ -15,14 +16,14 @@ const levelOf = (severity = 0) =>
 export function convertOtlpLogs(
   request: OtlpExportLogsServiceRequest,
   now: string,
-): Record<string, unknown>[] {
-  return (request.resourceLogs ?? []).flatMap((resource) =>
-    (resource?.scopeLogs ?? []).flatMap((scope) =>
-      (scope?.logRecords ?? []).flatMap((log) => {
-        const body = unwrapValue(log?.body);
+): SentryEvent[] {
+  return request.resourceLogs.flatMap((resource) =>
+    (resource.scopeLogs ?? []).flatMap((scope) =>
+      (scope.logRecords ?? []).flatMap((log) => {
+        const body = unwrapValue(log.body);
         const message = typeof body === "string" ? body : JSON.stringify(body);
         if (!message) return [];
-        const tags = toTags(log.attributes, toTags(resource?.resource?.attributes));
+        const tags = toTags(log.attributes, toTags(resource.resource?.attributes));
         const seconds = nanoToSeconds(log.timeUnixNano ?? log.observedTimeUnixNano);
         return [
           {

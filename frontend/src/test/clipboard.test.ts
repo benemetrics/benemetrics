@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import {
+  afterEach, describe, expect, it,
+  spyOn,
+} from "bun:test";
 import { toast } from "sonner";
 import { copyToClipboard } from "@/lib/clipboard";
 

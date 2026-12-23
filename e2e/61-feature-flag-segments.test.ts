@@ -5,12 +5,11 @@
  * The flags UI consumes this surface; the API is the contract it relies on.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  startTestServer,
-  type TestServer,
-  makeApiRequest,
-} from "./test-helpers";
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import { startTestServer, type TestServer, makeApiRequest } from "./test-helpers";
 const api = makeApiRequest(() => testServer.baseUrl);
 const SEGMENT_NAME = `Audience ${Date.now()}`;
 

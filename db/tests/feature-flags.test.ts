@@ -429,7 +429,7 @@ describe("featureFlagDAO", () => {
     ).toBeUndefined();
   });
 
-  it("merges a promote under the row lock, within the project", async () => {
+  it("merges a promote within the project", async () => {
     const [project, other] = [await projectId(), await projectId()];
     const flag = await createFlag({
       projectId: project,
@@ -448,6 +448,19 @@ describe("featureFlagDAO", () => {
         description: `${current.key} promoted`,
       })),
     ).toMatchObject({ description: "promote promoted" });
+  });
+
+  it("loses none of ten concurrent patches that each build on the flag they read", async () => {
+    const project = await projectId();
+    const flag = await createFlag({ projectId: project, key: "counter", type: "string", value: "0" });
+    await Promise.all(
+      Array.from({ length: 10 }, () =>
+        featureFlagDAO.updateMerged(flag.id, project, (current) => ({
+          value: String(Number(current.value) + 1),
+        })),
+      ),
+    );
+    expect(await featureFlagDAO.findById(flag.id, project)).toMatchObject({ value: "10" });
   });
 
   it("changes the status within the project, never out of archived, and deletes only drafts", async () => {

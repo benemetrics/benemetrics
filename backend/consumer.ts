@@ -1,7 +1,7 @@
 import { applyIngestedEvent } from "./issues/tracking";
 import type { IssueDigest } from "./domain/issue-digest";
 import { alertChannelDAO } from "db/dao/alerts/channels";
-import { closeNats, nats, natsStream, STREAMS, TOPICS } from "./nats";
+import { closeNats, nats, natsStream, STREAMS } from "./nats";
 import { STREAM_CONSUMERS } from "./stream-consumers";
 import type { BenemetricsEventMessage } from "./protocol/events";
 import { notifiers } from "./alert-channels";

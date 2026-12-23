@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
+import {
+  afterEach, describe, expect, it,
+  setSystemTime, spyOn,
+} from "bun:test";
 import { redis } from "bun";
 import { startLlmRollup } from "../llm-rollup";
 import { migration } from "clickhouse/migrations/0023_llm_hourly";

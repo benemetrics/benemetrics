@@ -1,22 +1,19 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import {
-  cardFormats,
-  cardSummaries,
-  type CardFormat,
-  type CardSummary,
+  cardFormats, cardSummaries, type CardFormat, type CardSummary,
   type MetricCard,
 } from "shared/metric-cards";
 import { call, client } from "@/lib/client";
 import { cardValue, formatCardValue, positionBetween } from "@/lib/metric-cards";
 import { useCardStats } from "@/hooks/use-metric-cards";
 import { useMeasurements } from "@/hooks/use-alerts";
-import { Btn, Skeleton, Stat } from "@/components/ui-kit";
+import {
+  Btn, Field, Skeleton, Stat,
+  inputCls,
+} from "@/components/ui-kit";
 import { ConfirmAction } from "@/components/confirm-action";
 import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
+  Dialog, DialogContent, DialogFooter, DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 
@@ -37,24 +34,7 @@ const formatLabels: Record<CardFormat, string> = {
   number: "Number",
 };
 
-const inputCls =
-  "w-full rounded-md border bg-card px-2 py-1.5 text-sm outline-none focus:border-primary";
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="block space-y-1 text-xs text-muted-foreground">
-      {label}
-      {children}
-    </label>
-  );
-}
-
-function CardForm({
-  appId,
-  card,
-  onClose,
-  onSaved,
-}: {
+function CardForm({ appId, card, onClose, onSaved }: {
   appId: string;
   /** The card to edit; none adds a card. */
   card?: MetricCard;
@@ -222,10 +202,7 @@ function CardStat({ appId, card, tick }: { appId: string; card: MetricCard; tick
 }
 
 export function MetricCardsRow({
-  appId,
-  cards,
-  tick,
-  canWrite,
+  appId, cards, tick, canWrite,
   onChange,
 }: {
   appId: string;

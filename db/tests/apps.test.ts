@@ -112,29 +112,17 @@ describe("appDAO", () => {
     await expect(db.insert(sourceMaps).values({ appId: app.id, filename: "x.map", checksum: "x" }).execute()).rejects.toThrow();
   });
 
-  it("rejects issue and source-map writes waiting on app deactivation", async () => {
+  it("keeps an inactive app until the issues and source maps that raced its deactivation are removed", async () => {
     const app = await appOf(await projectId(), "frontend");
     await appSdkDAO.rotateToken(app.id);
-    const connection = await db.$client.reserve();
-    try {
-      await connection`BEGIN`;
-      await connection`UPDATE apps SET active = false WHERE id = ${app.id}`;
-      const issue = issueOf(app.id);
-      const map = sourceMapDAO.create(app.id, [{ release: "v", dist: null, filename: "x.map", debugId: null, checksum: "x" }]).execute();
-      let waiting = 0;
-      for (let i = 0; i < 100 && waiting < 2; i++) {
-        const [row] = await db.$client`SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND (query LIKE '%active_apps%' OR query LIKE '%app_sdks%')`;
-        waiting = row.count;
-        if (waiting < 2) await Bun.sleep(10);
-      }
-      expect(waiting).toBeGreaterThanOrEqual(2);
-      await connection`COMMIT`;
-      expect(await issue).toBeUndefined();
-      expect(await map).toEqual([]);
-    } finally {
-      await connection`ROLLBACK`;
-      connection.release();
-    }
+    await appDAO.delete(app.id, app.projectId);
+    await db.insert(issues).values({ appId: app.id, fingerprint: "late", lastSeen: new Date().toISOString() });
+    await db.insert(sourceMaps).values({ appId: app.id, filename: "late.map", checksum: "x" });
+    await expect(appDAO.deleteInactive(app.id).execute()).rejects.toThrow();
+    await appDAO.deleteIssues(app.id);
+    await expect(appDAO.deleteInactive(app.id).execute()).rejects.toThrow();
+    await sourceMapDAO.deleteByApp(app.id);
+    expect(await appDAO.deleteInactive(app.id)).toEqual([{ id: app.id }]);
   });
   it("creates, finds, renames and rotates the key of an app", async () => {
     const project = await projectId();
@@ -392,28 +380,6 @@ describe("appDAO", () => {
 });
 
 describe("appServiceDAO", () => {
-  it("returns the current key when a rotation commits during a log-config save", async () => {
-    const app = await appOf(await projectId());
-    await appServiceDAO.set(app.id, { logConfig });
-    const connection = await db.$client.reserve();
-    try {
-      await connection`BEGIN`;
-      const [rotated] = await connection`UPDATE apps SET public_key = gen_random_uuid() WHERE id = ${app.id} RETURNING replace(public_key::text, '-', '') AS key`;
-      const save = appServiceDAO.set(app.id, { logConfig: { ...logConfig, version: 2 } });
-      let waiting = false;
-      for (let i = 0; i < 100 && !waiting; i++) {
-        const [row] = await db.$client`SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%app_services%'`;
-        waiting = row.count > 0;
-        if (!waiting) await Bun.sleep(10);
-      }
-      expect(waiting).toBe(true);
-      await connection`COMMIT`;
-      expect((await save).publicKey).toBe(rotated.key);
-    } finally {
-      await connection`ROLLBACK`;
-      connection.release();
-    }
-  });
   it("keeps log setups to service apps", async () => {
     const project = await projectId();
     const service = await appOf(project);

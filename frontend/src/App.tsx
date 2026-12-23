@@ -1,6 +1,9 @@
 import * as Sentry from "@sentry/react";
 import { lazy, Suspense, type ComponentType } from "react";
-import { BrowserRouter, Navigate, Outlet, StaticRouter, useParams, useRoutes } from "react-router-dom";
+import {
+  BrowserRouter, Navigate, Outlet, StaticRouter,
+  useParams, useRoutes,
+} from "react-router-dom";
 import { RootLayout } from "./components/root-layout";
 import { NotFoundPage } from "./components/not-found";
 import { Skeleton } from "./components/ui-kit";

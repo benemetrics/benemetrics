@@ -6,13 +6,11 @@
  * reverse proxy cannot enforce.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import {
-  ADMIN_HEADERS,
-  makeEventWaiters,
-  startTestServer,
-  type TestServer,
-} from "./test-helpers";
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
+import { ADMIN_HEADERS, makeEventWaiters, startTestServer, type TestServer } from "./test-helpers";
 let testServer: TestServer;
 const { waitForEvent } = makeEventWaiters(
   () => testServer.baseUrl,

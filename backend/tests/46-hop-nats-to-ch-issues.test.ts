@@ -6,21 +6,15 @@
  * occurrence drill-down and the stats.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "bun:test";
+import {
+  describe, it, expect, beforeAll,
+  afterAll,
+} from "bun:test";
 import type { NatsConnection } from "@nats-io/transport-node";
+import { jetstream as createJetstream, type JetStreamClient } from "@nats-io/jetstream";
 import {
-  jetstream as createJetstream,
-  type JetStreamClient,
-} from "@nats-io/jetstream";
-import {
-  ADMIN_HEADERS,
-  connectTestNats,
-  handleFetch as fetch,
-  startTestApp,
-  TEST_ORIGIN,
-  waitFor,
-  issueUrl,
-  makeEventPublisher,
+  ADMIN_HEADERS, connectTestNats, handleFetch as fetch, startTestApp,
+  TEST_ORIGIN, waitFor, issueUrl, makeEventPublisher,
 } from "./test-helpers";
 import type { IssueFilter } from "../domain/issue-types";
 let nats: NatsConnection;

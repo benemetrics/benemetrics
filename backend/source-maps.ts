@@ -282,7 +282,12 @@ export async function symbolicateFrames(
           ),
       ),
     ]));
-  const maps = rows.filter((row) => row.release === release);
+  const maps = rows
+    .filter((row) => row.release === release)
+    .map((row) => {
+      const file = row.filename.replace(/\.map$/, "");
+      return { row, file, base: basenameOf(file) };
+    });
 
   // The artifact for a frame's file. The event's dist wins over the
   // dist-less fallback; an artifact for another dist never applies. Within a
@@ -296,23 +301,21 @@ export async function symbolicateFrames(
     const path = pathOf(filename);
     const basename = basenameOf(filename);
     const tiers = [
-      (file: string) => file === filename,
-      (file: string) => path !== undefined && file === `~${path}`,
-      (file: string) => basenameOf(file) === basename,
+      (candidate: (typeof maps)[number]) => candidate.file === filename,
+      (candidate: (typeof maps)[number]) => path !== undefined && candidate.file === `~${path}`,
+      (candidate: (typeof maps)[number]) => candidate.base === basename,
     ];
     const found = [dist, null]
       .values()
       .flatMap((inDist) =>
         tiers.map((matches) =>
           maps.filter(
-            (candidate) =>
-              candidate.dist === inDist &&
-              matches(candidate.filename.replace(/\.map$/, "")),
+            (candidate) => candidate.row.dist === inDist && matches(candidate),
           ),
         ),
       )
       .find((candidates) => candidates.length > 0);
-    return found?.length === 1 ? found[0] : undefined;
+    return found?.length === 1 ? found[0]!.row : undefined;
   };
 
   for (const frame of frames) {

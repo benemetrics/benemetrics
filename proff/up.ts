@@ -1,30 +1,25 @@
 import { $ } from "bun";
 import { buildBundle, uploadBundle } from "./bundle";
-import { HOST, STACKS, STATE, stateFile } from "./lib";
+import { BASE_URL, PROJECT, stateFile } from "./lib";
 import { seed } from "./seed";
-import { up } from "./stack";
+import { down, start, startKeycloak } from "./stack";
 
 const sha = (await $`git rev-parse --short HEAD`.text()).trim();
-const RELEASE = `proff-${sha}`;
-
-if (!(await fetch(`http://${HOST}:9099/jwks`).catch(() => null))?.ok) {
-  Bun.spawn(["bun", `${import.meta.dir}/oidc-stub.ts`], { stdout: Bun.file(`${STATE}/oidc.log`), stderr: Bun.file(`${STATE}/oidc.log`), stdin: "ignore" }).unref();
-  await Bun.sleep(1500);
-}
+const release = `proff-${sha}`;
 
 if (!(await Bun.file("proff/.image").exists()) || process.argv.includes("--build")) {
   await $`docker build -t proff-benemetrics .`;
   await Bun.write("proff/.image", sha);
 }
 
-await up("monitor");
-const monitor = await seed("monitor", "Benemetrics self-tracking", { backend: "backend", frontend: "frontend" }, [`http://localhost:${STACKS.sut.backend}`]);
-await up("sut", {
-  SENTRY_DSN: `http://${monitor.backend!.publicKey}@${HOST}:${STACKS.monitor.backend}/1`,
-  SENTRY_DSN_FRONTEND: `http://${monitor.frontend!.publicKey}@localhost:${STACKS.monitor.backend}/1`,
-});
-const sut = await seed("sut", "Proff Shop", { web: "frontend", api: "backend", ops: "service" }, ["https://shop.proff.test"]);
+await down();
+await startKeycloak();
+await start();
+const self = await seed("Benemetrics self-tracking", { backend: "backend", frontend: "frontend" }, [BASE_URL]);
+await start({ SENTRY_DSN: `http://${self.backend!.publicKey}@lb:8080/1`, SENTRY_DSN_FRONTEND: `http://${self.frontend!.publicKey}@localhost:31338/1` });
+const sut = await seed("Proff Shop", { web: "frontend", api: "backend", ops: "service" }, ["https://shop.proff.test"]);
 await buildBundle();
-await uploadBundle(sut.web!.id, RELEASE);
-await Bun.write(stateFile("stacks"), JSON.stringify({ release: RELEASE, monitor, sut }, null, 2));
+await uploadBundle(sut.web!.id, release);
+const lbIp = (await $`docker inspect -f ${"{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"} ${PROJECT}-lb-1`.text()).trim();
+await Bun.write(stateFile("stacks"), JSON.stringify({ release, ingestUrl: `http://${lbIp}:8080`, self, sut }, null, 2));
 console.log("ready", stateFile("stacks"));

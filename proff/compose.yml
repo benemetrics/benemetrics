@@ -17,14 +17,45 @@ services:
       - "${PORT_NATS_MONITOR}:8222"
   rustfs:
     ports: !override []
+  keycloak:
+    ports: !override
+      - "${PORT_KEYCLOAK}:8080"
   backend:
     <<: *host
     image: proff-benemetrics
-    ports: !override
-      - "${PORT_BACKEND}:31337"
-    environment:
-      OIDC_CLIENT_ID: proff
+    ports: !override []
   consumer:
     <<: *host
     image: proff-benemetrics
     command: !override ["consumer-entry.js"]
+  lb:
+    image: nginx:1.27-alpine
+    depends_on:
+      - backend
+    configs:
+      - source: nginx
+        target: /etc/nginx/nginx.conf
+    ports:
+      - "${PORT_BACKEND}:8080"
+
+configs:
+  nginx:
+    content: |
+      worker_processes auto;
+      events { worker_connections 65535; }
+      http {
+        access_log off;
+        upstream api { server backend:31337; keepalive 1024; }
+        server {
+          listen 8080 backlog=8192;
+          client_max_body_size 25m;
+          location / {
+            proxy_pass http://api;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_set_header Host $$http_host;
+            proxy_buffering off;
+            proxy_read_timeout 3600s;
+          }
+        }
+      }

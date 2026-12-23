@@ -1,93 +1,58 @@
 import type { Frame } from "./bundle";
-import { Generator } from "./data";
-import { STACKS, readState, stateFile } from "./lib";
+import { BUCKETS, type Init, type StageResult } from "./load-worker";
+import { readState, stateFile } from "./lib";
 
-interface Stacks {
-  release: string;
-  sut: Record<"web" | "api" | "ops", { publicKey: string }>;
+if (!process.env.BUN_CONFIG_MAX_HTTP_REQUESTS) {
+  const child = Bun.spawn(["bun", import.meta.path], { env: { ...process.env, BUN_CONFIG_MAX_HTTP_REQUESTS: "65535" }, stdout: "inherit", stderr: "inherit" });
+  process.exit(await child.exited);
 }
 
-const rps = Number(process.env.RPS ?? 20);
-const seconds = Number(process.env.DURATION ?? 300);
-const { release, sut } = await readState<Stacks>("stacks");
-const gen = new Generator(await readState<Frame[]>("frames"), release);
-const base = `http://localhost:${STACKS.sut.backend}/api/1`;
-const replays: string[] = [];
+const stages = (process.env.STAGES ?? "20,200,1000,2500,5000,10000,20000").split(",").map(Number);
+const stageSeconds = Number(process.env.STAGE_SECONDS ?? 20);
+const holdSeconds = Number(process.env.HOLD ?? 90);
+const workers = Number(process.env.WORKERS ?? Math.min(6, Math.max(1, Math.ceil(Math.max(...stages) / 3000))));
+const { release, ingestUrl, sut } = await readState<{ release: string; ingestUrl: string; sut: Record<"web" | "api" | "ops", { publicKey: string }> }>("stacks");
+const frames = await readState<Frame[]>("frames");
 
-type Kind = "web.error" | "web.transaction" | "api.transaction" | "api.error" | "session" | "replay" | "ops.logs";
-const kinds: Array<[Kind, number]> = [["web.error", 25], ["web.transaction", 25], ["api.transaction", 25], ["api.error", 5], ["session", 12], ["replay", 3], ["ops.logs", 5]];
-const total = kinds.reduce((sum, [, weight]) => sum + weight, 0);
-const draw = (): Kind => {
-  let n = Math.random() * total;
-  for (const [kind, weight] of kinds) if ((n -= weight) < 0) return kind;
-  return "session";
+const pool = Array.from({ length: workers }, () => new Worker(new URL("./load-worker.ts", import.meta.url)));
+const next = (worker: Worker) => new Promise<unknown>((resolve) => worker.addEventListener("message", (event) => resolve(event.data), { once: true }));
+await Promise.all(pool.map((worker, index) => {
+  const ready = next(worker);
+  worker.postMessage({ init: { index, frames, release, base: `${ingestUrl}/api/1`, keys: { web: sut.web.publicKey, api: sut.api.publicKey, ops: sut.ops.publicKey }, cap: 600 } satisfies Init });
+  return ready;
+}));
+
+const percentile = (hist: number[], p: number) => {
+  const total = hist.reduce((a, b) => a + b, 0);
+  let seen = 0;
+  for (let i = 0; i < BUCKETS; i++) if ((seen += hist[i]!) >= total * p) return Math.round(1.08 ** i);
+  return 0;
 };
-
-const stats = new Map<Kind, { n: number; failed: number; ms: number[]; bytes: number }>();
-const send = async (kind: Kind) => {
-  let key = sut.web.publicKey;
-  let path = "envelope/";
-  let body: string;
-  let type = "application/x-sentry-envelope";
-  if (kind === "web.error") body = gen.webError(replays.length && Math.random() < 0.2 ? replays[Math.floor(Math.random() * replays.length)]! : null);
-  else if (kind === "web.transaction") body = gen.webTransaction();
-  else if (kind === "session") body = gen.session();
-  else if (kind === "replay") {
-    const id = crypto.randomUUID();
-    replays.push(id);
-    body = gen.replay(id, 0);
-  } else if (kind === "api.transaction") (key = sut.api.publicKey), (body = gen.apiTransaction());
-  else if (kind === "api.error") (key = sut.api.publicKey), (body = gen.apiError());
-  else (key = sut.ops.publicKey), (path = "otlp/v1/logs"), (type = "application/json"), (body = gen.otlpLogs());
-  const entry = stats.get(kind) ?? { n: 0, failed: 0, ms: [], bytes: 0 };
-  stats.set(kind, entry);
-  const start = performance.now();
-  try {
-    const response = await fetch(`${base}/${path}?sentry_key=${key}`, { method: "POST", headers: { "Content-Type": type }, body });
-    await response.arrayBuffer();
-    if (!response.ok) entry.failed++;
-  } catch {
-    entry.failed++;
-  }
-  entry.n++;
-  entry.bytes += body.length;
-  const took = performance.now() - start;
-  entry.ms.push(took);
-  const second = Math.floor((start - started) / 1000);
-  const slot = timeline.get(second) ?? { n: 0, max: 0 };
-  timeline.set(second, { n: slot.n + 1, max: Math.max(slot.max, took) });
-};
-
-const pct = (values: number[], p: number) => [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * p))] ?? 0;
-const summary = () => Object.fromEntries([...stats].map(([kind, s]) => [kind, { n: s.n, failed: s.failed, p50: Math.round(pct(s.ms, 0.5)), p95: Math.round(pct(s.ms, 0.95)), p99: Math.round(pct(s.ms, 0.99)), max: Math.round(Math.max(...s.ms)), kb: Math.round(s.bytes / 1024) }]));
+const sum = (arrays: number[][]) => Array.from({ length: BUCKETS }, (_, i) => arrays.reduce((a, h) => a + (h[i] ?? 0), 0));
 
 const startedAtMs = Date.now();
-const timeline = new Map<number, { n: number; max: number }>();
-let lagMax = 0;
-let lagOver250 = 0;
-const started = performance.now();
-let sent = 0;
-const pending = new Set<Promise<void>>();
-let lastReport = started;
-while (performance.now() - started < seconds * 1000) {
-  const due = Math.floor(((performance.now() - started) / 1000) * rps);
-  while (sent < due) {
-    sent++;
-    const job = send(draw()).finally(() => pending.delete(job));
-    pending.add(job);
-  }
-  if (performance.now() - lastReport > 30000) {
-    lastReport = performance.now();
-    console.log(`${Math.round((lastReport - started) / 1000)}s sent=${sent} inflight=${pending.size}`, JSON.stringify(Object.fromEntries(Object.entries(summary()).map(([k, v]) => [k, `${v.p50}/${v.p95}ms f${v.failed}`]))));
-  }
-  const before = performance.now();
-  await Bun.sleep(5);
-  const lag = performance.now() - before - 5;
-  lagMax = Math.max(lagMax, lag);
-  if (lag > 250) lagOver250++;
+const results = [];
+const plan = stages.map((rps, i) => ({ rps, seconds: i === stages.length - 1 ? stageSeconds + holdSeconds : stageSeconds }));
+for (const [index, { rps, seconds }] of plan.entries()) {
+  await Bun.write(stateFile("progress"), JSON.stringify({ target: rps, final: index === plan.length - 1 }));
+  const from = Date.now();
+  const parts = (await Promise.all(pool.map((worker) => { const done = next(worker) as Promise<StageResult>; worker.postMessage({ rps: rps / workers, seconds }); return done; })));
+  const status: Record<string, number> = {};
+  for (const part of parts) for (const [k, v] of Object.entries(part.status)) status[k] = (status[k] ?? 0) + v;
+  const kinds = Object.fromEntries([...new Set(parts.flatMap((p) => Object.keys(p.kinds)))].map((kind) => {
+    const rows = parts.flatMap((p) => (p.kinds[kind] ? [p.kinds[kind]!] : []));
+    const hist = sum(rows.map((r) => r.hist));
+    return [kind, { n: rows.reduce((a, r) => a + r.n, 0), failed: rows.reduce((a, r) => a + r.failed, 0), p50: percentile(hist, 0.5), p95: percentile(hist, 0.95), p99: percentile(hist, 0.99), max: Math.round(Math.max(...rows.map((r) => r.max))) }];
+  }));
+  const hist = sum(parts.flatMap((p) => Object.values(p.kinds).map((k) => k.hist)));
+  const completed = Object.values(status).reduce((a, b) => a + b, 0);
+  const ok = status["200"] ?? 0;
+  const timeline = Array.from({ length: seconds }, (_, s) => ({ n: parts.reduce((a, p) => a + p.seconds[s]!.n, 0), failed: parts.reduce((a, p) => a + p.seconds[s]!.failed, 0), max: Math.round(Math.max(...parts.map((p) => p.seconds[s]!.max))) }));
+  const row = { target: rps, seconds, from, to: Date.now(), sent: parts.reduce((a, p) => a + p.sent, 0), skippedByClient: parts.reduce((a, p) => a + p.skipped, 0), completed, ok, okRps: +(ok / seconds).toFixed(1), status, p50: percentile(hist, 0.5), p95: percentile(hist, 0.95), p99: percentile(hist, 0.99), max: Math.round(Math.max(...Object.values(kinds).map((k) => k.max))), kinds, worstSeconds: [...timeline.entries()].sort((a, b) => b[1].max - a[1].max).slice(0, 5).map(([s, v]) => ({ second: s, max: v.max, failed: v.failed })) };
+  results.push(row);
+  console.log(`target ${String(rps).padStart(6)} rps  ok ${String(row.okRps).padStart(8)} rps  skipped ${row.skippedByClient}  p50 ${row.p50} p95 ${row.p95} p99 ${row.p99} max ${row.max} ms  status ${JSON.stringify(status)}`);
 }
-await Promise.all(pending);
-const elapsed = (performance.now() - started) / 1000;
-const result = { startedAtMs, rps, seconds: Math.round(elapsed), sent, achievedRps: +(sent / elapsed).toFixed(2), clientLoopLagMaxMs: Math.round(lagMax), clientLoopLagOver250ms: lagOver250, slowSeconds: [...timeline].filter(([, v]) => v.max > 1000).map(([second, v]) => ({ second, max: Math.round(v.max) })), kinds: summary() };
-await Bun.write(stateFile("load"), JSON.stringify(result, null, 2));
-console.log(JSON.stringify(result, null, 2));
+pool.forEach((worker) => worker.terminate());
+await Bun.write(stateFile("load"), JSON.stringify({ startedAtMs, workers, stageSeconds, holdSeconds, stages: results }, null, 2));
+await Bun.write(stateFile("progress"), JSON.stringify({ done: true }));
+process.exit(0);

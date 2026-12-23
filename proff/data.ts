@@ -5,9 +5,11 @@ const hex = (n: number) => Array.from({ length: n }, () => Math.floor(Math.rando
 const between = (a: number, b: number) => a + Math.random() * (b - a);
 const now = () => Date.now() / 1000;
 
+export const ID = "0".repeat(32);
+
 export const envelope = (items: Array<[Record<string, unknown>, unknown]>) =>
   [
-    JSON.stringify({ event_id: hex(32), sent_at: new Date().toISOString() }),
+    JSON.stringify({ event_id: ID, sent_at: new Date().toISOString() }),
     ...items.flatMap(([header, payload]) => {
       const text = JSON.stringify(payload);
       return [JSON.stringify({ ...header, length: Buffer.byteLength(text) }), text];
@@ -58,9 +60,8 @@ export class Generator {
 
   webError(withReplay: string | null) {
     const a = this.archetypes[Math.floor(Math.pow(Math.random(), 2.5) * this.archetypes.length)]!;
-    const id = hex(32);
     const event = {
-      event_id: id,
+      event_id: ID,
       timestamp: now(),
       platform: "javascript",
       level: pick(["error", "error", "error", "warning", "fatal"]),
@@ -81,7 +82,7 @@ export class Generator {
   apiError() {
     const fn = pick(["handleCheckout", "chargeCard", "loadOrders", "reserveStock", "renderInvoice"]);
     const event = {
-      event_id: hex(32),
+      event_id: ID,
       timestamp: now(),
       platform: "node",
       level: "error",
@@ -105,7 +106,7 @@ export class Generator {
     ];
     const tx = {
       type: "transaction",
-      event_id: hex(32),
+      event_id: ID,
       platform: "javascript",
       release: this.release,
       environment: pick(ENVS),
@@ -134,7 +135,7 @@ export class Generator {
     });
     const tx = {
       type: "transaction",
-      event_id: hex(32),
+      event_id: ID,
       platform: "node",
       release: "orders-api@2.14.0",
       environment: pick(ENVS),
@@ -149,7 +150,7 @@ export class Generator {
 
   session() {
     const status = pick(["ok", "ok", "ok", "exited", "exited", "errored", "crashed"]);
-    return envelope([[{ type: "session" }, { sid: crypto.randomUUID(), did: `u${Math.floor(Math.random() * 5000)}`, init: true, started: new Date(Date.now() - 60000).toISOString(), timestamp: new Date().toISOString(), status, errors: status === "ok" ? 0 : 1, attrs: { release: this.release, environment: "production" } }]]);
+    return envelope([[{ type: "session" }, { sid: ID, did: `u${Math.floor(Math.random() * 5000)}`, init: true, started: new Date(Date.now() - 60000).toISOString(), timestamp: new Date().toISOString(), status, errors: status === "ok" ? 0 : 1, attrs: { release: this.release, environment: "production" } }]]);
   }
 
   replay(replayId: string, segment: number) {

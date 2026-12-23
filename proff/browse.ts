@@ -1,4 +1,4 @@
-import { STACKS, adminToken, api, readState, stateFile } from "./lib";
+import { BASE_URL, api, readState, stateFile } from "./lib";
 
 interface Stacks {
   sut: Record<"web" | "api" | "ops", { id: string; projectId: string }>;
@@ -6,13 +6,16 @@ interface Stacks {
 
 const seconds = Number(process.env.BROWSE ?? 360);
 const { sut } = await readState<Stacks>("stacks");
-const origin = `http://localhost:${STACKS.sut.backend}`;
+const origin = BASE_URL;
 const project = `/projects/${sut.web.projectId}`;
 const app = (name: "web" | "api" | "ops") => `${project}/apps/${sut[name].id}`;
 
 const view = new Bun.WebView({ backend: "chrome", width: 1440, height: 900 });
-await view.navigate(`${origin}/assets/main.css`);
-await view.evaluate(`sessionStorage.setItem("benemetrics.credential", ${JSON.stringify(await adminToken())})`);
+await view.navigate(origin);
+for (let i = 0; i < 100 && !(await view.evaluate(`!!document.querySelector("#kc-login")`).catch(() => false)); i++) await Bun.sleep(300);
+await view.evaluate(`(() => { document.querySelector("#username").value = "sso@example.com"; document.querySelector("#password").value = "sentry"; document.querySelector("#kc-login").click(); })()`);
+for (let i = 0; i < 100 && !(await view.evaluate(`!!sessionStorage.getItem("benemetrics.credential")`).catch(() => false)); i++) await Bun.sleep(300);
+console.log("logged in through Keycloak");
 
 interface Visit {
   page: string;
@@ -41,12 +44,12 @@ async function visit(page: string, path: string, click?: string) {
   }
 }
 
-const issues = (await api<{ data: Array<{ id: string }> }>("sut", "GET", `/apps/${sut.web.id}/issues?sort=frequent&limit=20`)).data;
+const issues = (await api<{ data: Array<{ id: string }> }>("GET", `/apps/${sut.web.id}/issues?sort=frequent&limit=20`)).data;
 const journey = [
   () => visit("projects home", "/"),
   () => visit("project", project),
   () => visit("web issues", app("web"), "/issues/"),
-  () => visit("web issue (top)", `${app("web")}/issues/${issues[Math.floor(Math.random() * Math.min(issues.length, 8))]!.id}`),
+  () => visit("web issue (top)", `${app("web")}/issues/${issues[Math.floor(Math.random() * Math.min(issues.length, 8))]?.id ?? ""}`),
   () => visit("web events", `${app("web")}/events`, "/events/"),
   () => visit("web performance", `${app("web")}/performance`),
   () => visit("web traces", `${app("web")}/traces`, "/traces/"),

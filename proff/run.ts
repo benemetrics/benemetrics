@@ -1,18 +1,19 @@
 import { stateFile } from "./lib";
 
-const duration = process.env.DURATION ?? "420";
-const browse = process.env.BROWSE ?? "360";
-const run = (script: string, env: Record<string, string> = {}) =>
-  Bun.spawn(["bun", `${import.meta.dir}/${script}`], { env: { ...process.env, ...env }, stdout: "inherit", stderr: "inherit" }).exited;
+const browse = process.env.BROWSE ?? process.env.HOLD ?? "90";
+const spawn = (script: string, env: Record<string, string> = {}) =>
+  Bun.spawn(["bun", `${import.meta.dir}/${script}`], { env: { ...process.env, ...env }, stdout: "inherit", stderr: "inherit" });
 
-if (!process.argv.includes("--skip-up")) await run("up.ts");
-await Bun.write(stateFile("run"), JSON.stringify({ startedAt: new Date().toISOString(), duration, browse }));
-const sampler = run("sample.ts", { DURATION: duration });
-const load = run("load.ts", { DURATION: duration });
-await Bun.sleep(20000);
-await run("browse.ts", { BROWSE: browse });
-await load;
+if (!process.argv.includes("--skip-up")) await spawn("up.ts").exited;
+await Bun.write(stateFile("progress"), "{}");
+await Bun.write(stateFile("run"), JSON.stringify({ startedAt: new Date().toISOString(), browse }));
+const sampler = spawn("sample.ts", { DURATION: "86400" });
+const load = spawn("load.ts");
+const progress = async () => (await Bun.file(stateFile("progress")).json()) as { final?: boolean; done?: boolean };
+while (!(await progress()).final && !(await progress()).done) await Bun.sleep(1000);
+await spawn("browse.ts", { BROWSE: browse }).exited;
+await load.exited;
 console.log("load finished; waiting for the pipeline to drain");
 await Bun.sleep(30000);
-await sampler;
-await run("report.ts");
+sampler.kill();
+await spawn("report.ts").exited;

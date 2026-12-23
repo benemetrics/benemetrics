@@ -1,0 +1,17 @@
+# No CPU limits, so the run finds the host's ceiling. Memory is capped so an
+# overload kills a container, not the host.
+services:
+  postgres:
+    deploy: !override { resources: { limits: { memory: 1G } } }
+  valkey:
+    deploy: !override { resources: { limits: { memory: 256M } } }
+  clickhouse:
+    deploy: !override { resources: { limits: { memory: 3G } } }
+  nats:
+    deploy: !override { resources: { limits: { memory: 2G } } }
+  rustfs:
+    deploy: !override { resources: { limits: { memory: 512M } } }
+  backend:
+    deploy: !override { resources: { limits: { memory: 512M } } }
+  keycloak:
+    deploy: !override { resources: { limits: { memory: 1G } } }

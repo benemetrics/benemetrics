@@ -1,10 +1,10 @@
 import type { Frame } from "./bundle";
 import { Generator } from "./data";
-import { adminToken, baseUrl, readState } from "./lib";
+import { BASE_URL, adminToken, readState } from "./lib";
 
 const { sut, release } = await readState<any>("stacks");
 const gen = new Generator(await readState<Frame[]>("frames"), release);
-const base = baseUrl("sut");
+const base = BASE_URL;
 const auth = { Authorization: `Bearer ${await adminToken()}` };
 const seconds = Number(process.env.PHASE ?? 15);
 const pct = (v: number[], p: number) => [...v].sort((a, b) => a - b)[Math.min(v.length - 1, Math.floor(v.length * p))] ?? 0;

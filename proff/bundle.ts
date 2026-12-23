@@ -2,7 +2,7 @@ import tailwind from "bun-plugin-tailwind";
 import { eachMapping, TraceMap } from "@jridgewell/trace-mapping";
 import { rm } from "node:fs/promises";
 import { Glob } from "bun";
-import { STATE, api, baseUrl, stateFile } from "./lib";
+import { BASE_URL, STATE, api, stateFile } from "./lib";
 
 export interface Frame {
   filename: string;
@@ -48,9 +48,9 @@ export async function buildBundle(): Promise<Frame[]> {
 }
 
 export async function uploadBundle(appId: string, release: string) {
-  const { token } = await api<{ token: string }>("sut", "POST", `/apps/${appId}/source-map-token/rotate`);
+  const { token } = await api<{ token: string }>("POST", `/apps/${appId}/source-map-token/rotate`);
   const proc = Bun.spawn(["node_modules/.bin/sentry-cli", "sourcemaps", "upload", "--release", release, "--url-prefix", "~/assets", dir], {
-    env: { ...process.env, SENTRY_URL: baseUrl("sut"), SENTRY_AUTH_TOKEN: token, SENTRY_ORG: "o", SENTRY_PROJECT: "p", SENTRY_DISABLE_UPDATE_CHECK: "true", SENTRY_LOAD_DOTENV: "0" },
+    env: { ...process.env, SENTRY_URL: BASE_URL, SENTRY_AUTH_TOKEN: token, SENTRY_ORG: "o", SENTRY_PROJECT: "p", SENTRY_DISABLE_UPDATE_CHECK: "true", SENTRY_LOAD_DOTENV: "0" },
     stdout: "pipe",
     stderr: "pipe",
   });

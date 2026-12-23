@@ -1,15 +1,15 @@
 import type { Frame } from "./bundle";
 import { Generator } from "./data";
-import { adminToken, api, baseUrl, readState } from "./lib";
+import { BASE_URL, adminToken, api, readState } from "./lib";
 
 const { sut, release } = await readState<any>("stacks");
 const gen = new Generator(await readState<Frame[]>("frames"), release);
-const base = baseUrl("sut");
+const base = BASE_URL;
 const token = await adminToken();
 const auth = { Authorization: `Bearer ${token}` };
 const app = sut.web.id;
-const issue = (await api<any>("sut", "GET", `/apps/${app}/issues?sort=frequent&limit=5`)).data[0].id;
-const event = (await api<any>("sut", "GET", `/apps/${app}/events?limit=1`)).data[0].id;
+const issue = (await api<any>("GET", `/apps/${app}/issues?sort=frequent&limit=5`)).data[0].id;
+const event = (await api<any>("GET", `/apps/${app}/events?limit=1`)).data[0].id;
 const phaseSeconds = Number(process.env.PHASE ?? 15);
 
 const routes: Record<string, string> = {

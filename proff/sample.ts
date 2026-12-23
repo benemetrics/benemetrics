@@ -1,5 +1,5 @@
 import { $ } from "bun";
-import { STACKS, clickhouse, stateFile } from "./lib";
+import { PORTS, PROJECT, clickhouse, stateFile } from "./lib";
 
 const seconds = Number(process.env.DURATION ?? 300) + 60;
 const out = stateFile("samples").replace(".json", ".jsonl");
@@ -13,14 +13,18 @@ const toBytes = (value: string) => {
 while (Date.now() < end) {
   const pressure = /full avg10=\S+ avg60=\S+ avg300=\S+ total=(\d+)/.exec(await Bun.file("/proc/pressure/io").text());
   const [stats, jsz, parts] = await Promise.all([
-    $`docker stats --no-stream --format ${"{{json .}}"} ${(await $`docker ps --filter label=com.docker.compose.project=${STACKS.sut.project} --format ${"{{.Names}}"}`.text()).trim().split("\n")}`.text(),
-    fetch(`http://localhost:${STACKS.sut.natsMonitor}/jsz?streams=true&consumers=true`).then((r) => r.json() as Promise<any>).catch(() => null),
-    clickhouse("sut", "select table, count() parts, sum(rows) rows from system.parts where active and database = 'default' group by table").catch(() => []),
+    $`docker stats --no-stream --format ${"{{json .}}"} ${(await $`docker ps --filter label=com.docker.compose.project=${PROJECT} --format ${"{{.Names}}"}`.text()).trim().split("\n")}`.text(),
+    fetch(`http://localhost:${PORTS.natsMonitor}/jsz?streams=true&consumers=true`).then((r) => r.json() as Promise<any>).catch(() => null),
+    clickhouse("select table, count() parts, sum(rows) rows from system.parts where active and database = 'default' group by table").catch(() => []),
   ]);
-  const containers = stats.trim().split("\n").map((line) => {
+  const byName = new Map<string, { name: string; cpu: number; mem: number }>();
+  for (const line of stats.trim().split("\n")) {
     const s = JSON.parse(line);
-    return { name: s.Name.replace(`${STACKS.sut.project}-`, "").replace(/-1$/, ""), cpu: parseFloat(s.CPUPerc), mem: toBytes(s.MemUsage.split("/")[0]) };
-  });
+    const name = s.Name.replace(`${PROJECT}-`, "").replace(/-\d+$/, "");
+    const row = byName.get(name) ?? { name, cpu: 0, mem: 0 };
+    byName.set(name, { name, cpu: row.cpu + parseFloat(s.CPUPerc), mem: row.mem + toBytes(s.MemUsage.split("/")[0]) });
+  }
+  const containers = [...byName.values()];
   const streams = (jsz?.account_details?.[0]?.stream_detail ?? []).map((s: any) => ({
     stream: s.name,
     messages: s.state.messages,

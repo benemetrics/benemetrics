@@ -1,9 +1,7 @@
 import { useState } from "react";
+import { formInputCls } from "@/components/ui-kit";
 import { call, client } from "@/lib/client";
 import { TrackerConnection, type Connection } from "@/components/tracker-connection";
-
-const inputClass =
-  "w-full rounded-md border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20";
 
 export function JiraConnectionForm({
   connection,
@@ -53,7 +51,7 @@ export function JiraConnectionForm({
             value={site}
             readOnly={!!connection}
             onChange={(e) => setSite(e.target.value)}
-            className={inputClass}
+            className={formInputCls}
           />
           <label htmlFor="jira-email" className="block text-sm font-medium">
             Account email
@@ -63,7 +61,7 @@ export function JiraConnectionForm({
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className={inputClass}
+            className={formInputCls}
           />
           <label htmlFor="jira-token" className="block text-sm font-medium">
             {connection ? "New API token" : "API token"}
@@ -74,7 +72,7 @@ export function JiraConnectionForm({
             autoComplete="off"
             value={apiToken}
             onChange={(e) => setApiToken(e.target.value)}
-            className={`${inputClass} font-mono`}
+            className={`${formInputCls} font-mono`}
           />
         </>
       }
@@ -83,7 +81,6 @@ export function JiraConnectionForm({
       update={() => call(client.api.settings.connections({ id: connection!.id }).jira.put(access))}
       check={() => call(client.api.settings.connections.jira.check.post(access))}
       create={() => call(client.api.settings.connections.post({ name: "Jira", type: "jira", ...access }))}
-      saved={["Jira connection updated", "Jira connected"]}
       done={() => setApiToken("")}
       failed="Unable to save the Jira connection."
     />

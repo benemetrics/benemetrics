@@ -21,7 +21,6 @@ export function TrackerConnection({
   update,
   create,
   check,
-  saved,
   done,
   failed,
 }: {
@@ -38,7 +37,6 @@ export function TrackerConnection({
   update: () => Promise<unknown>;
   create: () => Promise<unknown>;
   check?: () => Promise<unknown>;
-  saved: [updated: string, connected: string];
   done: () => void;
   failed: string;
 }) {
@@ -63,7 +61,7 @@ export function TrackerConnection({
         });
       }
       done();
-      toast.success(saved[connection ? 0 : 1]);
+      toast.success(connection ? `${name} connection updated` : `${name} connected`);
       reload();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : failed);
@@ -132,7 +130,7 @@ export function TrackerConnection({
         onClose={() => setReplacing(false)}
         onConfirm={() => void save()}
         title={`Replace ${otherName} with ${name}`}
-        description={`Issue pages will use ${name} from now on. The ${otherName} connection and its ${otherName === "Jira" ? "token" : "key"} are removed.`}
+        description={`Issue pages will use ${name} from now on. The ${otherName} connection and its credentials are removed.`}
         label="Replace"
         danger
       />

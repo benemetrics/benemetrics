@@ -13,6 +13,7 @@ import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { whereNotNull } from "db/utils";
 import { openSecret } from "db/secret-box";
 import { projects, activeProjects } from "db/schema/project";
+import { deleteOfInactiveProject } from "../inactive-project";
 
 export const alertChannelDAO = {
   create: (data: { name: string; connectionId: string; projectId: string; config?: Record<string, unknown> }) => {
@@ -217,28 +218,5 @@ export const alertChannelDAO = {
       .orderBy(alertChannels.id)
       .limit(MAX_LIMIT),
 
-  deleteByProject: (projectId: string) =>
-    db
-      .delete(alertChannels)
-      .where(
-        inArray(
-          alertChannels.id,
-          db
-            .select({ id: alertChannels.id })
-            .from(alertChannels)
-            .where(
-              and(
-                eq(alertChannels.projectId, projectId),
-                exists(
-                  db
-                    .select({ id: projects.id })
-                    .from(projects)
-                    .where(and(eq(projects.id, projectId), eq(projects.active, false))),
-                ),
-              ),
-            )
-            .limit(MAX_LIMIT),
-        ),
-      )
-      .returning({ id: alertChannels.id }),
+  deleteByProject: (projectId: string) => deleteOfInactiveProject(alertChannels, projectId),
 };

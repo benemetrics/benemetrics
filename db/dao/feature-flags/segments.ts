@@ -25,6 +25,7 @@ import { projects } from "db/schema/project";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
 import { whereNotNull } from "db/utils";
 import { violatedConstraint } from "db/pg-errors";
+import { deleteOfInactiveProject } from "../inactive-project";
 
 type SegmentInsert = typeof segments.$inferInsert;
 type SegmentPatch = Partial<
@@ -370,28 +371,5 @@ export const segmentDAO = {
       .orderBy(desc(segments.id))
       .limit(cursorLimit(options.limit)),
 
-  deleteByProject: (projectId: string) =>
-    db
-      .delete(segments)
-      .where(
-        inArray(
-          segments.id,
-          db
-            .select({ id: segments.id })
-            .from(segments)
-            .where(
-              and(
-                eq(segments.projectId, projectId),
-                exists(
-                  db
-                    .select({ id: projects.id })
-                    .from(projects)
-                    .where(and(eq(projects.id, projectId), eq(projects.active, false))),
-                ),
-              ),
-            )
-            .limit(MAX_LIMIT),
-        ),
-      )
-      .returning({ id: segments.id }),
+  deleteByProject: (projectId: string) => deleteOfInactiveProject(segments, projectId),
 };

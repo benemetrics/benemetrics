@@ -31,9 +31,10 @@ import {
 } from "drizzle-orm";
 import { QueryBuilder, type PgInsertValue } from "drizzle-orm/pg-core";
 import { cursorLimit, MAX_LIMIT } from "../cursor";
-import { requiredRow, whereNotNull } from "db/utils";
+import { whereNotNull } from "db/utils";
 import { violatedConstraint } from "db/pg-errors";
 import type { SegmentRow } from "./segments";
+import { deleteOfInactiveProject } from "../inactive-project";
 
 export type FeatureFlagRow = typeof featureFlags.$inferSelect & {
   segments: string[];
@@ -724,28 +725,5 @@ export const featureFlagDAO = {
     return row;
   },
 
-  deleteByProject: (projectId: string) =>
-    db
-      .delete(featureFlags)
-      .where(
-        inArray(
-          featureFlags.id,
-          db
-            .select({ id: featureFlags.id })
-            .from(featureFlags)
-            .where(
-              and(
-                eq(featureFlags.projectId, projectId),
-                exists(
-                  db
-                    .select({ id: projects.id })
-                    .from(projects)
-                    .where(and(eq(projects.id, projectId), eq(projects.active, false))),
-                ),
-              ),
-            )
-            .limit(MAX_LIMIT),
-        ),
-      )
-      .returning({ id: featureFlags.id }),
+  deleteByProject: (projectId: string) => deleteOfInactiveProject(featureFlags, projectId),
 };

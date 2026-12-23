@@ -1,5 +1,5 @@
 import { db } from "db";
-import { and, count, eq, exists, gt, gte, inArray, isNotNull, isNull, lt, lte, not, notExists, or, sql } from "drizzle-orm";
+import { and, count, eq, exists, gt, gte, inArray, isNotNull, isNull, lte, not, notExists, or, sql } from "drizzle-orm";
 import type { SuggestionRef } from "shared/ai";
 import { aiConnection, appAiSettings, issueSuggestions } from "db/schema/ai";
 import { activeApps } from "db/schema/apps";

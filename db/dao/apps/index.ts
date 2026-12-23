@@ -21,8 +21,8 @@ import {
   type CardFormat,
   type CardSummary,
 } from "shared/metric-cards";
-import { eq, and, asc, count, exists, gt, inArray, isNotNull, lt, ne, sql } from "drizzle-orm";
-import { cursorLimit, MAX_LIMIT } from "../cursor";
+import { eq, and, asc, count, exists, gt, inArray, lt, sql } from "drizzle-orm";
+import { cursorLimit } from "../cursor";
 import { requiredRow, whereNotNull } from "db/utils";
 import type { JobClaim } from "backend/jobs";
 import { jobs } from "db/schema/jobs";

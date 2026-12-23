@@ -15,21 +15,9 @@ import type { FlagView } from "@/lib/flag-view";
 import { remainder } from "@/lib/flag-view";
 import { SplitSlider, WeightInput, armColors } from "@/components/traffic-split";
 import { channelFields, channelTypes, channelVerified } from "@/lib/channels";
-import { Btn } from "@/components/ui-kit";
+import { Btn, Field, inputCls } from "@/components/ui-kit";
 import { cn } from "@/lib/utils";
 import { dsnLabel } from "@/lib/app-tabs";
-
-const inputCls =
-  "w-full rounded-md border bg-card px-2 py-1.5 text-sm outline-none focus:border-primary";
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="block space-y-1 text-xs text-muted-foreground">
-      {label}
-      {children}
-    </label>
-  );
-}
 
 function Shell({
   title,

@@ -4,6 +4,18 @@ import type { ReactNode } from "react";
 import type { Level } from "@/lib/data";
 import { cn } from "@/lib/utils";
 
+export const inputCls =
+  "w-full rounded-md border bg-card px-2 py-1.5 text-sm outline-none focus:border-primary";
+
+export function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="block space-y-1 text-xs text-muted-foreground">
+      {label}
+      {children}
+    </label>
+  );
+}
+
 const levelClass: Record<Level, string> = {
   fatal: "bg-destructive/20 text-destructive border-destructive/40",
   error: "bg-destructive/10 text-destructive border-destructive/30",

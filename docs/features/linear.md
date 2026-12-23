@@ -103,7 +103,8 @@ exists per instance (a unique index over a constant, a second create of
 either is 409). To switch trackers the page confirms, checks the new key
 (`POST /api/settings/connections/linear/check`, 200 or 400, nothing stored),
 deletes the connected one, then creates the other; a refused key or a failed
-delete leaves the old one in place. Replacing the key is a
+delete leaves the old one in place. Linear must accept a key (a trivial query, 400 otherwise, nothing
+saved) on create and on every patch that carries one. Replacing the key is a
 patch; there is no reading it back, since the API returns only that an
 `api_key` is configured. Removing the connection (200 even if it is already
 gone) makes the lookup answer 404 and the page show no tracker button until one is connected.

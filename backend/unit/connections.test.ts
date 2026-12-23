@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn, mock } from "bun:test";
+import { beforeEach, describe, expect, it, spyOn, mock } from "bun:test";
 import { connectionDAO, type ConnectionRow } from "db/dao/connections";
 import * as jiraClient from "../jira";
 import * as linearClient from "../linear";
@@ -31,6 +31,34 @@ const jiraRow: ConnectionRow = {
 };
 
 describe("connection routes", () => {
+  beforeEach(() => {
+    spyOn(linearClient, "checkLinearAccess").mockResolvedValue(undefined);
+  });
+
+  it("saves a Linear key only after Linear accepts it, on create and on patch, and checks nothing when only the name changes", async () => {
+    signIn({ groups: ["admin"] });
+    const check = spyOn(linearClient, "checkLinearAccess");
+    const create = spyOn(connectionDAO, "create").mockResolvedValue(row);
+    const update = spyOn(connectionDAO, "update").mockResolvedValue(row);
+    const linear = { name: "Linear", type: "linear", apiKey: " lin_api_x\n" };
+
+    expect((await call("POST", "/api/settings/connections", linear)).status).toBe(200);
+    expect((await call("PATCH", `/api/settings/connections/${id}`, { apiKey: "lin_api_y" })).status).toBe(200);
+    expect(check.mock.calls.map(([key]) => key)).toEqual(["lin_api_x", "lin_api_y"]);
+
+    await call("PATCH", `/api/settings/connections/${id}`, { name: "Ops" });
+    expect(check).toHaveBeenCalledTimes(2);
+
+    mock.clearAllMocks();
+    check.mockRejectedValue(new Error("Linear responded with status 401"));
+    const refusedCreate = await call("POST", "/api/settings/connections", linear);
+    expect(refusedCreate.status).toBe(400);
+    expect(await refusedCreate.json()).toEqual({ error: "Linear did not accept the key" });
+    expect((await call("PATCH", `/api/settings/connections/${id}`, { apiKey: "lin_api_y" })).status).toBe(400);
+    expect(create).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it("refuses everyone who is not an admin, creates a connection never echoing the key, and answers 409 when a Linear connection exists", async () => {
     {
       signIn({ groups: ["writers"] });

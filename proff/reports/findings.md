@@ -130,3 +130,11 @@ Workflow: `bun proff/api-bundle.ts` (production bundle, readable names), start t
 Share of API CPU: `bestFor` 19.2 % (after caching the whole per-app source-map set, it re-derived file and basename per row, tier and frame), NATS `flush` 11.1 %, `ingest` 10.4 %, `parseEnvelope` 9.0 %, `Bucket.push` 7.6 %, `symbolicateFrames` 4.4 %. `JSON.stringify` 11 % (`ingest` builds the message strings, `Bucket.push` escapes them again) and `JSON.parse` 10.5 % (`parseEnvelope` parsed every payload twice; `cached()` parses the app's source-map rows per error event).
 
 Fixes: names derived once per event in `bestFor`; each payload parsed once in `parseEnvelope`. Measured effect is small: 246-248 µs per request (was 251-259), 2.9k rps accepted. The profiler inflates `bestFor`; the real ceiling is spread across JSON work and the HTTP server.
+
+## Remote SUT: batching, replay uploads and the 5 s tail
+
+- 20 ms bucket flush plus one multi-row issue upsert and one transaction per NATS message (`0267c7e8`): the backend consumer's pending count stayed at 0 from 3k to 12k rps. Before, it reached 8–11k at 9k rps.
+- Every replay upload timed out at 5000 ms and fell back inline. Cause: the object store is fsync-bound on this host. `dd oflag=dsync` of 4 KiB writes takes about 3.9 ms bare on the host NVMe (consumer drive, no power-loss protection), about 9 ms inside the container. rustfs tops out at about 330 PUT/s here, however many are in flight.
+- The same rustfs with `/data` on tmpfs does about 7,000 PUT/s, p50 2 ms. At the 6k rps stage the upload timeouts dropped from 1,491 to 10, but accepted rps did not improve and p99 stayed at 4–5 s.
+- The API pod used 0.4–0.5 of its 1-core limit during those stalls, so it is not CPU-bound.
+- Run-to-run variance at the same target and image is large (6k target: 1.8k, 2.2k, 4.2k, 5.3k accepted). The Incus host has 15.7 GB RAM, 4,064 of 4,096 MB swap in use and about 20 other containers, so remote numbers above about 3k rps are not reliable. At 3k rps all runs were clean (p50 17 ms).

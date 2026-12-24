@@ -83,12 +83,7 @@ async function seedIssue(
 ): Promise<string> {
   const at = options.at ?? new Date().toISOString();
   const release = options.release ?? "1.0.0";
-  const row = await issueDAO.insert({
-    appId: targetAppId,
-    fingerprint,
-    release,
-    receivedAt: at,
-  });
+  const row = await issueDAO.insert(targetAppId, [{ fingerprint, release, receivedAt: at }]).then(([row]) => row);
   await issueEventsDAO.insert(
     Array.from({ length: options.count ?? 1 }, (_, index) => ({
       appId: targetAppId,

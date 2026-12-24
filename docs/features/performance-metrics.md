@@ -64,7 +64,7 @@ request.
 
 ## Storage
 
-Samples go through NATS (`benemetrics.metrics`, batched every 100 ms) into the
+Samples go through NATS (`benemetrics.metrics`, batched every 20 ms) into the
 ClickHouse NATS engine table `nats_metrics`, and a materialized view moves them
 into `benemetrics_metrics`:
 

@@ -84,12 +84,7 @@ describe("issueDAO", () => {
     const app = await appOf();
     const since = new Date().toISOString();
     for (const fingerprint of ["a", "b", "a"])
-      await issueDAO.insert({
-        appId: app.id,
-        fingerprint,
-        release: null,
-        receivedAt: new Date().toISOString(),
-      });
+      await issueDAO.insert(app.id, [{ fingerprint, release: null, receivedAt: new Date().toISOString() }]).then(([row]) => row);
 
     expect(await issueDAO.countNewSince(app.id, since)).toBe(2);
     expect(
@@ -104,12 +99,7 @@ describe("issueDAO", () => {
   it("creates an issue once per app and fingerprint, and gives a deleted app none", async () => {
     const [app, other] = [await appOf(), await appOf()];
     const insert = (appId: string) =>
-      issueDAO.insert({
-        appId,
-        fingerprint: "fp",
-        release: null,
-        receivedAt: new Date().toISOString(),
-      });
+      issueDAO.insert(appId, [{ fingerprint: "fp", release: null, receivedAt: new Date().toISOString() }]).then(([row]) => row);
 
     const created = await insert(app.id);
     expect(created).toMatchObject({ created: true });
@@ -122,29 +112,14 @@ describe("issueDAO", () => {
     const app = await appOf();
     const fingerprint = crypto.randomUUID();
 
-    const { id } = (await issueDAO.insert({
-      appId: app.id,
-      fingerprint,
-      release: "1.0.0",
-      receivedAt: "2026-01-01T00:00:00.000Z",
-    }))!;
+    const { id } = (await issueDAO.insert(app.id, [{ fingerprint, release: "1.0.0", receivedAt: "2026-01-01T00:00:00.000Z" }]).then(([row]) => row))!;
     await issueDAO.update(id, app.id, {
       status: "resolved",
       resolvedAt: "2026-01-03T00:00:00.000Z",
     });
-    const before = await issueDAO.insert({
-      appId: app.id,
-      fingerprint,
-      release: "1.1.0",
-      receivedAt: "2026-01-02T00:00:00.000Z",
-    });
+    const before = await issueDAO.insert(app.id, [{ fingerprint, release: "1.1.0", receivedAt: "2026-01-02T00:00:00.000Z" }]).then(([row]) => row);
     expect(before?.regressed).toBe(false);
-    const after = await issueDAO.insert({
-      appId: app.id,
-      fingerprint,
-      release: "1.2.0",
-      receivedAt: "2026-01-04T00:00:00.000Z",
-    });
+    const after = await issueDAO.insert(app.id, [{ fingerprint, release: "1.2.0", receivedAt: "2026-01-04T00:00:00.000Z" }]).then(([row]) => row);
     expect(after?.regressed).toBe(true);
 
     const [state] = await issueDAO.findReleaseStates(app.id, [fingerprint]);
@@ -157,22 +132,12 @@ describe("issueDAO", () => {
   it("clears resolvedAt when an event reopens the issue", async () => {
     const app = await appOf();
     const fingerprint = crypto.randomUUID();
-    const { id } = (await issueDAO.insert({
-      appId: app.id,
-      fingerprint,
-      release: "1.0.0",
-      receivedAt: "2026-01-01T00:00:00.000Z",
-    }))!;
+    const { id } = (await issueDAO.insert(app.id, [{ fingerprint, release: "1.0.0", receivedAt: "2026-01-01T00:00:00.000Z" }]).then(([row]) => row))!;
     await issueDAO.update(id, app.id, {
       status: "resolved",
       resolvedAt: "2026-01-02T00:00:00.000Z",
     });
-    await issueDAO.insert({
-      appId: app.id,
-      fingerprint,
-      release: "1.1.0",
-      receivedAt: "2026-01-03T00:00:00.000Z",
-    });
+    await issueDAO.insert(app.id, [{ fingerprint, release: "1.1.0", receivedAt: "2026-01-03T00:00:00.000Z" }]).then(([row]) => row);
 
     expect(await issueDAO.findById(id, app.id)).toMatchObject({
       status: "unresolved",
@@ -183,12 +148,7 @@ describe("issueDAO", () => {
   it("records each release an issue regressed in once", async () => {
     const app = await appOf();
     const fingerprint = crypto.randomUUID();
-    const { id } = (await issueDAO.insert({
-      appId: app.id,
-      fingerprint,
-      release: "1.0.0",
-      receivedAt: "2026-01-01T00:00:00.000Z",
-    }))!;
+    const { id } = (await issueDAO.insert(app.id, [{ fingerprint, release: "1.0.0", receivedAt: "2026-01-01T00:00:00.000Z" }]).then(([row]) => row))!;
     // Regressions in two releases stamped the same millisecond, then the
     // first release regressing again.
     for (const release of ["1.1.0", "1.2.0", "1.1.0"]) {
@@ -196,12 +156,7 @@ describe("issueDAO", () => {
         status: "resolved",
         resolvedAt: "2026-01-02T00:00:00.000Z",
       });
-      const row = await issueDAO.insert({
-        appId: app.id,
-        fingerprint,
-        release,
-        receivedAt: "2026-01-03T00:00:00.000Z",
-      });
+      const row = await issueDAO.insert(app.id, [{ fingerprint, release, receivedAt: "2026-01-03T00:00:00.000Z" }]).then(([row]) => row);
       expect(row?.regressed).toBe(true);
     }
 
@@ -242,28 +197,49 @@ describe("issueDAO", () => {
   it("advances last_seen when an issue repeats", async () => {
     const app = await appOf();
     const later = new Date(Date.now() + 1000).toISOString();
-    const created = await issueDAO.insert({
-      appId: app.id,
-      fingerprint: "fp",
-      release: "1.0.0",
-      receivedAt: new Date().toISOString(),
-    });
-    await issueDAO.insert({
-      appId: app.id,
-      fingerprint: "fp",
-      release: "1.0.0",
-      receivedAt: later,
-    });
+    const created = await issueDAO.insert(app.id, [{ fingerprint: "fp", release: "1.0.0", receivedAt: new Date().toISOString() }]).then(([row]) => row);
+    await issueDAO.insert(app.id, [{ fingerprint: "fp", release: "1.0.0", receivedAt: later }]).then(([row]) => row);
 
     expect((await issueDAO.findById(created!.id, app.id))!.lastSeen).toBe(
       later,
     );
   });
 
+  it("upserts many fingerprints in one statement and reports which opened or reopened an issue", async () => {
+    const app = await appOf();
+    const outcome = (rows: { fingerprint: string; created: boolean; regressed: boolean }[]) =>
+      rows.map(({ fingerprint, created, regressed }) => [fingerprint, created, regressed]).sort();
+    const first = await issueDAO.insert(app.id, [
+      { fingerprint: "a", release: "1.0", receivedAt: "2026-01-01T00:00:00.000Z" },
+      { fingerprint: "b", release: null, receivedAt: "2026-01-01T00:00:00.000Z" },
+    ]);
+    expect(outcome(first)).toEqual([["a", true, false], ["b", true, false]]);
+
+    await issueDAO.update(first.find((row) => row.fingerprint === "a")!.id, app.id, {
+      status: "resolved",
+      resolvedAt: "2026-01-02T00:00:00.000Z",
+    });
+    const again = await issueDAO.insert(app.id, [
+      { fingerprint: "a", release: "2.0", receivedAt: "2026-01-03T00:00:00.000Z" },
+      { fingerprint: "b", release: "2.0", receivedAt: "2026-01-03T00:00:00.000Z" },
+      { fingerprint: "c", release: "2.0", receivedAt: "2026-01-03T00:00:00.000Z" },
+    ]);
+    expect(outcome(again)).toEqual([["a", false, true], ["b", false, false], ["c", true, false]]);
+
+    const states = await issueDAO.findReleaseStates(app.id, ["a", "b", "c"]);
+    expect(states.map(({ fingerprint, regressedReleases }) => [fingerprint, regressedReleases]).sort()).toEqual([
+      ["a", ["2.0"]],
+      ["b", []],
+      ["c", []],
+    ]);
+    expect(await issueDAO.insert(app.id, [])).toEqual([]);
+    expect(await issueDAO.insert(crypto.randomUUID(), [{ fingerprint: "a", release: null, receivedAt: "2026-01-03T00:00:00.000Z" }])).toEqual([]);
+  });
+
   it("keeps creation time when older events arrive and finds it past 65,535 parameters", async () => {
     const app = await appOf();
-    const created = await issueDAO.insert({ appId: app.id, fingerprint: "fp", release: "2.0", receivedAt: "2026-01-02T00:00:00.000Z" });
-    await issueDAO.insert({ appId: app.id, fingerprint: "fp", release: null, receivedAt: "2026-01-01T00:00:00.000Z" });
+    const created = await issueDAO.insert(app.id, [{ fingerprint: "fp", release: "2.0", receivedAt: "2026-01-02T00:00:00.000Z" }]).then(([row]) => row);
+    await issueDAO.insert(app.id, [{ fingerprint: "fp", release: null, receivedAt: "2026-01-01T00:00:00.000Z" }]).then(([row]) => row);
     const fingerprints = Array.from({ length: 70_000 }, (_, i) => `x-${i}`);
     fingerprints.push("fp");
     const [found] = await issueDAO.findByIdentity(app.id, fingerprints);

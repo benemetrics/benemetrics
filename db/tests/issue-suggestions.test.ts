@@ -21,12 +21,7 @@ const appOf = async (projectId?: string) => {
 };
 
 const issueOf = async (appId: string, fingerprint = crypto.randomUUID()) => {
-  const row = (await issueDAO.insert({
-    appId,
-    fingerprint,
-    release: null,
-    receivedAt: new Date().toISOString(),
-  }))!;
+  const row = (await issueDAO.insert(appId, [{ fingerprint, release: null, receivedAt: new Date().toISOString() }]).then(([row]) => row))!;
   return { id: row.id, fingerprint };
 };
 

@@ -22,12 +22,7 @@ async function seed(
   fingerprint: string,
   events: { user: string; tags: Record<string, string> }[],
 ) {
-  const row = await issueDAO.insert({
-    appId: app,
-    fingerprint,
-    release: "1.0.0",
-    receivedAt: new Date().toISOString(),
-  });
+  const row = await issueDAO.insert(app, [{ fingerprint, release: "1.0.0", receivedAt: new Date().toISOString() }]).then(([row]) => row);
   await issueEventsDAO.insert(
     events.map((event, index) => ({
       appId: app,

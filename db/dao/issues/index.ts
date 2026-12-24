@@ -10,24 +10,36 @@ import type { IssueStatus } from "shared/issues";
 import { MAX_LIMIT } from "../cursor";
 
 export const issueDAO = {
-  insert: (
-    data: {
-      appId: string;
-      fingerprint: string;
-      release: string | null;
-      receivedAt: string;
-    },
+  insert: async (
+    appId: string,
+    rows: { fingerprint: string; release: string | null; receivedAt: string }[],
     conn: DbConn = db,
   ) => {
+    const items = conn.$with("items").as(
+      conn
+        .select({
+          appId: activeApps.id,
+          item: sql`jsonb_array_elements(${JSON.stringify(rows)}::text::jsonb)`.as("item"),
+        })
+        .from(activeApps)
+        .where(eq(activeApps.id, appId)),
+    );
+    const fingerprintOf = sql<string>`${items.item}->>'fingerprint'`;
+    const releaseOf = sql<string | null>`${items.item}->>'release'`;
+    const receivedAtOf = sql<string>`(${items.item}->>'receivedAt')::timestamptz`;
     const upserted = conn.$with("upserted").as(
       conn
         .insert(issues)
-        .select(conn.select({
-          appId: activeApps.id,
-          fingerprint: sql<string>`${data.fingerprint}`.as("fingerprint"),
-          lastSeen: sql<string>`${data.receivedAt}::timestamptz`.as("last_seen"),
-          createdAt: sql<string>`${data.receivedAt}::timestamptz`.as("created_at"),
-        }).from(activeApps).where(eq(activeApps.id, data.appId)))
+        .select(
+          conn
+            .select({
+              appId: items.appId,
+              fingerprint: fingerprintOf.as("fingerprint"),
+              lastSeen: receivedAtOf.as("last_seen"),
+              createdAt: receivedAtOf.as("created_at"),
+            })
+            .from(items),
+        )
         .onConflictDoUpdate({
           target: [issues.appId, issues.fingerprint],
           set: {
@@ -38,6 +50,7 @@ export const issueDAO = {
         })
         .returning({
           id: issues.id,
+          fingerprint: issues.fingerprint,
           created: sql<boolean>`xmax = 0`.as("created"),
           regressed: sql<boolean>`COALESCE(old.status = 'resolved' AND new.status = 'unresolved', false)`.as(
             "regressed",
@@ -51,21 +64,16 @@ export const issueDAO = {
           conn
             .select({
               issueId: upserted.id,
-              release: sql`${data.release}::text`.as("release"),
+              release: releaseOf.as("release"),
             })
             .from(upserted)
-            .where(
-              and(upserted.regressed, isNotNull(sql`${data.release}::text`)),
-            ),
+            .innerJoin(items, eq(upserted.fingerprint, fingerprintOf))
+            .where(and(upserted.regressed, isNotNull(releaseOf))),
         )
         .onConflictDoNothing()
         .returning({ issueId: issueRegressions.issueId }),
     );
-    return conn
-      .with(upserted, recorded)
-      .select()
-      .from(upserted)
-      .then(([row]) => row);
+    return conn.with(items, upserted, recorded).select().from(upserted);
   },
 
   findById: (id: string, appId: string) =>

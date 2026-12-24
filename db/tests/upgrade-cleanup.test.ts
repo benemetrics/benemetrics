@@ -14,9 +14,9 @@ it("cleans legacy orphans before foreign-key validation and keeps object cleanup
   const deletedApp = (await appDAO.create({ projectId: serviceProject.id, name: "deleted", platform: "frontend" }))!;
   await appSdkDAO.rotateToken(app.id);
   await appSdkDAO.rotateToken(deletedApp.id);
-  await issueDAO.insert({ appId: app.id, fingerprint: "legacy", release: null, receivedAt: new Date().toISOString() });
+  await issueDAO.insert(app.id, [{ fingerprint: "legacy", release: null, receivedAt: new Date().toISOString() }]).then(([row]) => row);
   await sourceMapDAO.create(app.id, [{ release: "v", dist: null, filename: "app.map", debugId: null, checksum: "orphan" }]);
-  await issueDAO.insert({ appId: deletedApp.id, fingerprint: "old-delete", release: null, receivedAt: new Date().toISOString() });
+  await issueDAO.insert(deletedApp.id, [{ fingerprint: "old-delete", release: null, receivedAt: new Date().toISOString() }]).then(([row]) => row);
   await sourceMapDAO.create(deletedApp.id, [{ release: "v", dist: null, filename: "deleted.map", debugId: null, checksum: "deleted" }]);
   await db.$client`ALTER TABLE issues DROP CONSTRAINT issues_app_id_apps_id_fkey`;
   await db.$client`ALTER TABLE source_maps DROP CONSTRAINT source_maps_app_id_app_sdks_app_id_fkey`;
@@ -47,7 +47,7 @@ it("cleans an orphan app while its child foreign keys still exist", async () => 
   const project = await projectDAO.create({ name: "legacy with child constraints" });
   const app = (await appDAO.create({ projectId: project.id, name: "sdk", platform: "frontend" }))!;
   await appSdkDAO.rotateToken(app.id);
-  await issueDAO.insert({ appId: app.id, fingerprint: "legacy-fk", release: null, receivedAt: new Date().toISOString() });
+  await issueDAO.insert(app.id, [{ fingerprint: "legacy-fk", release: null, receivedAt: new Date().toISOString() }]).then(([row]) => row);
   await sourceMapDAO.create(app.id, [{ release: "v", dist: null, filename: "app.map", debugId: null, checksum: "orphan" }]);
   await db.$client`ALTER TABLE apps DROP CONSTRAINT apps_project_id_projects_id_fkey`;
   await db.$client`DELETE FROM projects WHERE id = ${project.id}`;

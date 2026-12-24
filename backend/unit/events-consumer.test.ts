@@ -3,11 +3,11 @@ import { handleEvents } from "../consumer";
 import * as tracking from "../issues/tracking";
 import type { JsMsg } from "@nats-io/jetstream";
 
-const line = (id: string, issueEvents?: string) =>
+const line = (id: string, issueEvents?: string, receivedAt = "2026-12-15T00:00:00.000Z") =>
   JSON.stringify({
     appId: id,
     projectId: "project",
-    receivedAt: "2026-12-15T00:00:00.000Z",
+    receivedAt,
     ...(issueEvents && { issueEvents }),
   });
 const messageOf = (...lines: string[]) => {
@@ -57,4 +57,23 @@ it("leaves the message unacked when applying an event fails, so it is redelivere
 
     expect(ack).toHaveBeenCalled();
   }
+});
+
+it("applies the digests of a message's events to each app in one call, at the latest event time", async () => {
+  const apply = spyOn(tracking, "applyIngestedEvent").mockResolvedValue();
+  const digest = (fingerprint: string) => ({ fingerprint });
+  const { message, ack } = messageOf(
+    line("a", JSON.stringify([digest("x")]), "2026-12-15T00:00:01.000Z"),
+    line("b", JSON.stringify([digest("y")]), "2026-12-15T00:00:02.000Z"),
+    line("a", JSON.stringify([digest("x"), digest("z")]), "2026-12-15T00:00:03.000Z"),
+    line("a"),
+  );
+
+  await handleEvents(message);
+
+  expect(apply.mock.calls).toEqual([
+    ["a", [digest("x"), digest("x"), digest("z")], "2026-12-15T00:00:03.000Z", "project"],
+    ["b", [digest("y")], "2026-12-15T00:00:02.000Z", "project"],
+  ] as never);
+  expect(ack).toHaveBeenCalled();
 });

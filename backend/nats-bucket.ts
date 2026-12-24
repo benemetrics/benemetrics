@@ -16,7 +16,7 @@ export class Bucket {
     const task = this.flush();
     this.inflight.add(task);
     void task.finally(() => this.inflight.delete(task));
-  }, 100);
+  }, 20);
 
   constructor(
     private publish: (subject: string, payload: string) => Promise<unknown>,

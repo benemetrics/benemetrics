@@ -18,12 +18,7 @@ const appOf = async (projectId: string, platform: Platform = "service") =>
   (await appDAO.create({ projectId, name: "a", platform }))!;
 
 const issueOf = (appId: string, fingerprint = crypto.randomUUID()) =>
-  issueDAO.insert({
-    appId,
-    fingerprint,
-    release: null,
-    receivedAt: new Date().toISOString(),
-  });
+  issueDAO.insert(appId, [{ fingerprint, release: null, receivedAt: new Date().toISOString() }]).then(([row]) => row);
 
 const logConfig = {
   format: "json" as const,

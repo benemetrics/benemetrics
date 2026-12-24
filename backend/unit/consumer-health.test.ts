@@ -4,6 +4,8 @@ import {
 } from "bun:test";
 import { nats, natsStream } from "../nats";
 import { healthResponse, startConsumers, stopConsumers } from "../consumer";
+import { STREAM_CONSUMERS } from "../stream-consumers";
+import * as tracking from "../issues/tracking";
 
 const idle = {
   close: async () => {},
@@ -104,6 +106,31 @@ describe("consumer health", () => {
       await Bun.sleep(20);
       expect(status("/readyz")).toBe(503);
     }
+  });
+
+  it("handles the next message while one is still being handled", async () => {
+    spyOn(nats, "isClosed").mockReturnValue(false);
+    const release = Promise.withResolvers<void>();
+    const apply = spyOn(tracking, "applyIngestedEvent").mockReturnValue(release.promise);
+    const event = {
+      string: () => JSON.stringify({ appId: "a", projectId: "p", receivedAt: "t", issueEvents: "[]" }),
+      ack: () => {},
+    };
+    const feed = (async function* () {
+      yield event;
+      yield event;
+      await new Promise<never>(() => {});
+    })();
+    streams.consumers.get = async (_stream: string, name: string) => ({
+      consume: async () =>
+        name === STREAM_CONSUMERS.events
+          ? { close: async () => {}, [Symbol.asyncIterator]: () => feed }
+          : idle,
+    });
+    startConsumers();
+    await Bun.sleep(20);
+    expect(apply).toHaveBeenCalledTimes(2);
+    release.resolve();
   });
 
   it("answers nothing else", () => {

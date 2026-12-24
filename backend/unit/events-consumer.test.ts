@@ -77,3 +77,16 @@ it("applies the digests of a message's events to each app in one call, at the la
   ] as never);
   expect(ack).toHaveBeenCalled();
 });
+
+it("applies the apps of a message at the same time", async () => {
+  const release = Promise.withResolvers<void>();
+  const apply = spyOn(tracking, "applyIngestedEvent").mockReturnValue(release.promise);
+  const { message } = messageOf(line("a", "[]"), line("b", "[]"));
+
+  const handled = handleEvents(message);
+  await Bun.sleep(0);
+
+  expect(apply).toHaveBeenCalledTimes(2);
+  release.resolve();
+  await handled;
+});

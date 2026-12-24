@@ -23,7 +23,7 @@ export async function applyIngestedEvent(
 
     const rows = await issueDAO.insert(
       appId,
-      [...groups].map(([fingerprint, list]) => ({
+      [...groups].sort(([a], [b]) => (a < b ? -1 : 1)).map(([fingerprint, list]) => ({
         fingerprint,
         // An envelope's events share a release; skip one that carries none.
         release: list.find((digest) => digest.release)?.release ?? null,

@@ -89,6 +89,15 @@ describe("applyIngestedEvent", () => {
   }
   const rule = { id: ruleId, name: "Issues", channels: [identity] };
 
+  it("upserts the fingerprints in a fixed order so concurrent batches take row locks in the same order", async () => {
+    track([]);
+    const insert = spyOn(issueDAO, "insert").mockResolvedValue([]);
+
+    await applyIngestedEvent(appId, [digest("c"), digest("a"), digest("b")], receivedAt, projectId);
+
+    expect(insert.mock.calls[0]![1].map(({ fingerprint }) => fingerprint)).toEqual(["a", "b", "c"]);
+  });
+
   it("opens one issue per new fingerprint and fires the new-issue rules once each", async () => {
     const {
       tx, listEnabled, recordTriggered, notified,

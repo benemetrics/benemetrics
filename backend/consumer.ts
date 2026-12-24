@@ -41,8 +41,11 @@ export async function handleEvents(message: JsMsg): Promise<void> {
       }
     }
     // Issues/alerts are one-shot and race-safe, so retries never duplicate them.
-    for (const [appId, { projectId, digests, receivedAt }] of apps)
-      await applyIngestedEvent(appId, digests, receivedAt, projectId);
+    await Promise.all(
+      [...apps].map(([appId, { projectId, digests, receivedAt }]) =>
+        applyIngestedEvent(appId, digests, receivedAt, projectId),
+      ),
+    );
     if (!unparsable) message.ack();
   } catch (err) {
     console.error(
@@ -108,7 +111,7 @@ const consumerJobs = [
   [STREAMS.QUEUE, STREAM_CONSUMERS.notifications, handleNotification],
 ] as const;
 
-/** Runs each job on its durable consumer, one message at a time. */
+/** Runs each job on its durable consumer, handling the messages as they arrive. */
 export function startConsumers(): void {
   stopped = false;
   for (const [stream, name, handle] of consumerJobs)
@@ -125,7 +128,7 @@ export function startConsumers(): void {
           if (stopped) return void (await messages.close());
           attached.add(name);
           try {
-            for await (const message of messages) await handle(message);
+            for await (const message of messages) void handle(message);
           } finally {
             subscriptions.delete(messages);
           }

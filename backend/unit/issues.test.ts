@@ -89,13 +89,22 @@ describe("applyIngestedEvent", () => {
   }
   const rule = { id: ruleId, name: "Issues", channels: [identity] };
 
+  it("upserts the fingerprints in a fixed order so concurrent batches take row locks in the same order", async () => {
+    track([]);
+    const insert = spyOn(issueDAO, "insert").mockResolvedValue([]);
+
+    await applyIngestedEvent(appId, [digest("c"), digest("a"), digest("b")], receivedAt, projectId);
+
+    expect(insert.mock.calls[0]![1].map(({ fingerprint }) => fingerprint)).toEqual(["a", "b", "c"]);
+  });
+
   it("opens one issue per new fingerprint and fires the new-issue rules once each", async () => {
     const {
       tx, listEnabled, recordTriggered, notified,
       live,
     } = track([rule]);
-    const insert = spyOn(issueDAO, "insert").mockImplementation(
-      async ({ fingerprint }) => ({ id: `id-${fingerprint}`, created: true, regressed: false }),
+    const insert = spyOn(issueDAO, "insert").mockImplementation(async (_appId, rows) =>
+      rows.map(({ fingerprint }) => ({ id: `id-${fingerprint}`, fingerprint, created: true, regressed: false })),
     );
 
     await applyIngestedEvent(
@@ -111,8 +120,14 @@ describe("applyIngestedEvent", () => {
 
     // The first event's release; the latest event's title.
     expect(insert.mock.calls).toEqual([
-      [{ appId, fingerprint: "a", release: "1.0", receivedAt }, tx],
-      [{ appId, fingerprint: "b", release: null, receivedAt }, tx],
+      [
+        appId,
+        [
+          { fingerprint: "a", release: "1.0", receivedAt },
+          { fingerprint: "b", release: null, receivedAt },
+        ],
+        tx,
+      ],
     ] as never);
     expect(listEnabled.mock.calls).toEqual([[appId, "new_issue", undefined, tx]] as never);
     expect(
@@ -152,11 +167,14 @@ describe("applyIngestedEvent", () => {
   it("fires the regression rules only for an issue this batch reopened, and nothing for a repeat, an app deleted meanwhile or an empty batch", async () => {
     {
       const { listEnabled, notified } = track([rule]);
-      spyOn(issueDAO, "insert").mockImplementation(async ({ fingerprint }) => ({
-        id: `id-${fingerprint}`,
-        created: false,
-        regressed: fingerprint === "a",
-      }));
+      spyOn(issueDAO, "insert").mockImplementation(async (_appId, rows) =>
+        rows.map(({ fingerprint }) => ({
+          id: `id-${fingerprint}`,
+          fingerprint,
+          created: false,
+          regressed: fingerprint === "a",
+        })),
+      );
 
 
       await applyIngestedEvent(
@@ -179,8 +197,10 @@ describe("applyIngestedEvent", () => {
     {
       mock.clearAllMocks();
       const { listEnabled, notified, live } = track([rule]);
-      spyOn(issueDAO, "insert").mockImplementation(async ({ fingerprint }) =>
-        fingerprint === "gone" ? undefined : { id: "id", created: false, regressed: false },
+      spyOn(issueDAO, "insert").mockImplementation(async (_appId, rows) =>
+        rows
+          .filter(({ fingerprint }) => fingerprint !== "gone")
+          .map(({ fingerprint }) => ({ id: "id", fingerprint, created: false, regressed: false })),
       );
 
       await applyIngestedEvent(
@@ -203,7 +223,7 @@ describe("applyIngestedEvent", () => {
         rule,
         { id: "all", name: "All", channels: [] },
       ]);
-      spyOn(issueDAO, "insert").mockResolvedValue({ id: "id", created: true, regressed: false });
+      spyOn(issueDAO, "insert").mockResolvedValue([{ id: "id", fingerprint: "a", created: true, regressed: false }]);
 
       await applyIngestedEvent(appId, [digest("a")], receivedAt, projectId);
 
@@ -224,7 +244,7 @@ describe("applyIngestedEvent", () => {
       ]);
       spyOn(alertChannelDAO, "listIdentities").mockResolvedValue([]);
       spyOn(console, "error").mockImplementation(() => {});
-      spyOn(issueDAO, "insert").mockResolvedValue({ id: "id", created: true, regressed: false });
+      spyOn(issueDAO, "insert").mockResolvedValue([{ id: "id", fingerprint: "a", created: true, regressed: false }]);
 
       await applyIngestedEvent(appId, [digest("a")], receivedAt, projectId);
 
@@ -234,7 +254,7 @@ describe("applyIngestedEvent", () => {
     {
       mock.clearAllMocks();
       track([]);
-      spyOn(issueDAO, "insert").mockResolvedValue({ id: "id", created: true, regressed: false });
+      spyOn(issueDAO, "insert").mockResolvedValue([{ id: "id", fingerprint: "a", created: true, regressed: false }]);
       spyOn(natsStream, "publish").mockRejectedValue(new Error("down"));
 
       await applyIngestedEvent(appId, [digest("a")], receivedAt, projectId);

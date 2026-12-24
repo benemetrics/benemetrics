@@ -21,24 +21,23 @@ export async function applyIngestedEvent(
       else groups.set(digest.fingerprint, [digest]);
     }
 
-    const newIssues: TrackedIssue[] = [];
-    const regressions: TrackedIssue[] = [];
-    for (const [fingerprint, list] of groups) {
-      const row = await issueDAO.insert(
-        {
-          appId,
-          fingerprint,
-          // An envelope's events share a release; skip one that carries none.
-          release: list.find((digest) => digest.release)?.release ?? null,
-          receivedAt,
-        },
-        tx,
-      );
-      if (!row) continue;
-      const tracked = { id: row.id, fingerprint, title: list.at(-1)!.title };
-      if (row.created) newIssues.push(tracked);
-      else if (row.regressed) regressions.push(tracked);
-    }
+    const rows = await issueDAO.insert(
+      appId,
+      [...groups].sort(([a], [b]) => (a < b ? -1 : 1)).map(([fingerprint, list]) => ({
+        fingerprint,
+        // An envelope's events share a release; skip one that carries none.
+        release: list.find((digest) => digest.release)?.release ?? null,
+        receivedAt,
+      })),
+      tx,
+    );
+    const tracked = (row: (typeof rows)[number]) => ({
+      id: row.id,
+      fingerprint: row.fingerprint,
+      title: groups.get(row.fingerprint)!.at(-1)!.title,
+    });
+    const newIssues: TrackedIssue[] = rows.filter((row) => row.created).map(tracked);
+    const regressions: TrackedIssue[] = rows.filter((row) => !row.created && row.regressed).map(tracked);
 
     if (newIssues.length > 0)
       await fireIssueTriggerRules(tx, scope, "new_issue", newIssues);

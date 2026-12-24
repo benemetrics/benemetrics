@@ -15,6 +15,9 @@ import {
 import { sourceMapDAO } from "db/dao/source-maps";
 import * as objectStoreModule from "../object-store";
 
+const cache = await import("../cache");
+const { keys } = cache;
+
 type Row = Awaited<ReturnType<typeof sourceMapDAO.find>>[number];
 let rows: Row[];
 let bodies: Map<string, string>;
@@ -85,6 +88,8 @@ beforeEach(() => {
               ))),
       )
       .toReversed()) as never);
+  spyOn(sourceMapDAO, "list").mockImplementation((async (appId: string) =>
+    rows.filter((row) => row.appId === appId).toReversed()) as never);
 });
 
 function mapJson(overrides: Record<string, unknown> = {}): string {
@@ -623,6 +628,67 @@ describe("symbolicateFrames", () => {
       );
       expect(await resolve({ release }, "not-a-uuid")).toBe("src/by-name.ts");
     }
+  });
+});
+
+describe("symbolicateFrames through the cache", () => {
+  const frames = [{ filename: "app.js", lineno: 1, colno: 1 }];
+
+  it("reads the app's maps from one cached tree and matches on them without asking Postgres for the event's names", async () => {
+    const { app, release } = await makeArtifact(`rel-${uniq()}`);
+    const cached = spyOn(cache, "cached");
+    const find = spyOn(sourceMapDAO, "find");
+    const payload = eventWith(frames, { release });
+    await symbolicateFrames(app.id, payload);
+    expect(cached.mock.calls.map(([root]) => root)).toEqual([keys.sourceMaps(app.id)]);
+    expect(find).not.toHaveBeenCalled();
+    expect(payload.exception.values[0].stacktrace.frames[0].filename).toBe("src/app.ts");
+  });
+
+  it("symbolicates from the cached rows alone", async () => {
+    const { app, release } = await makeArtifact(`rel-${uniq()}`);
+    const held = rows.slice();
+    spyOn(cache, "cached").mockResolvedValue({ maps: held } as never);
+    const list = spyOn(sourceMapDAO, "list");
+    const payload = eventWith(frames, { release });
+    await symbolicateFrames(app.id, payload);
+    expect(list).not.toHaveBeenCalled();
+    expect(payload.exception.values[0].stacktrace.frames[0].filename).toBe("src/app.ts");
+  });
+
+  it("caches an app with no maps as an empty list, so its events cost no query", async () => {
+    const cached = spyOn(cache, "cached");
+    const find = spyOn(sourceMapDAO, "find");
+    await symbolicateFrames(crypto.randomUUID(), eventWith(frames, { release: `rel-${uniq()}` }));
+    const [, loads] = cached.mock.calls[0]!;
+    expect(await loads.maps!()).toEqual([]);
+    expect(find).not.toHaveBeenCalled();
+  });
+
+  it("does not cache an app with as many maps as one query can return, and filters in Postgres for it instead", async () => {
+    const { app, release } = await makeArtifact(`rel-${uniq()}`);
+    const cached = spyOn(cache, "cached");
+    spyOn(sourceMapDAO, "list").mockResolvedValue(Array.from({ length: 200 }, () => rows[0]!) as never);
+    const find = spyOn(sourceMapDAO, "find");
+    const payload = eventWith(frames, { release });
+    await symbolicateFrames(app.id, payload);
+    expect(find).toHaveBeenCalledTimes(1);
+    expect(cached.mock.results).toHaveLength(1);
+    expect(((await cached.mock.results[0]!.value) as { maps: unknown }).maps).toBeNull();
+    expect(payload.exception.values[0].stacktrace.frames[0].filename).toBe("src/app.ts");
+  });
+});
+
+describe("storeSourceMaps retires the cached maps", () => {
+  it("forgets the app's tree after the rows commit, and not when an inactive app took none", async () => {
+    const forget = spyOn(cache, "forget");
+    const appId = crypto.randomUUID();
+    await storeSourceMaps(appId, [{ release: "1", dist: null, filename: "a.js.map", debugId: null, body: "{}" }]);
+    expect(forget.mock.calls).toEqual([[keys.sourceMaps(appId)]]);
+    forget.mockClear();
+    spyOn(sourceMapDAO, "create").mockResolvedValue([]);
+    await storeSourceMaps(appId, [{ release: "2", dist: null, filename: "b.js.map", debugId: null, body: "{}" }]);
+    expect(forget).not.toHaveBeenCalled();
   });
 });
 

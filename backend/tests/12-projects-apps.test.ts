@@ -67,7 +67,7 @@ describe("Projects & Apps across services", () => {
     const first = await createApp(project.id, "frontend");
     const second = await createApp(project.id, "frontend");
     for (const app of [first, second])
-      await issueDAO.insert({ appId: app.id, fingerprint: "f", release: null, receivedAt: new Date().toISOString() });
+      await issueDAO.insert(app.id, [{ fingerprint: "f", release: null, receivedAt: new Date().toISOString() }]).then(([row]) => row);
     expect((await apiRequest("DELETE", `/api/projects/${project.id}`)).status).toBe(200);
     expect(await waitFor(() => db.$count(projects, eq(projects.id, project.id)), (count) => count === 0)).toBe(0);
     expect(await db.$count(apps, eq(apps.projectId, project.id))).toBe(0);
@@ -270,12 +270,7 @@ describe("Projects & Apps across services", () => {
     const [map] = await sourceMapDAO.find(app.id, "1", [], ["a.js"]);
     const body = objectStore().file(`sourcemaps/${app.id}/${map!.checksum}`);
     expect(await body.exists()).toBe(true);
-    await issueDAO.insert({
-      appId: app.id,
-      fingerprint: "f",
-      release: null,
-      receivedAt: new Date().toISOString(),
-    });
+    await issueDAO.insert(app.id, [{ fingerprint: "f", release: null, receivedAt: new Date().toISOString() }]).then(([row]) => row);
 
     expect((await apiRequest("DELETE", `/api/projects/${project.id}/apps/${app.id}`)).status).toBe(200);
     expect(

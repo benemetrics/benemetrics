@@ -12,8 +12,11 @@
  *
  * Every spy is restored after each test. Registered by `test:unit`.
  */
+import { precompile } from "@ark/aot/bun";
 import { afterEach, beforeEach, mock, spyOn } from "bun:test";
-import "../arktype-config";
+
+Bun.plugin(precompile());
+await import("../arktype-config");
 
 process.env.REDIS_URL = "redis://127.0.0.1:1";
 process.env.S3_ENDPOINT = "http://127.0.0.1:1";

@@ -17,34 +17,35 @@ import { observability } from "./observability";
 // repeats if max_deliver is raised.
 const NOTIFICATION_RETRY_MS = [30_000, 60_000, 120_000, 300_000, 300_000];
 
-/** Ingested events: their issues and issue alerts. */
+/** Ingested events: their issues and issue alerts, one batch per app in the message. */
 export async function handleEvents(message: JsMsg): Promise<void> {
   let unparsable = false;
+  const apps = new Map<string, { projectId: string; digests: IssueDigest[]; receivedAt: string }>();
   try {
     for (const line of message
       .string()
       .split("\n")
       .filter((line) => line.trim().length > 0)) {
-      let event: BenemetricsEventMessage;
-      let digests: IssueDigest[];
       try {
-        event = JSON.parse(line) as BenemetricsEventMessage;
-        digests = event.issueEvents
+        const event = JSON.parse(line) as BenemetricsEventMessage;
+        const digests = event.issueEvents
           ? (JSON.parse(event.issueEvents) as IssueDigest[])
           : [];
+        const batch = apps.get(event.appId) ?? { projectId: event.projectId, digests: [], receivedAt: event.receivedAt };
+        batch.digests.push(...digests);
+        if (event.receivedAt > batch.receivedAt) batch.receivedAt = event.receivedAt;
+        apps.set(event.appId, batch);
       } catch {
         console.error("[consumer] Unparsable event, its message stays unacked");
         unparsable = true;
-        continue;
       }
-      // Issues/alerts are one-shot and race-safe, so retries never duplicate them.
-      await applyIngestedEvent(
-        event.appId,
-        digests,
-        event.receivedAt,
-        event.projectId,
-      );
     }
+    // Issues/alerts are one-shot and race-safe, so retries never duplicate them.
+    await Promise.all(
+      [...apps].map(([appId, { projectId, digests, receivedAt }]) =>
+        applyIngestedEvent(appId, digests, receivedAt, projectId),
+      ),
+    );
     if (!unparsable) message.ack();
   } catch (err) {
     console.error(
@@ -110,7 +111,7 @@ const consumerJobs = [
   [STREAMS.QUEUE, STREAM_CONSUMERS.notifications, handleNotification],
 ] as const;
 
-/** Runs each job on its durable consumer, one message at a time. */
+/** Runs each job on its durable consumer, handling the messages as they arrive. */
 export function startConsumers(): void {
   stopped = false;
   for (const [stream, name, handle] of consumerJobs)
@@ -127,7 +128,7 @@ export function startConsumers(): void {
           if (stopped) return void (await messages.close());
           attached.add(name);
           try {
-            for await (const message of messages) await handle(message);
+            for await (const message of messages) void handle(message);
           } finally {
             subscriptions.delete(messages);
           }

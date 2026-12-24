@@ -27,6 +27,18 @@ describe("NATS batches", () => {
     }
   });
 
+  it("publishes what it holds every 20 ms", async () => {
+    const published: string[] = [];
+    const bucket = new Bucket(async (_subject, payload) => { published.push(payload); });
+    try {
+      void bucket.push("events", { id: 1 });
+      await Bun.sleep(60);
+      expect(published).toEqual(['{"id":1}\n']);
+    } finally {
+      await bucket.stop();
+    }
+  });
+
   it("rejects all callers of a failed batch without dropping other subjects", async () => {
     const bucket = new Bucket(async (subject) => {
       if (subject === "bad") throw new Error("NATS down");

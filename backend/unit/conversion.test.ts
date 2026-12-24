@@ -2,7 +2,7 @@
  * Unit coverage for the envelope/OTLP/span conversion helpers. These are
  * pure transformations; the HTTP tests only exercise a few shapes.
  */
-import { describe, it, expect, mock } from "bun:test";
+import { describe, it, expect, mock, spyOn } from "bun:test";
 import { convertSpanToTransaction } from "../domain/span-transaction";
 import { convertOtlpToEnvelopes } from "../domain/otlp-convert";
 import { extractEventId, extractRelease, parseEnvelope } from "../domain/envelope";
@@ -254,6 +254,16 @@ describe("envelope parsing branches", () => {
       ["event", "not json"],
     ] as const)
       expect(failure(envelope(type, payload))).toMatchObject({ code: 400 });
+  });
+
+  it("parses each item's payload once", () => {
+    const payload = '{"level":"info"}';
+    const raw = `{"event_id":"x"}\n{"type":"event","length":${payload.length}}\n${payload}\n`;
+    const parse = spyOn(JSON, "parse");
+    parseEnvelope(raw);
+    const parsedPayloads = parse.mock.calls.filter(([text]) => text === payload);
+    parse.mockRestore();
+    expect(parsedPayloads).toHaveLength(1);
   });
 
   it("parses zero-length placeholders and header/payload edge cases, extracts ids, items and releases", () => {

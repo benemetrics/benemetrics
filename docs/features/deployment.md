@@ -244,7 +244,7 @@ The routes SDKs and the CLI reach with a DSN run as their own Deployment
 autoscaling, PodDisruptionBudget) so they scale apart from the UI. The Ingress
 gets one more host per entry of `ingress.hosts`: `ingest.<host>`, routed to the
 ingest Service. The UI shows DSNs on that host, so point DNS and TLS at it (a
-wildcard certificate for `*.<host>` is the simple way). The pod waits for the
+wildcard certificate for `*.<host>` is the simple way). The chart passes `ingress.tls` through unchanged: list `ingest.<host>` in a `tls[].hosts` entry whose certificate covers it, or the Ingress serves its default certificate there and SDK TLS verification fails. The pod waits for the
 API at boot, as the consumer does, because the API sets up ClickHouse, the NATS
 streams and the Postgres migrations. `ingest.enabled=false` removes it, and then
 nothing serves the DSN routes unless the API is started with `INGEST_IN_API=true`.

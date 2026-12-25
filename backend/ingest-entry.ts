@@ -7,6 +7,11 @@ import "./arktype-config";
 // gate orders first.
 const { ingest } = await import("./ingest");
 const { startGrpcServer } = await import("./grpc-otlp");
+const { catalog } = await import("./models-dev");
+
+// The prices and providers that the OTLP traces of AI apps are costed with.
+await catalog.refresh();
+Bun.cron("0 * * * *", () => catalog.refresh()).unref();
 
 const port = Number(process.env.PORT) || 31338;
 const grpcPort = Number(process.env.OTLP_GRPC_PORT ?? 4317);

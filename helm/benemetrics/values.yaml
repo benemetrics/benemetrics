@@ -110,7 +110,8 @@ backend:
 # envelopes, OTLP, feature flag evaluation, source map upload) and the OTLP/gRPC
 # trace intake. It scales apart from the UI and is served at
 # ingest.<each ingress host>, which is where the UI shows the DSNs. Point DNS
-# and TLS (a wildcard certificate, or one more name on it) at the same ingress.
+# and TLS (a wildcard certificate, or one more name on it) at the same ingress:
+# add ingest.<host> to a `ingress.tls[].hosts` entry too.
 ingest:
   enabled: true
   replicaCount: 2

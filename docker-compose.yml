@@ -241,6 +241,9 @@ services:
       <<: *app-environment
       PORT: "31337"
       OTLP_GRPC_PORT: "4317"
+      # Single node: this process also serves ingest.<host>, as the Helm chart's
+      # ingest Deployment does apart from the UI.
+      INGEST_IN_API: "true"
     ports:
       - "31337:31337"
       - "4317:4317"

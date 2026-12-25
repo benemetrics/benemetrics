@@ -25,8 +25,9 @@ const SERVER_PORT = Number(process.env.PORT) || 31337;
 
 // In production the DSN-facing routes and the OTLP gRPC listener run in their
 // own process (`ingest-entry.ts`). In development and tests this one serves
-// them too, so a single process still takes SDK traffic.
-const servesIngest = process.env.NODE_ENV !== "production";
+// them too, so a single process still takes SDK traffic; so does a
+// single-node deployment (Compose) that sets INGEST_IN_API=true.
+const servesIngest = process.env.NODE_ENV !== "production" || process.env.INGEST_IN_API === "true";
 
 // The admin rule follows the configured admin group; a changed group changes
 // whose sources include it, so the cached scopes are retired.

@@ -5,11 +5,11 @@ restricted: the API and the consumer call the identity provider and alert
 webhooks.
 */ -}}
 {{- $stores := dict
-  "postgres" (dict "enabled" .Values.dependencies.postgres.enabled "allowFrom" .Values.networkPolicy.allowFrom.postgres "ports" (list 5432) "from" (list "backend" "consumer"))
+  "postgres" (dict "enabled" .Values.dependencies.postgres.enabled "allowFrom" .Values.networkPolicy.allowFrom.postgres "ports" (list 5432) "from" (list "backend" "consumer" "ingest"))
   "clickhouse" (dict "enabled" .Values.dependencies.clickhouse.enabled "allowFrom" .Values.networkPolicy.allowFrom.clickhouse "ports" (list (.Values.clickhouse.port | int) 9000) "from" (list "backend" "consumer"))
-  "nats" (dict "enabled" .Values.dependencies.nats.enabled "allowFrom" .Values.networkPolicy.allowFrom.nats "ports" (list 4222) "from" (list "backend" "consumer" "clickhouse"))
-  "valkey" (dict "enabled" .Values.dependencies.valkey.enabled "allowFrom" .Values.networkPolicy.allowFrom.valkey "ports" (list (.Values.valkey.port | int)) "from" (list "backend" "consumer"))
-  "objectstorage" (dict "enabled" .Values.dependencies.objectStorage.enabled "allowFrom" .Values.networkPolicy.allowFrom.objectStorage "ports" (list 9000 9001) "from" (list "backend" "consumer" "objectstorage"))
+  "nats" (dict "enabled" .Values.dependencies.nats.enabled "allowFrom" .Values.networkPolicy.allowFrom.nats "ports" (list 4222) "from" (list "backend" "consumer" "ingest" "clickhouse"))
+  "valkey" (dict "enabled" .Values.dependencies.valkey.enabled "allowFrom" .Values.networkPolicy.allowFrom.valkey "ports" (list (.Values.valkey.port | int)) "from" (list "backend" "consumer" "ingest"))
+  "objectstorage" (dict "enabled" .Values.dependencies.objectStorage.enabled "allowFrom" .Values.networkPolicy.allowFrom.objectStorage "ports" (list 9000 9001) "from" (list "backend" "consumer" "ingest" "objectstorage"))
 -}}
 {{- range $component := (keys $stores | sortAlpha) }}
 {{- $store := get $stores $component }}

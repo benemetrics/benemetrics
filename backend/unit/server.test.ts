@@ -28,6 +28,14 @@ afterAll(() => {
 });
 
 describe("server", () => {
+  it("also serves the ingest routes outside production, ahead of the UI's catch-all", async () => {
+    for (const path of ["/ofrep/v1/events", "/api/0/organizations/o/chunk-upload/"]) {
+      const response = await fetch(`${origin}${path}`);
+      expect(response.headers.get("content-type")).not.toContain("text/html");
+      expect(response.status).not.toBe(404);
+    }
+  });
+
   it("loads the ArkType config before anything else", async () => {
     const source = await Bun.file(
       new URL("../index.ts", import.meta.url),

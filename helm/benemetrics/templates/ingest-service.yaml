@@ -1,0 +1,29 @@
+{{- if .Values.ingest.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "benemetrics.fullname" . }}-ingest
+  labels:
+    {{- include "benemetrics.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingest
+  {{- with .Values.ingest.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.ingest.service.type }}
+  ports:
+    - name: http
+      port: {{ .Values.ingest.service.port }}
+      targetPort: http
+      protocol: TCP
+    {{- if .Values.ingest.grpcPort }}
+    - name: grpc
+      port: {{ .Values.ingest.grpcPort }}
+      targetPort: grpc
+      protocol: TCP
+    {{- end }}
+  selector:
+    {{- include "benemetrics.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: ingest
+{{- end }}

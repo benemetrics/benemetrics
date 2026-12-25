@@ -53,6 +53,68 @@ encryption:
 backend:
   replicaCount: 2
   port: 31337
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
+  # The UI is served at /, the API under /api.
+  service:
+    type: ClusterIP
+    port: 80
+    annotations: {}
+
+  # Startup and liveness ask /livez, which answers 200 and renders nothing;
+  # readiness asks the page the users get. The process listens only after it
+  # has waited for its stores (config.initRetry*), so the startup window must
+  # be longer than three sequential waits (Postgres, NATS, ClickHouse).
+  probes:
+    startup:
+      enabled: true
+      failureThreshold: 200
+      periodSeconds: 2
+    readiness:
+      enabled: true
+      periodSeconds: 10
+      failureThreshold: 3
+    liveness:
+      enabled: true
+      periodSeconds: 20
+      failureThreshold: 3
+
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 75
+    targetMemoryUtilizationPercentage: 0
+
+  podDisruptionBudget:
+    enabled: false
+    minAvailable: 1
+    maxUnavailable: null
+
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+  terminationGracePeriodSeconds: 30
+  extraEnv: []
+
+# The ingest API: the routes SDKs and the CLI reach with a DSN (events,
+# envelopes, OTLP, feature flag evaluation, source map upload) and the OTLP/gRPC
+# trace intake. It scales apart from the UI and is served at
+# ingest.<each ingress host>, which is where the UI shows the DSNs. Point DNS
+# and TLS (a wildcard certificate, or one more name on it) at the same ingress.
+ingest:
+  enabled: true
+  replicaCount: 2
+  port: 31338
   # OTLP/gRPC trace intake, on its own HTTP/2 port; 0 turns it off.
   grpcPort: 4317
 
@@ -63,16 +125,13 @@ backend:
     limits:
       memory: 512Mi
 
-  # The UI is served at /, the API under /api and /events.
   service:
     type: ClusterIP
     port: 80
     annotations: {}
 
-  # Startup and liveness ask /livez, which answers 200 and renders nothing;
-  # readiness asks the page the users get. The process listens only after it
-  # has waited for its stores (config.initRetry*), so the startup window must
-  # be longer than three sequential waits (Postgres, NATS, ClickHouse).
+  # Every probe asks /livez, which answers 200 once the process listens. It
+  # listens only after it has waited for its stores (config.initRetry*).
   probes:
     startup:
       enabled: true
@@ -145,7 +204,7 @@ consumer:
   priorityClassName: ""
   extraEnv: []
 
-# The API and the admin UI.
+# The UI and its API at each host, and the ingest API at ingest.<host>.
 ingress:
   enabled: true
   className: ""

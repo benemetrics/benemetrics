@@ -13,7 +13,7 @@ DSNs in the environment. A third, an `ai` app, receives the AI calls (see
 
 | Variable              | Read by                  | Reports                                              |
 | --------------------- | ------------------------ | ---------------------------------------------------- |
-| `SENTRY_DSN`          | The API and the consumer | Backend errors, and traces of UI-facing `/api` calls |
+| `SENTRY_DSN`          | The API, the ingest API and the consumer | Backend errors, and traces of UI-facing `/api` calls |
 | `SENTRY_DSN_FRONTEND` | The API, at page request | The browser's errors and traces                      |
 | `SENTRY_DSN_AI`       | The API and the consumer | One trace per AI fix suggestion call (consumer); the app the issue card links to (API) |
 

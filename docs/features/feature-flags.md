@@ -55,7 +55,7 @@ equals `42` and `"true"` equals `true`.
 ## Serving
 
 The SDK surface is `/ofrep/v1` plus `/api/benemetrics/flags/track`,
-authorized by the app's DSN key.
+authorized by the app's DSN key and served by the ingest API (`ingest.<UI host>`, see [Apps](apps.md#sending-data)).
 
 - **Bucketing** is stateless: a hash of `flagKey:targetingKey` into 1000
   buckets, walked against the weights. The same user gets the same arm for

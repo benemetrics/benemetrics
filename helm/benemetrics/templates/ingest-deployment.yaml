@@ -1,0 +1,155 @@
+{{- if .Values.ingest.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "benemetrics.fullname" . }}-ingest
+  labels:
+    {{- include "benemetrics.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingest
+spec:
+  {{- if not .Values.ingest.autoscaling.enabled }}
+  replicas: {{ .Values.ingest.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "benemetrics.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: ingest
+  template:
+    metadata:
+      labels:
+        {{- include "benemetrics.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: ingest
+        {{- with .Values.ingest.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.ingest.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "benemetrics.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.ingest.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.ingest.terminationGracePeriodSeconds }}
+      initContainers:
+        # The API applies the Postgres migrations and sets up ClickHouse and
+        # the NATS streams at boot; the ingest API publishes into them.
+        - name: wait-for-api
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - bun
+            - -e
+            - |
+              const url = "http://{{ include "benemetrics.fullname" . }}-backend:{{ .Values.backend.service.port }}/";
+              for (let attempt = 1; attempt <= 120; attempt++) {
+                try {
+                  const response = await fetch(url, { redirect: "manual" });
+                  if (response.status < 400) {
+                    console.log("[wait-for-api] the API is ready");
+                    process.exit(0);
+                  }
+                } catch {}
+                await Bun.sleep(2000);
+              }
+              console.error("[wait-for-api] the API did not become ready");
+              process.exit(1);
+          securityContext:
+            {{- include "benemetrics.containerSecurityContext" . | nindent 12 }}
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ingest
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - ingest-entry.js
+          ports:
+            - name: http
+              containerPort: {{ .Values.ingest.port }}
+              protocol: TCP
+            {{- if .Values.ingest.grpcPort }}
+            - name: grpc
+              containerPort: {{ .Values.ingest.grpcPort }}
+              protocol: TCP
+            {{- end }}
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: PORT
+              value: {{ .Values.ingest.port | quote }}
+            - name: OTLP_GRPC_PORT
+              value: {{ .Values.ingest.grpcPort | quote }}
+            {{- include "benemetrics.storeEnv" . | nindent 12 }}
+            {{- with .Values.selfTracking.dsn }}
+            - name: SENTRY_DSN
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.ingest.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- if .Values.ingest.probes.startup.enabled }}
+          startupProbe:
+            httpGet:
+              path: /livez
+              port: http
+            failureThreshold: {{ .Values.ingest.probes.startup.failureThreshold }}
+            periodSeconds: {{ .Values.ingest.probes.startup.periodSeconds }}
+          {{- end }}
+          {{- if .Values.ingest.probes.readiness.enabled }}
+          readinessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            periodSeconds: {{ .Values.ingest.probes.readiness.periodSeconds }}
+            failureThreshold: {{ .Values.ingest.probes.readiness.failureThreshold }}
+          {{- end }}
+          {{- if .Values.ingest.probes.liveness.enabled }}
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            periodSeconds: {{ .Values.ingest.probes.liveness.periodSeconds }}
+            failureThreshold: {{ .Values.ingest.probes.liveness.failureThreshold }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.ingest.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.ingest.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.ingest.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.ingest.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

@@ -159,6 +159,14 @@ ingest:
     minAvailable: 1
     maxUnavailable: null
 
+  # Its own Ingress, at ingest.<host> for each ingress.hosts entry, so rate
+  # limits and body-size limits apply to ingestion alone. Nothing is inherited
+  # from the top-level ingress except the class when this one is empty.
+  ingress:
+    className: ""
+    annotations: {}
+    tls: []
+
   podAnnotations: {}
   podLabels: {}
   nodeSelector: {}
@@ -205,7 +213,8 @@ consumer:
   priorityClassName: ""
   extraEnv: []
 
-# The UI and its API at each host, and the ingest API at ingest.<host>.
+# The UI and its API at each host. The ingest API has its own Ingress
+# (ingest.ingress).
 ingress:
   enabled: true
   className: ""

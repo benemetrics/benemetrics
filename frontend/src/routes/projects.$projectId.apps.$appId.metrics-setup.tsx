@@ -1,6 +1,6 @@
 import { useOutletContext } from "react-router-dom";
 import type { AppOutlet } from "@/hooks/use-apps";
-import { appOtlpUrl } from "@/lib/api";
+import { appOtlpUrl, ingestOrigin } from "@/lib/api";
 import { Link, useParams } from "@/components/app-link";
 
 export default function MetricsSetupPage() {
@@ -32,7 +32,7 @@ export default function MetricsSetupPage() {
           aria-label="Push example"
           className="mt-3 overflow-x-auto rounded-md border bg-code p-3 font-mono text-[11px]"
         >{`curl -X POST --data-binary @metrics.txt \\
-  "${window.location.origin}/api/1/metrics?sentry_key=${app.publicKey}"`}</pre>
+  "${ingestOrigin()}/api/1/metrics?sentry_key=${app.publicKey}"`}</pre>
       </section>
       <section className="border-t py-5" aria-labelledby="otlp-heading">
         <h2 id="otlp-heading" className="flex items-center gap-3 font-semibold">

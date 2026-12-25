@@ -22,12 +22,13 @@ RUN bun run build
 FROM oven/bun:1.5.0-slim
 WORKDIR /usr/src/app
 
-COPY --from=base /usr/src/app/dist/benemetrics-api /usr/src/app/dist/benemetrics-consumer ./
+COPY --from=base /usr/src/app/dist/benemetrics-api /usr/src/app/dist/benemetrics-consumer /usr/src/app/dist/benemetrics-ingest ./
 
 # Keep the command names used by existing Helm releases. The base image
 # executes commands on PATH directly.
 RUN ln -s /usr/src/app/benemetrics-api /usr/local/bin/index.js && \
-    ln -s /usr/src/app/benemetrics-consumer /usr/local/bin/consumer-entry.js
+    ln -s /usr/src/app/benemetrics-consumer /usr/local/bin/consumer-entry.js && \
+    ln -s /usr/src/app/benemetrics-ingest /usr/local/bin/ingest-entry.js
 
 # Set environment
 ENV NODE_ENV=production

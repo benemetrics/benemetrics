@@ -5,7 +5,7 @@ import {
 import { appDAO } from "db/dao/apps";
 import { featureFlagDAO } from "db/dao/feature-flags";
 import { events, metrics } from "../nats";
-import { api } from "../api";
+import { ingest } from "../ingest";
 
 const key = "0".repeat(32);
 const shop = "https://shop.example";
@@ -42,7 +42,7 @@ const preflight = (
   query = `?sentry_key=${key}`,
   requestHeaders = "content-type, authorization",
 ) =>
-  api.handle(
+  ingest.handle(
     new Request(`http://unit${path}${query}`, {
       method: "OPTIONS",
       headers: {
@@ -77,7 +77,7 @@ it("gives a browser the answer to a request only when the app lists its origin",
   spyOn(events, "push").mockReturnValue(undefined as never);
   spyOn(metrics, "push").mockReturnValue(undefined as never);
   const post = (origin: string, query = `?sentry_key=${key}`) =>
-    api.handle(
+    ingest.handle(
       new Request(`http://unit/api/1/store/${query}`, {
         method: "POST",
         body: '{"message":"hi"}',
@@ -102,7 +102,7 @@ it("lets an allowed origin read the answer to a request, an error included, and 
     spyOn(events, "push").mockReturnValue(undefined as never);
     spyOn(metrics, "push").mockReturnValue(undefined as never);
     const post = (origin: string, query: string) =>
-      api.handle(
+      ingest.handle(
         new Request(`http://unit/api/1/store/${query}`, {
           method: "POST",
           body: '{"message":"hi"}',
@@ -115,7 +115,7 @@ it("lets an allowed origin read the answer to a request, an error included, and 
     expect(ok.headers.get("access-control-allow-origin")).toBe(shop);
     expect(ok.headers.get("access-control-expose-headers")).toBe("*");
 
-    const failed = await api.handle(
+    const failed = await ingest.handle(
       new Request(`http://unit/api/1/store/?sentry_key=${key}`, {
         method: "POST",
         body: "[]",
@@ -127,7 +127,7 @@ it("lets an allowed origin read the answer to a request, an error included, and 
 
     const foreign = await post("https://evil.example", `?sentry_key=${key}`);
     expect(foreign.headers.get("access-control-allow-origin")).toBeNull();
-    const noOrigin = await api.handle(
+    const noOrigin = await ingest.handle(
       new Request(`http://unit/api/1/store/?sentry_key=${key}`, { method: "POST", body: "{}" }),
     );
     expect(noOrigin.headers.get("access-control-allow-origin")).toBeNull();
@@ -136,7 +136,7 @@ it("lets an allowed origin read the answer to a request, an error included, and 
     mock.clearAllMocks();
     frontendApp([shop]);
     spyOn(featureFlagDAO, "servingConfig").mockResolvedValue({ flags: [], segments: [], etag: '"v1"' });
-    const missing = await api.handle(
+    const missing = await ingest.handle(
       new Request(`http://unit/ofrep/v1/evaluate/flags/missing?sentry_key=${key}`, {
         method: "POST",
         headers: { "content-type": "application/json", origin: shop },
@@ -145,7 +145,7 @@ it("lets an allowed origin read the answer to a request, an error included, and 
     );
     expect(missing.status).toBe(404);
     expect(missing.headers.get("access-control-allow-origin")).toBe(shop);
-    const unchanged = await api.handle(
+    const unchanged = await ingest.handle(
       new Request(`http://unit/ofrep/v1/evaluate/flags?sentry_key=${key}`, {
         method: "POST",
         headers: { "content-type": "application/json", "if-none-match": '"v1"', origin: shop },

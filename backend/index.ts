@@ -1,6 +1,7 @@
 import "./arktype-config";
 import { Elysia } from "elysia";
 import { api } from "./api";
+import { ingest } from "./ingest";
 import { staticPlugin } from "@elysiajs/static";
 import { initClickHouse, retentionCutoff, retentionDAO } from "clickhouse";
 import { setBucketTtlWhenReady } from "./s3-ttl";
@@ -21,6 +22,11 @@ import { catalog } from "./models-dev";
 // consumer (see the Helm `consumer` Deployment, which must stay a singleton).
 
 const SERVER_PORT = Number(process.env.PORT) || 31337;
+
+// In production the DSN-facing routes and the OTLP gRPC listener run in their
+// own process (`ingest-entry.ts`). In development and tests this one serves
+// them too, so a single process still takes SDK traffic.
+const servesIngest = process.env.NODE_ENV !== "production";
 
 // The admin rule follows the configured admin group; a changed group changes
 // whose sources include it, so the cached scopes are retired.
@@ -56,6 +62,8 @@ export const app = new Elysia()
     return renderPage(request.url, oidcMetadata);
   });
 
+if (servesIngest) app.use(ingest);
+
 if (import.meta.main) {
   try {
     await initClickHouse();
@@ -69,7 +77,7 @@ if (import.meta.main) {
     process.exit(1);
   }
   await catalog.refresh();
-  const grpcPort = Number(process.env.OTLP_GRPC_PORT ?? 4317);
+  const grpcPort = servesIngest ? Number(process.env.OTLP_GRPC_PORT ?? 4317) : 0;
   const grpcServer = grpcPort > 0 ? startGrpcServer(grpcPort) : undefined;
   app.listen(SERVER_PORT, async () => {
     console.log(`[Server] Sentry backend listening on port ${SERVER_PORT}`);

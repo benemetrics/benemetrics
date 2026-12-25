@@ -28,8 +28,8 @@ it("shows how to push Prometheus text and OTLP metrics", () => {
   expect(screen.getByRole("heading", { name: /Push metrics/ })).toBeTruthy();
   const example = screen.getByLabelText("Push example").textContent;
   expect(example).toContain("curl");
-  expect(example).toContain("http://localhost/api/1/metrics?sentry_key=abc123");
+  expect(example).toContain("http://ingest.localhost/api/1/metrics?sentry_key=abc123");
   expect(screen.getByLabelText("OTLP metrics URL").textContent).toBe(
-    "http://localhost/api/1/otlp/v1/metrics?sentry_key=abc123",
+    "http://ingest.localhost/api/1/otlp/v1/metrics?sentry_key=abc123",
   );
 });

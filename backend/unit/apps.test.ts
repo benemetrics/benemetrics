@@ -7,6 +7,7 @@ import { scopeDAO } from "db/dao/permissions/scope";
 import * as cache from "../cache";
 import { alertRuleDAO } from "db/dao/alerts/rules";
 import { api } from "../api";
+import { ingest } from "../ingest";
 import * as objectStoreModule from "../object-store";
 import { replayObjectPrefix } from "../domain/replays";
 import { call, signIn } from "./helpers";
@@ -401,10 +402,12 @@ describe("app routes", () => {
         aiConfig: null,
       });
 
-      const response = await call(
-        "POST",
-        `/api/${projectId}/logs?sentry_key=${publicKey}`,
-        { message: "x" },
+      const response = await ingest.handle(
+        new Request(`http://unit/api/${projectId}/logs?sentry_key=${publicKey}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ message: "x" }),
+        }),
       );
 
       expect(response.status).toBe(400);

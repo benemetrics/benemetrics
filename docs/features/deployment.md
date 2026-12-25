@@ -240,8 +240,8 @@ combined.
 ## Autoscaling
 
 The UI API, the ingest API and the consumer each have a HorizontalPodAutoscaler,
-on by default (`backend.autoscaling`, `ingest.autoscaling`: 2 to 6 replicas;
-`consumer.autoscaling`: 1 to 6). It adds replicas when the average CPU passes
+on by default (`backend.autoscaling`, `ingest.autoscaling`, `consumer.autoscaling`: 1 to 6
+replicas). It adds replicas when the average CPU passes
 75% of the CPU request or the average memory passes 85% of the memory request
 (`targetCPUUtilizationPercentage`, `targetMemoryUtilizationPercentage`; `0`
 turns a target off). Both are measured against the requests, not the limits, so

@@ -1,5 +1,6 @@
 import { Copy } from "lucide-react";
 import { useState } from "react";
+import { ingestOrigin } from "@/lib/api";
 import { copyToClipboard } from "@/lib/clipboard";
 import { exporterEnv, scoreCurl } from "@/lib/llm";
 import { Btn } from "@/components/ui-kit";
@@ -10,7 +11,7 @@ const title = "font-mono text-xs uppercase tracking-wider text-muted-foreground"
 
 export function ExporterSnippet({ publicKey }: { publicKey: string }) {
   const [protocol, setProtocol] = useState<(typeof protocols)[number]>("http/protobuf");
-  const env = exporterEnv(protocol, window.location.origin, publicKey);
+  const env = exporterEnv(protocol, ingestOrigin(), publicKey);
   return (
     <section className="space-y-3 text-left">
       <h2 className={title}>Connect an exporter</h2>
@@ -41,7 +42,7 @@ export function ExporterSnippet({ publicKey }: { publicKey: string }) {
 }
 
 export function ScoreSnippet({ publicKey }: { publicKey: string }) {
-  const curl = scoreCurl(window.location.origin, publicKey);
+  const curl = scoreCurl(ingestOrigin(), publicKey);
   return (
     <section className="space-y-3 text-left">
       <h2 className={title}>Send scores</h2>

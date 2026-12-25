@@ -13,7 +13,7 @@ import { strToU8, zipSync } from "fflate";
 import { appSdkDAO } from "db/dao/apps";
 import { sourceMapDAO } from "db/dao/source-maps";
 import * as objectStoreModule from "../object-store";
-import { api } from "../api";
+import { ingest } from "../ingest";
 
 const appId = "0190f5a0-0000-7000-8000-00000000000a";
 const token = "smt_unit-token";
@@ -74,7 +74,7 @@ function cli(
   path: string,
   init: { headers?: Record<string, string>; body?: BodyInit } = {},
 ) {
-  return api.handle(
+  return ingest.handle(
     new Request(`${BASE}${path}`, {
       method,
       headers: { Authorization: `Bearer ${token}`, ...init.headers },

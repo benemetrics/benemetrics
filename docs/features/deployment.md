@@ -14,10 +14,10 @@ the chart's `appVersion` is that tag, release candidates included
 (`release-version.sh`, run by the image workflow), so the chart's default
 image is always the release it ships with.
 
-The image build uses Bun's ahead-of-time compiler for the API and consumer.
-Both executables embed the Postgres migrations. The API also embeds the
-frontend assets. The image accepts the `index.js` and `consumer-entry.js`
-commands that existing Helm charts use.
+The image build uses Bun's ahead-of-time compiler for the API, the consumer and the ingest API.
+All three executables embed the Postgres migrations. The API also embeds the
+frontend assets. The image accepts the `index.js`, `consumer-entry.js` and `ingest-entry.js`
+commands that the Helm chart uses.
 
 The bundled RustFS deployment is one server with one persistent volume. It
 does not provide host-level high availability. Back up its bucket and test
@@ -237,12 +237,32 @@ For a managed Valkey, set `dependencies.valkey.enabled=false` and either
 default `url`, holds the URL, which may carry the password). They cannot be
 combined.
 
+## Ingest API
+
+The routes SDKs and the CLI reach with a DSN run as their own Deployment
+(`benemetrics-ingest`, `ingest.*` values: replicas, resources, probes,
+autoscaling, PodDisruptionBudget) so they scale apart from the UI. The Ingress
+gets one more host per entry of `ingress.hosts`: `ingest.<host>`, routed to the
+ingest Service. The UI shows DSNs on that host, so point DNS and TLS at it (a
+wildcard certificate for `*.<host>` is the simple way). The chart passes `ingress.tls` through unchanged: list `ingest.<host>` in a `tls[].hosts` entry whose certificate covers it, or the Ingress serves its default certificate there and SDK TLS verification fails. The pod waits for the
+API at boot, as the consumer does, because the API sets up ClickHouse, the NATS
+streams and the Postgres migrations. `ingest.enabled=false` removes it, and then
+nothing serves the DSN routes.
+
+Upgrading from a chart that served ingestion from the backend: remove
+`backend.grpcPort` from your values (the schema rejects it now; use
+`ingest.grpcPort`), repoint any gRPC Ingress or load balancer from the backend
+Service's `grpc` port to the ingest Service, give every SDK its new DSN, and move any ingestion tuning you set in
+`backend.extraEnv` (`INGEST_MAX_*`, `INGEST_BLOCK_TTL_HOURS`,
+`OFREP_PING_INTERVAL_MS`, `TRUST_PROXY`) to `ingest.extraEnv`: the UI API no
+longer reads it, so the limits would silently revert to their defaults.
+
 ## OTLP gRPC port
 
-The API also listens for OTLP/gRPC traces on `backend.grpcPort` (default 4317,
-`OTLP_GRPC_PORT` in the container; `0` turns it off). The backend Service
+The ingest API listens for OTLP/gRPC traces on `ingest.grpcPort` (default 4317,
+`OTLP_GRPC_PORT` in the container; `0` turns it off). The ingest Service
 exposes it as `grpc`. It is cleartext HTTP/2: expose it through an ingress
-controller or load balancer that terminates TLS and speaks gRPC to the backend
+controller or load balancer that terminates TLS and speaks gRPC to the ingest Service
 (for ingress-nginx, `nginx.ingress.kubernetes.io/backend-protocol: "GRPC"` on a
 separate Ingress). The compose file publishes it on 4317. See
 [Apps](apps.md#otlp-over-grpc) for the protocol.

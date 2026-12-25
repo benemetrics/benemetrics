@@ -28,6 +28,7 @@ import { parseStoredEvent } from "./stored-events";
 // Static on purpose: a top-level dynamic import of the backend breaks Bun's
 // global S3 client for later files in the same run.
 import app from "../backend";
+import { ingest } from "../backend/ingest";
 
 // The identity provider stub is already started by `e2e/preload.ts` (it sets
 // OIDC_* before the backend imports `backend/auth.ts`). Sign an admin JWT
@@ -35,6 +36,8 @@ import app from "../backend";
 const adminJwt = await oidcProvider.sign({
   claims: { sub: "e2e-admin", groups: ["admin"] },
 });
+
+app.use(ingest);
 
 export { app };
 

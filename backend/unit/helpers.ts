@@ -10,7 +10,7 @@ export function signIn(user: { id?: string; groups?: string[] } = {}) {
   });
 }
 
-/** A request through every route and the error mapping, with no server. */
+/** A request through the UI-facing routes and the error mapping, with no server. */
 export function call(
   method: string,
   path: string,

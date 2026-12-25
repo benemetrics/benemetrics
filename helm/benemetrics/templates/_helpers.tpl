@@ -400,3 +400,109 @@ $(VAR) only for variables defined before it.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+The environment the API and the ingest API share: the stores
+(Postgres, Valkey, NATS, ClickHouse, the object store) and the wait and
+backlog settings. Kubernetes expands $(VAR) only for variables defined
+before it, so the order is kept.
+*/}}
+{{- define "benemetrics.storeEnv" -}}
+{{- include "benemetrics.databaseEnv" . | trim }}
+{{- if include "benemetrics.valkeyBundled" . }}
+- name: VALKEY_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "benemetrics.valkeySecretName" . | quote }}
+      key: {{ include "benemetrics.valkeySecretKey" . | quote }}
+{{- end }}
+- name: REDIS_URL
+  {{- if .Values.valkey.existingSecret }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.valkey.existingSecret | quote }}
+      key: {{ .Values.valkey.existingSecretKey | quote }}
+  {{- else }}
+  value: {{ include "benemetrics.valkeyUrl" . | quote }}
+  {{- end }}
+- name: NATS_SERVERS
+  {{- if .Values.nats.existingSecret }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.nats.existingSecret | quote }}
+      key: {{ .Values.nats.existingSecretKey | quote }}
+  {{- else }}
+  value: {{ include "benemetrics.natsServers" . | quote }}
+  {{- end }}
+- name: NATS_STREAM_MAX_BYTES
+  value: {{ .Values.nats.streamMaxBytes | int64 | quote }}
+- name: NATS_AUTH_USER
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "benemetrics.secretName" . }}
+      key: nats-auth-user
+- name: NATS_AUTH_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      {{- if .Values.nats.auth.existingSecret }}
+      name: {{ .Values.nats.auth.existingSecret | quote }}
+      key: {{ .Values.nats.auth.existingSecretKey | quote }}
+      {{- else }}
+      name: {{ include "benemetrics.secretName" . }}
+      key: nats-auth-password
+      {{- end }}
+- name: CLICKHOUSE_NATS_USER
+  value: {{ .Values.clickhouse.natsUser | quote }}
+- name: CLICKHOUSE_NATS_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "benemetrics.clickhouseNatsSecretName" . | quote }}
+      key: {{ include "benemetrics.clickhouseNatsSecretKey" . | quote }}
+- name: CLICKHOUSE_HOST
+  value: {{ include "benemetrics.clickhouseHost" . | quote }}
+- name: CLICKHOUSE_PORT
+  value: {{ .Values.clickhouse.port | quote }}
+- name: CLICKHOUSE_DATABASE
+  value: {{ .Values.clickhouse.database | quote }}
+- name: CLICKHOUSE_USER
+  value: {{ .Values.clickhouse.user | quote }}
+- name: CLICKHOUSE_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ default (include "benemetrics.secretName" .) .Values.clickhouse.existingSecret | quote }}
+      key: {{ ternary .Values.clickhouse.existingSecretKey "clickhouse-password" (not (empty .Values.clickhouse.existingSecret)) | quote }}
+- name: CLICKHOUSE_NATS_URL
+  value: {{ include "benemetrics.clickhouseNatsUrl" . | quote }}
+- name: S3_ENDPOINT
+  value: {{ include "benemetrics.objectStorageEndpoint" . | quote }}
+- name: S3_BUCKET
+  value: {{ .Values.objectStorage.bucket | quote }}
+- name: S3_REGION
+  value: {{ .Values.objectStorage.region | quote }}
+- name: S3_ACCESS_KEY_ID
+  valueFrom:
+    secretKeyRef:
+      {{- if .Values.objectStorage.existingSecret }}
+      name: {{ .Values.objectStorage.existingSecret | quote }}
+      key: {{ .Values.objectStorage.existingSecretKeys.accessKeyId | quote }}
+      {{- else }}
+      name: {{ include "benemetrics.secretName" . }}
+      key: object-storage-access-key-id
+      {{- end }}
+- name: S3_SECRET_ACCESS_KEY
+  valueFrom:
+    secretKeyRef:
+      {{- if .Values.objectStorage.existingSecret }}
+      name: {{ .Values.objectStorage.existingSecret | quote }}
+      key: {{ .Values.objectStorage.existingSecretKeys.secretAccessKey | quote }}
+      {{- else }}
+      name: {{ include "benemetrics.secretName" . }}
+      key: object-storage-secret-access-key
+      {{- end }}
+- name: INIT_RETRY_ATTEMPTS
+  value: {{ .Values.config.initRetryAttempts | quote }}
+- name: INIT_RETRY_DELAY_MS
+  value: {{ .Values.config.initRetryDelayMs | quote }}
+- name: INGEST_BACKLOG_MB
+  value: {{ .Values.config.ingestBacklogMb | quote }}
+{{- end -}}

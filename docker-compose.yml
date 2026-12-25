@@ -240,10 +240,8 @@ services:
     environment:
       <<: *app-environment
       PORT: "31337"
-      OTLP_GRPC_PORT: "4317"
     ports:
       - "31337:31337"
-      - "4317:4317"
     deploy:
       resources:
         limits:
@@ -252,6 +250,25 @@ services:
         reservations:
           cpus: "1.0"
           memory: 1G
+
+  # The DSN-facing API on http://localhost:31338 (OTLP/gRPC on 4317). Behind a
+  # real ingress it is served at ingest.<UI host>.
+  ingest:
+    build:
+      context: .
+    command: ["bun", "ingest-entry.js"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      <<: *app-environment
+      PORT: "31338"
+      OTLP_GRPC_PORT: "4317"
+    ports:
+      - "31338:31338"
+      - "4317:4317"
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:31338/livez').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
   consumer:
     build:

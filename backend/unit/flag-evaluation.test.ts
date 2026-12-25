@@ -11,6 +11,7 @@ import { computeResults, computeWinners } from "../domain/flag-stats";
 import * as flagStats from "../domain/flag-stats";
 import { metrics, nats, TOPICS } from "../nats";
 import { api } from "../api";
+import { ingest } from "../ingest";
 import { call, signIn } from "./helpers";
 
 const projectId = "0190f5a0-0000-7000-8000-000000000001";
@@ -324,7 +325,7 @@ function sdk(
   body: unknown,
   headers: Record<string, string> = {},
 ) {
-  return api.handle(
+  return ingest.handle(
     new Request(`http://unit${path}`, {
       method: "POST",
       headers: { "content-type": "application/json", ...headers },

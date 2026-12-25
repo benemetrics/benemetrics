@@ -28,6 +28,21 @@ afterAll(() => {
 });
 
 describe("server", () => {
+  it("serves none of the ingest routes: they answer a JSON 404, never the SPA", async () => {
+    for (const [method, path] of [
+      ["POST", "/api/1/envelope/"],
+      ["POST", "/api/1/otlp/v1/traces"],
+      ["GET", "/api/0/organizations/o/chunk-upload/"],
+      ["POST", "/api/benemetrics/flags/track"],
+      ["GET", "/ofrep/v1/events"],
+      ["POST", "/ofrep/v1/evaluate/flags"],
+    ]) {
+      const response = await fetch(`${origin}${path}`, { method });
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ error: "Not found" });
+    }
+  });
+
   it("loads the ArkType config before anything else", async () => {
     const source = await Bun.file(
       new URL("../index.ts", import.meta.url),

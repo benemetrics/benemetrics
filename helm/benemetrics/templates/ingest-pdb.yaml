@@ -1,0 +1,19 @@
+{{- if and .Values.ingest.enabled .Values.ingest.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "benemetrics.fullname" . }}-ingest
+  labels:
+    {{- include "benemetrics.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingest
+spec:
+  {{- if .Values.ingest.podDisruptionBudget.maxUnavailable }}
+  maxUnavailable: {{ .Values.ingest.podDisruptionBudget.maxUnavailable }}
+  {{- else }}
+  minAvailable: {{ .Values.ingest.podDisruptionBudget.minAvailable }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "benemetrics.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: ingest
+{{- end }}

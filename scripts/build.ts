@@ -9,7 +9,7 @@ await import("../frontend/build");
 // Bundle first so both executables can use the existing paths relative to
 // their entrypoint for migrations and static files.
 const bundle = await Bun.build({
-  entrypoints: ["./backend/index.ts", "./backend/consumer-entry.ts"],
+  entrypoints: ["./backend/index.ts", "./backend/consumer-entry.ts", "./backend/ingest-entry.ts"],
   outdir: "dist",
   target: "bun",
   minify: true,
@@ -25,6 +25,7 @@ const wasm = bundle.outputs
 for (const [entrypoint, executable, assets] of [
   ["index.js", "benemetrics-api", ["migrations", "public", "assets", ...wasm]],
   ["consumer-entry.js", "benemetrics-consumer", ["migrations"]],
+  ["ingest-entry.js", "benemetrics-ingest", ["migrations", ...wasm]],
 ] as const) {
   const compiler = Bun.spawn(
     [

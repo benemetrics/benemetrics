@@ -9,6 +9,7 @@ const adminJwt = await oidcProvider.sign({
 });
 
 const BASE_URL = "http://localhost:31337";
+const INGEST_URL = "http://localhost:31338";
 const RPS = env.RPS || "5000";
 const DURATION = env.DURATION || "60s";
 const headers = {
@@ -32,7 +33,7 @@ const appResp = await fetch(`${BASE_URL}/api/projects/${project.id}/apps`, {
 if (!appResp.ok) throw new Error(`App failed: ${appResp.status}`);
 const app = (await appResp.json()) as any;
 
-const url = `${BASE_URL}/api/1/envelope/?sentry_key=${app.publicKey}`;
+const url = `${INGEST_URL}/api/1/envelope/?sentry_key=${app.publicKey}`;
 console.log(
   `🚀 Stressing ${url} at ${RPS} RPS for ${DURATION} (unique event_id + unique issue per request)...`,
 );

@@ -10,18 +10,11 @@ afterEach(() => listeners.splice(0).forEach((listener) => listener.stop()));
 
 const get = (path: string, method = "GET") => new Request(`http://unit${path}`, { method });
 
-it("decides which requests are traced: the API, not the public routes, the health check or the assets", () => {
+it("decides which requests are traced: the API, not the health check, the assets or /ofrep", () => {
   for (const [method, path, traced] of [
     ["GET", "/api/apps/abc", true],
     ["GET", "/api/projects", true],
     ["GET", "/api/events", true],
-    ["POST", "/api/k/envelope/", false],
-    ["POST", "/api/k/envelope", false],
-    ["POST", "/api/k/store/", false],
-    ["POST", "/api/k/otlp/v1/traces", false],
-    ["POST", "/api/k/logs", false],
-    ["POST", "/api/0/organizations/o/chunk-upload/", false],
-    ["POST", "/api/benemetrics/flags/track", false],
     ["GET", "/livez", false],
     ["GET", "/assets/main.js", false],
     ["POST", "/ofrep/v1/evaluate/flags/x", false],
@@ -40,7 +33,7 @@ function traced() {
     .get("/api/boom", () => {
       throw new Error("boom");
     })
-    .post("/api/:id/envelope/", () => "ok");
+    .get("/assets/main.js", () => "ok");
   return { listener, obs, app };
 }
 
@@ -72,9 +65,9 @@ it("marks a throwing route's transaction failed", async () => {
   expect(listener.transactions()[0]?.status).not.toBe("ok");
 });
 
-it("creates no transaction for a public route, and serves requests untouched when disabled", async () => {
+it("creates no transaction outside /api, and serves requests untouched when disabled", async () => {
   const { listener, obs, app } = traced();
-  await app.handle(get("/api/k/envelope/", "POST"));
+  await app.handle(get("/assets/main.js"));
   await obs.flush();
   expect(listener.transactions()).toEqual([]);
   const disabled = new Elysia().use(requestTracing(createObservability(undefined))).get("/api/apps/:id", ({ params }) => params.id);

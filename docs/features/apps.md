@@ -117,6 +117,18 @@ evaluation:
   stream use (`EventSource` cannot set headers).
 - `X-Glitchlog-Key: <key>`, which the Vector log sink sends.
 
+The ingest endpoints are served by the **ingest API**, a process of its own
+(`benemetrics-ingest`) that scales apart from the UI, at `ingest.<UI host>`:
+the DSN the UI shows is `https://<key>@ingest.<UI host>/1`, and the OTLP URLs
+use the same host. The UI host serves none of these routes. A deployment must
+resolve `ingest.<UI host>` to the same ingress and certificate (a wildcard
+certificate, or one more name on it); the Helm chart routes it to the ingest
+Service. A DSN issued before the split still points at the UI host and stops
+working until the SDK is given the new one. Locally (`bun run dev`, the
+compose files) the ingest API listens on port 31338 beside the UI's 31337, so
+`ingest.localhost:31337` shown by the UI does not reach it: use
+`http://<key>@localhost:31338/1`.
+
 | Endpoint                       | What it takes                                                                  |
 | ------------------------------ | ------------------------------------------------------------------------------ |
 | `POST /api/:id/envelope/`      | Sentry SDK envelopes: events, transactions, spans, sessions, replays, feedback |
@@ -163,7 +175,7 @@ are published separately, so a failed request can have partially published
 data and a retry can produce duplicates.
 
 Defaults for the size limits are listed below. Each can be overridden with an
-`INGEST_MAX_*` environment variable:
+`INGEST_MAX_*` environment variable (set on the ingest API):
 
 - Envelope body: 1 MiB; 4 MiB decompressed; 20 MiB for replay envelopes.
 - Items per envelope or log batch: 100, or 500 with replays.
@@ -174,7 +186,7 @@ Defaults for the size limits are listed below. Each can be overridden with an
 ### OTLP over gRPC
 
 `TraceService/Export` is also served over gRPC, on its own cleartext HTTP/2
-listener (`OTLP_GRPC_PORT`, default 4317; `0` turns it off). TLS is the
+listener of the ingest API (`OTLP_GRPC_PORT`, default 4317; `0` turns it off). TLS is the
 ingress's job, as for the HTTP port. gRPC has no query string, so the DSN key
 travels as call metadata: `x-glitchlog-key`, or `x-sentry-auth` with
 `sentry_key=<key>`. A trace is stored exactly as the HTTP route stores it (the

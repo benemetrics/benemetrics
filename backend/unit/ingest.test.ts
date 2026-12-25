@@ -7,7 +7,7 @@ import type { AiConfig, Platform } from "shared/apps";
 import { platforms } from "shared/origin";
 import { events, metrics, TOPICS } from "../nats";
 import { catalog } from "../models-dev";
-import { api } from "../api";
+import { ingest as ingestApp } from "../ingest";
 import type { BenemetricsEventMessage } from "../protocol/events";
 import * as objectStoreModule from "../object-store";
 import * as sourceMaps from "../source-maps";
@@ -45,7 +45,7 @@ function sdkApp(
 }
 
 const ingest = (path: string, body: string, key = `sentry_key=${publicKey}`) =>
-  api.handle(
+  ingestApp.handle(
     new Request(`http://unit/api/1/${path}?${key}`, { method: "POST", body }),
   );
 
@@ -182,7 +182,7 @@ describe("ingest input", () => {
       for (const segment of [projectId, crypto.randomUUID(), "1"])
         expect(
           (
-            await api.handle(
+            await ingestApp.handle(
               new Request(
                 `http://unit/api/${segment}/store/?sentry_key=${publicKey}`,
                 { method: "POST", body: '{"message":"x"}' },
@@ -875,7 +875,7 @@ describe("OTLP traces over protobuf", () => {
     ),
   );
   const post = (payload: Uint8Array, headers: Record<string, string> = {}) =>
-    api.handle(
+    ingestApp.handle(
       new Request(`http://unit/api/1/otlp/v1/traces?sentry_key=${publicKey}`, {
         method: "POST",
         body: payload as BodyInit,

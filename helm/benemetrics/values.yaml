@@ -52,7 +52,7 @@ encryption:
 
 backend:
   # Used only when autoscaling is off.
-  replicaCount: 2
+  replicaCount: 1
   port: 31337
 
   resources:
@@ -88,7 +88,7 @@ backend:
 
   autoscaling:
     enabled: true
-    minReplicas: 2
+    minReplicas: 1
     maxReplicas: 6
     targetCPUUtilizationPercentage: 75
     targetMemoryUtilizationPercentage: 85
@@ -116,7 +116,7 @@ backend:
 ingest:
   enabled: true
   # Used only when autoscaling is off.
-  replicaCount: 2
+  replicaCount: 1
   port: 31338
   # OTLP/gRPC trace intake, on its own HTTP/2 port; 0 turns it off.
   grpcPort: 4317
@@ -151,7 +151,7 @@ ingest:
 
   autoscaling:
     enabled: true
-    minReplicas: 2
+    minReplicas: 1
     maxReplicas: 6
     targetCPUUtilizationPercentage: 75
     targetMemoryUtilizationPercentage: 85

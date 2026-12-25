@@ -7,8 +7,8 @@ fullnameOverride: ""
 # The image built from the repository Dockerfile.
 # The CI workflow (.github/workflows/distroless-image.yml) publishes it as
 # `ghcr.io/<owner>/<name>`:
-#   docker build -t ghcr.io/benemetrics/benemetrics:2.0.0-rc1 .
-#   docker push ghcr.io/benemetrics/benemetrics:2.0.0-rc1
+#   docker build -t ghcr.io/benemetrics/benemetrics:2.0.0-rc2 .
+#   docker push ghcr.io/benemetrics/benemetrics:2.0.0-rc2
 image:
   repository: ghcr.io/benemetrics/benemetrics
   # Defaults to the chart appVersion when empty.

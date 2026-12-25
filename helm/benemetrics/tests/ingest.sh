@@ -29,6 +29,9 @@ grep -q 'name: wait-for-api' <<<"$pod" || fail 'ingest waits for the API boot, w
 for name in NATS_SERVERS DATABASE_URL REDIS_URL S3_ENDPOINT INGEST_BACKLOG_MB; do
   grep -q "name: $name" <<<"$pod" || fail "ingest needs $name"
 done
+withdsn="$(render ingest-deployment.yaml --set selfTracking.dsn=http://key@backend.example.com/1)"
+grep -A1 'name: SENTRY_DSN$' <<<"$withdsn" | grep -q 'value: "http://key@backend.example.com/1"' || fail 'ingest must receive SENTRY_DSN'
+if grep -q 'name: SENTRY_DSN' <<<"$pod"; then fail 'ingest must not report errors unless a DSN is set'; fi
 for name in OIDC_ISSUER OIDC_CLIENT_ID SECRETS_ENCRYPTION_KEY ALERT_EVALUATION_CRON; do
   if grep -q "name: $name" <<<"$pod"; then fail "ingest must not take $name"; fi
 done

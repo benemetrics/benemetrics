@@ -2,7 +2,7 @@
 #
 # Usage:
 #   docker compose -f docker-compose.yml -f docker-compose.stress.yml up -d
-#     # builds the image, starts infra + API (+ consumer) on http://localhost:31337
+#     # builds the image, starts infra + API (+ ingest, consumer): the UI API on :31337, ingestion on :31338
 #
 #   docker compose -f docker-compose.yml -f docker-compose.stress.yml run test-runner
 #     # runs `bun test --parallel=1 backend/tests/ e2e/` against the stack
@@ -93,3 +93,13 @@ services:
       PORT: "31337"
     ports:
       - "31337:31337"
+
+  ingest:
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+        reservations:
+          cpus: "0.5"
+          memory: 512M

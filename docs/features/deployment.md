@@ -252,7 +252,10 @@ nothing serves the DSN routes.
 Upgrading from a chart that served ingestion from the backend: remove
 `backend.grpcPort` from your values (the schema rejects it now; use
 `ingest.grpcPort`), repoint any gRPC Ingress or load balancer from the backend
-Service's `grpc` port to the ingest Service, and give every SDK its new DSN.
+Service's `grpc` port to the ingest Service, give every SDK its new DSN, and move any ingestion tuning you set in
+`backend.extraEnv` (`INGEST_MAX_*`, `INGEST_BLOCK_TTL_HOURS`,
+`OFREP_PING_INTERVAL_MS`, `TRUST_PROXY`) to `ingest.extraEnv`: the UI API no
+longer reads it, so the limits would silently revert to their defaults.
 
 ## OTLP gRPC port
 

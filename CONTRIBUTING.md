@@ -12,13 +12,13 @@
                     └──▶ S3 store    replays and source maps
 ```
 
-The API serves the UI and the ingest endpoints. Ingested events are buffered in
+The API serves the UI and its API. The ingest API (`backend/ingest-entry.ts`) serves the endpoints SDKs reach with a DSN. Ingested events are buffered in
 NATS JetStream until ClickHouse consumes them, so a spike does not fall on the
-database. A second process, the consumer (`backend/consumer-entry.ts`), runs
+database. A third process, the consumer (`backend/consumer-entry.ts`), runs
 the issue and alert consumers and the background jobs. The Helm chart deploys
-it; the compose files start only the API, so run it yourself
-(`bun backend/consumer-entry.ts`) when you need jobs such as deleting a
-project to finish.
+all three and the compose files start them. On the host, run each yourself
+(`bun run dev:ingest`, `bun backend/consumer-entry.ts`) when you need SDK
+traffic or jobs such as deleting a project to finish.
 
 ## Develop
 
@@ -29,6 +29,7 @@ instead, use its dependencies and `bun run dev`:
 ```
 bun install
 bun run dev                # API and UI on :31337, rebuilds the frontend on change
+bun run dev:ingest         # ingest API on :31338 (OTLP/gRPC on :4317)
 ```
 
 Checks:

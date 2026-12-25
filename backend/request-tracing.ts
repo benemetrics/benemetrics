@@ -1,23 +1,7 @@
 import { Elysia } from "elysia";
 import type { Observability } from "./observability";
-import { publicRoutes } from "./routes/public";
 
-const withoutSlash = (path: string) => path.replace(/\/$/, "");
-
-const publicPatterns = publicRoutes.routes.map(({ method, path }) => ({
-  method,
-  pattern: new URLPattern({ pathname: withoutSlash(`/api${path}`) }),
-}));
-
-export function isTraced(request: Request): boolean {
-  const pathname = withoutSlash(new URL(request.url).pathname);
-  return (
-    pathname.startsWith("/api/") &&
-    !publicPatterns.some(
-      ({ method, pattern }) => (method === "ALL" || method === request.method) && pattern.test({ pathname }),
-    )
-  );
-}
+export const isTraced = (request: Request) => new URL(request.url).pathname.startsWith("/api/");
 
 export function requestTracing(observability: Observability) {
   const plugin = new Elysia({ name: "request-tracing" });

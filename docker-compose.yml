@@ -267,6 +267,8 @@ services:
     ports:
       - "31338:31338"
       - "4317:4317"
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:31338/livez').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
   consumer:
     build:

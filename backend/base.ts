@@ -1,12 +1,10 @@
 import { Elysia, ElysiaCustomStatusResponse } from "elysia";
 import { violatedConstraint } from "db/pg-errors";
 import { observability } from "./observability";
-import { requestTracing } from "./request-tracing";
 import { ChannelInputError } from "db/dao/alerts/rules";
 import { NatsPayloadTooLargeError, NatsPublishError } from "./nats-bucket";
 
 export const base = new Elysia({ name: "base" })
-  .use(requestTracing(observability))
   .get("/livez", () => new Response(null, { status: 200 }))
   .onError({ as: "global" }, ({ code, error, set }) => {
     if (error instanceof NatsPayloadTooLargeError) {

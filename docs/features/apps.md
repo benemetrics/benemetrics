@@ -175,7 +175,7 @@ are published separately, so a failed request can have partially published
 data and a retry can produce duplicates.
 
 Defaults for the size limits are listed below. Each can be overridden with an
-`INGEST_MAX_*` environment variable:
+`INGEST_MAX_*` environment variable (set on the ingest API):
 
 - Envelope body: 1 MiB; 4 MiB decompressed; 20 MiB for replay envelopes.
 - Items per envelope or log batch: 100, or 500 with replays.

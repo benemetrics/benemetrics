@@ -91,7 +91,7 @@ backend:
     minReplicas: 2
     maxReplicas: 6
     targetCPUUtilizationPercentage: 75
-    targetMemoryUtilizationPercentage: 0
+    targetMemoryUtilizationPercentage: 85
 
   podDisruptionBudget:
     enabled: false
@@ -154,7 +154,7 @@ ingest:
     minReplicas: 2
     maxReplicas: 6
     targetCPUUtilizationPercentage: 75
-    targetMemoryUtilizationPercentage: 0
+    targetMemoryUtilizationPercentage: 85
 
   podDisruptionBudget:
     enabled: false
@@ -214,7 +214,7 @@ consumer:
     minReplicas: 1
     maxReplicas: 6
     targetCPUUtilizationPercentage: 75
-    targetMemoryUtilizationPercentage: 0
+    targetMemoryUtilizationPercentage: 85
   podAnnotations: {}
   podLabels: {}
   nodeSelector: {}

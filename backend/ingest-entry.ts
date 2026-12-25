@@ -1,15 +1,8 @@
 import "./arktype-config";
-// The DSN-facing API: the routes SDKs and the CLI reach with a DSN, and the
-// OTLP gRPC listener. Run it as its own process (Helm `ingest` Deployment,
-// `bun backend/ingest-entry.ts` outside the image) so it scales apart from
-// the UI. It starts no side effects. The ClickHouse tables and the NATS
-// consumers are ensured by the main API boot, which the chart's wait-for-api
-// gate orders first.
 const { ingest } = await import("./ingest");
 const { startGrpcServer } = await import("./grpc-otlp");
 const { catalog } = await import("./models-dev");
 
-// The prices and providers that the OTLP traces of AI apps are costed with.
 await catalog.refresh();
 Bun.cron("0 * * * *", () => catalog.refresh()).unref();
 

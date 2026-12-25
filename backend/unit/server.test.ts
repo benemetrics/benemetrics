@@ -28,11 +28,18 @@ afterAll(() => {
 });
 
 describe("server", () => {
-  it("also serves the ingest routes outside production, ahead of the UI's catch-all", async () => {
-    for (const path of ["/ofrep/v1/events", "/api/0/organizations/o/chunk-upload/"]) {
-      const response = await fetch(`${origin}${path}`);
-      expect(response.headers.get("content-type")).not.toContain("text/html");
-      expect(response.status).not.toBe(404);
+  it("serves none of the ingest routes: they answer a JSON 404, never the SPA", async () => {
+    for (const [method, path] of [
+      ["POST", "/api/1/envelope/"],
+      ["POST", "/api/1/otlp/v1/traces"],
+      ["GET", "/api/0/organizations/o/chunk-upload/"],
+      ["POST", "/api/benemetrics/flags/track"],
+      ["GET", "/ofrep/v1/events"],
+      ["POST", "/ofrep/v1/evaluate/flags"],
+    ]) {
+      const response = await fetch(`${origin}${path}`, { method });
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ error: "Not found" });
     }
   });
 

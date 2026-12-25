@@ -247,7 +247,12 @@ ingest Service. The UI shows DSNs on that host, so point DNS and TLS at it (a
 wildcard certificate for `*.<host>` is the simple way). The chart passes `ingress.tls` through unchanged: list `ingest.<host>` in a `tls[].hosts` entry whose certificate covers it, or the Ingress serves its default certificate there and SDK TLS verification fails. The pod waits for the
 API at boot, as the consumer does, because the API sets up ClickHouse, the NATS
 streams and the Postgres migrations. `ingest.enabled=false` removes it, and then
-nothing serves the DSN routes unless the API is started with `INGEST_IN_API=true`.
+nothing serves the DSN routes.
+
+Upgrading from a chart that served ingestion from the backend: remove
+`backend.grpcPort` from your values (the schema rejects it now; use
+`ingest.grpcPort`), repoint any gRPC Ingress or load balancer from the backend
+Service's `grpc` port to the ingest Service, and give every SDK its new DSN.
 
 ## OTLP gRPC port
 

@@ -37,6 +37,8 @@ export const ADMIN_JWT = await oidcProvider.sign({
 });
 
 const { default: app } = await import("../index");
+const { ingest } = await import("../ingest");
+app.use(ingest);
 
 export { app };
 

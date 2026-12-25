@@ -1,17 +1,12 @@
 import { Elysia, ElysiaCustomStatusResponse } from "elysia";
 import { violatedConstraint } from "db/pg-errors";
-import { publicCors } from "./cors";
 import { observability } from "./observability";
 import { requestTracing } from "./request-tracing";
 import { ChannelInputError } from "db/dao/alerts/rules";
 import { NatsPayloadTooLargeError, NatsPublishError } from "./nats-bucket";
 
-// Tracing, CORS, /livez and the error mapping, shared by the main API and the
-// ingest API. The mapping is global, so it also answers for the routes of the
-// app that uses it after this plugin.
 export const base = new Elysia({ name: "base" })
   .use(requestTracing(observability))
-  .use(publicCors)
   .get("/livez", () => new Response(null, { status: 200 }))
   .onError({ as: "global" }, ({ code, error, set }) => {
     if (error instanceof NatsPayloadTooLargeError) {

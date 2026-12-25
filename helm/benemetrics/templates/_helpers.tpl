@@ -402,7 +402,7 @@ $(VAR) only for variables defined before it.
 {{- end -}}
 
 {{/*
-The environment the API, the ingest API and the consumer share: the stores
+The environment the API and the ingest API share: the stores
 (Postgres, Valkey, NATS, ClickHouse, the object store) and the wait and
 backlog settings. Kubernetes expands $(VAR) only for variables defined
 before it, so the order is kept.

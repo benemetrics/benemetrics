@@ -124,9 +124,10 @@ use the same host. The UI host serves none of these routes. A deployment must
 resolve `ingest.<UI host>` to the same ingress and certificate (a wildcard
 certificate, or one more name on it); the Helm chart routes it to the ingest
 Service. A DSN issued before the split still points at the UI host and stops
-working until the SDK is given the new one. In development, and in a
-single-node deployment that sets `INGEST_IN_API=true` (the compose file), the
-API process serves the same routes too, and `ingest.localhost` reaches it.
+working until the SDK is given the new one. Locally (`bun run dev`, the
+compose files) the ingest API listens on port 31338 beside the UI's 31337, so
+`ingest.localhost:31337` shown by the UI does not reach it: use
+`http://<key>@localhost:31338/1`.
 
 | Endpoint                       | What it takes                                                                  |
 | ------------------------------ | ------------------------------------------------------------------------------ |

@@ -181,9 +181,10 @@ ingest:
 consumer:
   # The side-effects consumer applies the Postgres transitions (issues,
   # alerts, releases) and runs the background jobs (docs/features/jobs.md).
-  # It is a singleton: the durable JetStream pull consumer distributes the
-  # events across the replicas. The jobs would run on any number of them.
+  # The durable JetStream pull consumer distributes the events across the
+  # replicas, and the jobs run on any number of them.
   enabled: true
+  # Used only when autoscaling is off.
   replicaCount: 1
   # The port of its health endpoints: /livez (the NATS connection is open) and
   # /readyz (every job pulls from its consumer).
@@ -207,6 +208,13 @@ consumer:
       memory: 128Mi
     limits:
       memory: 256Mi
+
+  autoscaling:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 75
+    targetMemoryUtilizationPercentage: 0
   podAnnotations: {}
   podLabels: {}
   nodeSelector: {}

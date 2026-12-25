@@ -7,7 +7,9 @@ metadata:
     {{- include "benemetrics.labels" . | nindent 4 }}
     app.kubernetes.io/component: consumer
 spec:
+  {{- if not .Values.consumer.autoscaling.enabled }}
   replicas: {{ .Values.consumer.replicaCount }}
+  {{- end }}
   strategy:
     # The durable pull consumer owns the events; a restart resumes where it
     # stopped, so a rolling update never loses an event.

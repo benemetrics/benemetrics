@@ -112,6 +112,15 @@
             "annotations": { "$ref": "#/definitions/stringMap" }
           }
         },
+        "ingress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "className": { "type": "string" },
+            "annotations": { "$ref": "#/definitions/stringMap" },
+            "tls": { "type": "array", "items": { "type": "object" } }
+          }
+        },
         "probes": { "$ref": "#/definitions/probes" },
         "autoscaling": {
           "type": "object",

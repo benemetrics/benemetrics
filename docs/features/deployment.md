@@ -241,10 +241,17 @@ combined.
 
 The routes SDKs and the CLI reach with a DSN run as their own Deployment
 (`benemetrics-ingest`, `ingest.*` values: replicas, resources, probes,
-autoscaling, PodDisruptionBudget) so they scale apart from the UI. The Ingress
-gets one more host per entry of `ingress.hosts`: `ingest.<host>`, routed to the
-ingest Service. The UI shows DSNs on that host, so point DNS and TLS at it (a
-wildcard certificate for `*.<host>` is the simple way). The chart passes `ingress.tls` through unchanged: list `ingest.<host>` in a `tls[].hosts` entry whose certificate covers it, or the Ingress serves its default certificate there and SDK TLS verification fails. The pod waits for the
+autoscaling, PodDisruptionBudget) so they scale apart from the UI. It has its
+own Ingress (`<release>-ingest`) with one host per entry of `ingress.hosts`:
+`ingest.<host>`, routed to the ingest Service. The UI shows DSNs on that host,
+so point DNS and TLS at it (a wildcard certificate for `*.<host>` is the simple
+way). Throttling is the proxy's job, and this Ingress is separate so it can
+differ from the UI's: `ingest.ingress.annotations` (for example nginx
+`limit-rps` or `proxy-body-size`), `ingest.ingress.tls` (list `ingest.<host>` in
+a `hosts` entry whose certificate covers it, or the Ingress serves its default
+certificate there and SDK TLS verification fails) and `ingest.ingress.className`
+(the top-level class when empty). Nothing else is inherited from `ingress.*`:
+repeat an annotation such as a cert-manager issuer on both. The pod waits for the
 API at boot, as the consumer does, because the API sets up ClickHouse, the NATS
 streams and the Postgres migrations. `ingest.enabled=false` removes it, and then
 nothing serves the DSN routes.

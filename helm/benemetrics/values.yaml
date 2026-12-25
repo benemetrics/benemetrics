@@ -51,6 +51,7 @@ encryption:
   existingSecretKey: "key"
 
 backend:
+  # Used only when autoscaling is off.
   replicaCount: 2
   port: 31337
 
@@ -86,7 +87,7 @@ backend:
       failureThreshold: 3
 
   autoscaling:
-    enabled: false
+    enabled: true
     minReplicas: 2
     maxReplicas: 6
     targetCPUUtilizationPercentage: 75
@@ -114,6 +115,7 @@ backend:
 # add ingest.<host> to a `ingress.tls[].hosts` entry too.
 ingest:
   enabled: true
+  # Used only when autoscaling is off.
   replicaCount: 2
   port: 31338
   # OTLP/gRPC trace intake, on its own HTTP/2 port; 0 turns it off.
@@ -148,7 +150,7 @@ ingest:
       failureThreshold: 3
 
   autoscaling:
-    enabled: false
+    enabled: true
     minReplicas: 2
     maxReplicas: 6
     targetCPUUtilizationPercentage: 75

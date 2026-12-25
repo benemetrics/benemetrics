@@ -239,13 +239,14 @@ combined.
 
 ## Autoscaling
 
-The UI API and the ingest API each have a HorizontalPodAutoscaler, on by default
-(`backend.autoscaling`, `ingest.autoscaling`: 2 to 6 replicas at 75% of the CPU
-request). It needs metrics-server in the cluster; without it the pods stay at
+The UI API, the ingest API and the consumer each have a HorizontalPodAutoscaler,
+on by default (`backend.autoscaling`, `ingest.autoscaling`: 2 to 6 replicas;
+`consumer.autoscaling`: 1 to 6; all at 75% of the CPU request). It needs metrics-server in the cluster; without it the pods stay at
 `minReplicas`. While it is on, the Deployment sets no `replicas`, so `helm
 upgrade` never resets what the autoscaler chose and `replicaCount` is ignored.
-Set `autoscaling.enabled=false` to run exactly `replicaCount`. The consumer is a
-singleton and does not scale this way.
+Set `autoscaling.enabled=false` to run exactly `replicaCount`. The consumer's
+replicas share the durable pull consumer and lease the jobs from Postgres
+(`FOR UPDATE SKIP LOCKED`), so any number of them is safe.
 
 ## Ingest API
 

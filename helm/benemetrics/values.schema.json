@@ -112,6 +112,15 @@
             "annotations": { "$ref": "#/definitions/stringMap" }
           }
         },
+        "ingress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "className": { "type": "string" },
+            "annotations": { "$ref": "#/definitions/stringMap" },
+            "tls": { "type": "array", "items": { "type": "object" } }
+          }
+        },
         "probes": { "$ref": "#/definitions/probes" },
         "autoscaling": {
           "type": "object",
@@ -152,6 +161,17 @@
         "healthPort": { "$ref": "#/definitions/port" },
         "probes": { "$ref": "#/definitions/probes" },
         "resources": { "type": "object" },
+        "autoscaling": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "minReplicas": { "type": "integer", "minimum": 1 },
+            "maxReplicas": { "type": "integer", "minimum": 1 },
+            "targetCPUUtilizationPercentage": { "type": "integer", "minimum": 0, "maximum": 100 },
+            "targetMemoryUtilizationPercentage": { "type": "integer", "minimum": 0, "maximum": 100 }
+          }
+        },
         "podAnnotations": { "$ref": "#/definitions/stringMap" },
         "podLabels": { "$ref": "#/definitions/stringMap" },
         "nodeSelector": { "$ref": "#/definitions/stringMap" },

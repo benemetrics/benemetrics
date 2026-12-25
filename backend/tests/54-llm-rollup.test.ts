@@ -26,7 +26,7 @@ type Usage = {
 describe("LLM hourly rollup", () => {
   it("serves a window of days from the rollup with the figures of the calls", async () => {
     const app = await startTestApp("ai");
-    const now = Date.now();
+    const now = Math.floor(Date.now() / 1000) * 1000;
     const spans = Array.from({ length: 40 }, (_, i) =>
       llmSpan({
         startMs: now - (i + 1) * 3_600_000 - 300_000,

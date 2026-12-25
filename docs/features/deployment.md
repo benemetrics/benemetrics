@@ -237,14 +237,38 @@ For a managed Valkey, set `dependencies.valkey.enabled=false` and either
 default `url`, holds the URL, which may carry the password). They cannot be
 combined.
 
+## Autoscaling
+
+The UI API, the ingest API and the consumer each have a HorizontalPodAutoscaler,
+on by default (`backend.autoscaling`, `ingest.autoscaling`, `consumer.autoscaling`: 1 to 6
+replicas). It adds replicas when the average CPU passes
+75% of the CPU request or the average memory passes 85% of the memory request
+(`targetCPUUtilizationPercentage`, `targetMemoryUtilizationPercentage`; `0`
+turns a target off). Both are measured against the requests, not the limits, so
+raise a request together with its limit. Memory a process has taken often is not
+returned, so it can hold the replicas up after a burst. The HPA needs
+metrics-server in the cluster; without it the pods stay at
+`minReplicas`. While it is on, the Deployment sets no `replicas`, so `helm
+upgrade` never resets what the autoscaler chose and `replicaCount` is ignored.
+Set `autoscaling.enabled=false` to run exactly `replicaCount`. The consumer's
+replicas share the durable pull consumer and lease the jobs from Postgres
+(`FOR UPDATE SKIP LOCKED`), so any number of them is safe.
+
 ## Ingest API
 
 The routes SDKs and the CLI reach with a DSN run as their own Deployment
 (`benemetrics-ingest`, `ingest.*` values: replicas, resources, probes,
-autoscaling, PodDisruptionBudget) so they scale apart from the UI. The Ingress
-gets one more host per entry of `ingress.hosts`: `ingest.<host>`, routed to the
-ingest Service. The UI shows DSNs on that host, so point DNS and TLS at it (a
-wildcard certificate for `*.<host>` is the simple way). The chart passes `ingress.tls` through unchanged: list `ingest.<host>` in a `tls[].hosts` entry whose certificate covers it, or the Ingress serves its default certificate there and SDK TLS verification fails. The pod waits for the
+autoscaling, PodDisruptionBudget) so they scale apart from the UI. It has its
+own Ingress (`<release>-ingest`) with one host per entry of `ingress.hosts`:
+`ingest.<host>`, routed to the ingest Service. The UI shows DSNs on that host,
+so point DNS and TLS at it (a wildcard certificate for `*.<host>` is the simple
+way). Throttling is the proxy's job, and this Ingress is separate so it can
+differ from the UI's: `ingest.ingress.annotations` (for example nginx
+`limit-rps` or `proxy-body-size`), `ingest.ingress.tls` (list `ingest.<host>` in
+a `hosts` entry whose certificate covers it, or the Ingress serves its default
+certificate there and SDK TLS verification fails) and `ingest.ingress.className`
+(the top-level class when empty). Nothing else is inherited from `ingress.*`:
+repeat an annotation such as a cert-manager issuer on both. The pod waits for the
 API at boot, as the consumer does, because the API sets up ClickHouse, the NATS
 streams and the Postgres migrations. `ingest.enabled=false` removes it, and then
 nothing serves the DSN routes.
@@ -253,7 +277,7 @@ Upgrading from a chart that served ingestion from the backend: remove
 `backend.grpcPort` from your values (the schema rejects it now; use
 `ingest.grpcPort`), repoint any gRPC Ingress or load balancer from the backend
 Service's `grpc` port to the ingest Service, give every SDK its new DSN, and move any ingestion tuning you set in
-`backend.extraEnv` (`INGEST_MAX_*`, `INGEST_BLOCK_TTL_HOURS`,
+`backend.extraEnv` (`INGEST_MAX_*`,
 `OFREP_PING_INTERVAL_MS`, `TRUST_PROXY`) to `ingest.extraEnv`: the UI API no
 longer reads it, so the limits would silently revert to their defaults.
 

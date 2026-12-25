@@ -23,7 +23,7 @@ Benemetrics is installed as release "{{ .Release.Name }}" in namespace "{{ .Rele
    There is no admin token or API-key credential.
 {{- if .Values.ingest.enabled }}
 
-3. Point DNS and TLS for the ingest hosts at the same ingress; the UI shows
+3. Point DNS and TLS for the ingest hosts at the same ingress controller; the UI shows
    DSNs on them and SDKs report there:
 {{- range .Values.ingress.hosts }}
    ingest.{{ .host }}

@@ -12,7 +12,7 @@ fail() {
 sha() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
 
 rendered="$(helm template test "$chart" "${base[@]}")"
-secret="$(printf '%s\n' "$rendered" | sed -n '/^kind: Secret/,/^---/p')"
+secret="$(sed -n '/^kind: Secret/,/^---/p' <<<"$rendered")"
 value() { sed -n "s/^  $1: \"\\(.*\\)\"\$/\\1/p" <<<"$secret"; }
 
 valkey="$(value valkey-password)"
@@ -25,6 +25,6 @@ grep -q "checksum/credentials: $(sha "$clickhouse")" <<<"$rendered" || fail 'the
 for key in nats-auth-password clickhouse-nats-password postgres-password object-storage-access-key-id object-storage-secret-access-key; do
   test -n "$(value $key)" || fail "the Secret must carry $key"
 done
-backend="$(printf '%s\n' "$rendered" | awk '/^# Source: benemetrics\/templates\/backend-deployment.yaml/{f=1} f&&/checksum\/secret:/{print $2; exit}')"
-nats="$(printf '%s\n' "$rendered" | awk '/^# Source: benemetrics\/templates\/dependencies\/nats.yaml/{f=1} f&&/checksum\/secret:/{print $2; exit}')"
+backend="$(awk '/^# Source: benemetrics\/templates\/backend-deployment.yaml/{f=1} f&&/checksum\/secret:/{print $2; exit}' <<<"$rendered")"
+nats="$(awk '/^# Source: benemetrics\/templates\/dependencies\/nats.yaml/{f=1} f&&/checksum\/secret:/{print $2; exit}' <<<"$rendered")"
 test -n "$backend" && test "$backend" = "$nats" || fail 'every pod must hash the same Secret'

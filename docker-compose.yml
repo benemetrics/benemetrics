@@ -29,7 +29,6 @@ x-app-environment: &app-environment
   INGEST_MAX_REPLAY_ITEMS: ${INGEST_MAX_REPLAY_ITEMS:-500}
   INGEST_MAX_OTLP_SPANS: ${INGEST_MAX_OTLP_SPANS:-1000}
   TRUST_PROXY: ${TRUST_PROXY:-false}
-  INGEST_BLOCK_TTL_HOURS: ${INGEST_BLOCK_TTL_HOURS:-24}
   # Public OIDC settings are sent to the browser at runtime.
   OIDC_ISSUER: ${OIDC_ISSUER:-}
   OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}

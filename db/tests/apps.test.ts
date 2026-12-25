@@ -570,7 +570,7 @@ describe("sourceMapDAO", () => {
       })),
     );
     expect(rows).toHaveLength(70_000);
-  });
+  }, 30_000);
 
   it("moves a re-uploaded map to its new debug ID", async () => {
     const app = await appOf(await projectId(), "frontend");

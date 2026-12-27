@@ -469,6 +469,9 @@ dependencies:
     clientImage:
       repository: rustfs/rc
       tag: "v0.1.38"
+    # strict fsyncs every write, which caps the PUT rate at the volume's flush
+    # rate; relaxed trades the last seconds of replays in a crash for speed.
+    durabilityMode: relaxed
     persistence:
       enabled: true
       size: 10Gi

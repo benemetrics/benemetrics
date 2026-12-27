@@ -31,13 +31,16 @@ existing bucket: set its CORS rule with the object store client.
 Replay URLs are presigned, so the configured S3 endpoint must also be reachable
 by the user's browser with the same host used for signing.
 
-RustFS fsyncs about four times per object by default, so its PUT rate is set by
-the volume's flush rate, not by CPU or `RUSTFS_RUNTIME_WORKER_THREADS`: on a
-consumer SSD it measured 110 to 500 PUT/s for 50 KB segments (1,330 with no
-disk), with a p99 of seconds. `RUSTFS_DURABILITY_MODE=relaxed` raised that by
-about 1.5 to 2.5 times; it trades the fsync of each write for speed, so a
-crash can lose the last few seconds of replays. A replay segment whose write
-fails is dropped, not stored in NATS. RustFS 1.1.0 and
+RustFS in its `strict` durability mode fsyncs about four times per object, so
+its PUT rate is set by the volume's flush rate, not by CPU or
+`RUSTFS_RUNTIME_WORKER_THREADS`: on a consumer SSD it measured 110 to 500 PUT/s
+for 50 KB segments (1,330 with no disk), with a p99 of seconds. The bundled
+store (compose and chart) therefore runs `RUSTFS_DURABILITY_MODE=relaxed`
+(`dependencies.objectStorage.durabilityMode` in the chart), which trades the
+fsync of each write for speed: a crash can lose the last few seconds of
+replays and source maps. Set it to `strict` when that is not acceptable and the
+volume flushes fast. An external object store is not affected. A replay segment
+whose write fails is dropped, not stored in NATS. RustFS 1.1.0 and
 `RUSTFS_OBS_LOGGER_LEVEL=error` did not change the rate, and a 1.0.7 volume
 opens unchanged under 1.1.0.
 

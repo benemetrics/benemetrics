@@ -478,12 +478,16 @@ dependencies:
       storageClass: ""
       accessModes:
         - ReadWriteOnce
+    # RustFS idles at about 160Mi and grows with the objects it writes (564Mi
+    # after 12s and 740Mi after 2min of 10-50 KiB PUTs). In relaxed mode it
+    # does about 2.6k PUT/s of 10 KiB on 1 CPU and 3.7k on 2; there is no CPU
+    # limit, so raise requests.cpu to reserve that on a busy node.
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 256Mi
       limits:
-        memory: 512Mi
+        memory: 1Gi
     # The bucket and its CORS rule are created by a post-install hook.
     bucket:
       create: true

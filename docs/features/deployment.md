@@ -33,16 +33,27 @@ by the user's browser with the same host used for signing.
 
 RustFS in its `strict` durability mode fsyncs about four times per object, so
 its PUT rate is set by the volume's flush rate, not by CPU or
-`RUSTFS_RUNTIME_WORKER_THREADS`: on a consumer SSD it measured 110 to 500 PUT/s
-for 50 KB segments (1,330 with no disk), with a p99 of seconds. The bundled
-store (compose and chart) therefore runs `RUSTFS_DURABILITY_MODE=relaxed`
-(`dependencies.objectStorage.durabilityMode` in the chart), which trades the
-fsync of each write for speed: a crash can lose the last few seconds of
-replays and source maps. Set it to `strict` when that is not acceptable and the
-volume flushes fast. An external object store is not affected. A replay segment
-whose write fails is dropped, not stored in NATS. RustFS 1.1.0 and
-`RUSTFS_OBS_LOGGER_LEVEL=error` did not change the rate, and a 1.0.7 volume
-opens unchanged under 1.1.0.
+`RUSTFS_RUNTIME_WORKER_THREADS`. In an Incus container with 4 CPUs on an NVMe
+drive it measured 1,250 PUT/s for 10 and 50 KiB objects, and several times
+less on a SATA SSD. The bundled store (compose and chart) therefore runs
+`RUSTFS_DURABILITY_MODE=relaxed` (`dependencies.objectStorage.durabilityMode`
+in the chart), which skips the fsync of each write: on the same NVMe it did
+4,900 PUT/s of 10 KiB, 2,600 of 50 KiB and 1,150 of 200 KiB. `none` was no
+faster, and `strict` with the experimental fsync group commit, larger inline
+blocks and direct I/O writes did not help either. In `relaxed` mode RustFS is
+CPU-bound: 10 KiB / 50 KiB PUT/s were 2,600 / 1,500 on 1 CPU, 3,700 / 2,600 on
+2, about 5,000 / 2,500 on 4 and 7,000 / 3,100 on 8. The chart sets no CPU limit;
+raise `dependencies.objectStorage.resources.requests.cpu` to reserve what the
+replay rate needs. Memory grows with the objects written (about 160 MiB idle,
+740 MiB after two minutes of 10 KiB PUTs), hence the 1Gi limit.
+
+`relaxed` only exposes writes the kernel has not flushed yet: a host crash or
+power loss can lose the last few seconds of replays and source maps, a RustFS
+process crash cannot. Set `durabilityMode` to `strict` when that is not
+acceptable and the volume flushes fast. An external object store is not
+affected. A replay segment whose write fails is dropped, not stored in NATS.
+RustFS 1.1.0 and `RUSTFS_OBS_LOGGER_LEVEL=error` did not change the rate, and a
+1.0.7 volume opens unchanged under 1.1.0.
 
 For fresh bundled RustFS deployments, the chart generates unique access and
 secret keys in its Kubernetes Secret. On upgrade it retains the existing keys;

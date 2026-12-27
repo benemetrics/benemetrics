@@ -75,8 +75,8 @@ export async function offloadReplayItems(
     context.appId,
     replayKeyFor(items, messageId),
   );
-  return Promise.all(
-    items.map(async (item, index): Promise<ParsedItem> => {
+  const offloaded = await Promise.all(
+    items.map(async (item, index): Promise<ParsedItem | undefined> => {
       if (item.header.type !== "replay_recording") return item;
       const key = `${prefix}${String(segmentStartMs(item.payload)).padStart(16, "0")}-${messageId}-${index}.json`;
       try {
@@ -84,12 +84,12 @@ export async function offloadReplayItems(
         return { header: item.header, payload: { key } };
       } catch (err) {
         console.error(
-          `[storage] Keeping "${key}" inline after write failure:`,
+          `[storage] Dropping "${key}" after write failure:`,
           err instanceof Error ? err.message : String(err),
         );
         observability.report(err);
-        return item;
       }
     }),
   );
+  return offloaded.filter((item) => item !== undefined);
 }

@@ -1125,7 +1125,7 @@ describe("replay offload", () => {
     expect(store).not.toHaveBeenCalled();
   });
 
-  it("keeps a recording inline when the object store write fails, and drops a service app's replay items keeping the rest", async () => {
+  it("drops a recording when the object store write fails, never publishing it to NATS, and drops a service app's replay items keeping the rest", async () => {
     {
       spyOn(console, "error").mockImplementation(() => {});
       const { items } = offload(() => Promise.reject(new Error("down")));
@@ -1133,12 +1133,13 @@ describe("replay offload", () => {
       const response = await ingest(
         "envelope/",
         envelope({ event_id: crypto.randomUUID() }, [
+          ["event", { message: "kept" }],
           ["replay_recording", recording()],
         ]),
       );
 
       expect(response.status).toBe(200);
-      expect(items()[0]!.payload).toEqual(recording());
+      expect(items().map((item) => item.header.type)).toEqual(["event"]);
     }
     {
       mock.clearAllMocks();

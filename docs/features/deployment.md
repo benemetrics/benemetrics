@@ -31,6 +31,14 @@ existing bucket: set its CORS rule with the object store client.
 Replay URLs are presigned, so the configured S3 endpoint must also be reachable
 by the user's browser with the same host used for signing.
 
+RustFS fsyncs about four times per object by default, so its PUT rate is set by
+the volume's flush rate, not by CPU or `RUSTFS_RUNTIME_WORKER_THREADS`: on a
+consumer SSD it measured 110 to 500 PUT/s for 50 KB segments (1,330 with no
+disk), with a p99 of seconds. `RUSTFS_DURABILITY_MODE=relaxed` raised that by
+about 1.5 to 2.5 times; it trades the fsync of each write for speed, so a
+crash can lose the last few seconds of replays. A replay segment whose write
+fails is dropped, not stored in NATS.
+
 For fresh bundled RustFS deployments, the chart generates unique access and
 secret keys in its Kubernetes Secret. On upgrade it retains the existing keys;
 if the Secret cannot be read, provide the existing keys explicitly. For an

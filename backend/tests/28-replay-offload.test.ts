@@ -10,8 +10,8 @@
  *
  * The read path is `GET /api/apps/:appId/replays/:replayId`:
  * it pages presigned URLs (`cursor` + `limit`) and the browser fetches the
- * bytes straight from the object store. The key derivation, the inline
- * fallback on a failed write and the route's checks are unit tested
+ * bytes straight from the object store. The key derivation, the drop on a
+ * failed write and the route's checks are unit tested
  * (backend/unit/ingest.test.ts, backend/unit/apps.test.ts).
  *
  * The suite requires the compose services, including

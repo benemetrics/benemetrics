@@ -1035,10 +1035,16 @@ describe("replay offload", () => {
   function offload(write: () => Promise<void> = async () => {}) {
     const { pushed } = sdkApp("frontend");
     const writes = new Map<string, string>();
+    const encodings: (string | undefined)[] = [];
     const store = spyOn(objectStoreModule, "objectStore").mockReturnValue({
-      write: async (key: string, body: string) => {
+      write: async (
+        key: string,
+        body: Uint8Array<ArrayBuffer>,
+        options: { contentEncoding?: string },
+      ) => {
         await write();
-        writes.set(key, body);
+        writes.set(key, new TextDecoder().decode(Bun.gunzipSync(body)));
+        encodings.push(options.contentEncoding);
       },
       delete: async () => {},
     } as never);
@@ -1048,12 +1054,12 @@ describe("replay offload", () => {
         header: { type: string };
         payload: unknown;
       }[];
-    return { writes, store, items };
+    return { writes, encodings, store, items };
   }
 
-  it("writes a recording under its replay id and segment start keeping only its key, or by the error's replay context, else by the stored event's id", async () => {
+  it("writes a recording gzipped under its replay id and segment start keeping only its key, or by the error's replay context, else by the stored event's id", async () => {
     {
-      const { writes, items } = offload();
+      const { writes, encodings, items } = offload();
       const id = crypto.randomUUID();
       const replayEvent = { replay_id: "r1", segment_id: 3 };
 
@@ -1067,6 +1073,7 @@ describe("replay offload", () => {
 
       const key = keyOf("r1", id, 1);
       expect([...writes]).toEqual([[key, JSON.stringify(recording())]]);
+      expect(encodings).toEqual(["gzip"]);
       expect(items().map(({ payload }) => payload)).toEqual([
         replayEvent,
         { key },

@@ -1,8 +1,11 @@
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import { deleteObjects, objectStore } from "../object-store";
 import { observability } from "../observability";
 import { isErrorEvent, isReplayEvent, type ParsedItem } from "./envelope";
 
 const UPLOAD_TIMEOUT_MS = 5000;
+const gzipAsync = promisify(gzip);
 
 function sanitizeKeyPart(value: string): string {
   return value.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 128) || "_";
@@ -48,7 +51,10 @@ function segmentStartMs(payload: unknown): number {
 
 async function putObjectBounded(key: string, body: string): Promise<void> {
   const store = objectStore();
-  const write = store.write(key, body, { type: "application/json" });
+  const write = store.write(key, await gzipAsync(body), {
+    type: "application/json",
+    contentEncoding: "gzip",
+  });
   const timeout = Promise.withResolvers<never>();
   const timer = setTimeout(
     timeout.reject,

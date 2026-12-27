@@ -10,8 +10,8 @@
  *
  * The read path is `GET /api/apps/:appId/replays/:replayId`:
  * it pages presigned URLs (`cursor` + `limit`) and the browser fetches the
- * bytes straight from the object store. The key derivation, the inline
- * fallback on a failed write and the route's checks are unit tested
+ * bytes straight from the object store. The key derivation, the drop on a
+ * failed write and the route's checks are unit tested
  * (backend/unit/ingest.test.ts, backend/unit/apps.test.ts).
  *
  * The suite requires the compose services, including
@@ -214,9 +214,13 @@ describe("Replay segment offload to the S3-compatible object store", () => {
     expect(page.segments).toHaveLength(1);
     expect(page.segments[0]!.key).toBe(key);
     expect(page.segments[0]!.bytes).toBeGreaterThan(0);
+    expect(page.segments[0]!.bytes).toBeLessThan(JSON.stringify(recording).length);
 
+    // Stored gzipped and served with Content-Encoding, so the browser's
+    // fetch decodes it and the frontend reads plain JSON.
     const objectResponse = await fetch(page.segments[0]!.url);
     expect(objectResponse.status).toBe(200);
+    expect(objectResponse.headers.get("content-encoding")).toBe("gzip");
     expect(await objectResponse.json()).toEqual(recording);
   }, 30000);
 

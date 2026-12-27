@@ -7,8 +7,8 @@ fullnameOverride: ""
 # The image built from the repository Dockerfile.
 # The CI workflow (.github/workflows/distroless-image.yml) publishes it as
 # `ghcr.io/<owner>/<name>`:
-#   docker build -t ghcr.io/benemetrics/benemetrics:2.0.0-rc3 .
-#   docker push ghcr.io/benemetrics/benemetrics:2.0.0-rc3
+#   docker build -t ghcr.io/benemetrics/benemetrics:2.0.0-rc4 .
+#   docker push ghcr.io/benemetrics/benemetrics:2.0.0-rc4
 image:
   repository: ghcr.io/benemetrics/benemetrics
   # Defaults to the chart appVersion when empty.
@@ -464,23 +464,31 @@ dependencies:
     enabled: true
     image:
       repository: rustfs/rustfs
-      tag: "1.0.7"
+      tag: "1.1.0"
       pullPolicy: IfNotPresent
     clientImage:
       repository: rustfs/rc
       tag: "v0.1.38"
+    # strict fsyncs every write, so an acknowledged object survives a host
+    # crash; its PUT rate follows the volume's flush rate (about 1.2k/s on
+    # NVMe). relaxed skips that fsync and can lose the last seconds in a crash.
+    durabilityMode: strict
     persistence:
       enabled: true
       size: 10Gi
       storageClass: ""
       accessModes:
         - ReadWriteOnce
+    # RustFS idles at about 160Mi and grows with the objects it writes (564Mi
+    # after 12s and 740Mi after 2min of 10-50 KiB PUTs, measured in relaxed
+    # mode). There is no CPU limit; raise requests.cpu to reserve CPU on a
+    # busy node.
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 256Mi
       limits:
-        memory: 512Mi
+        memory: 1Gi
     # The bucket and its CORS rule are created by a post-install hook.
     bucket:
       create: true

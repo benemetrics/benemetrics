@@ -77,6 +77,8 @@ spec:
                   {{- end }}
             - name: RUSTFS_CONSOLE_ENABLE
               value: "true"
+            - name: RUSTFS_DURABILITY_MODE
+              value: {{ .Values.dependencies.objectStorage.durabilityMode | quote }}
             - name: RUSTFS_OBS_LOG_DIRECTORY
               value: /var/log/rustfs
           volumeMounts:

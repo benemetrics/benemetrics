@@ -1,6 +1,6 @@
 # Deployment
 
-The chart pins its bundled images to versioned tags, including RustFS 1.0.7
+The chart pins its bundled images to versioned tags, including RustFS 1.1.0
 and its `rc` client v0.1.38. The client image is configurable under
 `dependencies.objectStorage.clientImage`. Release builds publish the
 version and commit tags produced by the image metadata action; the chart's
@@ -30,6 +30,25 @@ The hook runs on install only, so a later change to that list does not reach an
 existing bucket: set its CORS rule with the object store client.
 Replay URLs are presigned, so the configured S3 endpoint must also be reachable
 by the user's browser with the same host used for signing.
+
+The bundled RustFS runs in `strict` durability mode (`RUSTFS_DURABILITY_MODE`,
+`dependencies.objectStorage.durabilityMode` in the chart), so an acknowledged
+object survives a host crash or power loss. `strict` fsyncs about four times
+per object, so its PUT rate is set by the volume's flush rate, not by CPU or
+`RUSTFS_RUNTIME_WORKER_THREADS`: in an Incus container with 4 CPUs on an NVMe
+drive it measured 1,250 PUT/s for 10 and 50 KiB objects and 630 for 200 KiB
+(several times less on a SATA SSD), which is why replay segments are gzipped
+before the write. `relaxed` skips the fsync and measured 4,900 PUT/s of 10 KiB,
+2,600 of 50 KiB and 1,150 of 200 KiB, at the price of losing the last few
+seconds of replays and source maps on a host crash or power loss (a RustFS
+process crash cannot lose them); it is not used. `none` was no faster than
+`relaxed`, and `strict` with the experimental fsync group commit (470-800
+PUT/s), larger inline blocks and direct I/O writes did not help. Memory grows
+with the objects written (about 160 MiB idle, 740 MiB after two minutes of
+10 KiB PUTs in `relaxed`), hence the 1Gi limit. A replay segment whose write
+fails is dropped, not stored in NATS. RustFS 1.1.0 and
+`RUSTFS_OBS_LOGGER_LEVEL=error` did not change the rate, and a 1.0.7 volume
+opens unchanged under 1.1.0.
 
 For fresh bundled RustFS deployments, the chart generates unique access and
 secret keys in its Kubernetes Secret. On upgrade it retains the existing keys;
@@ -388,7 +407,7 @@ cannot be recovered.
 
 Push a tag `X.Y.Z`, or `X.Y.Z-rcN` for a release candidate, without a `v`;
 the chart's `appVersion` must be the tag. Give a release candidate's chart a
-pre-release `version` too (`2.0.0-rc3`): Helm installs a pre-release chart
+pre-release `version` too (`2.0.0-rc4`): Helm installs a pre-release chart
 only when asked for it (`--version`, or `--devel`), so a plain install never
 picks up a candidate. The image workflow then runs, in order: the test suite,
 the multi-arch image build and push (`ghcr.io/<owner>/<name>:<tag>`, and

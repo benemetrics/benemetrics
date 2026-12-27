@@ -39,7 +39,7 @@ Errors, to the backend app:
 - Background failures: a job that fails (each attempt), a failed lease
   renewal, a job worker that has to restart, an event the consumer could not
   apply, a threshold rule or a whole alert sweep that fails, a failed
-  symbolication, a replay written inline after a storage failure, a failed
+  symbolication, a replay segment dropped after a storage failure, a failed
   flag exposure publish, a failed issue cleanup, and a boot failure.
 
 Not reported, because it is a condition of the data and not a defect: an

@@ -122,7 +122,7 @@ services:
       - nats_data:/data
 
   rustfs:
-    image: rustfs/rustfs:1.0.7
+    image: rustfs/rustfs:1.1.0
     depends_on:
       rustfs-perms:
         condition: service_completed_successfully
@@ -131,6 +131,7 @@ services:
       RUSTFS_ACCESS_KEY: rustfsadmin
       RUSTFS_SECRET_KEY: rustfsadmin
       RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_DURABILITY_MODE: strict
     ports:
       - "9100:9000" # S3 API
       - "9101:9001" # web console

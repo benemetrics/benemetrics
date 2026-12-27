@@ -408,6 +408,7 @@
               },
               "required": ["repository"]
             },
+            "durabilityMode": { "enum": ["strict", "relaxed", "none"] },
             "persistence": { "$ref": "#/definitions/persistence" },
             "resources": { "type": "object" },
             "bucket": {

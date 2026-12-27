@@ -501,6 +501,14 @@ live here.
   only) and OTLP skip it. `sdkItems` writes the event id it computes into
   the envelope header, so the replay object keys and the stored event share
   one id even when the SDK sent none.
+  A replay segment whose object store write fails or times out (5 s) is
+  dropped, never published inline: a segment of up to 1 MiB would otherwise
+  land in the `CONSUMERS` and `LIVE` streams, and replays are best effort.
+  The rest of the envelope is stored and the response is still 200.
+  Segments are written gzipped with `Content-Encoding: gzip`, so the browser's
+  `fetch` of the presigned URL decodes them and the frontend reads plain
+  JSON; the segment list's `bytes` is the stored (compressed) size. Objects
+  written before this stay uncompressed and read the same way.
 - Sentry span-v2 items and OTLP spans become transactions through one
   builder (`domain/span-transaction.ts`); OTLP spans are first shaped like
   span-v2 items, so an OTLP span's `sentry.op` attribute now sets its op.

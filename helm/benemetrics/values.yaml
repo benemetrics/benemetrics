@@ -469,9 +469,10 @@ dependencies:
     clientImage:
       repository: rustfs/rc
       tag: "v0.1.38"
-    # strict fsyncs every write, which caps the PUT rate at the volume's flush
-    # rate; relaxed trades the last seconds of replays in a crash for speed.
-    durabilityMode: relaxed
+    # strict fsyncs every write, so an acknowledged object survives a host
+    # crash; its PUT rate follows the volume's flush rate (about 1.2k/s on
+    # NVMe). relaxed skips that fsync and can lose the last seconds in a crash.
+    durabilityMode: strict
     persistence:
       enabled: true
       size: 10Gi
@@ -479,9 +480,9 @@ dependencies:
       accessModes:
         - ReadWriteOnce
     # RustFS idles at about 160Mi and grows with the objects it writes (564Mi
-    # after 12s and 740Mi after 2min of 10-50 KiB PUTs). In relaxed mode it
-    # does about 2.6k PUT/s of 10 KiB on 1 CPU and 3.7k on 2; there is no CPU
-    # limit, so raise requests.cpu to reserve that on a busy node.
+    # after 12s and 740Mi after 2min of 10-50 KiB PUTs, measured in relaxed
+    # mode). There is no CPU limit; raise requests.cpu to reserve CPU on a
+    # busy node.
     resources:
       requests:
         cpu: 50m

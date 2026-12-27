@@ -155,7 +155,7 @@ services:
       RUSTFS_ACCESS_KEY: rustfsadmin
       RUSTFS_SECRET_KEY: rustfsadmin
       RUSTFS_CONSOLE_ENABLE: "true"
-      RUSTFS_DURABILITY_MODE: relaxed
+      RUSTFS_DURABILITY_MODE: strict
       RUSTFS_OBS_LOG_DIRECTORY: /app/logs
     ports:
       - "9100:9000" # S3 API (9100 because ClickHouse publishes 9000)

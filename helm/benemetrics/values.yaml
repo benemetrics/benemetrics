@@ -464,7 +464,7 @@ dependencies:
     enabled: true
     image:
       repository: rustfs/rustfs
-      tag: "1.0.7"
+      tag: "1.1.0"
       pullPolicy: IfNotPresent
     clientImage:
       repository: rustfs/rc

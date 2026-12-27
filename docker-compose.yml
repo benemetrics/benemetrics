@@ -146,7 +146,7 @@ services:
           memory: 1G
 
   rustfs:
-    image: rustfs/rustfs:1.0.7
+    image: rustfs/rustfs:1.1.0
     depends_on:
       rustfs-perms:
         condition: service_completed_successfully

@@ -1,6 +1,6 @@
 # Deployment
 
-The chart pins its bundled images to versioned tags, including RustFS 1.0.7
+The chart pins its bundled images to versioned tags, including RustFS 1.1.0
 and its `rc` client v0.1.38. The client image is configurable under
 `dependencies.objectStorage.clientImage`. Release builds publish the
 version and commit tags produced by the image metadata action; the chart's
@@ -37,7 +37,9 @@ consumer SSD it measured 110 to 500 PUT/s for 50 KB segments (1,330 with no
 disk), with a p99 of seconds. `RUSTFS_DURABILITY_MODE=relaxed` raised that by
 about 1.5 to 2.5 times; it trades the fsync of each write for speed, so a
 crash can lose the last few seconds of replays. A replay segment whose write
-fails is dropped, not stored in NATS.
+fails is dropped, not stored in NATS. RustFS 1.1.0 and
+`RUSTFS_OBS_LOGGER_LEVEL=error` did not change the rate, and a 1.0.7 volume
+opens unchanged under 1.1.0.
 
 For fresh bundled RustFS deployments, the chart generates unique access and
 secret keys in its Kubernetes Secret. On upgrade it retains the existing keys;

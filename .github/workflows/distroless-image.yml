@@ -183,7 +183,7 @@ jobs:
         run: |
           docker run -d --name rustfs --network benemetrics-test -p 9100:9000 \
             -e RUSTFS_ACCESS_KEY=rustfsadmin -e RUSTFS_SECRET_KEY=rustfsadmin \
-            rustfs/rustfs:1.0.7
+            rustfs/rustfs:1.1.0
           docker run --rm --network benemetrics-test --entrypoint /bin/sh rustfs/rc:v0.1.38 -c "
             until rc alias set local http://rustfs:9000 rustfsadmin rustfsadmin; do sleep 1; done;
             until rc ls local/ >/dev/null 2>&1; do sleep 1; done;

@@ -122,7 +122,7 @@ services:
       - nats_data:/data
 
   rustfs:
-    image: rustfs/rustfs:1.0.7
+    image: rustfs/rustfs:1.1.0
     depends_on:
       rustfs-perms:
         condition: service_completed_successfully
